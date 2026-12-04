@@ -46,6 +46,7 @@ library
     Laravel.Data.Migrations
     Laravel.Data.SchemaCheck
     Laravel.Data.Tx
+    Laravel.Data.Tx.Internal
     Laravel.Extension
     Laravel.Jobs
     Laravel.Prelude
@@ -102,6 +103,7 @@ test-suite laravel-hs-core-test
   main-is:        Main.hs
   other-modules:
     Laravel.ConfigSpec
+    Laravel.DataHelpersSpec
     Laravel.ExtensionSpec
     Laravel.LifecycleSpec
     Laravel.PreludeCompatSpec

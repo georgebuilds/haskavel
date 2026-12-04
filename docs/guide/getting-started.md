@@ -11,7 +11,14 @@ import { data } from '../.vitepress/stage-zero.data'
 Run the posts demo from a local copy of the Laravel Haskell repository. This Stage 0 spike lets you explore a small Haskell web app with Servant named routes, Inertia v3 + Vue 3 contracts, single-connection PostgreSQL transactions (`TxM`) with a durable background worker, and a supervised GHCi reload loop.
 
 ::: tip Stage 1 workspace at the repository root
-The Stage 1 multi-package Cabal monorepo now lives at the repository root (`packages/laravel-hs-{core,inertia,test,cli}` and `starter/`), while `spike/stage-0/` remains preserved intact for the Stage 0 walkthrough below. See [Packages and extensions](/guide/packages-and-extensions) for the root workspace commands, optional `cabal.project.drivers` isolation, and `laravel-hs` CLI usage, [Configuration and lifecycle](/guide/configuration-and-lifecycle) for typed environment validation, `Secret` redaction, `AppM`/`WebM`, and graceful `SIGTERM` draining, and [Routing and contracts](/guide/routing-and-contracts) for cycle-free Servant named routes, `MountedWai`, typed Inertia `Page`/`PageRegistry`, `laravel-hs route:list [--json]`, and `laravel-hs contract:generate [--check]`.
+The Stage 1 multi-package Cabal monorepo now lives at the repository root (`packages/laravel-hs-{core,inertia,test,cli}` and `starter/`), while `spike/stage-0/` remains preserved intact for the Stage 0 walkthrough below. See [Packages and extensions](/guide/packages-and-extensions) for the root workspace commands, optional `cabal.project.drivers` isolation, and `laravel-hs` CLI usage, [Configuration and lifecycle](/guide/configuration-and-lifecycle) for typed environment validation, `Secret` redaction, `AppM`/`WebM`, and graceful `SIGTERM` draining, [Routing and contracts](/guide/routing-and-contracts) for cycle-free Servant named routes, `MountedWai`, typed Inertia `Page`/`PageRegistry`, `laravel-hs route:list [--json]`, and `laravel-hs contract:generate [--check]`, and [Data layer and PostgreSQL testing](/guide/data-and-testing) for `TxM`, query helpers, batch loaders, isolated PostgreSQL test fixtures (`TEST_DATABASE_URL`), N+1 assertions, factories, and idempotent seeders.
+
+From the repository root, run the full Stage 1 test suite against PostgreSQL 16 with:
+
+```sh
+export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
+cabal test all --test-show-details=direct
+```
 :::
 
 ## Prerequisites

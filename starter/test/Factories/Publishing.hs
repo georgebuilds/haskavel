@@ -1,0 +1,57 @@
+module Factories.Publishing (
+  accountFactory,
+  draftPostFactory,
+  publishedPostFactory,
+) where
+
+import Data.Text qualified as T
+import Data.Time (UTCTime)
+import Laravel.Test (Factory, mkFactory)
+import Models.Accounts (AccountRecord (..), AccountRecordId)
+import Models.Publishing (PostRecord (..))
+
+accountFactory :: UTCTime -> Factory AccountRecord
+accountFactory now =
+  mkFactory $ \n ->
+    AccountRecord
+      { accountRecordEmail = "user-" <> T.pack (show n) <> "@example.test"
+      , accountRecordDisplayName = "User " <> T.pack (show n)
+      , accountRecordRoleTag = "author"
+      , accountRecordCreatedAt = now
+      }
+
+draftPostFactory :: AccountRecordId -> UTCTime -> Factory PostRecord
+draftPostFactory authorKey now =
+  mkFactory $ \n ->
+    PostRecord
+      { postRecordAuthorId = authorKey
+      , postRecordTitle = "Draft Post " <> T.pack (show n)
+      , postRecordSubtitle = Nothing
+      , postRecordEditorId = Nothing
+      , postRecordBody = "Draft body copy for post " <> T.pack (show n)
+      , postRecordStatusTag = "Draft"
+      , postRecordScheduledFor = Nothing
+      , postRecordPublishedAt = Nothing
+      , postRecordReviewerId = Nothing
+      , postRecordEmbargoDate = Nothing
+      , postRecordWordBudget = 1000
+      , postRecordUpdatedAt = now
+      }
+
+publishedPostFactory :: AccountRecordId -> AccountRecordId -> UTCTime -> Factory PostRecord
+publishedPostFactory authorKey reviewerKey now =
+  mkFactory $ \n ->
+    PostRecord
+      { postRecordAuthorId = authorKey
+      , postRecordTitle = "Published Post " <> T.pack (show n)
+      , postRecordSubtitle = Just ("Subtitle " <> T.pack (show n))
+      , postRecordEditorId = Just reviewerKey
+      , postRecordBody = "Published body copy for post " <> T.pack (show n)
+      , postRecordStatusTag = "Published"
+      , postRecordScheduledFor = Nothing
+      , postRecordPublishedAt = Just now
+      , postRecordReviewerId = Just reviewerKey
+      , postRecordEmbargoDate = Nothing
+      , postRecordWordBudget = 1500
+      , postRecordUpdatedAt = now
+      }

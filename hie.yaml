@@ -18,6 +18,8 @@ cradle:
       component: "laravel-hs-cli:test:laravel-hs-cli-test"
     - path: "./starter/app"
       component: "lib:application"
+    - path: "./starter/database/seeders"
+      component: "lib:application"
     - path: "./starter/cmd/Main.hs"
       component: "application:exe:application"
     - path: "./starter/cmd/CliMain.hs"

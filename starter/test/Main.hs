@@ -15,9 +15,11 @@ import Domain.Posts (
   publishPost,
  )
 import Feature.CompileFailSpec qualified
+import Feature.DataLayerSpec qualified
 import Feature.InertiaProtocolSpec qualified
 import Feature.ManualOverrideSpec qualified
 import Feature.RoutingAndMountSpec qualified
+import Feature.TransactionSpec qualified
 import Laravel.Auth (Principal (..), anonymousPrincipal)
 import Laravel.Extension (Extension (..), registryExtensions)
 import Laravel.Services (Clock (..))
@@ -94,4 +96,6 @@ main = hspec $ do
   Feature.RoutingAndMountSpec.spec
   Feature.InertiaProtocolSpec.spec
   Feature.CompileFailSpec.spec
+  Feature.TransactionSpec.spec
+  Feature.DataLayerSpec.spec
   Properties.ContractPropertySpec.spec

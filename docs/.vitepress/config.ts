@@ -37,6 +37,7 @@ export default defineConfig({
       { text: 'Packages & extensions', link: '/guide/packages-and-extensions' },
       { text: 'Config & lifecycle', link: '/guide/configuration-and-lifecycle' },
       { text: 'Routing & contracts', link: '/guide/routing-and-contracts' },
+      { text: 'Data & testing', link: '/guide/data-and-testing' },
     ],
     sidebar: {
       '/guide/': [
@@ -47,6 +48,7 @@ export default defineConfig({
             { text: 'Packages and extensions', link: '/guide/packages-and-extensions' },
             { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
             { text: 'Routing and contracts', link: '/guide/routing-and-contracts' },
+            { text: 'Data layer and PostgreSQL testing', link: '/guide/data-and-testing' },
           ],
         },
       ],

@@ -3,6 +3,7 @@
 
 module Application (
   withS3DriverEnabled,
+  allStarterEntityDefs,
   starterExtensionList,
   starterRegistry,
   starterExtensions,
@@ -18,6 +19,7 @@ import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Database.Persist (EntityDef)
 import Http.Controllers.Posts qualified as PostsController
 import Laravel.Config (
   AppEnvMode (Production),
@@ -57,6 +59,8 @@ import Laravel.Routing (
   validateMountedPrefixes,
  )
 import Laravel.Services (localDiskStorage, logCaptureMailer, logInfo, systemClock)
+import Models.Accounts qualified as Accounts
+import Models.Publishing qualified as Publishing
 import Network.HTTP.Types (hContentType, status200)
 import Network.Wai qualified as Wai
 import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiRouteInventory)
@@ -82,6 +86,9 @@ withS3DriverEnabled = True
 #else
 withS3DriverEnabled = False
 #endif
+
+allStarterEntityDefs :: [EntityDef]
+allStarterEntityDefs = Accounts.entityDefs <> Publishing.entityDefs
 
 starterExtensionList :: [Extension]
 #ifdef WITH_S3_DRIVER

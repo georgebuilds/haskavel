@@ -11,6 +11,7 @@ maintainer:    George Fernandez
 build-type:    Simple
 extra-source-files:
   .env.example
+  database/migrations/*.sql
 
 flag with-s3
   description: Enable optional laravel-hs-driver-s3 integration via cabal.project.drivers
@@ -40,10 +41,11 @@ common shared-opts
 
 library
   import:          shared-opts
-  hs-source-dirs:  app
+  hs-source-dirs:  app, database/seeders
   exposed-modules:
     Application
     Config
+    Database.Seeders.Starter
     Domain.Posts
     Http.Controllers.Posts
     Http.Requests.StorePost
@@ -54,21 +56,26 @@ library
     Routes.Web
     Views.Posts
   build-depends:
-    , aeson              >= 2.2  && < 2.4
-    , base               >= 4.18 && < 5
-    , bytestring         >= 0.11 && < 1.13
-    , containers         >= 0.6  && < 0.8
-    , http-api-data      >= 0.5  && < 0.7
-    , http-types         >= 0.12 && < 0.13
-    , laravel-hs-core    >= 0.1  && < 0.2
-    , laravel-hs-inertia >= 0.1  && < 0.2
-    , mtl                >= 2.2  && < 2.4
-    , servant            >= 0.20 && < 0.22
-    , servant-server     >= 0.20 && < 0.22
-    , stm                >= 2.5  && < 2.6
-    , text               >= 2.0  && < 2.2
-    , time               >= 1.12 && < 1.16
-    , wai                >= 3.2  && < 3.3
+    , aeson                 >= 2.2  && < 2.4
+    , base                  >= 4.18 && < 5
+    , bytestring            >= 0.11 && < 1.13
+    , containers            >= 0.6  && < 0.8
+    , esqueleto             >= 3.5  && < 3.8
+    , http-api-data         >= 0.5  && < 0.7
+    , http-types            >= 0.12 && < 0.13
+    , laravel-hs-core       >= 0.1  && < 0.2
+    , laravel-hs-inertia    >= 0.1  && < 0.2
+    , mtl                   >= 2.2  && < 2.4
+    , persistent            >= 2.14 && < 2.19
+    , persistent-postgresql >= 2.13 && < 2.19
+    , postgresql-simple     >= 0.7  && < 0.8
+    , resource-pool         >= 0.4  && < 0.6
+    , servant               >= 0.20 && < 0.22
+    , servant-server        >= 0.20 && < 0.22
+    , stm                   >= 2.5  && < 2.6
+    , text                  >= 2.0  && < 2.2
+    , time                  >= 1.12 && < 1.16
+    , wai                   >= 3.2  && < 3.3
   if flag(with-s3)
     cpp-options:   -DWITH_S3_DRIVER
     build-depends: laravel-hs-driver-s3 >= 0.1 && < 0.2
@@ -105,41 +112,50 @@ test-suite application-test
   main-is:            Main.hs
   other-modules:
     AppMonadSpec
+    Factories.Publishing
     Feature.CompileFailSpec
+    Feature.DataLayerSpec
     Feature.InertiaProtocolSpec
     Feature.ManualOverrideSpec
     Feature.RoutingAndMountSpec
+    Feature.TransactionSpec
     Properties.ContractPropertySpec
     StarterBootSpec
   build-tool-depends: application:application
   ghc-options:        -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:
-    , aeson              >= 2.2  && < 2.4
+    , aeson                 >= 2.2  && < 2.4
     , application
-    , async              >= 2.2  && < 2.3
-    , base               >= 4.18 && < 5
-    , bytestring         >= 0.11 && < 1.13
-    , containers         >= 0.6  && < 0.8
-    , directory          >= 1.3  && < 1.5
-    , filepath           >= 1.4  && < 1.6
-    , hspec              >= 2.11 && < 2.13
-    , hspec-wai          >= 0.11 && < 0.13
-    , http-types         >= 0.12 && < 0.13
+    , async                 >= 2.2  && < 2.3
+    , base                  >= 4.18 && < 5
+    , bytestring            >= 0.11 && < 1.13
+    , containers            >= 0.6  && < 0.8
+    , directory             >= 1.3  && < 1.5
+    , esqueleto             >= 3.5  && < 3.8
+    , filepath              >= 1.4  && < 1.6
+    , hspec                 >= 2.11 && < 2.13
+    , hspec-wai             >= 0.11 && < 0.13
+    , http-types            >= 0.12 && < 0.13
     , laravel-hs-cli
     , laravel-hs-core
     , laravel-hs-inertia
     , laravel-hs-test
-    , mtl                >= 2.2  && < 2.4
-    , network            >= 3.1  && < 3.3
-    , process            >= 1.6  && < 1.7
-    , QuickCheck         >= 2.14 && < 2.18
-    , servant            >= 0.20 && < 0.22
-    , servant-server     >= 0.20 && < 0.22
-    , temporary          >= 1.3  && < 1.4
-    , text               >= 2.0  && < 2.2
-    , time               >= 1.12 && < 1.16
-    , unix               >= 2.7  && < 2.9
-    , wai                >= 3.2  && < 3.3
-    , wai-extra          >= 3.1  && < 3.2
+    , mtl                   >= 2.2  && < 2.4
+    , network               >= 3.1  && < 3.3
+    , persistent            >= 2.14 && < 2.19
+    , persistent-postgresql >= 2.13 && < 2.19
+    , postgresql-simple     >= 0.7  && < 0.8
+    , process               >= 1.6  && < 1.7
+    , QuickCheck            >= 2.14 && < 2.18
+    , resource-pool         >= 0.4  && < 0.6
+    , servant               >= 0.20 && < 0.22
+    , servant-server        >= 0.20 && < 0.22
+    , stm                   >= 2.5  && < 2.6
+    , temporary             >= 1.3  && < 1.4
+    , text                  >= 2.0  && < 2.2
+    , time                  >= 1.12 && < 1.16
+    , unix                  >= 2.7  && < 2.9
+    , wai                   >= 3.2  && < 3.3
+    , wai-extra             >= 3.1  && < 3.2
   if flag(with-s3)
     cpp-options: -DWITH_S3_DRIVER

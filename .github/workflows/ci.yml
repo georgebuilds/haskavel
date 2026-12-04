@@ -68,8 +68,8 @@ jobs:
           cabal update
           cabal build all --ghc-options="-Werror"
 
-      - name: Run default test suites
-        run: cabal test all --test-show-details=direct
+      - name: Run default non-Postgres test suites
+        run: cabal test all --test-show-details=direct --test-option='--skip=Postgres'
 
       - name: Audit default plan.json for cloud SDK isolation and MIT compatibility
         run: |
@@ -109,7 +109,7 @@ jobs:
         run: |
           cabal update
           cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --ghc-options="-Werror"
-          cabal test laravel-hs-driver-s3-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct
+          cabal test laravel-hs-driver-s3-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
       - name: Audit drivers plan.json and freeze-file version parity
         run: |
@@ -120,6 +120,57 @@ jobs:
             --allow-mpl
           python3 scripts/audit-plan.py \
             --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+
+  postgres-integration:
+    name: PostgreSQL 16 integration tests (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: laravel_hs_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native C dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
+
+      - name: Setup GHC and Cabal via GHCup
+        uses: haskell-actions/setup@v2
+        id: setup-haskell
+        with:
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+
+      - name: Cache Cabal store
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.setup-haskell.outputs.cabal-store }}
+            dist-newstyle/cache
+          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
+          restore-keys: |
+            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+
+      - name: Run PostgreSQL data, fixture, and migration test suites
+        run: |
+          cabal update
+          cabal test laravel-hs-core application-test --test-show-details=direct
 
   format-check:
     name: Fourmolu formatting check
