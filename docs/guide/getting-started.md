@@ -1,5 +1,5 @@
 ---
-description: Set up the Stage 0 posts demo, run the GHCi reload server and pure REPL, and inspect the Laravel Haskell route inventory.
+description: Set up the Stage 0 posts demo, run the GHCi reload server, generate TypeScript contracts and route helpers, and inspect the Laravel Haskell route inventory.
 ---
 
 <script setup lang="ts">
@@ -8,12 +8,13 @@ import { data } from '../.vitepress/stage-zero.data'
 
 # Getting started
 
-Run the posts demo from a local copy of the Laravel Haskell repository. This Stage 0 spike lets you explore a small Haskell web app with Laravel-style routes, controllers, request types, and a supervised GHCi reload loop.
+Run the posts demo from a local copy of the Laravel Haskell repository. This Stage 0 spike lets you explore a small Haskell web app with Servant named routes, Inertia v3 + Vue 3 contracts, and a supervised GHCi reload loop.
 
 ## Prerequisites
 
 - GHC and `cabal` from [GHCup](https://www.haskell.org/ghcup/) or your existing Haskell toolchain. Make sure the pinned compiler, <code>{{ data.compiler }}</code>, is on your `PATH`. Cabal reads the pin from `spike/stage-0/cabal.project`.
-- PostgreSQL client development libraries (`libpq`) for compiling the spike, plus a running local PostgreSQL database reachable via `DATABASE_URL` when running `spike-dev` or `spike-app`. Pure REPL sessions (`cabal repl lib:spike-app`) and `route-list` do not require PostgreSQL to be running.
+- PostgreSQL client development libraries (`libpq`) for compiling the spike, plus a running local PostgreSQL database reachable via `DATABASE_URL` when running `spike-dev` or `spike-app`. Pure REPL sessions (`cabal repl lib:spike-app`), `contract-gen`, and `route-list` do not require PostgreSQL to be running.
+- Node.js and `npm` if you want to type-check (`vue-tsc`) and bundle (`vite build`) the Vue 3 + Inertia v3 frontend in `spike/stage-0`.
 
 ## Run the posts app
 
@@ -36,7 +37,20 @@ curl -fsS \
   http://127.0.0.1:3000/api/posts/1
 ```
 
-The JSON response contains the post with `id` `1`, title `Welcome to Laravel Haskell`, and status `draft`. Stop the server with <kbd>Ctrl</kbd>+<kbd>C</kbd>, which drains in-flight requests, closes the PostgreSQL pool, and shuts down the child GHCi process group cleanly.
+The JSON response contains the post with string ID `"1"`, title `Welcome to Laravel Haskell`, and tagged status `{"tag":"Draft"}`. Stop the server with <kbd>Ctrl</kbd>+<kbd>C</kbd>, which drains in-flight requests, closes the PostgreSQL pool, and shuts down the child GHCi process group cleanly.
+
+## Generate TypeScript contracts and check the Vue app
+
+From `spike/stage-0`, regenerate `resources/js/generated/{types.ts,routes.ts,manifest.json}` directly from the Haskell `Framework.Contract` and Servant `NamedRoutes` declarations, then run Vue template type-checking and the Vite production build:
+
+```sh
+cabal run exe:contract-gen
+npm install
+npm run typecheck
+npm run build
+```
+
+`npm run typecheck` executes `vue-tsc --noEmit` with `strict: true` and `exactOptionalPropertyTypes: true` so broken Vue template props or stale route parameter calls fail immediately, even though `vite build` alone is transpile-only.
 
 ## Explore domain rules in the REPL
 
@@ -51,19 +65,20 @@ Inside GHCi, pure domain functions such as `Domain.Posts.mkPostTitle` and `Domai
 
 ## Inspect the routes
 
-From `spike/stage-0`, run the route inventory. This command works with the demo server and PostgreSQL stopped.
+From `spike/stage-0`, run the route inventory (human table or `--json`). This command works with the demo server and PostgreSQL stopped.
 
 ```sh
 cabal run exe:route-list
+cabal run exe:route-list -- --json
 ```
 
-The table shows each declared route's HTTP method, path, name, surface (`web` or `api`), and target. Look for `api.posts.show` to find the route you just tried.
+The table shows each declared route's HTTP method, URI, name, surface (`inertia:page`, `web:redirect`, or `api:json`), and contract target. Look for `api.posts.show` to find the route you just tried.
 
 ## Follow the request
 
 Open these files relative to `spike/stage-0`.
 
-- In `app/Routes/Api.hs`, `showPost` declares the captured post ID and the JSON response type.
-- In `app/Application.hs`, the runtime dispatch matches the request and calls the controller.
-- In `app/Http/Controllers/Posts.hs`, `apiShow` reads the post and maps it to a response.
-- In `app/Http/Requests/StorePost.hs`, `PostDto` defines the fields that appear in the JSON.
+- In `app/Routes/Api.hs` and `app/Routes/Web.hs`, Servant `NamedRoutes` declare the API and browser routes without importing controllers.
+- In `app/Application.hs`, Servant `serveWithContext` binds `Routes.Web` and `Routes.Api` to controller handlers.
+- In `app/Http/Controllers/Posts.hs`, `apiShow`, `edit`, and `update` execute application logic and return typed contracts or Inertia `Page` responses.
+- In `app/Http/Requests/StorePost.hs`, `PostDto`, `PostEditProps`, and `UpdatePostInput` define the single-source `Framework.Contract` codecs shared by Aeson and `types.ts`.

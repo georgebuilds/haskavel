@@ -1,5 +1,9 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE TypeOperators #-}
+
 module Application
   ( module Application.Monad
+  , RootApi
   , computeSchemaFingerprint
   , acquireAppResources
   , releaseAppResources
@@ -47,20 +51,22 @@ import Control.Concurrent.STM
   , registerDelay
   , writeTVar
   )
-import Control.Exception (bracket, bracket_, finally)
+import Control.Exception (bracket, bracket_, finally, try)
 import Control.Monad (forever)
+import Control.Monad.Except (throwError)
+import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Logger (runNoLoggingT)
 import Control.Monad.Reader (ReaderT)
 import Crypto.Hash (SHA256 (..), hashWith)
-import Data.Aeson (eitherDecode, encode, object, (.=))
+import Data.Aeson (Value, encode, object, (.=))
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
-import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (traverse_)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Pool (Pool, destroyAllResources)
+import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -68,33 +74,23 @@ import Data.Time (getCurrentTime)
 import Data.Word (Word32, Word64)
 import Database.Persist.Postgresql (createPostgresqlPool)
 import Database.Persist.Sql (Single (..), SqlBackend, rawSql, runSqlPool)
-import Domain.Posts (PostId (..), UserId (..))
-import Framework.Contract (encodeContract)
-import Framework.Web.Inertia (BrowserAction (..), Page (..), renderInertiaDocument)
+import Domain.Posts (PostId (..))
+import Framework.Web.Inertia (InertiaRuntime (..))
 import Framework.Web.Session
-  ( SessionId (..)
+  ( SessionHandle
   , newInMemorySessionStore
-  , newSessionHandle
+  , resolveOrInitSession
   )
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (GCDetails (..), RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import Http.Controllers.Posts qualified as PostsController
-import Http.Requests.StorePost (UpdatePostInput)
 import Models.Accounts qualified as ModelsAccounts
 import Models.Publishing qualified as ModelsPublishing
 import Network.HTTP.Types
   ( hContentType
-  , hLocation
   , methodGet
-  , methodPatch
   , methodPost
-  , methodPut
   , status200
-  , status303
-  , status404
-  , status405
-  , status409
-  , status422
   )
 import Network.Socket
   ( AddrInfo (..)
@@ -112,10 +108,28 @@ import Network.Socket
   )
 import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp qualified as Warp
-import Policies.Post (Principal (..), Role (..))
+import Routes.Api (ApiRoutes (..), PostsApiRoutes (..))
+import Routes.Web (PostsWebRoutes (..), WebRoutes (..))
+import Servant.API (Get, JSON, NamedRoutes, (:<|>) (..), (:>))
+import Servant.Server
+  ( Context (..)
+  , Handler
+  , ServerError (..)
+  , ServerT
+  , err404
+  , err422
+  , hoistServerWithContext
+  , serveWithContext
+  )
+import Servant.Server.Generic (AsServerT)
 import System.IO (hFlush, stdout)
 import System.Mem (performMajorGC)
 import Text.Read (readMaybe)
+
+type RootApi =
+  "healthz" :> Get '[JSON] Value
+    :<|> NamedRoutes WebRoutes
+    :<|> NamedRoutes ApiRoutes
 
 computeSchemaFingerprint :: ByteString
 computeSchemaFingerprint =
@@ -199,175 +213,95 @@ mkTestApplication = do
           }
   pure (buildWaiApp env)
 
+hoistAppMToHandler :: AppEnv -> AppM a -> Handler a
+hoistAppMToHandler env action = do
+  res <- liftIO (try @AppHttpError (runAppM env action))
+  case res of
+    Right ok -> pure ok
+    Left (NotFoundError msg) ->
+      throwError err404 { errBody = encode (object ["error" .= msg]), errHeaders = [(hContentType, "application/json; charset=utf-8")] }
+    Left (ValidationError fieldErrs) ->
+      throwError err422 { errBody = encode (object ["errors" .= fieldErrs]), errHeaders = [(hContentType, "application/json; charset=utf-8")] }
+
+hoistWebMToHandler :: AppEnv -> SessionHandle -> WebM a -> Handler a
+hoistWebMToHandler env sh action = do
+  res <- liftIO (try @AppHttpError (runWebM env sh action))
+  case res of
+    Right ok -> pure ok
+    Left (NotFoundError msg) ->
+      throwError err404 { errBody = encode (object ["error" .= msg]), errHeaders = [(hContentType, "application/json; charset=utf-8")] }
+    Left (ValidationError fieldErrs) ->
+      throwError err422 { errBody = encode (object ["errors" .= fieldErrs]), errHeaders = [(hContentType, "application/json; charset=utf-8")] }
+
+webRoutesServer :: WebRoutes (AsServerT WebM)
+webRoutesServer =
+  WebRoutes
+    { posts =
+        PostsWebRoutes
+          { index = PostsController.index
+          , edit = PostsController.edit
+          , update = PostsController.update
+          }
+    }
+
+apiRoutesServer :: ApiRoutes (AsServerT AppM)
+apiRoutesServer =
+  ApiRoutes
+    { posts =
+        PostsApiRoutes
+          { show = PostsController.apiShow
+          , patch = PostsController.apiPatch
+          }
+    }
+
+healthHandler :: Handler Value
+healthHandler =
+  pure $
+    object
+      [ "status" .= PostsController.controllerHealthMarker
+      , "s3Driver" .= s3DriverStatus
+      ]
+
+renderEditCompanion :: AppEnv -> Text -> Wai.Request -> IO (Maybe LazyByteString)
+renderEditCompanion env csrf req =
+  case Wai.pathInfo req of
+    ["posts", pidTxt, "edit"] ->
+      case PostId <$> readMaybe (T.unpack pidTxt) of
+        Nothing -> pure Nothing
+        Just pid -> do
+          mDom <- runAppM env (lookupPost pid)
+          case mDom of
+            Nothing -> pure Nothing
+            Just domPost ->
+              if env.config.runtimeTemplates
+                then do
+                  rawTpl <- TE.decodeUtf8Lenient <$> BS8.readFile "resources/views/posts/edit.hamlet"
+                  pure (Just (PostsController.editHtmlPreviewRuntime rawTpl csrf domPost))
+                else pure (Just (PostsController.editHtmlPreview csrf domPost))
+    _ -> pure Nothing
+
 buildWaiApp :: AppEnv -> Wai.Application
 buildWaiApp env req respond = do
-  sessionHandle <- newSessionHandle env.sessionStore env.config.sessionSecret (SessionId "test-session") "csrf-token-stage0"
-  let path = Wai.pathInfo req
-      method = Wai.requestMethod req
-      hdrs = Wai.requestHeaders req
-      isInertia = lookup "X-Inertia" hdrs == Just "true"
-      mInertiaVer = TE.decodeUtf8 <$> lookup "X-Inertia-Version" hdrs
-      rawUrl = TE.decodeUtf8 (Wai.rawPathInfo req <> Wai.rawQueryString req)
-      editorPrincipal = Principal { userId = UserId 1, role = EditorRole }
-  case (method, path) of
-    (m, ["healthz"]) | m == methodGet ->
-      respond $
-        Wai.responseLBS
-          status200
-          [(hContentType, "application/json; charset=utf-8")]
-          ( encode $
-              object
-                [ "status" .= PostsController.controllerHealthMarker
-                , "s3Driver" .= s3DriverStatus
-                ]
-          )
-    (m, ["posts"]) | m == methodGet ->
-      if isInertia && maybe False (/= env.assetVersion) mInertiaVer
-        then respond $ Wai.responseLBS status409 [("X-Inertia-Location", TE.encodeUtf8 rawUrl)] ""
-        else do
-          Page props <- runWebM env sessionHandle PostsController.index
-          respondInertiaOrHtml isInertia "Posts/Index" rawUrl env.assetVersion props Nothing respond
-    (m, ["posts", pidTxt, "edit"]) | m == methodGet ->
-      case parsePostId pidTxt of
-        Nothing -> respondNotFound respond
-        Just pid ->
-          if isInertia && maybe False (/= env.assetVersion) mInertiaVer
-            then respond $ Wai.responseLBS status409 [("X-Inertia-Location", TE.encodeUtf8 rawUrl)] ""
-            else do
-              -- Exercise live DB pool when running under spike-dev / spike-app
-              _ <- runAppM env pingDatabase
-              mPage <- runWebM env sessionHandle (PostsController.edit pid)
-              mPost <- runAppM env (lookupPost pid)
-              case (mPage, mPost) of
-                (Just (Page props), Just domPost) -> do
-                  previewHtml <-
-                    if env.config.runtimeTemplates
-                      then do
-                        rawTpl <- TE.decodeUtf8Lenient <$> BS8.readFile "resources/views/posts/edit.hamlet"
-                        pure (PostsController.editHtmlPreviewRuntime rawTpl "csrf-token-stage0" domPost)
-                      else pure (PostsController.editHtmlPreview "csrf-token-stage0" domPost)
-                  respondInertiaOrHtml
-                    isInertia
-                    "Posts/Edit"
-                    rawUrl
-                    env.assetVersion
-                    props
-                    (Just previewHtml)
-                    respond
-                _ -> respondNotFound respond
-    (m, ["posts", pidTxt]) | m == methodPut ->
-      case parsePostId pidTxt of
-        Nothing -> respondNotFound respond
-        Just pid -> do
-          body <- Wai.strictRequestBody req
-          case eitherDecode @UpdatePostInput body of
-            Left err ->
-              respond $
-                Wai.responseLBS
-                  status422
-                  [(hContentType, "application/json; charset=utf-8")]
-                  (encode (object ["error" .= T.pack err]))
-            Right input -> do
-              mAct <- runWebM env sessionHandle (PostsController.update editorPrincipal pid input)
-              case mAct of
-                Nothing -> respondNotFound respond
-                Just (RedirectSeeOther loc) ->
-                  respond $ Wai.responseLBS status303 [(hLocation, TE.encodeUtf8 loc)] ""
-    (m, ["api", "posts", pidTxt]) | m == methodGet ->
-      case parsePostId pidTxt of
-        Nothing -> respondNotFound respond
-        Just pid -> do
-          mDto <- runAppM env (PostsController.apiShow pid)
-          case mDto of
-            Nothing -> respondNotFound respond
-            Just dto ->
-              respond $
-                Wai.responseLBS
-                  status200
-                  [(hContentType, "application/json; charset=utf-8")]
-                  (encodeContract dto)
-    (m, ["api", "posts", pidTxt]) | m == methodPatch ->
-      case parsePostId pidTxt of
-        Nothing -> respondNotFound respond
-        Just pid -> do
-          body <- Wai.strictRequestBody req
-          case eitherDecode @UpdatePostInput body of
-            Left err ->
-              respond $
-                Wai.responseLBS
-                  status422
-                  [(hContentType, "application/json; charset=utf-8")]
-                  (encode (object ["error" .= T.pack err]))
-            Right input -> do
-              res <- runAppM env (PostsController.apiPatch pid input)
-              case res of
-                Left msg ->
-                  respond $
-                    Wai.responseLBS
-                      status422
-                      [(hContentType, "application/json; charset=utf-8")]
-                      (encode (object ["error" .= msg]))
-                Right Nothing -> respondNotFound respond
-                Right (Just dto) ->
-                  respond $
-                    Wai.responseLBS
-                      status200
-                      [(hContentType, "application/json; charset=utf-8")]
-                      (encodeContract dto)
-    (_, ["posts"]) -> respondMethodNotAllowed respond
-    _ -> respondNotFound respond
-  where
-    parsePostId :: Text -> Maybe PostId
-    parsePostId raw = PostId <$> readMaybe (T.unpack raw)
-
-    respondNotFound cb =
-      cb $ Wai.responseLBS status404 [(hContentType, "text/plain; charset=utf-8")] "Not Found"
-
-    respondMethodNotAllowed cb =
-      cb $ Wai.responseLBS status405 [(hContentType, "text/plain; charset=utf-8")] "Method Not Allowed"
-
-    respondInertiaOrHtml isInertia compName rawUrl assetVer props mPreviewHtml cb =
-      if isInertia
-        then
-          cb $
-            Wai.responseLBS
-              status200
-              [ (hContentType, "application/json; charset=utf-8")
-              , ("X-Inertia", "true")
-              , ("Vary", "X-Inertia")
-              ]
-              ( encode $
-                  object
-                    [ "component" .= compName
-                    , "props" .= props
-                    , "url" .= rawUrl
-                    , "version" .= assetVer
-                    , "clearHistory" .= False
-                    , "encryptHistory" .= False
-                    ]
-              )
-        else
-          let doc = renderInertiaDocument compName rawUrl assetVer props
-              enriched =
-                case mPreviewHtml of
-                  Nothing -> doc
-                  Just previewHtml ->
-                    injectAppPreview previewHtml doc
-           in cb $
-                Wai.responseLBS
-                  status200
-                  [ (hContentType, "text/html; charset=utf-8")
-                  , ("Vary", "X-Inertia")
-                  ]
-                  enriched
-
-    injectAppPreview :: LazyByteString -> LazyByteString -> LazyByteString
-    injectAppPreview preview doc =
-      let marker = "<div id=\"app\"></div>"
-          docTxt = TE.decodeUtf8Lenient (LBS.toStrict doc)
-          previewTxt = TE.decodeUtf8Lenient (LBS.toStrict preview)
-          replacement = "<div id=\"app\">" <> previewTxt <> "</div>"
-       in LBS.fromStrict (TE.encodeUtf8 (T.replace marker replacement docTxt))
+  (sh, csrf) <- resolveOrInitSession env.sessionStore env.config.sessionSecret req
+  let runtime =
+        InertiaRuntime
+          { assetVersion = env.assetVersion
+          , sessionHandle = sh
+          , csrfToken = csrf
+          , secureCookies = False
+          , htmlCompanionShell = renderEditCompanion env csrf
+          }
+      ctx = runtime :. EmptyContext
+      ctxProxy = Proxy :: Proxy '[InertiaRuntime]
+      webHandlerServer :: ServerT (NamedRoutes WebRoutes) Handler
+      webHandlerServer =
+        hoistServerWithContext (Proxy @(NamedRoutes WebRoutes)) ctxProxy (hoistWebMToHandler env sh) webRoutesServer
+      apiHandlerServer :: ServerT (NamedRoutes ApiRoutes) Handler
+      apiHandlerServer =
+        hoistServerWithContext (Proxy @(NamedRoutes ApiRoutes)) ctxProxy (hoistAppMToHandler env) apiRoutesServer
+      rootServer :: ServerT RootApi Handler
+      rootServer = healthHandler :<|> webHandlerServer :<|> apiHandlerServer
+  serveWithContext (Proxy @RootApi) ctx rootServer req respond
 
 spawnScopedWorker :: IO (Async ())
 spawnScopedWorker =
@@ -596,7 +530,7 @@ devReloadJson = do
             , "configFingerprint" .= TE.decodeUtf8Lenient outcome.outcomeConfigFingerprint
             , "schemaFingerprint" .= TE.decodeUtf8Lenient outcome.outcomeSchemaFingerprint
             ]
-  BS8.putStrLn ("@@SPIKE_RELOAD_JSON@@" <> LBS.toStrict payload)
+  BS8.putStrLn ("@@SPIKE_RELOAD_JSON@@" <> BS8.toStrict payload)
   hFlush stdout
 
 devShutdown :: IO ()

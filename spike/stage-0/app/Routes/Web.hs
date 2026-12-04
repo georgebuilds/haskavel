@@ -5,14 +5,15 @@ module Routes.Web
   , webRouteInventory
   ) where
 
+import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Domain.Posts (PostId)
 import Framework.Web.Inertia (BrowserPut, InertiaGet)
-import Framework.Web.RouteInventory (RouteEntry (..), RouteSurface (..))
+import Framework.Web.RouteInventory (RouteMeta, routeInventory)
 import GHC.Generics (Generic)
 import Http.Requests.StorePost (PostEditProps, PostsIndexProps, UpdatePostInput)
 import Servant.API (Capture, NamedRoutes, (:-), (:>))
-import Servant.Links (AsLink, allFieldLinks')
+import Servant.Links (AsLink, Link, allFieldLinks')
 import Web.HttpApiData (toUrlPiece)
 
 data WebRoutes mode = WebRoutes
@@ -22,35 +23,16 @@ data WebRoutes mode = WebRoutes
 
 data PostsWebRoutes mode = PostsWebRoutes
   { index  :: mode :- InertiaGet "Posts/Index" PostsIndexProps
-  , edit   :: mode :- Capture "postId" PostId :> "edit" :> InertiaGet "Posts/Edit" PostEditProps
-  , update :: mode :- Capture "postId" PostId :> BrowserPut UpdatePostInput
+  , edit   :: mode :- Capture "post" PostId :> "edit" :> InertiaGet "Posts/Edit" PostEditProps
+  , update :: mode :- Capture "post" PostId :> BrowserPut UpdatePostInput
   }
   deriving stock (Generic)
 
-webLinks :: WebRoutes (AsLink Text)
-webLinks = allFieldLinks' (\lnk -> "/" <> toUrlPiece lnk)
+renderRelativeLink :: Link -> Text
+renderRelativeLink l = "/" <> toUrlPiece l
 
-webRouteInventory :: [RouteEntry]
-webRouteInventory =
-  [ RouteEntry
-      { routeName = "posts.index"
-      , httpMethod = "GET"
-      , pathPattern = "/posts"
-      , surface = BrowserSurface
-      , pageOrReturn = "Page Posts/Index"
-      }
-  , RouteEntry
-      { routeName = "posts.edit"
-      , httpMethod = "GET"
-      , pathPattern = "/posts/:postId/edit"
-      , surface = BrowserSurface
-      , pageOrReturn = "Page Posts/Edit"
-      }
-  , RouteEntry
-      { routeName = "posts.update"
-      , httpMethod = "PUT"
-      , pathPattern = "/posts/:postId"
-      , surface = BrowserSurface
-      , pageOrReturn = "303 See Other"
-      }
-  ]
+webLinks :: WebRoutes (AsLink Text)
+webLinks = allFieldLinks' renderRelativeLink
+
+webRouteInventory :: [RouteMeta]
+webRouteInventory = routeInventory (Proxy @(NamedRoutes WebRoutes))

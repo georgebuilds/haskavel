@@ -11,22 +11,28 @@ module Http.Controllers.Posts
   ) where
 
 import Application.Monad
-  ( AppM
+  ( AppHttpError (..)
+  , AppM
   , PostSummary (..)
+  , StoredPost (..)
   , WebM
   , flashErrors
   , flashSuccess
   , liftApp
   , listPostSummaries
-  , lookupPost
-  , upsertPost
+  , lookupPostOr404
+  , lookupStoredPost
+  , pingDatabase
+  , savePostPatch
   )
+import Control.Exception (throwIO)
+import Control.Monad.IO.Class (liftIO)
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
-import Domain.Posts (DomainPost (..), PostId (..), UserId (..), applyPostEdits)
-import Framework.Contract (Patch (..))
+import Domain.Posts (DomainPost (..), PostId (..), UserId (..))
+import Framework.Contract (ViaContract (..))
 import Framework.Web.Inertia (BrowserAction, Page, page, redirectSeeOther)
 import Http.Requests.StorePost
   ( PostDto
@@ -35,11 +41,11 @@ import Http.Requests.StorePost
   , PostsIndexProps (..)
   , UpdatePostInput
   , ValidatedPostPatch (..)
-  , domainPostToDto
+  , toPostDto
   , validateUpdatePost
   )
 import Models.Publishing (PostRecord)
-import Policies.Post (Principal (..), Role (..), canEditPost)
+import Policies.Post (Principal (..), Role (..))
 import Routes.Web (PostsWebRoutes (..), WebRoutes (..), webLinks)
 import Views.Posts (renderEditPostRuntimeFallback, renderEditPostUtf8, toPostEditViewModel)
 
@@ -57,27 +63,24 @@ index = do
   summaries <- liftApp listPostSummaries
   let items =
         [ PostsIndexItemDto
-            { id = fromIntegral s.postId.unPostId
+            { id = s.postId
             , title = s.title
             }
         | s <- summaries
         ]
   pure (page PostsIndexProps { posts = items })
 
-edit :: PostId -> WebM (Maybe (Page "Posts/Edit" PostEditProps))
+edit :: PostId -> WebM (Page "Posts/Edit" PostEditProps)
 edit pid = do
-  mPost <- liftApp (lookupPost pid)
-  case mPost of
-    Nothing -> pure Nothing
-    Just domPost ->
-      let dto = domainPostToDto domPost
-          props =
-            PostEditProps
-              { post = dto
-              , updateUrl = webLinks.posts.update pid
-              , indexUrl = webLinks.posts.index
-              }
-       in pure (Just (page props))
+  _ <- liftApp pingDatabase
+  sp <- lookupPostOr404 pid
+  pure $
+    page
+      PostEditProps
+        { post = toPostDto sp.domainPost sp.embargoDate sp.wordBudget sp.updatedAt
+        , submitUrl = webLinks.posts.update pid
+        , indexUrl = webLinks.posts.index
+        }
 
 editHtmlPreview :: Text -> DomainPost -> LazyByteString
 editHtmlPreview csrf domPost =
@@ -107,48 +110,31 @@ editHtmlPreviewRuntime rawTemplate csrf domPost =
    in bannerHtml <> bodyHtml
 {-# NOINLINE editHtmlPreviewRuntime #-}
 
-update :: Principal -> PostId -> UpdatePostInput -> WebM (Maybe BrowserAction)
-update principal pid input = do
-  mPost <- liftApp (lookupPost pid)
-  case mPost of
-    Nothing -> pure Nothing
-    Just existing
-      | not (canEditPost principal existing) ->
-          redirectSeeOther webLinks.posts.index >>= (pure . Just)
-      | otherwise ->
-          case validateUpdatePost input of
-            Left fieldErrs -> do
-              flashErrors fieldErrs
-              Just <$> redirectSeeOther (webLinks.posts.edit pid)
-            Right patchVal -> do
-              let updated = applyValidatedPatch patchVal existing
-              _ <- liftApp (upsertPost updated)
-              flashSuccess "Post updated."
-              Just <$> redirectSeeOther (webLinks.posts.edit pid)
+update :: PostId -> UpdatePostInput -> WebM BrowserAction
+update pid rawInput =
+  case validateUpdatePost rawInput of
+    Left fieldErrors -> do
+      flashErrors fieldErrors
+      redirectSeeOther (webLinks.posts.edit pid)
+    Right vp -> do
+      _ <- liftApp (savePostPatch pid vp.validTitle vp.validSubtitle vp.validEmbargoDate vp.validStatus vp.validWordBudget)
+      flashSuccess "Post changes saved."
+      redirectSeeOther (webLinks.posts.edit pid)
 
-apiShow :: PostId -> AppM (Maybe PostDto)
-apiShow pid = fmap domainPostToDto <$> lookupPost pid
+apiShow :: PostId -> AppM (ViaContract PostDto)
+apiShow pid = do
+  mSp <- lookupStoredPost pid
+  case mSp of
+    Nothing -> liftIO (throwIO (NotFoundError "Post not found"))
+    Just sp -> pure (ViaContract (toPostDto sp.domainPost sp.embargoDate sp.wordBudget sp.updatedAt))
 
-apiPatch :: PostId -> UpdatePostInput -> AppM (Either Text (Maybe PostDto))
-apiPatch pid input = do
-  mPost <- lookupPost pid
-  case mPost of
-    Nothing -> pure (Right Nothing)
-    Just existing ->
-      case validateUpdatePost input of
-        Left _ -> pure (Left "Validation failed.")
-        Right patchVal -> do
-          saved <- upsertPost (applyValidatedPatch patchVal existing)
-          pure (Right (Just (domainPostToDto saved)))
-
-applyValidatedPatch :: ValidatedPostPatch -> DomainPost -> DomainPost
-applyValidatedPatch patchVal existing =
-  let nextSub =
-        case patchVal.validSubtitle of
-          Keep  -> existing.subtitle
-          Clear -> Nothing
-          Set s -> Just s
-   in applyPostEdits patchVal.validTitle nextSub patchVal.validBody existing
+apiPatch :: PostId -> ViaContract UpdatePostInput -> AppM (ViaContract PostDto)
+apiPatch pid (ViaContract rawInput) =
+  case validateUpdatePost rawInput of
+    Left fieldErrs -> liftIO (throwIO (ValidationError fieldErrs))
+    Right vp -> do
+      saved <- savePostPatch pid vp.validTitle vp.validSubtitle vp.validEmbargoDate vp.validStatus vp.validWordBudget
+      pure (ViaContract (toPostDto saved.domainPost saved.embargoDate saved.wordBudget saved.updatedAt))
 
 _publishingModelWitness :: Maybe PostRecord -> Principal
 _publishingModelWitness _ = Principal { userId = UserId 1, role = EditorRole }

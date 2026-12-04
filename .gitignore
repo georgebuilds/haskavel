@@ -12,4 +12,4 @@ cabal.project.local~
 
 # Frontend local dependencies and build artifacts.
 node_modules/
-public/build/
+**/public/build/

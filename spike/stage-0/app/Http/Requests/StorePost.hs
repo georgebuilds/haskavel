@@ -1,27 +1,42 @@
+{-# LANGUAGE DerivingVia #-}
+
 module Http.Requests.StorePost
-  ( PostDto (..)
+  ( ExternalPermalink (..)
+  , externalPermalinkMeta
+  , externalPermalinkContract
+  , postIdContract
+  , userIdContract
+  , teamSlugContract
+  , postStatusContract
+  , PostDto (..)
   , PostsIndexItemDto (..)
   , PostsIndexProps (..)
   , PostEditProps (..)
   , UpdatePostInput (..)
   , ValidatedPostPatch (..)
+  , toPostDto
   , domainPostToDto
   , validateUpdatePost
-  , allPostContracts
+  , allContractDecls
+  , inertiaPageContractNames
   ) where
 
-import Data.Aeson (FromJSON (..), ToJSON (..), Value (..), object, withObject, (.:), (.:!), (.:?), (.=))
+import Data.Aeson (FromJSON, ToJSON, Value (..), withText)
+import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
 import Data.Proxy (Proxy (..))
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Time (Day, UTCTime)
 import Domain.Posts
   ( DomainPost (..)
   , PostId (..)
   , PostStatus (..)
   , PostTitle
+  , TeamSlug (..)
   , TitleError (..)
   , UserId (..)
   , maxPostTitleLength
@@ -29,83 +44,149 @@ import Domain.Posts
   , unPostTitle
   )
 import Framework.Contract
-  ( ContractDef (..)
-  , FieldSpec (..)
-  , HasContract (..)
+  ( HasContract (..)
+  , ManualContractMeta (..)
   , Patch (..)
-  , TsType (..)
+  , TsDecl
+  , ValueContract (..)
   , ViaContract (..)
+  , contractDeclsOf
+  , emptyVariant
+  , idContract
+  , int64DecimalContract
+  , isoDateContract
+  , listContract
+  , manualOverrideContract
+  , nullableField
+  , objectContract
+  , patchField
+  , reqField
+  , rfc3339UtcContract
+  , taggedSumContract
+  , textContract
+  , variant
   )
+import Text.Read (readMaybe)
+
+postIdContract :: ValueContract PostId
+postIdContract =
+  idContract
+    "PostId"
+    (\(PostId n) -> T.pack (show n))
+    ( \t ->
+        case readMaybe @Int64 (T.unpack t) of
+          Just n | T.pack (show n) == t -> Right (PostId n)
+          _                             -> Left ("Invalid PostId string: " <> t)
+    )
+
+userIdContract :: ValueContract UserId
+userIdContract =
+  idContract
+    "UserId"
+    (\(UserId n) -> T.pack (show n))
+    ( \t ->
+        case readMaybe @Int64 (T.unpack t) of
+          Just n | T.pack (show n) == t -> Right (UserId n)
+          _                             -> Left ("Invalid UserId string: " <> t)
+    )
+
+teamSlugContract :: ValueContract TeamSlug
+teamSlugContract =
+  idContract
+    "TeamSlug"
+    (.unTeamSlug)
+    ( \t ->
+        if T.null (T.strip t)
+          then Left "TeamSlug cannot be blank."
+          else Right (TeamSlug t)
+    )
+
+postStatusContract :: ValueContract PostStatus
+postStatusContract =
+  taggedSumContract
+    "PostStatus"
+    "tag"
+    [ emptyVariant "Draft" Draft (\s -> case s of Draft -> True; _ -> False)
+    , variant
+        "Scheduled"
+        (\s -> case s of Scheduled ts -> Just ts; _ -> Nothing)
+        Scheduled
+        (reqField "scheduledFor" id rfc3339UtcContract)
+    , variant
+        "Published"
+        (\s -> case s of Published ts rev -> Just (ts, rev); _ -> Nothing)
+        (uncurry Published)
+        ( (,)
+            <$> reqField "publishedAt" fst rfc3339UtcContract
+            <*> reqField "reviewerId" snd userIdContract
+        )
+    ]
+
+newtype ExternalPermalink = ExternalPermalink { unExternalPermalink :: Text }
+  deriving stock (Eq, Show)
+  deriving (ToJSON, FromJSON) via (ViaContract ExternalPermalink)
+
+externalPermalinkMeta :: ManualContractMeta ExternalPermalink
+externalPermalinkMeta =
+  ManualContractMeta
+    { tsTypeName = "ExternalPermalink"
+    , tsDefinition = "`https://${string}`"
+    , encodeManual = String . (.unExternalPermalink)
+    , decodeManual = withText "ExternalPermalink" $ \t ->
+        if "https://" `T.isPrefixOf` t && T.length t > 8
+          then pure (ExternalPermalink t)
+          else fail ("ExternalPermalink must start with https://, got: " <> T.unpack t)
+    , fixtureRelPath = "test/Fixtures/Contracts/ExternalPermalink.json"
+    , goldenSamples = [ExternalPermalink "https://example.test/posts/stage-0"]
+    }
+
+externalPermalinkContract :: ValueContract ExternalPermalink
+externalPermalinkContract = manualOverrideContract externalPermalinkMeta
+
+instance HasContract ExternalPermalink where
+  contract = externalPermalinkContract
 
 data PostDto = PostDto
-  { id       :: Int
-  , authorId :: Int
-  , title    :: Text
-  , subtitle :: Maybe Text
-  , body     :: Text
-  , status   :: Text
+  { id          :: PostId
+  , authorId    :: UserId
+  , title       :: Text
+  , subtitle    :: Maybe Text
+  , embargoDate :: Maybe Day
+  , body        :: Text
+  , status      :: PostStatus
+  , wordBudget  :: Int64
+  , updatedAt   :: UTCTime
   }
   deriving stock (Eq, Show)
   deriving (ToJSON, FromJSON) via (ViaContract PostDto)
 
 instance HasContract PostDto where
-  contractDef _ =
-    ContractDef
-      { contractName = "PostDto"
-      , contractFields =
-          [ FieldSpec "id" TsNumber False
-          , FieldSpec "authorId" TsNumber False
-          , FieldSpec "title" TsString False
-          , FieldSpec "subtitle" (TsNullable TsString) False
-          , FieldSpec "body" TsString False
-          , FieldSpec "status" (TsUnion [TsLiteral "draft", TsLiteral "scheduled", TsLiteral "published"]) False
-          ]
-      , manualOverride = False
-      }
-  contractToValue dto =
-    object
-      [ "id" .= dto.id
-      , "authorId" .= dto.authorId
-      , "title" .= dto.title
-      , "subtitle" .= dto.subtitle
-      , "body" .= dto.body
-      , "status" .= dto.status
-      ]
-  contractParseValue =
-    withObject "PostDto" $ \o ->
+  contract =
+    objectContract "PostDto" $
       PostDto
-        <$> o .: "id"
-        <*> o .: "authorId"
-        <*> o .: "title"
-        <*> o .:? "subtitle"
-        <*> o .: "body"
-        <*> o .: "status"
+        <$> reqField "id" (.id) postIdContract
+        <*> reqField "authorId" (.authorId) userIdContract
+        <*> reqField "title" (.title) textContract
+        <*> nullableField "subtitle" (.subtitle) textContract
+        <*> nullableField "embargoDate" (.embargoDate) isoDateContract
+        <*> reqField "body" (.body) textContract
+        <*> reqField "status" (.status) postStatusContract
+        <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
+        <*> reqField "updatedAt" (.updatedAt) rfc3339UtcContract
 
 data PostsIndexItemDto = PostsIndexItemDto
-  { id    :: Int
+  { id    :: PostId
   , title :: Text
   }
   deriving stock (Eq, Show)
   deriving (ToJSON, FromJSON) via (ViaContract PostsIndexItemDto)
 
 instance HasContract PostsIndexItemDto where
-  contractDef _ =
-    ContractDef
-      { contractName = "PostsIndexItemDto"
-      , contractFields =
-          [ FieldSpec "id" TsNumber False
-          , FieldSpec "title" TsString False
-          ]
-      , manualOverride = False
-      }
-  contractToValue item =
-    object
-      [ "id" .= item.id
-      , "title" .= item.title
-      ]
-  contractParseValue =
-    withObject "PostsIndexItemDto" $ \o ->
-      PostsIndexItemDto <$> o .: "id" <*> o .: "title"
+  contract =
+    objectContract "PostsIndexItemDto" $
+      PostsIndexItemDto
+        <$> reqField "id" (.id) postIdContract
+        <*> reqField "title" (.title) textContract
 
 data PostsIndexProps = PostsIndexProps
   { posts :: [PostsIndexItemDto]
@@ -114,110 +195,72 @@ data PostsIndexProps = PostsIndexProps
   deriving (ToJSON, FromJSON) via (ViaContract PostsIndexProps)
 
 instance HasContract PostsIndexProps where
-  contractDef _ =
-    ContractDef
-      { contractName = "PostsIndexProps"
-      , contractFields =
-          [ FieldSpec "posts" (TsArray (TsNamed "PostsIndexItemDto")) False
-          ]
-      , manualOverride = False
-      }
-  contractToValue p = object ["posts" .= p.posts]
-  contractParseValue = withObject "PostsIndexProps" $ \o -> PostsIndexProps <$> o .: "posts"
+  contract =
+    objectContract "PostsIndexProps" $
+      PostsIndexProps
+        <$> reqField "posts" (.posts) (listContract contract)
 
 data PostEditProps = PostEditProps
   { post      :: PostDto
-  , updateUrl :: Text
+  , submitUrl :: Text
   , indexUrl  :: Text
   }
   deriving stock (Eq, Show)
   deriving (ToJSON, FromJSON) via (ViaContract PostEditProps)
 
 instance HasContract PostEditProps where
-  contractDef _ =
-    ContractDef
-      { contractName = "PostEditProps"
-      , contractFields =
-          [ FieldSpec "post" (TsNamed "PostDto") False
-          , FieldSpec "updateUrl" TsString False
-          , FieldSpec "indexUrl" TsString False
-          ]
-      , manualOverride = False
-      }
-  contractToValue p =
-    object
-      [ "post" .= p.post
-      , "updateUrl" .= p.updateUrl
-      , "indexUrl" .= p.indexUrl
-      ]
-  contractParseValue =
-    withObject "PostEditProps" $ \o ->
+  contract =
+    objectContract "PostEditProps" $
       PostEditProps
-        <$> o .: "post"
-        <*> o .: "updateUrl"
-        <*> o .: "indexUrl"
+        <$> reqField "post" (.post) contract
+        <*> reqField "submitUrl" (.submitUrl) textContract
+        <*> reqField "indexUrl" (.indexUrl) textContract
 
 data UpdatePostInput = UpdatePostInput
-  { title    :: Text
-  , subtitle :: Patch Text
-  , body     :: Text
+  { title       :: Text
+  , subtitle    :: Patch Text
+  , embargoDate :: Patch Day
+  , status      :: PostStatus
+  , wordBudget  :: Int64
   }
   deriving stock (Eq, Show)
   deriving (ToJSON, FromJSON) via (ViaContract UpdatePostInput)
 
 instance HasContract UpdatePostInput where
-  contractDef _ =
-    ContractDef
-      { contractName = "UpdatePostInput"
-      , contractFields =
-          [ FieldSpec "title" TsString False
-          , FieldSpec "subtitle" (TsNullable TsString) True
-          , FieldSpec "body" TsString False
-          ]
-      , manualOverride = False
-      }
-  contractToValue inp =
-    let baseFields =
-          [ "title" .= inp.title
-          , "body" .= inp.body
-          ]
-        subField =
-          case inp.subtitle of
-            Keep  -> []
-            Clear -> ["subtitle" .= Null]
-            Set s -> ["subtitle" .= s]
-     in object (baseFields <> subField)
-  contractParseValue =
-    withObject "UpdatePostInput" $ \o ->
-      -- (.:!) yields Nothing only when the key is absent, so an explicit
-      -- null reaches Patch's FromJSON instance and decodes to Clear.
+  contract =
+    objectContract "UpdatePostInput" $
       UpdatePostInput
-        <$> o .: "title"
-        <*> (fromMaybe Keep <$> o .:! "subtitle")
-        <*> o .: "body"
+        <$> reqField "title" (.title) textContract
+        <*> patchField "subtitle" (.subtitle) textContract
+        <*> patchField "embargoDate" (.embargoDate) isoDateContract
+        <*> reqField "status" (.status) postStatusContract
+        <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
 
 data ValidatedPostPatch = ValidatedPostPatch
-  { validTitle    :: PostTitle
-  , validSubtitle :: Patch Text
-  , validBody     :: Text
+  { validTitle       :: PostTitle
+  , validSubtitle    :: Patch Text
+  , validEmbargoDate :: Patch Day
+  , validStatus      :: PostStatus
+  , validWordBudget  :: Int64
   }
   deriving stock (Eq, Show)
 
-domainPostToDto :: DomainPost -> PostDto
-domainPostToDto p =
-  let statusTag =
-        case p.status of
-          Draft         -> "draft"
-          Scheduled _   -> "scheduled"
-          Published _ _ -> "published"
-   in PostDto
-        { id = fromIntegral p.postId.unPostId
-        , authorId = fromIntegral p.authorId.unUserId
-        , title = unPostTitle p.title
-        , subtitle = p.subtitle
-        , body = p.body
-        , status = statusTag
-        }
+toPostDto :: DomainPost -> Maybe Day -> Int64 -> UTCTime -> PostDto
+toPostDto p embargo budget updated =
+  PostDto
+    { id = p.postId
+    , authorId = p.authorId
+    , title = unPostTitle p.title
+    , subtitle = p.subtitle
+    , embargoDate = embargo
+    , body = p.body
+    , status = p.status
+    , wordBudget = budget
+    , updatedAt = updated
+    }
+
+domainPostToDto :: DomainPost -> Maybe Day -> Int64 -> UTCTime -> PostDto
+domainPostToDto = toPostDto
 
 validateUpdatePost :: UpdatePostInput -> Either (Map Text Text) ValidatedPostPatch
 validateUpdatePost inp =
@@ -230,29 +273,36 @@ validateUpdatePost inp =
               ( "title"
               , "Title length (" <> T.pack (show n) <> ") exceeds maximum of " <> T.pack (show maxPostTitleLength) <> "."
               )
-      bodyTrimmed = T.strip inp.body
-      bodyCheck =
-        if T.null bodyTrimmed
-          then Left ("body", "Body cannot be blank.")
-          else Right bodyTrimmed
+      budgetCheck =
+        if inp.wordBudget <= 0
+          then Left ("wordBudget", "Word budget must be positive.")
+          else Right inp.wordBudget
       errs =
         Map.fromList $
-          [e | Left e <- [titleCheck]] <> [e | Left e <- [bodyCheck]]
-   in case (titleCheck, bodyCheck) of
-        (Right vt, Right vb) ->
+          [e | Left e <- [titleCheck]] <> [e | Left e <- [budgetCheck]]
+   in case (titleCheck, budgetCheck) of
+        (Right vt, Right wb) ->
           Right
             ValidatedPostPatch
               { validTitle = vt
               , validSubtitle = fmap T.strip inp.subtitle
-              , validBody = vb
+              , validEmbargoDate = inp.embargoDate
+              , validStatus = inp.status
+              , validWordBudget = wb
               }
         _ -> Left errs
 
-allPostContracts :: [ContractDef]
-allPostContracts =
-  [ contractDef (Proxy @PostDto)
-  , contractDef (Proxy @PostsIndexItemDto)
-  , contractDef (Proxy @PostsIndexProps)
-  , contractDef (Proxy @PostEditProps)
-  , contractDef (Proxy @UpdatePostInput)
-  ]
+inertiaPageContractNames :: Set Text
+inertiaPageContractNames = Set.fromList ["PostsIndexProps", "PostEditProps"]
+
+allContractDecls :: [TsDecl]
+allContractDecls =
+  concat
+    [ teamSlugContract.vcDecls
+    , contractDeclsOf (Proxy @PostDto)
+    , contractDeclsOf (Proxy @PostsIndexItemDto)
+    , contractDeclsOf (Proxy @PostsIndexProps)
+    , contractDeclsOf (Proxy @PostEditProps)
+    , contractDeclsOf (Proxy @UpdatePostInput)
+    , contractDeclsOf (Proxy @ExternalPermalink)
+    ]

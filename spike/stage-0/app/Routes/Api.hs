@@ -5,9 +5,11 @@ module Routes.Api
   , apiRouteInventory
   ) where
 
+import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Domain.Posts (PostId)
-import Framework.Web.RouteInventory (RouteEntry (..), RouteSurface (..))
+import Framework.Contract (ViaContract)
+import Framework.Web.RouteInventory (RouteMeta (..), routeInventory)
 import GHC.Generics (Generic)
 import Http.Requests.StorePost (PostDto, UpdatePostInput)
 import Servant.API (Capture, Get, JSON, NamedRoutes, Patch, ReqBody, (:-), (:>))
@@ -20,28 +22,16 @@ data ApiRoutes mode = ApiRoutes
   deriving stock (Generic)
 
 data PostsApiRoutes mode = PostsApiRoutes
-  { showPost  :: mode :- Capture "postId" PostId :> Get '[JSON] PostDto
-  , patchPost :: mode :- Capture "postId" PostId :> ReqBody '[JSON] UpdatePostInput :> Patch '[JSON] PostDto
+  { show  :: mode :- Capture "post" PostId :> Get '[JSON] (ViaContract PostDto)
+  , patch :: mode :- Capture "post" PostId :> ReqBody '[JSON] (ViaContract UpdatePostInput) :> Patch '[JSON] (ViaContract PostDto)
   }
   deriving stock (Generic)
 
 apiLinks :: ApiRoutes (AsLink Text)
-apiLinks = allFieldLinks' (\lnk -> "/" <> toUrlPiece lnk)
+apiLinks = allFieldLinks' (\l -> "/" <> toUrlPiece l)
 
-apiRouteInventory :: [RouteEntry]
+apiRouteInventory :: [RouteMeta]
 apiRouteInventory =
-  [ RouteEntry
-      { routeName = "api.posts.show"
-      , httpMethod = "GET"
-      , pathPattern = "/api/posts/:postId"
-      , surface = ApiSurface
-      , pageOrReturn = "JSON PostDto"
-      }
-  , RouteEntry
-      { routeName = "api.posts.patch"
-      , httpMethod = "PATCH"
-      , pathPattern = "/api/posts/:postId"
-      , surface = ApiSurface
-      , pageOrReturn = "JSON PostDto"
-      }
+  [ r { routeNameParts = "api" : r.routeNameParts }
+  | r <- routeInventory (Proxy @(NamedRoutes ApiRoutes))
   ]
