@@ -1,5 +1,5 @@
 ---
-description: Set up the Stage 0 posts demo, run the GHCi reload server and background worker, generate TypeScript contracts and route helpers, and inspect the Laravel Haskell route inventory.
+description: Set up the Stage 0 posts demo, run the GHCi reload server, apply PostgreSQL migrations, and generate TypeScript contracts and route helpers.
 ---
 
 <script setup lang="ts">
@@ -74,6 +74,18 @@ cabal run exe:route-list -- --json
 
 The table shows each declared route's HTTP method, URI, name, surface (`inertia:page`, `web:redirect`, or `api:json`), and contract target. Look for `api.posts.show` to find the route you just tried.
 
+## Apply PostgreSQL migrations
+
+Use a fresh development database for the migration and worker exercises. Set `DATABASE_URL` in `spike/stage-0/.env` or export it in your shell. From `spike/stage-0`, apply the numbered SQL files and check the live schema against the Persistent models.
+
+```sh
+cabal run exe:spike-migrate -- migrate
+cabal run -v0 exe:spike-migrate -- status --json
+cabal run -v0 exe:spike-migrate -- check-drift --json
+```
+
+`status` reports the applied and pending files with their checksums. `check-drift` exits with code `4` when the live schema differs from the models. Run `migrate` explicitly before starting the worker. The web server reads migration history when it starts or reloads.
+
 ## Run the background worker and transaction tests
 
 From `spike/stage-0`, start the durable PostgreSQL job worker (`exe:spike-worker`), which claims jobs from `job_queue` using `SELECT ... FOR UPDATE SKIP LOCKED`, renews active leases on a background heartbeat, applies exponential backoff with poison quarantine, and drains in-flight jobs cleanly on `SIGTERM` or <kbd>Ctrl</kbd>+<kbd>C</kbd>:
@@ -83,7 +95,7 @@ cd spike/stage-0
 cabal run exe:spike-worker
 ```
 
-Run the unified Hspec test suite (including `TX-01..TX-08` single-connection `TxM` proofs and `Q-01..Q-06` concurrent worker drills against isolated per-test PostgreSQL schemas) and the OS-process `SIGKILL` takeover and `SIGTERM` drain verification script:
+Run the unified Hspec suite for the transaction, worker, migration, and schema-drift checks. The database tests create isolated schemas. `qualify-queue.sh` also checks worker takeover after `SIGKILL` and drain on `SIGTERM`.
 
 ```sh
 cabal test spike-app-test --test-show-details=direct

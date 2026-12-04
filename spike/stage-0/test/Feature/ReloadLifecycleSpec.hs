@@ -43,7 +43,7 @@ spec =
           pc = defaultAppConfig.poolConfig
           changedCfg = defaultAppConfig { poolConfig = pc { maxConnections = 8 } }
       BS.length cfgFp `shouldBe` 64
-      BS.length schFp `shouldBe` 64
+      BS.length schFp `shouldBe` 71
       computeConfigFingerprint defaultAppConfig `shouldBe` cfgFp
       computeConfigFingerprint changedCfg `shouldNotBe` cfgFp
 

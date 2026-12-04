@@ -57,15 +57,15 @@ share
   [mkPersistWith sqlSettings [entityDef (Proxy :: Proxy AccountRecord)]]
   [persistLowerCase|
 PostRecord sql=post_record
-  authorId AccountRecordId sql=author_id
+  authorId AccountRecordId sql=author_id OnDeleteRestrict
   title Text
   subtitle Text Maybe
-  editorId AccountRecordId Maybe sql=editor_id
+  editorId AccountRecordId Maybe sql=editor_id OnDeleteSetNull
   body Text
   statusTag Text sql=status_tag
   scheduledFor UTCTime Maybe sql=scheduled_for
   publishedAt UTCTime Maybe sql=published_at
-  reviewerId AccountRecordId Maybe sql=reviewer_id
+  reviewerId AccountRecordId Maybe sql=reviewer_id OnDeleteSetNull
   embargoDate Day Maybe sql=embargo_date
   wordBudget Int64 sql=word_budget default=1000
   updatedAt UTCTime sql=updated_at default=now()

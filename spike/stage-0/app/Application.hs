@@ -53,15 +53,13 @@ import Control.Concurrent.STM
   , registerDelay
   , writeTVar
   )
-import Control.Exception (bracket, bracket_, finally, try)
+import Control.Exception (bracket, bracketOnError, bracket_, finally, try)
 import Control.Monad (forever)
 import Control.Monad.Except (throwError)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Logger (runNoLoggingT)
 import Control.Monad.Reader (ReaderT)
-import Crypto.Hash (SHA256 (..), hashWith)
 import Data.Aeson (Value, encode, object, (.=))
-import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
@@ -82,6 +80,8 @@ import Database.Persist.Postgresql (createPostgresqlPool)
 import Database.Persist.Sql (Single (..), SqlBackend, rawSql, runSqlPool)
 import Domain.Posts (DomainPost (..), PostId (..))
 import Framework.Contract (Patch (..))
+import Framework.Data.Migrations qualified as Migrations
+import Framework.Data.SchemaCheck (modelEntityDefs, modelWitness)
 import Framework.Web.Inertia (InertiaRuntime (..))
 import Framework.Web.Session
   ( SessionHandle (..)
@@ -95,8 +95,6 @@ import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (GCDetails (..), RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import Http.Controllers.Posts qualified as PostsController
 import Http.Requests.StorePost (UpdatePostInput (..), ValidatedPostPatch (..), validateUpdatePost)
-import Models.Accounts qualified as ModelsAccounts
-import Models.Publishing qualified as ModelsPublishing
 import Network.HTTP.Types
   ( Header
   , hContentType
@@ -153,14 +151,10 @@ type RootApi =
     :<|> NamedRoutes ApiRoutes
 
 computeSchemaFingerprint :: ByteString
-computeSchemaFingerprint =
-  let witness =
-        TE.encodeUtf8 . T.pack $
-          show
-            ( ModelsAccounts.entityDefs
-            , ModelsPublishing.entityDefs
-            )
-   in convertToBase Base16 (hashWith SHA256 witness)
+computeSchemaFingerprint = Migrations.fingerprint (modelWitness modelEntityDefs) []
+
+liveSchemaFingerprint :: AppConfig -> IO ByteString
+liveSchemaFingerprint cfg = Migrations.readSchemaFingerprint cfg.databaseUrl (modelWitness modelEntityDefs)
 
 pingPool :: Pool SqlBackend -> IO ()
 pingPool pool = do
@@ -169,18 +163,24 @@ pingPool pool = do
 
 acquireAppResources :: AppConfig -> IO AppResources
 acquireAppResources cfg = do
-  pool <- runNoLoggingT (createPostgresqlPool cfg.databaseUrl cfg.poolConfig.maxConnections)
-  pingPool pool
-  sessions <- newInMemorySessionStore
-  pure
-    AppResources
-      { config = cfg
-      , configFingerprint = computeConfigFingerprint cfg
-      , schemaFingerprint = computeSchemaFingerprint
-      , dbPool = pool
-      , sessionStore = sessions
-      , assetVersion = cfg.assetVersion
-      }
+  schemaFingerprint <- liveSchemaFingerprint cfg
+  acquireResources cfg schemaFingerprint
+
+acquireResources :: AppConfig -> ByteString -> IO AppResources
+acquireResources cfg schemaFingerprint =
+  bracketOnError
+    (runNoLoggingT (createPostgresqlPool cfg.databaseUrl cfg.poolConfig.maxConnections))
+    destroyAllResources $ \pool -> do
+      pingPool pool
+      sessions <- newInMemorySessionStore
+      pure AppResources
+        { config = cfg
+        , configFingerprint = computeConfigFingerprint cfg
+        , schemaFingerprint = schemaFingerprint
+        , dbPool = pool
+        , sessionStore = sessions
+        , assetVersion = cfg.assetVersion
+        }
 
 releaseAppResources :: AppResources -> IO ()
 releaseAppResources resources = destroyAllResources resources.dbPool
@@ -472,11 +472,11 @@ devReload = do
   t0 <- getMonotonicTimeNSec
   cfg <- loadConfigFromEnv
   let newCfgFp = computeConfigFingerprint cfg
-      newSchFp = computeSchemaFingerprint
+  newSchFp <- liveSchemaFingerprint cfg
   mShell <- readInnerShell
   case mShell of
     Nothing -> do
-      resources <- acquireAppResources cfg
+      resources <- acquireResources cfg newSchFp
       waiApp <- mkApplication resources
       worker <- spawnScopedWorker
       genVar <- newTVarIO (1 :: Word32)
@@ -617,7 +617,7 @@ devReload = do
           drainInFlight 5_000_000 shell.inFlightRequests
           traverse_ cancel oldWorkers
           destroyAllResources oldPool
-          newResources <- acquireAppResources cfg
+          newResources <- acquireResources cfg newSchFp
           newApp <- mkApplication newResources
           freshWorker <- spawnScopedWorker
           let nextGen = oldGen + 1
