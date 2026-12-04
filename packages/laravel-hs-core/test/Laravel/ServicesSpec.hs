@@ -17,6 +17,7 @@ import Laravel.Services (
   StorageError (..),
   logCaptureMailer,
   logInfo,
+  logWithClock,
   mkObjectKey,
   unObjectKey,
  )
@@ -39,8 +40,9 @@ spec = describe "Laravel.Services" $ do
             { minLogLevel = LogInfo
             , writeLog = \entry -> atomically (modifyTVar' capturedLogs (<> [entry]))
             }
-        mailer = logCaptureMailer fakeClock capturingLogger
-    logInfo fakeClock capturingLogger "boot.ready" Map.empty
+        mailer = logCaptureMailer capturingLogger
+    logWithClock fakeClock capturingLogger LogInfo Nothing "boot.clock" Map.empty
+    logInfo capturingLogger Nothing "boot.ready"
     mailer.sendMail
       MailMessage
         { mailTo = ["ada@example.com"]
@@ -51,10 +53,12 @@ spec = describe "Laravel.Services" $ do
         , mailIdempotencyKey = Just "welcome-1"
         }
     entries <- readTVarIO capturedLogs
-    map (.logMessage) entries `shouldBe` ["boot.ready", "mail.captured"]
-    map (.logTimestamp) entries `shouldBe` [fixedTime, fixedTime]
+    map (.logMessage) entries `shouldBe` ["boot.clock", "boot.ready", "mail.captured"]
+    case entries of
+      (firstEntry : _) -> firstEntry.logTimestamp `shouldBe` fixedTime
+      [] -> expectationFailure "Expected captured log entries"
 
-  it "validates ObjectKey against unsafe paths" $ do
+  it "validates ObjectKey against unsafe paths and NUL bytes" $ do
     (unObjectKey <$> mkObjectKey "avatars/42.png") `shouldBe` Right "avatars/42.png"
     mkObjectKey "" `shouldBe` Left (InvalidObjectKey "Object key must not be empty")
     mkObjectKey "/etc/passwd" `shouldBe` Left (InvalidObjectKey "Object key must be relative")
@@ -62,6 +66,8 @@ spec = describe "Laravel.Services" $ do
     mkObjectKey "a//b" `shouldBe` Left (InvalidObjectKey "Unsafe path segment in object key: a//b")
     mkObjectKey "./file.txt"
       `shouldBe` Left (InvalidObjectKey "Unsafe path segment in object key: ./file.txt")
+    mkObjectKey "uploads/bad\0name.png"
+      `shouldBe` Left (InvalidObjectKey "Object key must not contain NUL bytes")
 
   it "supports an in-memory Storage implementation" $ do
     storeVar <- newTVarIO (Map.empty :: Map.Map ObjectKey ByteString)
@@ -92,5 +98,5 @@ spec = describe "Laravel.Services" $ do
 
   it "redacts Secret values in Show while allowing explicit exposure" $ do
     let secret = mkSecret ("top-secret-token" :: String)
-    show secret `shouldBe` "<redacted>"
+    show secret `shouldBe` "<REDACTED>"
     exposeSecret secret `shouldBe` "top-secret-token"

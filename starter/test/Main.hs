@@ -2,14 +2,17 @@
 
 module Main (main) where
 
-import Application (starterApp, starterRegistry, withS3DriverEnabled)
+import AppMonadSpec qualified
+import Application (mkStarterWaiApp, starterRegistry, withS3DriverEnabled)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
 import Domain.Posts (Post (..), PostId (..), PostStatus (..), mkPostTitle, publishPost)
 import Laravel.Auth (Principal (..), anonymousPrincipal)
 import Laravel.Extension (Extension (..), registryExtensions)
-import Laravel.Test (Clock (..), FakeClock (..), advanceFakeClock, newFakeClock)
+import Laravel.Services (Clock (..))
+import Laravel.Test (advanceFakeClock, fakeClockCapability, mkTestAppEnv, newFakeClock)
 import Policies.Post (canPublishPost)
+import StarterBootSpec qualified
 import Test.Hspec (describe, expectationFailure, hspec, it, shouldBe)
 import Test.Hspec.Wai (get, shouldRespondWith, with)
 
@@ -45,7 +48,7 @@ main = hspec $ do
       let t0 = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 0)
       fc <- newFakeClock t0
       advanceFakeClock fc 60
-      t1 <- fc.fakeClock.nowUtc
+      t1 <- (fakeClockCapability fc).nowUtc
       t1 `shouldBe` UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 60)
 
   describe "Starter extension wiring" $ do
@@ -57,6 +60,11 @@ main = hspec $ do
           withS3DriverEnabled `shouldBe` expectedS3Enabled
           names `shouldBe` expectedExtensionNames
 
-  with starterApp $ describe "Starter HTTP smoke" $ do
+  with (mkStarterWaiApp . fst <$> mkTestAppEnv) $ describe "Starter HTTP smoke" $ do
+    it "serves GET /healthz with 200 OK" $ do
+      get "/healthz" `shouldRespondWith` 200
     it "serves GET /api/health with 200 OK" $ do
       get "/api/health" `shouldRespondWith` "{\"status\":\"ok\"}"
+
+  AppMonadSpec.spec
+  StarterBootSpec.spec

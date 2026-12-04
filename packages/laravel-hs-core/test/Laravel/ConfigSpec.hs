@@ -1,0 +1,276 @@
+module Laravel.ConfigSpec (spec) where
+
+import Control.Exception (bracket)
+import Data.List (isInfixOf)
+import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.IO qualified as TIO
+import Laravel.Config (
+  AppEnvMode (..),
+  ConfigError (..),
+  ConfigErrorKind (..),
+  ConfigSource (..),
+  ConfigSourceKind (..),
+  CoreConfig (..),
+  PoolConfig (..),
+  ServerConfig (..),
+  computeConfigFingerprint,
+  configSourceFromList,
+  decodeCoreConfig,
+  loadConfigSource,
+  parseDotEnv,
+  renderConfigErrors,
+  renderRedactedSummary,
+  runEnvReader,
+ )
+import Laravel.Config.Secret (
+  eqSecretBytes,
+  eqSecretText,
+  exposeDatabaseUrl,
+  mkDatabaseUrl,
+  mkSecret,
+  redactDatabaseUrl,
+ )
+import Laravel.Core.App (validateExtensionConfigs)
+import Laravel.Extension (Extension (..), composeExtensions, emptyExtension)
+import System.Environment (lookupEnv)
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
+import System.Posix.Env qualified as PosixEnv
+import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldNotBe, shouldSatisfy)
+
+withEnvVar :: String -> Maybe String -> IO a -> IO a
+withEnvVar key newVal action =
+  bracket
+    (lookupEnv key)
+    (\old -> maybe (PosixEnv.unsetEnv key) (\v -> PosixEnv.setEnv key v True) old)
+    (\_ -> maybe (PosixEnv.unsetEnv key) (\v -> PosixEnv.setEnv key v True) newVal >> action)
+
+validProdEnv :: [(Text, Text)]
+validProdEnv =
+  [ ("APP_ENV", "production")
+  , ("APP_BASE_URL", "https://app.example.com")
+  ,
+    ( "DATABASE_URL"
+    , "postgresql://prod_user:SuperSecretPass99@db.example.com:5432/app_prod?sslmode=require"
+    )
+  , ("SESSION_SECRET", "prod-unique-session-secret-key-with-plenty-of-entropy-1234567890")
+  ]
+
+spec :: Spec
+spec = describe "Laravel.Config (C-01..C-06)" $ do
+  it "C-01: accumulates all core config errors in a single applicative pass" $ do
+    let badSrc =
+          configSourceFromList
+            [ ("APP_ENV", "production")
+            , ("APP_BASE_URL", "https://app.example.com")
+            , ("PORT", "not-a-port")
+            , ("DB_POOL_MAX_CONNECTIONS", "999")
+            , ("TRUST_PROXY_HEADERS", "maybe")
+            ]
+    case runEnvReader badSrc decodeCoreConfig of
+      Right _ -> expectationFailure "Expected Left [ConfigError]"
+      Left errs -> do
+        let keys = map (.errKey) errs
+        keys `shouldSatisfy` ("PORT" `elem`)
+        keys `shouldSatisfy` ("DB_POOL_MAX_CONNECTIONS" `elem`)
+        keys `shouldSatisfy` ("TRUST_PROXY_HEADERS" `elem`)
+        keys `shouldSatisfy` ("DATABASE_URL" `elem`)
+        keys `shouldSatisfy` ("SESSION_SECRET" `elem`)
+        length errs `shouldSatisfy` (>= 5)
+
+  it "C-02: parses .env syntax and enforces live-env precedence over .env" $ do
+    let sampleDotEnv =
+          T.unlines
+            [ "# Full line comment"
+            , ""
+            , "APP_NAME=\"Quoted App\\nLine2\""
+            , "export PORT=4100 # inline comment"
+            , "SINGLE_VAL='raw # hash and spaces'"
+            , "OVERRIDDEN_KEY=from-dotenv"
+            , "EMPTY_LIVE_KEY=from-dotenv"
+            ]
+    case parseDotEnv ".env" sampleDotEnv of
+      Left errs -> expectationFailure ("Unexpected parseDotEnv failure: " <> show errs)
+      Right parsed -> do
+        Map.lookup "APP_NAME" parsed `shouldBe` Just "Quoted App\nLine2"
+        Map.lookup "PORT" parsed `shouldBe` Just "4100"
+        Map.lookup "SINGLE_VAL" parsed `shouldBe` Just "raw # hash and spaces"
+        Map.lookup "OVERRIDDEN_KEY" parsed `shouldBe` Just "from-dotenv"
+
+    -- Unclosed quote fails with DotEnvParseError
+    case parseDotEnv "bad.env" "BROKEN=\"unclosed" of
+      Right _ -> expectationFailure "Expected DotEnvParseError"
+      Left errs -> map (.errKind) errs `shouldBe` [DotEnvParseError]
+
+    -- Missing default .env succeeds cleanly; explicit missing file fails with DotEnvParseError
+    withSystemTempDirectory "laravel-hs-cfg" $ \tmpDir -> do
+      let envFile = tmpDir </> "app.env"
+          missingFile = tmpDir </> "does-not-exist.env"
+      TIO.writeFile envFile sampleDotEnv
+
+      missingRes <- loadConfigSource (Just missingFile)
+      case missingRes of
+        Right _ -> expectationFailure "Expected DotEnvParseError for missing explicit env file"
+        Left errs -> map (.errKind) errs `shouldBe` [DotEnvParseError]
+
+      withEnvVar "OVERRIDDEN_KEY" (Just "from-live-env") $
+        withEnvVar "EMPTY_LIVE_KEY" (Just "") $ do
+          loaded <- loadConfigSource (Just envFile)
+          case loaded of
+            Left errs -> expectationFailure ("Expected config source, got: " <> show errs)
+            Right src -> do
+              src.lookupConfigKey "OVERRIDDEN_KEY" `shouldBe` Just (SourceProcessEnv, "from-live-env")
+              src.lookupConfigKey "EMPTY_LIVE_KEY" `shouldBe` Just (SourceProcessEnv, "")
+              src.lookupConfigKey "PORT" `shouldBe` Just (SourceDotEnv envFile, "4100")
+
+  it "C-03: enforces production non-default secrets and minimum 32-byte SESSION_SECRET" $ do
+    -- Missing DATABASE_URL and SESSION_SECRET in production
+    let missingSecrets =
+          configSourceFromList
+            [ ("APP_ENV", "production")
+            , ("APP_BASE_URL", "https://app.example.com")
+            ]
+    case runEnvReader missingSecrets decodeCoreConfig of
+      Right _ -> expectationFailure "Expected UnsafeProductionDefault errors"
+      Left errs -> do
+        let byKey = [(e.errKey, e.errKind) | e <- errs]
+        byKey `shouldSatisfy` (("DATABASE_URL", UnsafeProductionDefault) `elem`)
+        byKey `shouldSatisfy` (("SESSION_SECRET", UnsafeProductionDefault) `elem`)
+
+    -- Short SESSION_SECRET (< 32 bytes)
+    let shortSecret =
+          configSourceFromList
+            [ ("APP_ENV", "production")
+            , ("APP_BASE_URL", "https://app.example.com")
+            , ("DATABASE_URL", "postgresql://u:p@db.example.com:5432/prod")
+            , ("SESSION_SECRET", "too-short-secret")
+            ]
+    case runEnvReader shortSecret decodeCoreConfig of
+      Right _ -> expectationFailure "Expected InvalidEnvValue for short SESSION_SECRET"
+      Left errs -> do
+        let byKey = [(e.errKey, e.errKind, e.errRedacted) | e <- errs]
+        byKey `shouldBe` [("SESSION_SECRET", InvalidEnvValue, True)]
+
+    -- Known development placeholder SESSION_SECRET rejected in production
+    let placeholderSecret =
+          configSourceFromList
+            [ ("APP_ENV", "production")
+            , ("APP_BASE_URL", "https://app.example.com")
+            , ("DATABASE_URL", "postgresql://u:p@db.example.com:5432/prod")
+            , ("SESSION_SECRET", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+            ]
+    case runEnvReader placeholderSecret decodeCoreConfig of
+      Right _ -> expectationFailure "Expected UnsafeProductionDefault for placeholder SESSION_SECRET"
+      Left errs ->
+        map (\e -> (e.errKey, e.errKind)) errs `shouldBe` [("SESSION_SECRET", UnsafeProductionDefault)]
+
+    -- Valid production config succeeds
+    case runEnvReader (configSourceFromList validProdEnv) decodeCoreConfig of
+      Left errs -> expectationFailure ("Expected valid production config, got: " <> show errs)
+      Right cfg -> do
+        cfg.appEnv `shouldBe` Production
+        cfg.server.host `shouldBe` "0.0.0.0"
+        cfg.pool.maxConnections `shouldBe` 10
+
+  it "C-04: redacts Secret and DatabaseUrl across Show, summaries, and error output" $ do
+    let rawSecret = "prod-unique-session-secret-key-with-plenty-of-entropy-1234567890"
+        rawDbPass = "SuperSecretPass99"
+    case runEnvReader (configSourceFromList validProdEnv) decodeCoreConfig of
+      Left errs -> expectationFailure ("Unexpected decode error: " <> show errs)
+      Right cfg -> do
+        show cfg.sessionSecret `shouldBe` "<REDACTED>"
+        show cfg `shouldSatisfy` (not . (rawSecret `isInfixOf`))
+        show cfg `shouldSatisfy` (not . (rawDbPass `isInfixOf`))
+        show cfg.databaseUrl `shouldSatisfy` ("<REDACTED>" `isInfixOf`)
+        show cfg.databaseUrl `shouldSatisfy` (not . (rawDbPass `isInfixOf`))
+        let summary = renderRedactedSummary cfg
+        summary `shouldSatisfy` (not . T.isInfixOf (T.pack rawSecret))
+        summary `shouldSatisfy` (not . T.isInfixOf (T.pack rawDbPass))
+        summary `shouldSatisfy` T.isInfixOf "<REDACTED>"
+
+    -- Error output never echoes a short secret value
+    let leakCandidate = "short-secret-never-echo"
+        badSecretSrc =
+          configSourceFromList
+            [ ("APP_ENV", "production")
+            , ("APP_BASE_URL", "https://app.example.com")
+            , ("DATABASE_URL", "postgresql://u:p@db.example.com:5432/prod")
+            , ("SESSION_SECRET", T.pack leakCandidate)
+            ]
+    case runEnvReader badSecretSrc decodeCoreConfig of
+      Right _ -> expectationFailure "Expected short secret error"
+      Left errs -> do
+        let rendered = renderConfigErrors errs
+        rendered `shouldSatisfy` (not . T.isInfixOf (T.pack leakCandidate))
+
+    -- Libpq password redaction and constant-time equality
+    redactDatabaseUrl "host=127.0.0.1 user=app password=hidden_pw dbname=prod"
+      `shouldBe` "host=127.0.0.1 user=app password=<REDACTED> dbname=prod"
+    eqSecretBytes (mkSecret "abc") (mkSecret "abc") `shouldBe` True
+    eqSecretBytes (mkSecret "abc") (mkSecret "abd") `shouldBe` False
+    eqSecretText (mkSecret "token-1") (mkSecret "token-1") `shouldBe` True
+    eqSecretText (mkSecret "token-1") (mkSecret "token-2") `shouldBe` False
+
+  it "C-05: computes stable SHA-256 ConfigFingerprint sensitive to DB, pool, and secret changes" $ do
+    case runEnvReader (configSourceFromList validProdEnv) decodeCoreConfig of
+      Left errs -> expectationFailure ("Unexpected decode error: " <> show errs)
+      Right cfg -> do
+        let fp1 = computeConfigFingerprint cfg
+            fp2 = computeConfigFingerprint cfg
+            fpDb =
+              computeConfigFingerprint
+                cfg {databaseUrl = mkDatabaseUrl "postgresql://other:pw@db.example.com:5432/other"}
+            fpPool =
+              computeConfigFingerprint
+                cfg {pool = cfg.pool {maxConnections = cfg.pool.maxConnections + 1}}
+            fpSecret =
+              computeConfigFingerprint
+                cfg {sessionSecret = mkSecret "another-secret-with-at-least-32-bytes-of-entropy-abcdef"}
+        fp1 `shouldBe` fp2
+        fpDb `shouldNotBe` fp1
+        fpPool `shouldNotBe` fp1
+        fpSecret `shouldNotBe` fp1
+        -- Verify database URL exposure still returns original bytes
+        exposeDatabaseUrl cfg.databaseUrl
+          `shouldBe` "postgresql://prod_user:SuperSecretPass99@db.example.com:5432/app_prod?sslmode=require"
+
+  it "C-06: accumulates extension extConfig errors together with core config errors" $ do
+    let ext1 =
+          (emptyExtension "billing")
+            { extConfig = \_ ->
+                Left
+                  [ ConfigError
+                      { errKind = ExtensionConfigError
+                      , errKey = "BILLING_API_KEY"
+                      , errSource = SourceProcessEnv
+                      , errExpected = "non-blank API key"
+                      , errMessage = "Missing billing API key"
+                      , errRedacted = True
+                      }
+                  ]
+            }
+        ext2 =
+          (emptyExtension "analytics")
+            { extConfig = \_ ->
+                Left
+                  [ ConfigError
+                      { errKind = ExtensionConfigError
+                      , errKey = "ANALYTICS_SITE_ID"
+                      , errSource = SourceProcessEnv
+                      , errExpected = "site identifier"
+                      , errMessage = "Missing analytics site ID"
+                      , errRedacted = False
+                      }
+                  ]
+            }
+    case composeExtensions [ext1, ext2] of
+      Left regErrs -> expectationFailure ("Unexpected extension error: " <> show regErrs)
+      Right reg -> do
+        let src = configSourceFromList [("PORT", "invalid")]
+            coreRes = runEnvReader src decodeCoreConfig
+            extRes = validateExtensionConfigs reg src
+            combinedErrs =
+              either id (const []) coreRes <> either id (const []) extRes
+        map (.errKey) combinedErrs `shouldBe` ["PORT", "BILLING_API_KEY", "ANALYTICS_SITE_ID"]

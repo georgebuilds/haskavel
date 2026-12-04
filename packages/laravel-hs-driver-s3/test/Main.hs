@@ -2,7 +2,7 @@ module Main (main) where
 
 import Data.List (isInfixOf)
 import Data.Map.Strict qualified as Map
-import Laravel.Config (ConfigError (..), configSourceFromList)
+import Laravel.Config (ConfigError (..), ConfigErrorKind (..), configSourceFromList)
 import Laravel.Config.Secret (mkSecret)
 import Laravel.Core.Lifecycle (withResourceScope)
 import Laravel.Driver.S3 (
@@ -34,14 +34,17 @@ sampleConfig =
 main :: IO ()
 main = hspec $ describe "Laravel.Driver.S3" $ do
   it "accumulates all missing S3 config keys deterministically" $ do
-    parseS3Config (configSourceFromList [])
-      `shouldBe` Left
-        [ MissingConfigKey "S3_ENDPOINT"
-        , MissingConfigKey "S3_REGION"
-        , MissingConfigKey "S3_BUCKET"
-        , MissingConfigKey "S3_ACCESS_KEY_ID"
-        , MissingConfigKey "S3_SECRET_ACCESS_KEY"
-        ]
+    case parseS3Config (configSourceFromList []) of
+      Right _ -> expectationFailure "Expected Left errors for missing S3 keys"
+      Left errs -> do
+        map (.errKind) errs `shouldBe` replicate 5 MissingEnvVar
+        map (.errKey) errs
+          `shouldBe` [ "S3_ENDPOINT"
+                     , "S3_REGION"
+                     , "S3_BUCKET"
+                     , "S3_ACCESS_KEY_ID"
+                     , "S3_SECRET_ACCESS_KEY"
+                     ]
 
   it "parses valid S3 config and redacts credentials in Show" $ do
     let src =
@@ -57,7 +60,7 @@ main = hspec $ describe "Laravel.Driver.S3" $ do
       Right cfg -> do
         cfg `shouldBe` sampleConfig
         let rendered = show cfg
-        rendered `shouldSatisfy` ("<redacted>" `isInfixOf`)
+        rendered `shouldSatisfy` ("<REDACTED>" `isInfixOf`)
         rendered `shouldSatisfy` (not . ("ACCESS-KEY-SECRET-123" `isInfixOf`))
         rendered `shouldSatisfy` (not . ("SUPER-SECRET-VALUE-999" `isInfixOf`))
 

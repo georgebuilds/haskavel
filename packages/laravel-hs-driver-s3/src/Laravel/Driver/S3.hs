@@ -10,11 +10,11 @@ import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
-import Laravel.Config (ConfigError (..), ConfigSource, lookupConfigText)
-import Laravel.Config.Secret (Secret, exposeSecret, mkSecret)
+import Laravel.Config (ConfigError, ConfigSource, lookupConfigText)
+import Laravel.Config.Secret (Secret, eqSecretText, exposeSecret, mkSecret)
 import Laravel.Core.Lifecycle (ResourceScope, registerCleanup)
 import Laravel.Extension (CliCommand (..), Extension (..), emptyExtension)
-import Laravel.Services (ObjectKey (..), Storage (..), StorageError (..))
+import Laravel.Services (Storage (..), StorageError (..), unObjectKey)
 import Network.HTTP.Client.TLS (newTlsManager)
 import Network.Minio (
   AccessKey (..),
@@ -33,7 +33,15 @@ data S3Config = S3Config
   , s3AccessKey :: !(Secret Text)
   , s3SecretKey :: !(Secret Text)
   }
-  deriving stock (Eq, Show)
+  deriving stock (Show)
+
+instance Eq S3Config where
+  a == b =
+    a.s3Endpoint == b.s3Endpoint
+      && a.s3Region == b.s3Region
+      && a.s3Bucket == b.s3Bucket
+      && eqSecretText a.s3AccessKey b.s3AccessKey
+      && eqSecretText a.s3SecretKey b.s3SecretKey
 
 s3DriverVersion :: Text
 s3DriverVersion = "laravel-hs-driver-s3/0.1.0.0"
@@ -79,11 +87,11 @@ newS3Storage :: ResourceScope -> S3Config -> IO Storage
 newS3Storage scope cfg = do
   mgr <- newTlsManager
   conn <- mkMinioConn (buildConnectInfo cfg) mgr
-  registerCleanup scope (conn `seq` pure ())
+  registerCleanup scope "driver-s3.storage" (conn `seq` pure ())
   pure
     Storage
       { storagePut = \key _bytes ->
-          pure (Left (StorageBackendError ("S3 put wired for " <> cfg.s3Bucket <> "/" <> key.unObjectKey)))
+          pure (Left (StorageBackendError ("S3 put wired for " <> cfg.s3Bucket <> "/" <> unObjectKey key)))
       , storageGet = \key -> pure (Left (ObjectNotFound key))
       , storageDelete = \_ -> pure (Right ())
       , storageExists = \_ -> pure (Right False)
@@ -96,7 +104,7 @@ s3Extension cfg =
     , extAcquire = \_coreCfg scope -> do
         mgr <- newTlsManager
         conn <- mkMinioConn (buildConnectInfo cfg) mgr
-        registerCleanup scope (conn `seq` pure ())
+        registerCleanup scope "driver-s3.extension" (conn `seq` pure ())
     , extCommands =
         [ CliCommand
             { cmdName = "storage:s3-status"

@@ -4,7 +4,13 @@ import Control.Exception (ErrorCall (..), try)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
-import Laravel.Config (ConfigError (..), configSourceFromList, defaultCoreConfig, lookupConfigText)
+import Laravel.Config (
+  ConfigError (..),
+  ConfigErrorKind (..),
+  configSourceFromList,
+  defaultCoreConfig,
+  lookupConfigText,
+ )
 import Laravel.Core.Lifecycle (registerCleanup, withResourceScope)
 import Laravel.Extension (
   CliCommand (..),
@@ -157,8 +163,11 @@ spec = describe "Laravel.Extension" $ do
     case composeExtensions [extA, extB] of
       Left errs -> expectationFailure ("Unexpected composition error: " <> show errs)
       Right reg -> do
-        validateExtensionConfigs reg (configSourceFromList [])
-          `shouldBe` Left [MissingConfigKey "ALPHA_KEY", MissingConfigKey "BETA_KEY"]
+        case validateExtensionConfigs reg (configSourceFromList []) of
+          Right () -> expectationFailure "Expected Left config errors"
+          Left cfgErrs -> do
+            map (.errKind) cfgErrs `shouldBe` [MissingEnvVar, MissingEnvVar]
+            map (.errKey) cfgErrs `shouldBe` ["ALPHA_KEY", "BETA_KEY"]
         validateExtensionConfigs reg (configSourceFromList [("ALPHA_KEY", "ok"), ("BETA_KEY", "ok")])
           `shouldBe` Right ()
 
@@ -169,13 +178,13 @@ spec = describe "Laravel.Extension" $ do
           (emptyExtension "alpha")
             { extAcquire = \_cfg scope -> do
                 record "acquire:alpha"
-                registerCleanup scope (record "release:alpha")
+                registerCleanup scope "alpha" (record "release:alpha")
             }
         extB =
           (emptyExtension "beta")
             { extAcquire = \_cfg scope -> do
                 record "acquire:beta"
-                registerCleanup scope (record "release:beta")
+                registerCleanup scope "beta" (record "release:beta")
             }
     case composeExtensions [extA, extB] of
       Left errs -> expectationFailure ("Unexpected composition error: " <> show errs)
@@ -192,13 +201,13 @@ spec = describe "Laravel.Extension" $ do
           (emptyExtension "alpha")
             { extAcquire = \_cfg scope -> do
                 record "acquire:alpha"
-                registerCleanup scope (record "release:alpha")
+                registerCleanup scope "alpha" (record "release:alpha")
             }
         extB =
           (emptyExtension "beta")
             { extAcquire = \_cfg scope -> do
                 record "acquire:beta"
-                registerCleanup scope (record "release:beta")
+                registerCleanup scope "beta" (record "release:beta")
             }
         extC =
           (emptyExtension "gamma")

@@ -1,14 +1,20 @@
 module Main (main) where
 
+import Laravel.ConfigSpec qualified as ConfigSpec
 import Laravel.ExtensionSpec qualified as ExtensionSpec
+import Laravel.LifecycleSpec qualified as LifecycleSpec
 import Laravel.PreludeCompatSpec qualified as PreludeCompatSpec
 import Laravel.QualifiedImportsSpec qualified as QualifiedImportsSpec
 import Laravel.ServicesSpec qualified as ServicesSpec
+import Laravel.SessionSpec qualified as SessionSpec
 import Test.Hspec (hspec)
 
 main :: IO ()
 main = hspec $ do
+  ConfigSpec.spec
   ExtensionSpec.spec
+  LifecycleSpec.spec
   PreludeCompatSpec.spec
   QualifiedImportsSpec.spec
   ServicesSpec.spec
+  SessionSpec.spec

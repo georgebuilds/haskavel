@@ -1,6 +1,6 @@
 module Main (main) where
 
-import Application (starterExtensions)
+import Application (starterExtensionList)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Laravel.Cli.Command (
@@ -16,7 +16,7 @@ import System.IO (stderr)
 main :: IO ()
 main = do
   args <- map T.pack <$> getArgs
-  case registerExtensionCommands starterExtensions emptyCommandRegistry of
+  case registerExtensionCommands starterExtensionList emptyCommandRegistry of
     Left err -> do
       TIO.hPutStrLn stderr ("Failed to build starter CLI command registry: " <> err)
       exitWith (ExitFailure 1)

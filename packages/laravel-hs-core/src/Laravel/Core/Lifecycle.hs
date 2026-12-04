@@ -1,55 +1,476 @@
 module Laravel.Core.Lifecycle (
   ResourceScope,
+  newResourceScope,
   registerCleanup,
+  acquireInScope,
+  releaseResourceScope,
   withResourceScope,
   ShutdownHandle,
+  DrainResult (..),
   newShutdownHandle,
   requestShutdown,
   isShuttingDown,
+  currentInFlightCount,
+  spawnScopedTask,
+  drainInFlight,
+  trackInFlightMiddleware,
+  withRequestTimeout,
+  withMaxRequestBody,
+  installShutdownHandlers,
+  runServerWithGracefulShutdown,
+  BoundedRunner,
+  newBoundedRunner,
+  withBoundedPermit,
+  mapConcurrentlyBounded,
+  raceWithDeadline,
 ) where
 
-import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVarIO, writeTVar)
-import Control.Exception (SomeException, bracket, catch, throwIO)
-import Data.IORef (IORef, atomicModifyIORef', newIORef)
+import Control.Concurrent (threadDelay)
+import Control.Concurrent.Async (Async, AsyncCancelled (..), async, cancel, mapConcurrently, race)
+import Control.Concurrent.STM (
+  TVar,
+  atomically,
+  check,
+  modifyTVar',
+  newTVarIO,
+  readTVar,
+  readTVarIO,
+  registerDelay,
+  retry,
+  stateTVar,
+  writeTVar,
+ )
+import Control.Exception (
+  Exception,
+  SomeAsyncException,
+  SomeException,
+  bracket,
+  bracket_,
+  catch,
+  finally,
+  fromException,
+  mask,
+  throwIO,
+  uninterruptibleMask_,
+ )
+import Control.Monad (void)
+import Data.Aeson (encode, object, (.=))
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as BS8
+import Data.Foldable (traverse_)
+import Data.IORef (atomicModifyIORef', newIORef)
+import Data.Int (Int64)
+import Data.Map.Strict qualified as Map
+import Data.String (fromString)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Time (NominalDiffTime)
+import GHC.IO.Exception (IOErrorType (InvalidArgument), IOException (IOError))
+import Laravel.Config (ServerConfig (..))
+import Laravel.Services (LogLevel (..), Logger, logInfo, logWithLevel)
+import Network.HTTP.Types (
+  hAccept,
+  hContentLength,
+  hContentType,
+  status413,
+  status503,
+  status504,
+ )
+import Network.Wai qualified as Wai
+import Network.Wai.Handler.Warp qualified as Warp
+import System.Posix.Signals (Handler (Catch), installHandler, sigINT, sigTERM)
+import Text.Read (readMaybe)
 
-newtype ResourceScope = ResourceScope (IORef [IO ()])
+-- | Exception-safe LIFO cleanup scope for startup and request-independent resources.
+newtype ResourceScope = ResourceScope
+  { cleanupsVar :: TVar [(Text, IO ())]
+  }
 
-registerCleanup :: ResourceScope -> IO () -> IO ()
-registerCleanup (ResourceScope ref) action =
-  atomicModifyIORef' ref (\actions -> (action : actions, ()))
+newResourceScope :: IO ResourceScope
+newResourceScope = ResourceScope <$> newTVarIO []
+
+registerCleanup :: ResourceScope -> Text -> IO () -> IO ()
+registerCleanup scope label action =
+  atomically $ modifyTVar' scope.cleanupsVar ((label, action) :)
+
+acquireInScope :: ResourceScope -> Text -> IO a -> (a -> IO ()) -> IO a
+acquireInScope scope label acquire release =
+  mask $ \restore -> do
+    resource <- restore acquire
+    registerCleanup scope label (release resource)
+    pure resource
+
+releaseResourceScope :: ResourceScope -> IO ()
+releaseResourceScope scope =
+  uninterruptibleMask_ $ do
+    cleanups <- atomically $ stateTVar scope.cleanupsVar (\xs -> (xs, []))
+    runCleanupsLifo cleanups Nothing
 
 withResourceScope :: (ResourceScope -> IO a) -> IO a
-withResourceScope =
-  bracket acquire release
-  where
-    acquire = ResourceScope <$> newIORef []
-    release (ResourceScope ref) = do
-      actions <- atomicModifyIORef' ref (\xs -> ([], xs))
-      runCleanupsLifo actions Nothing
+withResourceScope = bracket newResourceScope releaseResourceScope
 
-runCleanupsLifo :: [IO ()] -> Maybe SomeException -> IO ()
+isSyncException :: SomeException -> Bool
+isSyncException err =
+  case fromException @SomeAsyncException err of
+    Just _ -> False
+    Nothing -> True
+
+runCleanupsLifo :: [(Text, IO ())] -> Maybe SomeException -> IO ()
 runCleanupsLifo [] firstErr =
   case firstErr of
     Nothing -> pure ()
     Just err -> throwIO err
-runCleanupsLifo (action : rest) firstErr = do
-  result <- (Right <$> action) `catch` (\err -> pure (Left (err :: SomeException)))
+runCleanupsLifo ((_label, action) : rest) firstErr = do
+  res <-
+    (Right <$> action) `catch` \(err :: SomeException) ->
+      if isSyncException err
+        then pure (Left err)
+        else throwIO err
   let nextErr =
-        case (firstErr, result) of
+        case (firstErr, res) of
           (Just existing, _) -> Just existing
           (Nothing, Left err) -> Just err
           (Nothing, Right ()) -> Nothing
   runCleanupsLifo rest nextErr
 
-newtype ShutdownHandle = ShutdownHandle (TVar Bool)
+-- | Convert a positive NominalDiffTime to microseconds (clamped to >= 1).
+nominalDiffTimeToMicros :: NominalDiffTime -> Int
+nominalDiffTimeToMicros dt =
+  let micros :: Integer
+      micros = ceiling (toRational dt * 1_000_000)
+      clamped = max 1 (min (toInteger (maxBound :: Int)) micros)
+   in fromInteger clamped
+
+delayNominalDiffTime :: NominalDiffTime -> IO ()
+delayNominalDiffTime dt =
+  let totalMicros :: Integer
+      totalMicros = max 1 (ceiling (toRational dt * 1_000_000))
+      maxStep :: Integer
+      maxStep = toInteger (maxBound :: Int)
+      go remaining
+        | remaining <= 0 = pure ()
+        | remaining <= maxStep = threadDelay (fromInteger remaining)
+        | otherwise = do
+            threadDelay (maxBound :: Int)
+            go (remaining - maxStep)
+   in go totalMicros
+
+{- | Request timeout middleware: cancels hung handlers cleanly, runs bracket
+cleanups, logs a warning, and sends HTTP 504 without ever calling respond twice.
+-}
+withRequestTimeout :: NominalDiffTime -> Logger -> Wai.Middleware
+withRequestTimeout timeout logger app req respond = do
+  respondedVar <- newTVarIO (Nothing :: Maybe (Maybe Wai.ResponseReceived))
+  let guardedRespond resp =
+        mask $ \restore -> do
+          claimed <- atomically $ do
+            st <- readTVar respondedVar
+            case st of
+              Nothing -> do
+                writeTVar respondedVar (Just Nothing)
+                pure True
+              Just _ -> pure False
+          if claimed
+            then do
+              rr <- restore (respond resp)
+              atomically (writeTVar respondedVar (Just (Just rr)))
+              pure rr
+            else throwIO AsyncCancelled
+  outcome <- race (delayNominalDiffTime timeout) (app req guardedRespond)
+  case outcome of
+    Right rr -> pure rr
+    Left () -> do
+      -- Handler thread has already been cancelled and its bracket cleanups completed.
+      claimStatus <- atomically $ do
+        st <- readTVar respondedVar
+        case st of
+          Nothing -> do
+            writeTVar respondedVar (Just Nothing)
+            pure (Left ())
+          Just mRr -> pure (Right mRr)
+      case claimStatus of
+        Left () -> do
+          logWithLevel
+            logger
+            LogWarn
+            Nothing
+            "http.request.timeout"
+            ( Map.fromList
+                [ ("method", toJSONText (TE.decodeUtf8Lenient (Wai.requestMethod req)))
+                , ("path", toJSONText (TE.decodeUtf8Lenient (Wai.rawPathInfo req)))
+                , ("timeoutSeconds", toJSONText (T.pack (show timeout)))
+                ]
+            )
+          rr <- respond (mkTimeoutResponse req)
+          atomically (writeTVar respondedVar (Just (Just rr)))
+          pure rr
+        Right (Just rr) -> pure rr
+        Right Nothing -> throwIO AsyncCancelled
+  where
+    toJSONText = fromString . T.unpack
+
+    mkTimeoutResponse r =
+      let hdrs = Wai.requestHeaders r
+          wantsJson =
+            lookup "X-Inertia" hdrs == Just "true"
+              || maybe False ("application/json" `BS.isInfixOf`) (lookup hAccept hdrs)
+       in if wantsJson
+            then
+              Wai.responseLBS
+                status504
+                [(hContentType, "application/json; charset=utf-8")]
+                (encode (object ["error" .= ("Request timed out" :: Text)]))
+            else
+              Wai.responseLBS
+                status504
+                [(hContentType, "text/plain; charset=utf-8")]
+                "Request timed out"
+
+data BodyTooLargeException = BodyTooLargeException !Int64
+  deriving stock (Eq, Show)
+
+instance Exception BodyTooLargeException
+
+{- | Enforces maximum request body size for both Content-Length and chunked
+uploads before the downstream handler executes, returning HTTP 413.
+-}
+withMaxRequestBody :: Int64 -> Wai.Middleware
+withMaxRequestBody maxBytes app req respond =
+  case checkDeclaredLength req of
+    Just declared | declared > maxBytes -> respond (payloadTooLargeResponse maxBytes)
+    _ ->
+      case Wai.requestBodyLength req of
+        Wai.ChunkedBody -> do
+          buffered <- readBoundedChunks maxBytes (Wai.getRequestBodyChunk req)
+          case buffered of
+            Nothing -> respond (payloadTooLargeResponse maxBytes)
+            Just chunks -> do
+              chunksRef <- newIORef chunks
+              let replayChunk =
+                    atomicModifyIORef' chunksRef $ \remaining ->
+                      case remaining of
+                        [] -> ([], BS.empty)
+                        (c : cs) -> (cs, c)
+                  req' = Wai.setRequestBodyChunks replayChunk req
+              app req' respond
+        Wai.KnownLength _ -> do
+          seenRef <- newIORef (0 :: Int64)
+          respondedRef <- newIORef False
+          let guardedRespond resp = do
+                _ <- atomicModifyIORef' respondedRef (\_ -> (True, ()))
+                respond resp
+              guardedChunk = do
+                chunk <- Wai.getRequestBodyChunk req
+                let len = fromIntegral (BS.length chunk) :: Int64
+                total <- atomicModifyIORef' seenRef (\prev -> let next = prev + len in (next, next))
+                if total > maxBytes
+                  then throwIO (BodyTooLargeException maxBytes)
+                  else pure chunk
+              req' = Wai.setRequestBodyChunks guardedChunk req
+          app req' guardedRespond `catch` \(BodyTooLargeException lim) -> do
+            already <- atomicModifyIORef' respondedRef (\b -> (True, b))
+            if already
+              then throwIO (BodyTooLargeException lim)
+              else respond (payloadTooLargeResponse lim)
+  where
+    checkDeclaredLength r =
+      case lookup hContentLength (Wai.requestHeaders r) >>= readMaybe @Int64 . BS8.unpack of
+        Just n -> Just n
+        Nothing ->
+          case Wai.requestBodyLength r of
+            Wai.KnownLength w -> Just (fromIntegral w)
+            Wai.ChunkedBody -> Nothing
+
+readBoundedChunks :: Int64 -> IO ByteString -> IO (Maybe [ByteString])
+readBoundedChunks maxBytes nextChunk = go 0 []
+  where
+    go seen acc = do
+      chunk <- nextChunk
+      if BS.null chunk
+        then pure (Just (reverse acc))
+        else
+          let nextSeen = seen + fromIntegral (BS.length chunk)
+           in if nextSeen > maxBytes
+                then pure Nothing
+                else go nextSeen (chunk : acc)
+
+payloadTooLargeResponse :: Int64 -> Wai.Response
+payloadTooLargeResponse maxBytes =
+  Wai.responseLBS
+    status413
+    [(hContentType, "application/json; charset=utf-8")]
+    (encode (object ["error" .= ("Request body exceeds limit" :: Text), "maxBytes" .= maxBytes]))
+
+-- | STM permit-based bounded concurrency runner.
+newtype BoundedRunner = BoundedRunner
+  { permitsVar :: TVar Int
+  }
+
+newBoundedRunner :: Int -> IO BoundedRunner
+newBoundedRunner limit
+  | limit <= 0 =
+      throwIO
+        ( IOError
+            Nothing
+            InvalidArgument
+            "newBoundedRunner"
+            "BoundedRunner limit must be > 0"
+            Nothing
+            Nothing
+        )
+  | otherwise = BoundedRunner <$> newTVarIO limit
+
+withBoundedPermit :: BoundedRunner -> IO a -> IO a
+withBoundedPermit runner =
+  bracket_ acquire release
+  where
+    acquire = atomically $ do
+      n <- readTVar runner.permitsVar
+      check (n > 0)
+      writeTVar runner.permitsVar (n - 1)
+    release = atomically $ modifyTVar' runner.permitsVar (+ 1)
+
+mapConcurrentlyBounded :: Traversable t => BoundedRunner -> (a -> IO b) -> t a -> IO (t b)
+mapConcurrentlyBounded runner f = mapConcurrently (withBoundedPermit runner . f)
+
+raceWithDeadline :: NominalDiffTime -> IO a -> IO (Maybe a)
+raceWithDeadline timeout action =
+  either (const Nothing) Just <$> race (delayNominalDiffTime timeout) action
+
+data DrainResult
+  = DrainedCleanly
+  | DrainTimedOut !Int
+  deriving stock (Eq, Show)
+
+data ShutdownHandle = ShutdownHandle
+  { shutdownRequestedVar :: !(TVar Bool)
+  , inFlightVar :: !(TVar Int)
+  , scopedTasksVar :: !(TVar [Async ()])
+  , closeSocketVar :: !(TVar (Maybe (IO ())))
+  }
 
 newShutdownHandle :: IO ShutdownHandle
-newShutdownHandle = ShutdownHandle <$> newTVarIO False
+newShutdownHandle =
+  ShutdownHandle
+    <$> newTVarIO False
+    <*> newTVarIO 0
+    <*> newTVarIO []
+    <*> newTVarIO Nothing
 
 requestShutdown :: ShutdownHandle -> IO ()
-requestShutdown (ShutdownHandle var) =
-  atomically (writeTVar var True)
+requestShutdown handle = do
+  mClose <- atomically $ do
+    writeTVar handle.shutdownRequestedVar True
+    stateTVar handle.closeSocketVar (\m -> (m, Nothing))
+  traverse_ id mClose
 
 isShuttingDown :: ShutdownHandle -> IO Bool
-isShuttingDown (ShutdownHandle var) =
-  readTVarIO var
+isShuttingDown handle = readTVarIO handle.shutdownRequestedVar
+
+currentInFlightCount :: ShutdownHandle -> IO Int
+currentInFlightCount handle = readTVarIO handle.inFlightVar
+
+spawnScopedTask :: ShutdownHandle -> IO () -> IO (Async ())
+spawnScopedTask handle action =
+  mask $ \restore -> do
+    worker <- async (restore action)
+    alreadyShuttingDown <- atomically $ do
+      shutting <- readTVar handle.shutdownRequestedVar
+      if shutting
+        then pure True
+        else do
+          modifyTVar' handle.scopedTasksVar (worker :)
+          pure False
+    if alreadyShuttingDown
+      then do
+        cancel worker
+        pure worker
+      else pure worker
+
+cancelScopedTasks :: ShutdownHandle -> IO ()
+cancelScopedTasks handle = do
+  tasks <- atomically $ stateTVar handle.scopedTasksVar (\xs -> (xs, []))
+  traverse_ cancel tasks
+
+drainInFlight :: NominalDiffTime -> ShutdownHandle -> IO DrainResult
+drainInFlight timeout handle = do
+  let micros = nominalDiffTimeToMicros timeout
+  expiredVar <- registerDelay micros
+  atomically $ do
+    inFlight <- readTVar handle.inFlightVar
+    if inFlight <= 0
+      then pure DrainedCleanly
+      else do
+        expired <- readTVar expiredVar
+        if expired
+          then pure (DrainTimedOut inFlight)
+          else retry
+
+trackInFlightMiddleware :: ShutdownHandle -> Wai.Middleware
+trackInFlightMiddleware handle app req respond = do
+  acquired <- atomically $ do
+    shuttingDown <- readTVar handle.shutdownRequestedVar
+    if shuttingDown
+      then pure False
+      else do
+        modifyTVar' handle.inFlightVar (+ 1)
+        pure True
+  if not acquired
+    then
+      respond $
+        Wai.responseLBS
+          status503
+          [ (hContentType, "application/json; charset=utf-8")
+          , ("Connection", "close")
+          ]
+          (encode (object ["error" .= ("Server is shutting down" :: Text)]))
+    else
+      app req respond
+        `finally` atomically (modifyTVar' handle.inFlightVar (\n -> max 0 (n - 1)))
+
+installShutdownHandlers :: ShutdownHandle -> Logger -> IO ()
+installShutdownHandlers handle logger = do
+  let onSignal sigName = do
+        logInfo logger Nothing ("Received " <> sigName <> ", initiating graceful shutdown")
+        requestShutdown handle
+  void $ installHandler sigINT (Catch (onSignal "SIGINT")) Nothing
+  void $ installHandler sigTERM (Catch (onSignal "SIGTERM")) Nothing
+
+runServerWithGracefulShutdown ::
+  ServerConfig ->
+  ShutdownHandle ->
+  Logger ->
+  Wai.Application ->
+  IO ()
+runServerWithGracefulShutdown cfg handle logger app = do
+  let timeoutSecs = max 1 (ceiling cfg.gracefulShutdownTimeout)
+      settings =
+        Warp.setHost (fromString (T.unpack cfg.host))
+          . Warp.setPort cfg.port
+          . Warp.setGracefulShutdownTimeout (Just timeoutSecs)
+          . Warp.setInstallShutdownHandler installCloseSocket
+          $ Warp.defaultSettings
+      installCloseSocket closeSocket = do
+        already <- atomically $ do
+          shutting <- readTVar handle.shutdownRequestedVar
+          if shutting
+            then pure True
+            else do
+              writeTVar handle.closeSocketVar (Just closeSocket)
+              pure False
+        if already then closeSocket else pure ()
+  Warp.runSettings settings (trackInFlightMiddleware handle app) `finally` do
+    drainRes <- drainInFlight cfg.gracefulShutdownTimeout handle
+    cancelScopedTasks handle
+    case drainRes of
+      DrainedCleanly ->
+        logInfo logger Nothing "All in-flight HTTP requests drained cleanly"
+      DrainTimedOut remaining ->
+        logWithLevel
+          logger
+          LogWarn
+          Nothing
+          "Graceful shutdown drain timed out"
+          (Map.singleton "remainingInFlight" (fromString (show remaining)))

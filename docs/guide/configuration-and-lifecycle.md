@@ -1,0 +1,99 @@
+---
+description: Configure Laravel Haskell applications with applicative environment validation, redacted Secret types, AppM and WebM capabilities, signed cookie sessions, ResourceScope LIFO cleanups, request timeouts, bounded concurrency, and graceful SIGTERM draining.
+---
+
+# Configuration and lifecycle
+
+`laravel-hs-core` provides fail-fast applicative configuration validation, secret redaction, concrete `AppM` and `WebM` monads over replaceable capability records, signed cookie sessions with CSRF protection, and exception-safe startup and shutdown lifecycle primitives.
+
+## Environment precedence and `.env` loading
+
+`Laravel.Config.loadConfigSource` merges configuration sources in three strict precedence tiers:
+
+1. **Live process environment (`System.Environment.getEnvironment`)**: Highest precedence. An explicit empty value (`KEY=""`) in the live process environment is preserved as present-but-empty and rejected by required validators rather than silently falling back to `.env`.
+2. **Optional local `.env` file**: Defaults to `.env` in the working directory, or an explicit path via `LARAVEL_ENV_FILE`. A missing default `.env` file is ignored cleanly so production containers can pass live environment variables directly. An explicit `LARAVEL_ENV_FILE` that is missing, unreadable, invalid UTF-8, or syntactically malformed fails startup with `DotEnvParseError`.
+3. **Mode-aware typed defaults**: Permitted only for non-secret operational settings and local `development` or `test` convenience values.
+
+The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, optional `export ` prefixes, single-quoted literals, double-quoted strings with `\n`, `\r`, `\t`, `\"`, and `\\` escapes, and inline `#` comments outside quotes.
+
+## Applicative validation and production safety
+
+`EnvReader` validates fields applicatively rather than short-circuiting on the first missing or malformed key. When `starter` boots (`starter/app/Config.hs`), `decodeCoreConfig`, application settings (`SUPPORT_EMAIL`, `POSTS_PER_PAGE`), and every registered extension's `extConfig` run in a single pass. If any error occurs, `loadStarterConfigOrExit` prints redacted field diagnostics to `stderr` and exits with code `2` before opening sockets or database pools.
+
+| Environment key | `CoreConfig` field | Dev / Test default | Production rule |
+| --- | --- | --- | --- |
+| `APP_ENV` | `appEnv` | `development` | `development \| test \| production`; unknown values fail with `InvalidEnvValue`. |
+| `APP_NAME` | `appName` | `"Laravel Haskell"` | Non-blank UTF-8 text. |
+| `APP_BASE_URL` (alias `APP_URL`) | `appBaseUrl` | `"http://127.0.0.1:3000"` | Required; must use `https://` without trailing slash unless `APP_ALLOW_INSECURE_BASE_URL=true`. |
+| `HTTP_HOST` | `server.host` | `"127.0.0.1"` | Defaults to `"0.0.0.0"` in `production`. |
+| `PORT` | `server.port` | `3000` | Integer in `1..65535`. |
+| `HTTP_REQUEST_TIMEOUT_SECONDS` | `server.requestTimeout` | `30` | Positive seconds (`> 0`). |
+| `HTTP_MAX_BODY_BYTES` | `server.maxRequestBodyBytes` | `1048576` | Integer `>= 1024` bytes. |
+| `SHUTDOWN_TIMEOUT_SECONDS` | `server.gracefulShutdownTimeout` | `15` | Positive seconds (`> 0`). |
+| `TRUST_PROXY_HEADERS` | `server.trustProxyHeaders` | `False` | `true \| false \| 1 \| 0 \| yes \| no`. |
+| `DATABASE_URL` | `databaseUrl` | Local dev URI | Required; omitting or reusing the dev placeholder fails with `UnsafeProductionDefault`. |
+| `SESSION_SECRET` | `sessionSecret` | Local dev key | Required, minimum 32 UTF-8 bytes; omitting or reusing a dev placeholder fails with `UnsafeProductionDefault`. |
+| `ASSET_VERSION` | `assetVersion` | `"dev"` | Defaults to `"v1"` in `production`. |
+| `DB_POOL_MAX_CONNECTIONS` (alias `DB_POOL_MAX`) | `pool.maxConnections` | `4` (dev) / `2` (test) | Defaults to `10`; integer in `1..200`. |
+| `DB_POOL_IDLE_SECONDS` | `pool.idleSeconds` | `30` | Defaults to `60`; seconds `>= 1`. |
+| `DB_POOL_STRIPES` | `pool.stripeCount` | `Nothing` | Optional integer in `1..64`. |
+| `LOG_LEVEL` | `logLevel` | `debug` (dev) / `warn` (test) | Defaults to `info`; `debug \| info \| warn \| error`. |
+
+`computeConfigFingerprint` hashes all resource-affecting fields (including pool settings, database URL, and session secret) with SHA-256 Base16 via `crypton`, while `renderRedactedSummary` prints a safe startup banner with credentials masked.
+
+## `Secret` and `DatabaseUrl` protection
+
+`Laravel.Config.Secret` hides the `Secret` and `DatabaseUrl` data constructors from its export list:
+
+- `Show (Secret a)` always renders `"<REDACTED>"`.
+- `ToJSON (Secret a)` and `ToJSON DatabaseUrl` fail compilation via `GHC.TypeLits.TypeError`, preventing accidental serialization in API responses, Inertia props, or JSON logs.
+- `eqSecretBytes` and `eqSecretText` compare secret material in constant time using `Data.ByteArray.constEq` from `ram`.
+- `redactDatabaseUrl` masks passwords in both `postgresql://user:pass@host/db` URIs and `password=...` libpq strings.
+
+## `AppM`, `WebM`, capabilities, and test fakes
+
+Business actions run in `AppM` (`ReaderT AppEnv IO`) and HTTP handlers run in `WebM` (`ReaderT RequestContext AppM`) without a string-keyed service container or ambient task-local state:
+
+- `AppEnv` holds immutable capability records (`Clock`, `Logger`, `Mailer`, `Storage`) alongside `CoreConfig`, `Maybe (Pool SqlBackend)`, `SessionStore`, and `ShutdownHandle`.
+- `Laravel.Services` provides default runtime constructors: `systemClock`, `stderrJsonLogger`, `noopLogger`, `logCaptureMailer`, and `localDiskStorage`, plus `mkObjectKey` which rejects empty keys, absolute paths, `..` traversal segments, backslashes, and NUL bytes.
+- `hoistAppMToHandler` and `hoistWebMToHandler` map synchronous `AppHttpError` values (`NotFoundError`, `ValidationError`, `UnauthorizedError`, `ForbiddenError`, `ConflictError`, `RequestTimeoutError`, `PayloadTooLargeError`) to JSON Servant `ServerError` responses while letting `SomeAsyncException` propagate unmodified.
+- `Laravel.Test` supplies deterministic STM-backed fakes (`FakeClock`, `CapturingLogger`, `CapturingMailer`, `InMemoryStorage`), `mkTestAppEnv`, and `mkTestRequestContext` so tests run in process without PostgreSQL or network access.
+
+## Signed cookie sessions, CSRF, and one-hop flash
+
+`Laravel.Web.Session` signs `lh_session` cookies with HMAC-SHA256 using `Secret ByteString` and emits a matching `XSRF-TOKEN` cookie (`SameSite=Lax`, `Path=/`, with `HttpOnly` on `lh_session`):
+
+- `resolveOrInitSession` verifies cookie signatures in constant time and mints a fresh session on missing, invalid, or tampered cookies.
+- `checkRequestCsrf` validates `X-XSRF-TOKEN` or `X-CSRF-Token` headers via `verifyCsrfConstantTime`.
+- `FlashBag` carries `flashSuccess`, `flashNotice`, `flashError`, `pendingErrors`, and secret-stripped `oldInput` (filtering keys matching `password`, `secret`, `token`, `csrf`, `cvv`, `api_key`, and related patterns). `popFlashBag` and `popFlashAndErrors` consume and clear flash state atomically on a single read.
+
+## Scoped lifecycle, timeouts, bounded concurrency, and graceful shutdown
+
+`Laravel.Core.Lifecycle` coordinates process startup, request deadlines, concurrency ceilings, and rolling deploys:
+
+- **`ResourceScope`**: `acquireInScope` acquires resources under `mask` and registers cleanups atomically. `releaseResourceScope` executes registered cleanups in strict LIFO order inside `uninterruptibleMask_`, is idempotent if called twice, continues running remaining cleanups if one finalizer throws a synchronous exception, and preserves `SomeAsyncException`.
+- **`withRequestTimeout`**: Races each request against `server.requestTimeout`. On timeout, cancels the handler thread cleanly (running any `bracket` cleanups), logs a `LogWarn` entry, and sends HTTP `504 Gateway Timeout` once without double-responding.
+- **`withMaxRequestBody`**: Rejects both `Content-Length` and chunked bodies exceeding `server.maxRequestBodyBytes` with HTTP `413 Payload Too Large` before the downstream handler executes.
+- **`BoundedRunner`**: Enforces an explicit concurrency ceiling via STM permits (`withBoundedPermit`, `mapConcurrentlyBounded`), cancels sibling tasks when one item fails, and restores all permits via `bracket_`. Callers executing database work should size limits below the connection pool ceiling (`<= max 1 (pool.maxConnections - 2)`).
+- **Graceful `SIGINT` and `SIGTERM` shutdown**: `installShutdownHandlers` hooks POSIX `SIGINT` and `SIGTERM` into `ShutdownHandle`. `runServerWithGracefulShutdown` wraps Warp with `trackInFlightMiddleware` (returning HTTP `503` with `Connection: close` once shutdown begins), stops accepting new sockets, drains active requests via `drainInFlight` up to `server.gracefulShutdownTimeout`, cancels scoped background tasks (`spawnScopedTask`), and unwinds `ResourceScope` cleanups in LIFO order before exiting `0`.
+
+## Running the starter server
+
+Start the root starter server using `starter/.env.example` as a template:
+
+```sh
+cp starter/.env.example .env
+cabal run exe:application
+```
+
+Verify the health endpoint in another terminal, then press `Ctrl+C` or send `SIGTERM` to observe graceful shutdown:
+
+```sh
+curl -fsS http://127.0.0.1:3000/healthz
+```
+
+Verify compile-time `Secret` JSON rejection:
+
+```sh
+cabal exec -- ghc -fno-code -package laravel-hs-core packages/laravel-hs-core/test/CompileFail/SecretToJsonFail.hs
+```

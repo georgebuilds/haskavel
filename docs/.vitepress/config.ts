@@ -35,6 +35,7 @@ export default defineConfig({
     nav: [
       { text: 'Getting started', link: '/guide/getting-started' },
       { text: 'Packages & extensions', link: '/guide/packages-and-extensions' },
+      { text: 'Config & lifecycle', link: '/guide/configuration-and-lifecycle' },
     ],
     sidebar: {
       '/guide/': [
@@ -43,6 +44,7 @@ export default defineConfig({
           items: [
             { text: 'Getting started', link: '/guide/getting-started' },
             { text: 'Packages and extensions', link: '/guide/packages-and-extensions' },
+            { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
           ],
         },
       ],
