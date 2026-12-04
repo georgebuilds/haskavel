@@ -1,0 +1,30 @@
+cabal-version: 3.4
+name:          spike-driver-s3
+version:       0.1.0.0
+synopsis:      Optional S3 storage driver proof package for Stage 0
+description:   Isolated S3 storage driver package demonstrating opt-in cloud SDK boundaries in Stage 0.
+category:      Web
+license:       MIT
+license-file:  LICENSE
+author:        George Fernandez
+maintainer:    George Fernandez
+build-type:    Simple
+
+library
+  default-language:   GHC2021
+  default-extensions: OverloadedStrings
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Wincomplete-uni-patterns
+    -Wincomplete-record-updates
+    -Wredundant-constraints
+  hs-source-dirs:     src
+  exposed-modules:    Spike.Driver.S3
+  build-depends:
+    , base            >= 4.18 && < 5
+    , bytestring      >= 0.11 && < 0.13
+    , http-client-tls >= 0.3  && < 0.4
+    , minio-hs        >= 1.7  && < 1.8
+    , resourcet       >= 1.2  && < 1.4
+    , text            >= 2.0  && < 2.2

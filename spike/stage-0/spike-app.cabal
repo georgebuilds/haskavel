@@ -1,0 +1,189 @@
+cabal-version:      3.4
+name:               spike-app
+version:            0.1.0.0
+synopsis:           Stage 0 architecture proof starter for Laravel Haskell
+description:        Vertical-slice Stage 0 prototype proving toolchain, reload, Inertia v3, transactions, views, and migrations.
+category:           Web
+license:            MIT
+license-file:       LICENSE
+author:             George Fernandez
+maintainer:         George Fernandez
+build-type:         Simple
+extra-source-files:
+  resources/views/posts/edit.hamlet
+  .env.example
+
+flag with-s3
+  description: Enable optional S3 storage driver integration
+  default:     False
+  manual:      True
+
+common shared-opts
+  default-language: GHC2021
+  default-extensions:
+    DataKinds
+    DerivingStrategies
+    DerivingVia
+    DuplicateRecordFields
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+    StrictData
+    TypeFamilies
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wpartial-fields
+    -Wredundant-constraints
+
+library
+  import:          shared-opts
+  hs-source-dirs:  app
+  exposed-modules:
+    Application
+    Application.Monad
+    BootStore
+    Config
+    Domain.Posts
+    Framework.Contract
+    Framework.Contract.TypeScript
+    Framework.Web.Inertia
+    Framework.Web.RouteInventory
+    Framework.Web.Session
+    Http.Controllers.Posts
+    Http.Requests.StorePost
+    Models.Accounts
+    Models.Publishing
+    Policies.Post
+    Routes.Api
+    Routes.Web
+    Views.Posts
+  build-depends:
+    , aeson                 >= 2.2  && < 2.4
+    , async                 >= 2.2  && < 2.3
+    , base                  >= 4.18 && < 5
+    , base64-bytestring     >= 1.2  && < 1.3
+    , blaze-html            >= 0.9  && < 0.10
+    , blaze-markup          >= 0.8  && < 0.9
+    , bytestring            >= 0.11 && < 0.13
+    , containers            >= 0.6  && < 0.8
+    , cookie                >= 0.4  && < 0.6
+    , crypton               >= 0.34 && < 1.3
+    , esqueleto             >= 3.5  && < 3.8
+    , exceptions            >= 0.10 && < 0.11
+    , fast-logger           >= 3.1  && < 3.4
+    , foreign-store         >= 0.2  && < 0.3
+    , http-api-data         >= 0.5  && < 0.7
+    , http-types            >= 0.12 && < 0.13
+    , ram                   >= 0.20 && < 0.23
+    , monad-logger          >= 0.3  && < 0.4
+    , mtl                   >= 2.2  && < 2.4
+    , network               >= 3.1  && < 3.4
+    , persistent            >= 2.14 && < 2.19
+    , persistent-postgresql >= 2.13 && < 2.19
+    , resource-pool         >= 0.4  && < 0.6
+    , scientific            >= 0.3  && < 0.4
+    , servant               >= 0.20 && < 0.22
+    , servant-server        >= 0.20 && < 0.22
+    , shakespeare           >= 2.1  && < 2.2
+    , stm                   >= 2.5  && < 2.6
+    , text                  >= 2.0  && < 2.2
+    , time                  >= 1.12 && < 1.16
+    , transformers          >= 0.6  && < 0.7
+    , unliftio-core         >= 0.2  && < 0.3
+    , wai                   >= 3.2  && < 3.3
+    , wai-extra             >= 3.1  && < 3.2
+    , warp                  >= 3.3  && < 3.6
+  if flag(with-s3)
+    cpp-options:   -DWITH_S3_DRIVER
+    build-depends: spike-driver-s3 >= 0.1 && < 0.2
+
+executable spike-app
+  import:         shared-opts
+  hs-source-dirs: cmd
+  main-is:        Main.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N -T"
+  build-depends:
+    , base      >= 4.18 && < 5
+    , spike-app
+    , warp      >= 3.3  && < 3.6
+
+executable spike-dev
+  import:         shared-opts
+  hs-source-dirs: cmd
+  main-is:        DevMain.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+  build-depends:
+    , async      >= 2.2  && < 2.3
+    , base       >= 4.18 && < 5
+    , bytestring >= 0.11 && < 0.13
+    , directory  >= 1.3  && < 1.5
+    , filepath   >= 1.4  && < 1.6
+    , fsnotify   >= 0.4  && < 0.5
+    , http-types >= 0.12 && < 0.13
+    , process    >= 1.6  && < 1.8
+    , spike-app
+    , stm        >= 2.5  && < 2.6
+    , text       >= 2.0  && < 2.2
+    , time       >= 1.12 && < 1.16
+    , unix       >= 2.8  && < 2.9
+    , wai        >= 3.2  && < 3.3
+    , warp       >= 3.3  && < 3.6
+
+executable contract-gen
+  import:         shared-opts
+  hs-source-dirs: cmd
+  main-is:        ContractGenMain.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+  build-depends:
+    , base       >= 4.18 && < 5
+    , bytestring >= 0.11 && < 0.13
+    , directory  >= 1.3  && < 1.5
+    , filepath   >= 1.4  && < 1.6
+    , spike-app
+    , text       >= 2.0  && < 2.2
+
+executable route-list
+  import:         shared-opts
+  hs-source-dirs: cmd
+  main-is:        RouteListMain.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+  build-depends:
+    , aeson      >= 2.2  && < 2.4
+    , base       >= 4.18 && < 5
+    , bytestring >= 0.11 && < 0.13
+    , spike-app
+    , text       >= 2.0  && < 2.2
+
+test-suite spike-app-test
+  import:         shared-opts
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Main.hs
+  other-modules:
+    Feature.ContractFixturesSpec
+    Feature.InertiaProtocolSpec
+    Feature.ReloadLifecycleSpec
+    Unit.Domain.PostsSpec
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+  build-depends:
+    , aeson      >= 2.2  && < 2.4
+    , async      >= 2.2  && < 2.3
+    , base       >= 4.18 && < 5
+    , bytestring >= 0.11 && < 0.13
+    , containers >= 0.6  && < 0.8
+    , directory  >= 1.3  && < 1.5
+    , filepath   >= 1.4  && < 1.6
+    , hspec      >= 2.11 && < 2.13
+    , hspec-wai  >= 0.11 && < 0.13
+    , http-types >= 0.12 && < 0.13
+    , QuickCheck >= 2.14 && < 2.18
+    , spike-app
+    , stm        >= 2.5  && < 2.6
+    , text       >= 2.0  && < 2.2
+    , time       >= 1.12 && < 1.16
+    , wai        >= 3.2  && < 3.3
+    , wai-extra  >= 3.1  && < 3.2

@@ -1,0 +1,15 @@
+import: cabal.project
+
+packages: ./spike-driver-s3
+
+package spike-app
+  flags: +with-s3
+
+package spike-driver-s3
+  optimization: False
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Wincomplete-uni-patterns
+    -Wincomplete-record-updates
+    -Wredundant-constraints

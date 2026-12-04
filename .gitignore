@@ -1,0 +1,15 @@
+# Local planning documents and all future notes.
+/.notes/
+
+# Haskell / Cabal local build outputs and machine-local overrides.
+dist-newstyle/
+dist-bench*/
+cabal.project.local
+cabal.project.local~
+.ghc.environment.*
+*.tix
+.hpc/
+
+# Frontend local dependencies and build artifacts.
+node_modules/
+public/build/

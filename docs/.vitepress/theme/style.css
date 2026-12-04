@@ -1,0 +1,279 @@
+:root {
+  /* Laravel's public stylesheet defines laravel-red and laravel-red-darkened.
+     https://laravel.com/build/assets/app-DTV8Bfts.css */
+  --lh-accent: #f53003;
+  --lh-action: #c42602;
+  --lh-action-hover: #a62209;
+  --lh-action-text: #fff;
+
+  /* Purple follows Haskell.org's public palette.
+     https://www.haskell.org/img/haskell-logo.svg */
+  --lh-purple: #5e5086;
+  --lh-purple-soft: #f0ebf7;
+  --lh-example-top: #fff1ea;
+  --lh-example-bg: #fff8f4;
+  --lh-example-border: #ebcec2;
+
+  --vp-c-bg: #fffcfa;
+  --vp-c-bg-alt: #f7f2f0;
+  --vp-c-bg-elv: #fff;
+  --vp-c-bg-soft: #f7f2f0;
+  --vp-c-border: #d9cbc8;
+  --vp-c-divider: #e7dcd8;
+  --vp-c-gutter: #e7dcd8;
+  --vp-c-text-1: #251d20;
+  --vp-c-text-2: #5e5055;
+  --vp-c-text-3: #75666a;
+  --vp-c-brand-1: #ac2c13;
+  --vp-c-brand-2: var(--lh-action-hover);
+  --vp-c-brand-3: var(--lh-action);
+  --vp-c-brand-soft: #fbe5dc;
+  --vp-code-color: var(--lh-purple);
+}
+
+.dark {
+  --lh-accent: #ff6847;
+  --lh-action: #ff795d;
+  --lh-action-hover: #ff937d;
+  --lh-action-text: #211611;
+  --lh-purple: #cdbce9;
+  --lh-purple-soft: #382d45;
+  --lh-example-top: #38241f;
+  --lh-example-bg: #262020;
+  --lh-example-border: #5a3931;
+
+  --vp-c-bg: #1c181a;
+  --vp-c-bg-alt: #211c1e;
+  --vp-c-bg-elv: #292124;
+  --vp-c-bg-soft: #292124;
+  --vp-c-border: #544449;
+  --vp-c-divider: #44373b;
+  --vp-c-gutter: #44373b;
+  --vp-c-text-1: #f7efed;
+  --vp-c-text-2: #cfbfc1;
+  --vp-c-text-3: #ae9da0;
+  --vp-c-brand-1: #ff947d;
+  --vp-c-brand-2: var(--lh-action-hover);
+  --vp-c-brand-3: var(--lh-action);
+  --vp-c-brand-soft: #432923;
+  --vp-local-search-highlight-text: var(--lh-action-text);
+}
+
+:where(a, button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+}
+
+/* Keep the visible Search button text aligned with its accessible name. */
+.VPNavBarSearch .DocSearch-Button .DocSearch-Button-Keys {
+  display: none;
+}
+
+.VPNavBarSearch .DocSearch-Button .DocSearch-Button-Placeholder {
+  padding-right: 0;
+}
+
+.lh-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-right: 0.625rem;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 0.375rem;
+  background: var(--vp-c-bg-soft);
+}
+
+.lh-mark::before {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 0.125rem;
+  background: var(--vp-c-text-2);
+  content: '';
+}
+
+.VPHome:has(.lh-home) {
+  margin-bottom: 0;
+}
+
+.lh-home {
+  width: min(100%, 76rem);
+  margin: 0 auto;
+  padding: 0 clamp(1.25rem, 5vw, 4rem);
+}
+
+.lh-hero {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: clamp(2.5rem, 7vw, 6.5rem);
+  padding: clamp(4.5rem, 8vw, 7rem) 0 clamp(3.5rem, 7vw, 6rem);
+}
+
+.lh-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 1rem;
+  background: var(--lh-purple-soft);
+  color: var(--lh-purple);
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.lh-stage::before {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.lh-hero h1 {
+  margin: 1.125rem 0 1.25rem;
+  font-size: clamp(3.4rem, 7.2vw, 6.4rem);
+  font-weight: 750;
+  letter-spacing: -0.04em;
+  line-height: 0.98;
+}
+
+.lh-hero h1 span {
+  display: block;
+  color: var(--lh-accent);
+}
+
+.lh-lede {
+  margin-bottom: 0.625rem;
+  font-size: clamp(1.195rem, 2vw, 1.5rem);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.35;
+}
+
+.lh-intro {
+  max-width: 36ch;
+  color: var(--vp-c-text-2);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+}
+
+.lh-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.875rem;
+  margin-top: 1.75rem;
+  padding: 0.5rem 1.125rem;
+  border-radius: 0.5rem;
+  background: var(--lh-action);
+  color: var(--lh-action-text);
+  font-weight: 650;
+}
+
+.lh-button:hover {
+  background: var(--lh-action-hover);
+}
+
+.lh-example {
+  overflow: hidden;
+  border: 1px solid var(--lh-example-border);
+  border-radius: 0.9rem;
+  background: var(--lh-example-bg);
+}
+
+.lh-example h2 {
+  padding: 1.05rem clamp(1.1rem, 3vw, 2rem);
+  border-bottom: 1px solid var(--lh-example-border);
+  background: var(--lh-example-top);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.lh-trace {
+  margin: 0;
+  padding: 0.5rem clamp(1.1rem, 3vw, 2rem);
+  list-style: none;
+}
+
+.lh-trace li {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, 0.6fr) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 1.175rem 0;
+}
+
+.lh-trace li + li {
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.lh-trace span {
+  color: var(--vp-c-text-2);
+  font-size: 0.875rem;
+}
+
+.lh-trace code {
+  overflow-wrap: anywhere;
+  color: var(--lh-purple);
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.lh-explore {
+  padding: 2.25rem 0 clamp(3.25rem, 6vw, 5.25rem);
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.lh-explore > h2 {
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.35;
+}
+
+.lh-explore-links {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem 2.5rem;
+  margin-top: 1.25rem;
+}
+
+.lh-explore-links h3 {
+  margin-bottom: 0.3rem;
+  color: var(--vp-c-brand-1);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.lh-explore-links a {
+  text-decoration: underline;
+  text-decoration-color: var(--lh-example-border);
+  text-underline-offset: 0.2em;
+}
+
+.lh-explore-links a:hover {
+  text-decoration-color: currentColor;
+}
+
+.lh-explore-links p {
+  max-width: 32ch;
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc :is(p, li) > code {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .lh-hero,
+  .lh-explore-links {
+    grid-template-columns: 1fr;
+  }
+
+  .lh-hero {
+    padding-top: 3.5rem;
+  }
+}
