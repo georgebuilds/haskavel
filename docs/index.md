@@ -35,7 +35,7 @@ const guide = withBase('/guide/getting-started.html')
     <div class="lh-explore-links">
       <article>
         <h3><a :href="guide + '#run-the-posts-app'">Run the posts app</a></h3>
-        <p>Start the in-memory server and fetch a seeded draft.</p>
+        <p>Start the live-reloading dev server and fetch a seeded draft.</p>
       </article>
       <article>
         <h3><a :href="guide + '#inspect-the-routes'">Inspect the routes</a></h3>

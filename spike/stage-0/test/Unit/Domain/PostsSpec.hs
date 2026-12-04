@@ -36,8 +36,8 @@ spec =
            in fmap unPostTitle (mkPostTitle padded) == Right core
 
     it "transitions a non-empty draft to Published and blocks double publish" $ do
-      let Right validTitle = mkPostTitle "Gate 5 Verification"
-          ts = UTCTime (fromGregorian 2026 12 3) (secondsToDiffTime 43200)
+      validTitle <- either (fail . show) pure (mkPostTitle "Gate 5 Verification")
+      let ts = UTCTime (fromGregorian 2026 12 3) (secondsToDiffTime 43200)
           draft =
             DomainPost
               { postId = PostId 10
@@ -52,6 +52,20 @@ spec =
         Right published -> do
           published.status `shouldBe` Published ts (UserId 2)
           publishPost (UserId 3) ts published `shouldBe` Left (AlreadyPublished ts)
+
+    it "rejects publishing a draft with blank body" $ do
+      validTitle <- either (fail . show) pure (mkPostTitle "Blank Body Draft")
+      let ts = UTCTime (fromGregorian 2026 12 3) (secondsToDiffTime 43200)
+          emptyDraft =
+            DomainPost
+              { postId = PostId 11
+              , authorId = UserId 1
+              , title = validTitle
+              , subtitle = Nothing
+              , body = "   \n\t  "
+              , status = Draft
+              }
+      publishPost (UserId 2) ts emptyDraft `shouldBe` Left EmptyBodyCannotPublish
   where
     _unusedNonEmpty :: NonEmptyList Char -> [Char]
     _unusedNonEmpty (NonEmpty xs) = xs

@@ -11,10 +11,14 @@ module Config
   , computeConfigFingerprint
   ) where
 
+import Control.Applicative ((<|>))
+import Control.Exception (IOException, try)
 import Crypto.Hash (SHA256 (..), hashWith)
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -37,13 +41,14 @@ data PoolConfig = PoolConfig
   deriving stock (Eq, Show)
 
 data AppConfig = AppConfig
-  { appEnv         :: Text
-  , httpPort       :: Int
-  , databaseUrl    :: ByteString
-  , sessionSecret  :: ByteString
-  , assetVersion   :: Text
-  , poolConfig     :: PoolConfig
-  , onCompileError :: CompileErrorMode
+  { appEnv           :: Text
+  , httpPort         :: Int
+  , databaseUrl      :: ByteString
+  , sessionSecret    :: ByteString
+  , assetVersion     :: Text
+  , poolConfig       :: PoolConfig
+  , onCompileError   :: CompileErrorMode
+  , runtimeTemplates :: Bool
   }
   deriving stock (Eq, Show)
 
@@ -57,21 +62,61 @@ defaultAppConfig =
     , assetVersion = "stage0-dev-v1"
     , poolConfig = PoolConfig { maxConnections = 4, idleSeconds = 5 }
     , onCompileError = PauseOnError
+    , runtimeTemplates = False
     }
+
+loadDotEnv :: IO (Map String String)
+loadDotEnv = do
+  res <- try @IOException (BS8.readFile ".env")
+  case res of
+    Left _    -> pure Map.empty
+    Right raw -> pure (parseDotEnv (TE.decodeUtf8Lenient raw))
+
+parseDotEnv :: Text -> Map String String
+parseDotEnv =
+  Map.fromList . foldr parseLine [] . T.lines
+  where
+    parseLine rawLine acc =
+      let stripped = T.strip rawLine
+       in if T.null stripped || T.isPrefixOf "#" stripped
+            then acc
+            else case T.breakOn "=" stripped of
+              (kRaw, vWithEq)
+                | not (T.null vWithEq) ->
+                    let k = T.unpack (T.strip kRaw)
+                        v = T.unpack (stripQuotes (T.strip (T.drop 1 vWithEq)))
+                     in if null k then acc else (k, v) : acc
+              _ -> acc
+
+    stripQuotes t
+      | T.length t >= 2 && T.head t == '"' && T.last t == '"'   = T.init (T.tail t)
+      | T.length t >= 2 && T.head t == '\'' && T.last t == '\'' = T.init (T.tail t)
+      | otherwise                                               = t
 
 loadConfigFromEnv :: IO AppConfig
 loadConfigFromEnv = do
-  mEnv    <- lookupEnv "APP_ENV"
-  mPort   <- lookupEnv "PORT"
-  mDbUrl  <- lookupEnv "DATABASE_URL"
-  mSecret <- lookupEnv "SESSION_SECRET"
-  mAsset  <- lookupEnv "ASSET_VERSION"
-  mPoolN  <- lookupEnv "DB_POOL_MAX_CONNECTIONS"
-  mIdle   <- lookupEnv "DB_POOL_IDLE_SECONDS"
-  mErr    <- lookupEnv "DEV_ON_COMPILE_ERROR"
+  dotEnv <- loadDotEnv
+  let getKey k = do
+        mEnv <- lookupEnv k
+        pure (mEnv <|> Map.lookup k dotEnv)
+  mEnv    <- getKey "APP_ENV"
+  mPort   <- getKey "PORT"
+  mDbUrl  <- getKey "DATABASE_URL"
+  mSecret <- getKey "SESSION_SECRET"
+  mAsset  <- getKey "ASSET_VERSION"
+  mPoolN1 <- getKey "DB_POOL_MAX_CONNECTIONS"
+  mPoolN2 <- getKey "DB_POOL_MAX"
+  mIdle   <- getKey "DB_POOL_IDLE_SECONDS"
+  mErr    <- getKey "DEV_ON_COMPILE_ERROR"
+  mRtTpl  <- getKey "DEV_RUNTIME_TEMPLATES"
   let base = defaultAppConfig
+      mPoolN = mPoolN1 <|> mPoolN2
       parseErrMode (Just "serve-stale") = ServeStaleOnError
       parseErrMode _                    = PauseOnError
+      parseBool (Just "1")    = True
+      parseBool (Just "true") = True
+      parseBool (Just "yes")  = True
+      parseBool _             = False
   pure
     AppConfig
       { appEnv = maybe base.appEnv T.pack mEnv
@@ -85,6 +130,7 @@ loadConfigFromEnv = do
             , idleSeconds = fromMaybe base.poolConfig.idleSeconds (mIdle >>= readMaybe)
             }
       , onCompileError = parseErrMode mErr
+      , runtimeTemplates = parseBool mRtTpl
       }
 
 s3DriverEnabled :: Bool

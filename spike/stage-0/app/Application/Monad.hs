@@ -15,6 +15,7 @@ module Application.Monad
   , lookupPost
   , upsertPost
   , listPostSummaries
+  , pingDatabase
   ) where
 
 import Config (AppConfig)
@@ -27,7 +28,7 @@ import Data.Map.Strict qualified as Map
 import Data.Pool (Pool)
 import Data.Text (Text)
 import Data.Time (UTCTime)
-import Database.Persist.Sql (SqlBackend)
+import Database.Persist.Sql (Single (..), SqlBackend, rawSql, runSqlPool)
 import Domain.Posts
   ( DomainPost (..)
   , PostId (..)
@@ -135,3 +136,14 @@ listPostSummaries = do
   env <- ask
   posts <- liftIO (readTVarIO env.postStore.postsVar)
   pure [PostSummary { postId = p.postId, title = unPostTitle p.title } | p <- Map.elems posts]
+
+pingDatabase :: AppM Int
+pingDatabase = do
+  env <- ask
+  case env.dbPool of
+    Nothing -> pure 0
+    Just pool -> liftIO $ do
+      rows <- runSqlPool (rawSql "SELECT 1" [] :: ReaderT SqlBackend IO [Single Int]) pool
+      case rows of
+        Single n : _ -> pure n
+        []           -> pure 0

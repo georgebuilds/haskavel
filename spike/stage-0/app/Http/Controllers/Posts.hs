@@ -1,8 +1,10 @@
 module Http.Controllers.Posts
   ( controllerHealthMarker
+  , editBannerCopy
   , index
   , edit
   , editHtmlPreview
+  , editHtmlPreviewRuntime
   , update
   , apiShow
   , apiPatch
@@ -20,7 +22,9 @@ import Application.Monad
   , upsertPost
   )
 import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
 import Domain.Posts (DomainPost (..), PostId (..), UserId (..), applyPostEdits)
 import Framework.Contract (Patch (..))
 import Framework.Web.Inertia (BrowserAction, Page, page, redirectSeeOther)
@@ -37,10 +41,16 @@ import Http.Requests.StorePost
 import Models.Publishing (PostRecord)
 import Policies.Post (Principal (..), Role (..), canEditPost)
 import Routes.Web (PostsWebRoutes (..), WebRoutes (..), webLinks)
-import Views.Posts (renderEditPostUtf8, toPostEditViewModel)
+import Views.Posts (renderEditPostRuntimeFallback, renderEditPostUtf8, toPostEditViewModel)
 
 controllerHealthMarker :: Text
 controllerHealthMarker = "posts-ok"
+
+-- | Editable banner copy exercised by Square 0.2 Edit A reload benchmarks
+-- without altering any exported function signature.
+editBannerCopy :: Text
+editBannerCopy = "controller-banner-v1"
+{-# NOINLINE editBannerCopy #-}
 
 index :: WebM (Page "Posts/Index" PostsIndexProps)
 index = do
@@ -71,7 +81,31 @@ edit pid = do
 
 editHtmlPreview :: Text -> DomainPost -> LazyByteString
 editHtmlPreview csrf domPost =
-  renderEditPostUtf8 (toPostEditViewModel csrf domPost)
+  let vm = toPostEditViewModel csrf domPost
+      bodyHtml = renderEditPostUtf8 vm
+      bannerHtml =
+        LBS.fromStrict . TE.encodeUtf8 $
+          "<div class=\"controller-banner\" data-controller-banner=\""
+            <> editBannerCopy
+            <> "\">"
+            <> editBannerCopy
+            <> "</div>"
+   in bannerHtml <> bodyHtml
+{-# NOINLINE editHtmlPreview #-}
+
+editHtmlPreviewRuntime :: Text -> Text -> DomainPost -> LazyByteString
+editHtmlPreviewRuntime rawTemplate csrf domPost =
+  let vm = toPostEditViewModel csrf domPost
+      bodyHtml = renderEditPostRuntimeFallback rawTemplate vm
+      bannerHtml =
+        LBS.fromStrict . TE.encodeUtf8 $
+          "<div class=\"controller-banner\" data-controller-banner=\""
+            <> editBannerCopy
+            <> "\">"
+            <> editBannerCopy
+            <> "</div>"
+   in bannerHtml <> bodyHtml
+{-# NOINLINE editHtmlPreviewRuntime #-}
 
 update :: Principal -> PostId -> UpdatePostInput -> WebM (Maybe BrowserAction)
 update principal pid input = do

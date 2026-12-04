@@ -1,21 +1,36 @@
 module BootStore
-  ( ReloadMode (..)
+  ( bootStoreLayoutVersion
+  , bootStoreIndex
+  , ReloadMode (..)
   , CompileDiagnostic (..)
   , ReloadStatus (..)
+  , ReloadOutcome (..)
   , InnerShell (..)
-  , bootStoreIndex
+  , readInnerShell
   , lookupInnerShell
   , writeInnerShell
   , clearInnerShell
   ) where
 
-import Control.Concurrent (ThreadId)
+import Control.Concurrent.Async (Async)
 import Control.Concurrent.STM (TVar)
 import Data.ByteString (ByteString)
+import Data.IORef (IORef)
+import Data.Pool (Pool)
 import Data.Text (Text)
+import Data.Word (Word32)
+import Database.Persist.Postgresql (SqlBackend)
 import Foreign.Store (Store (..), deleteStore, lookupStore, readStore, writeStore)
-import GHC.Word (Word32)
 import Network.Wai qualified as Wai
+
+-- | Bump whenever InnerShell fields change. If BootStore.hs appears in GHCi's
+-- recompiled module list, DevMain restarts the GHCi child cleanly instead of
+-- calling readStore across a modified memory layout.
+bootStoreLayoutVersion :: Word32
+bootStoreLayoutVersion = 1
+
+bootStoreIndex :: Word32
+bootStoreIndex = 0
 
 data ReloadMode
   = InitialBoot
@@ -42,32 +57,56 @@ data ReloadStatus
   | ShuttingDown
   deriving stock (Eq, Show)
 
+data ReloadOutcome = ReloadOutcome
+  { outcomeGeneration        :: Word32
+  , outcomeMode              :: ReloadMode
+  , outcomeInnerPort         :: Int
+  , outcomePoolRevision      :: Word32
+  , outcomeSwapMs            :: Double
+  , outcomeActiveWorkers     :: Int
+  , outcomeConfigFingerprint :: ByteString
+  , outcomeSchemaFingerprint :: ByteString
+  }
+  deriving stock (Eq, Show)
+
 data InnerShell = InnerShell
-  { shellVersion      :: Int
-  , appVar            :: TVar Wai.Application
+  { layoutVersion     :: Word32
+  , generation        :: TVar Word32
+  , poolRevision      :: TVar Word32
+  , inFlightRequests  :: TVar Int
   , statusVar         :: TVar ReloadStatus
   , configFingerprint :: TVar ByteString
   , schemaFingerprint :: TVar ByteString
-  , innerThread       :: Maybe ThreadId
-  , shutdownHook      :: IO ()
+  , dbPool            :: TVar (Pool SqlBackend)
+  , scopedWorkers     :: TVar [Async ()]
+  , currentWaiApp     :: IORef Wai.Application
+  , innerPort         :: Int
+  , innerWarpThread   :: Async ()
   }
 
-bootStoreIndex :: Word32
-bootStoreIndex = 0
+storeSlot :: Store (Word32, InnerShell)
+storeSlot = Store bootStoreIndex
 
-lookupInnerShell :: IO (Maybe InnerShell)
-lookupInnerShell = do
+readInnerShell :: IO (Maybe InnerShell)
+readInnerShell = do
   mStore <- lookupStore bootStoreIndex
   case mStore of
-    Nothing    -> pure Nothing
-    Just store -> Just <$> readStore store
+    Nothing -> pure Nothing
+    Just _  -> do
+      (ver, shell) <- readStore storeSlot
+      if ver == bootStoreLayoutVersion
+        then pure (Just shell)
+        else error "BootStore layout version mismatch; supervisor must restart GHCi."
+
+lookupInnerShell :: IO (Maybe InnerShell)
+lookupInnerShell = readInnerShell
 
 writeInnerShell :: InnerShell -> IO ()
-writeInnerShell = writeStore (Store bootStoreIndex)
+writeInnerShell shell = writeStore storeSlot (bootStoreLayoutVersion, shell)
 
 clearInnerShell :: IO ()
 clearInnerShell = do
   mStore <- lookupStore bootStoreIndex
   case mStore of
     Nothing -> pure ()
-    Just _  -> deleteStore (Store bootStoreIndex :: Store InnerShell)
+    Just _  -> deleteStore storeSlot

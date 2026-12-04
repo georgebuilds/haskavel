@@ -15,11 +15,13 @@ module Models.Publishing
   , PostRecordId
   , EntityField (..)
   , Key (..)
+  , entityDefs
   , selectPostsByAuthor
   , postRecordToDomain
   ) where
 
 import Control.Monad.IO.Class (MonadIO)
+import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Database.Esqueleto.Experimental
@@ -33,9 +35,8 @@ import Database.Esqueleto.Experimental
   , (==.)
   , (^.)
   )
+import Database.Persist (EntityDef, entityDef)
 import Database.Persist.Sql (EntityField, Key, fromSqlKey)
-import Data.Proxy (Proxy (..))
-import Database.Persist (entityDef)
 import Database.Persist.TH (mkPersistWith, persistLowerCase, share, sqlSettings)
 import Domain.Posts
   ( DomainPost (..)
@@ -63,6 +64,9 @@ PostRecord sql=posts
   updatedAt UTCTime
   deriving Eq Show
 |]
+
+entityDefs :: [EntityDef]
+entityDefs = [entityDef (Proxy :: Proxy PostRecord)]
 
 selectPostsByAuthor :: MonadIO m => AccountRecordId -> SqlPersistT m [Entity PostRecord]
 selectPostsByAuthor authorKey =

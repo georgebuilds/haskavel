@@ -15,11 +15,14 @@ module Models.Accounts
   , AccountRecordId
   , EntityField (..)
   , Key (..)
+  , entityDefs
   , toDomainUserId
   ) where
 
+import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Time (UTCTime)
+import Database.Persist (EntityDef, entityDef)
 import Database.Persist.Sql (EntityField, Key, fromSqlKey)
 import Database.Persist.TH (mkPersist, persistLowerCase, share, sqlSettings)
 import Domain.Posts (UserId (..))
@@ -35,6 +38,9 @@ AccountRecord sql=accounts
   UniqueAccountEmail email
   deriving Eq Show
 |]
+
+entityDefs :: [EntityDef]
+entityDefs = [entityDef (Proxy :: Proxy AccountRecord)]
 
 toDomainUserId :: AccountRecordId -> UserId
 toDomainUserId key = UserId (fromSqlKey key)
