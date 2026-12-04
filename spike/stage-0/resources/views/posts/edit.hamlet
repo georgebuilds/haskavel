@@ -1,20 +1,36 @@
-<section class="post-edit-shell" data-marker="hamlet-v1">
-  <header>
-    <h1>Edit Post
-    <p class="subtitle">#{statusSummary viewModel}
-  <form method="post" action=@{updateRoute viewModel}>
-    <input type="hidden" name="_method" value="PUT">
-    <input type="hidden" name="_token" value="#{csrfToken viewModel}">
-    <div class="field">
-      <label for="post-title">Title
-      <input id="post-title" name="title" type="text" value="#{titleText viewModel}">
-    $maybe subtitle <- subtitleText viewModel
-      <div class="field">
-        <label for="post-subtitle">Subtitle
-        <input id="post-subtitle" name="subtitle" type="text" value="#{subtitle}">
-    <div class="field">
-      <label for="post-body">Body
-      <textarea id="post-body" name="body">#{bodyText viewModel}
-    <div class="actions">
-      <a href=@{indexRoute viewModel}>Back to posts
-      <button type="submit">Save changes
+<form #post-edit-form .lh-form
+  data-marker="hamlet-v1"
+  method="post"
+  action=@{RoutePostUpdate viewModel.postId}
+  hx-post=@{RoutePostUpdate viewModel.postId}
+  hx-target="#post-edit-form"
+  hx-swap="outerHTML">
+  #{csrfHiddenInput viewModel.csrfToken}
+  #{methodOverrideInput "PUT"}
+
+  <div .lh-form-header>
+    <h1>Edit post: #{viewModel.titleText}
+    <a .lh-back-link href=@{RoutePostsIndex}>Back to all posts
+
+  <aside .lh-editorial-bar aria-labelledby="editorial-bar-heading" data-controller="autosave" data-autosave-delay-value="1500">
+    <div .lh-editorial-bar__lead>
+      <svg .lh-icon viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+        <path fill-rule="evenodd" d="M10 2a8 8 0 100 16 8 8 0 000-16zm.75 4.75a.75.75 0 00-1.5 0v3.5l2.25 1.35a.75.75 0 10.75-1.3l-1.5-.9V6.75z" clip-rule="evenodd">
+      <div>
+        <h2 #editorial-bar-heading .lh-editorial-bar__title>Autosave protection active
+        <p #editorial-bar-hint .lh-editorial-bar__hint>Draft revisions stay local until you publish.
+    <div .lh-editorial-bar__actions role="toolbar" aria-describedby="editorial-bar-hint">
+      <button type="button" .lh-btn .lh-btn-ghost data-action="autosave#revert" disabled>
+        Revert unsaved changes
+      <span .lh-sync-pill data-autosave-target="indicator" hidden>Syncing...
+
+  ^{fieldInputHamlet titleField}
+  ^{fieldInputHamlet subtitleField}
+  ^{fieldInputHamlet embargoField}
+  ^{fieldInputHamlet wordBudgetField}
+  ^{fieldTextareaHamlet 8 bodyField}
+
+  <div .lh-form-footer>
+    <span .lh-status-badge>Status: #{statusLabel viewModel.status}
+    <a .lh-link-secondary href=@?{(RoutePostEdit viewModel.postId, [("preview", "1")])}>Preview Inertia editor
+    <button type="submit" .lh-btn .lh-btn-primary>Save changes

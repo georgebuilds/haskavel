@@ -1,0 +1,14 @@
+$doctype 5
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Published: #{titleStr}
+  <body style="font-family: sans-serif; line-height: 1.5;">
+    <p>Hello #{vm.recipientName},
+    <p>Your post <strong>#{titleStr}</strong> was published at #{publishedIso}.
+    $maybe sub <- vm.postSubtitle
+      <blockquote>#{sub}
+    <p>
+      <a href=@{RoutePostEdit vm.postId}>Review published post in Editorial Console
+    <hr>
+    <p style="font-size: 12px;">Notification reference: #{vm.idempotencyKey} (schema v#{vm.payloadVersion})

@@ -19,6 +19,7 @@ module Application.Monad
   , lookupPostOr404
   , upsertPost
   , savePostPatch
+  , savePostPatchWithBody
   , listPostSummaries
   , pingDatabase
   , TxM
@@ -33,7 +34,7 @@ module Application.Monad
   ) where
 
 import Config (AppConfig)
-import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO)
+import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVar, readTVarIO, throwSTM, writeTVar)
 import Control.Exception (Exception, throwIO)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Reader (MonadReader, ReaderT (..), ask, runReaderT)
@@ -232,34 +233,40 @@ savePostPatch ::
   PostStatus ->
   Int64 ->
   AppM StoredPost
-savePostPatch pid newTitle subPatch embargoPatch newStatus newBudget = do
+savePostPatch pid newTitle subPatch embargoPatch newStatus newBudget =
+  savePostPatchWithBody pid newTitle subPatch embargoPatch newStatus newBudget Nothing
+
+savePostPatchWithBody ::
+  PostId ->
+  PostTitle ->
+  Patch Text ->
+  Patch Day ->
+  PostStatus ->
+  Int64 ->
+  Maybe Text ->
+  AppM StoredPost
+savePostPatchWithBody pid newTitle subPatch embargoPatch newStatus newBudget newBody = do
   env <- ask
-  mExisting <- lookupStoredPost pid
-  existing <- case mExisting of
-    Just sp -> pure sp
-    Nothing -> liftIO (throwIO (NotFoundError "Post not found"))
   now <- liftIO env.nowUtc
-  let nextSub = case subPatch of
-        Keep  -> existing.domainPost.subtitle
-        Clear -> Nothing
-        Set s -> Just s
-      nextEmbargo = case embargoPatch of
-        Keep  -> existing.embargoDate
-        Clear -> Nothing
-        Set d -> Just d
-      updatedDomain =
-        (applyPostEdits newTitle nextSub existing.domainPost.body existing.domainPost)
-          { status = newStatus }
-      updatedStored =
-        existing
-          { domainPost = updatedDomain
-          , embargoDate = nextEmbargo
-          , wordBudget = newBudget
-          , updatedAt = now
-          }
-  liftIO . atomically $
-    modifyTVar' env.postStore.postsVar (Map.insert pid updatedStored)
-  pure updatedStored
+  liftIO . atomically $ do
+    posts <- readTVar env.postStore.postsVar
+    existing <- maybe (throwSTM (NotFoundError "Post not found")) pure (Map.lookup pid posts)
+    let original = existing.domainPost
+        nextSub = applyPatch subPatch original.subtitle
+        nextBody = maybe original.body id newBody
+        updated =
+          existing
+            { domainPost = (applyPostEdits newTitle nextSub nextBody original) { status = newStatus }
+            , embargoDate = applyPatch embargoPatch existing.embargoDate
+            , wordBudget = newBudget
+            , updatedAt = now
+            }
+    writeTVar env.postStore.postsVar (Map.insert pid updated posts)
+    pure updated
+  where
+    applyPatch Keep existing = existing
+    applyPatch Clear _ = Nothing
+    applyPatch (Set value) _ = Just value
 
 listPostSummaries :: AppM [PostSummary]
 listPostSummaries = do

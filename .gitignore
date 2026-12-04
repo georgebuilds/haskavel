@@ -3,6 +3,7 @@
 
 # Haskell / Cabal local build outputs and machine-local overrides.
 dist-newstyle/
+dist-newstyle-*/
 dist-bench*/
 cabal.project.local
 cabal.project.local~

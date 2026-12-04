@@ -81,6 +81,9 @@ spec =
       lookup "Vary" (simpleHeaders resp) `shouldBe` Just "X-Inertia"
       let bodyTxt = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody resp))
       T.isInfixOf "<div id=\"app\"></div>" bodyTxt `shouldBe` True
+      T.isInfixOf "<template id=\"stage0-hamlet-preview\">" bodyTxt `shouldBe` True
+      T.isInfixOf "data-controller-banner=\"controller-banner-v1\"" bodyTxt `shouldBe` True
+      T.count "<!DOCTYPE html>" bodyTxt `shouldBe` 1
       T.isInfixOf "<script type=\"application/json\" data-page=\"app\">" bodyTxt `shouldBe` True
       let setCookies = [TE.decodeUtf8Lenient v | (k, v) <- simpleHeaders resp, k == "Set-Cookie"]
       any (\c -> T.isPrefixOf "lh_session=" c && T.isInfixOf "HttpOnly" c && T.isInfixOf "SameSite=Lax" c) setCookies `shouldBe` True

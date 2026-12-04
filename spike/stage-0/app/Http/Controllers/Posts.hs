@@ -47,7 +47,8 @@ import Http.Requests.StorePost
 import Models.Publishing (PostRecord)
 import Policies.Post (Principal (..), Role (..))
 import Routes.Web (PostsWebRoutes (..), WebRoutes (..), webLinks)
-import Views.Posts (renderEditPostRuntimeFallback, renderEditPostUtf8, toPostEditViewModel)
+import Text.Blaze.Html.Renderer.Utf8 (renderHtml)
+import Views.Posts (renderEditPostDevReload, renderEditPostUtf8, toPostEditViewModel)
 
 controllerHealthMarker :: Text
 controllerHealthMarker = "posts-ok"
@@ -84,31 +85,23 @@ edit pid = do
 
 editHtmlPreview :: Text -> DomainPost -> LazyByteString
 editHtmlPreview csrf domPost =
-  let vm = toPostEditViewModel csrf domPost
-      bodyHtml = renderEditPostUtf8 vm
-      bannerHtml =
-        LBS.fromStrict . TE.encodeUtf8 $
-          "<div class=\"controller-banner\" data-controller-banner=\""
-            <> editBannerCopy
-            <> "\">"
-            <> editBannerCopy
-            <> "</div>"
-   in bannerHtml <> bodyHtml
+  renderEditBanner editBannerCopy <> renderEditPostUtf8 (toPostEditViewModel csrf domPost)
 {-# NOINLINE editHtmlPreview #-}
 
-editHtmlPreviewRuntime :: Text -> Text -> DomainPost -> LazyByteString
-editHtmlPreviewRuntime rawTemplate csrf domPost =
-  let vm = toPostEditViewModel csrf domPost
-      bodyHtml = renderEditPostRuntimeFallback rawTemplate vm
-      bannerHtml =
-        LBS.fromStrict . TE.encodeUtf8 $
-          "<div class=\"controller-banner\" data-controller-banner=\""
-            <> editBannerCopy
-            <> "\">"
-            <> editBannerCopy
-            <> "</div>"
-   in bannerHtml <> bodyHtml
+editHtmlPreviewRuntime :: Text -> DomainPost -> IO LazyByteString
+editHtmlPreviewRuntime csrf domPost = do
+  html <- renderEditPostDevReload "resources/views/posts/edit-runtime.hamlet" (toPostEditViewModel csrf domPost)
+  pure (renderEditBanner editBannerCopy <> renderHtml html)
 {-# NOINLINE editHtmlPreviewRuntime #-}
+
+renderEditBanner :: Text -> LazyByteString
+renderEditBanner bannerCopy =
+  LBS.fromStrict . TE.encodeUtf8 $
+    "<div class=\"controller-banner\" data-controller-banner=\""
+      <> bannerCopy
+      <> "\">"
+      <> bannerCopy
+      <> "</div>"
 
 update :: PostId -> UpdatePostInput -> WebM BrowserAction
 update pid rawInput =

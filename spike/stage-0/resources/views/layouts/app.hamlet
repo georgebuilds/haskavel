@@ -1,0 +1,16 @@
+$doctype 5
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>#{layout.pageTitle}
+    #{assetsHtml}
+  <body .lh-shell>
+    <header .lh-topbar>
+      <a .lh-brand href=@{RoutePostsIndex}>Editorial Console
+    $maybe msg <- layout.flashBanner.flashSuccessText
+      <div .lh-flash .lh-flash-ok role="status">#{msg}
+    $maybe msg <- layout.flashBanner.flashErrorText
+      <div .lh-flash .lh-flash-err role="alert">#{msg}
+    <main .lh-main #main-content>
+      ^{bodyUrl}

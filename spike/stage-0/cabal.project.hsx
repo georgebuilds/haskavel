@@ -1,0 +1,4 @@
+import: cabal.project
+
+package spike-app
+  flags: +with-hsx

@@ -1,0 +1,8 @@
+<form #post-edit-form .lh-form data-marker="hamlet-runtime-v1" method="post" action="#{updateUrl}">
+  <input type="hidden" name="_token" value="#{csrfToken}">
+  <input type="hidden" name="_method" value="PUT">
+  <div .lh-form-header>
+    <h1>Edit post: #{titleText}
+    <a .lh-back-link href="#{indexUrl}">Back to all posts
+  <div .lh-form-footer>
+    <button type="submit" .lh-btn .lh-btn-primary>Save changes

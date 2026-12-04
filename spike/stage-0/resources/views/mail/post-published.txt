@@ -1,0 +1,6 @@
+Hello #{vm.recipientName},
+
+Your post "#{titleStr}" was published at #{publishedIso}.
+
+Review published post: @{RoutePostEdit vm.postId}
+Notification reference: #{vm.idempotencyKey} (schema v#{vm.payloadVersion})

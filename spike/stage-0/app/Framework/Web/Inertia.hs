@@ -67,6 +67,7 @@ data InertiaRuntime = InertiaRuntime
   , csrfToken          :: Text
   , secureCookies      :: Bool
   , htmlCompanionShell :: Wai.Request -> IO (Maybe LazyByteString)
+  , renderRootShell    :: Value -> Maybe LazyByteString -> LazyByteString
   }
 
 instance HasLink (InertiaGet pageId props) where
@@ -143,7 +144,7 @@ serveInertiaGet compName rt req handlerAction = do
         then pure $ Wai.responseLBS status200 ([(hContentType, "application/json; charset=utf-8"), ("X-Inertia", "true"), ("Vary", "X-Inertia")] <> cookieHdrs) (Aeson.encode pageEnvelope)
         else do
           mCompanion <- liftIO (rt.htmlCompanionShell req)
-          pure $ Wai.responseLBS status200 ([(hContentType, "text/html; charset=utf-8"), ("Vary", "X-Inertia")] <> cookieHdrs) (renderInertiaDocument pageEnvelope mCompanion)
+          pure $ Wai.responseLBS status200 ([(hContentType, "text/html; charset=utf-8"), ("Vary", "X-Inertia")] <> cookieHdrs) (rt.renderRootShell pageEnvelope mCompanion)
 
 instance (ReflectMethod method, HasContract req, HasContextEntry ctx InertiaRuntime) => HasServer (BrowserForm method req) ctx where
   type ServerT (BrowserForm method req) m = req -> m BrowserAction

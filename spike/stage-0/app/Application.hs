@@ -30,6 +30,7 @@ import BootStore
   , readInnerShell
   , writeInnerShell
   )
+import Control.Applicative ((<|>))
 import Config
   ( AppConfig (..)
   , PoolConfig (..)
@@ -62,37 +63,56 @@ import Crypto.Hash (SHA256 (..), hashWith)
 import Data.Aeson (Value, encode, object, (.=))
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (traverse_)
 import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Pool (Pool, destroyAllResources)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Data.Time (getCurrentTime)
+import Data.Time (defaultTimeLocale, getCurrentTime, parseTimeM)
 import Data.Word (Word32, Word64)
 import Database.Persist.Postgresql (createPostgresqlPool)
 import Database.Persist.Sql (Single (..), SqlBackend, rawSql, runSqlPool)
-import Domain.Posts (PostId (..))
+import Domain.Posts (DomainPost (..), PostId (..))
+import Framework.Contract (Patch (..))
 import Framework.Web.Inertia (InertiaRuntime (..))
 import Framework.Web.Session
-  ( SessionHandle
+  ( SessionHandle (..)
   , newInMemorySessionStore
   , resolveOrInitSession
+  , sessionSetCookieHeaders
+  , verifyCsrfConstantTime
   )
+import Framework.Web.View (AppRoute (..), AssetEnv (..), renderAppRoute)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (GCDetails (..), RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import Http.Controllers.Posts qualified as PostsController
+import Http.Requests.StorePost (UpdatePostInput (..), ValidatedPostPatch (..), validateUpdatePost)
 import Models.Accounts qualified as ModelsAccounts
 import Models.Publishing qualified as ModelsPublishing
 import Network.HTTP.Types
-  ( hContentType
+  ( Header
+  , hContentType
+  , hLocation
   , methodGet
   , methodPost
+  , mkStatus
+  , parseSimpleQuery
   , status200
+  , status303
+  , status404
+  , status422
   )
+import Text.Blaze.Html.Renderer.Utf8 (renderHtml)
+import Views.InertiaRoot (InertiaRootViewModel (..), renderInertiaRoot)
+import Views.Posts (PostEditViewModel (..), renderEditPostResponse, toPostEditViewModel)
 import Network.Socket
   ( AddrInfo (..)
   , AddrInfoFlag (AI_PASSIVE)
@@ -279,34 +299,144 @@ renderEditCompanion env csrf req =
             Nothing -> pure Nothing
             Just domPost ->
               if env.config.runtimeTemplates
-                then do
-                  rawTpl <- TE.decodeUtf8Lenient <$> BS8.readFile "resources/views/posts/edit.hamlet"
-                  pure (Just (PostsController.editHtmlPreviewRuntime rawTpl csrf domPost))
+                then Just <$> PostsController.editHtmlPreviewRuntime csrf domPost
                 else pure (Just (PostsController.editHtmlPreview csrf domPost))
     _ -> pure Nothing
 
 buildWaiApp :: AppEnv -> Wai.Application
 buildWaiApp env req respond = do
   (sh, csrf) <- resolveOrInitSession env.sessionStore env.config.sessionSecret req
-  let runtime =
-        InertiaRuntime
-          { assetVersion = env.assetVersion
-          , sessionHandle = sh
-          , csrfToken = csrf
-          , secureCookies = False
-          , htmlCompanionShell = renderEditCompanion env csrf
-          }
-      ctx = runtime :. EmptyContext
-      ctxProxy = Proxy :: Proxy '[InertiaRuntime]
-      webHandlerServer :: ServerT (NamedRoutes WebRoutes) Handler
-      webHandlerServer =
-        hoistServerWithContext (Proxy @(NamedRoutes WebRoutes)) ctxProxy (hoistWebMToHandler env sh) webRoutesServer
-      apiHandlerServer :: ServerT (NamedRoutes ApiRoutes) Handler
-      apiHandlerServer =
-        hoistServerWithContext (Proxy @(NamedRoutes ApiRoutes)) ctxProxy (hoistAppMToHandler env) apiRoutesServer
-      rootServer :: ServerT RootApi Handler
-      rootServer = healthHandler :<|> webHandlerServer :<|> apiHandlerServer
-  serveWithContext (Proxy @RootApi) ctx rootServer req respond
+  let cookieHdrs = sessionSetCookieHeaders False sh.secret sh.sessionId csrf
+      isHtmx = lookup "HX-Request" (Wai.requestHeaders req) == Just "true"
+      isFormPost =
+        Wai.requestMethod req == methodPost
+          && maybe False ("application/x-www-form-urlencoded" `BS.isPrefixOf`) (lookup hContentType (Wai.requestHeaders req))
+  case (Wai.requestMethod req, Wai.pathInfo req) of
+    (m, ["html", "posts", pidTxt, "edit"]) | m == methodGet ->
+      case PostId <$> readMaybe (T.unpack pidTxt) of
+        Nothing -> respond (Wai.responseLBS status404 [(hContentType, "text/plain; charset=utf-8")] "Invalid post id")
+        Just pid -> do
+          mSp <- runAppM env (lookupStoredPost pid)
+          case mSp of
+            Nothing -> respond (Wai.responseLBS status404 [(hContentType, "text/plain; charset=utf-8")] "Post not found")
+            Just sp ->
+              respond $
+                Wai.responseLBS status200 (htmlFormHeaders cookieHdrs)
+                  (renderHtml (renderEditPostResponse isHtmx (storedPostForm csrf sp)))
+    (_, ["posts", pidTxt]) | isFormPost ->
+      handleHtmlPostForm env csrf cookieHdrs isHtmx pidTxt req respond
+    _ -> do
+      let runtime =
+            InertiaRuntime
+              { assetVersion = env.assetVersion
+              , sessionHandle = sh
+              , csrfToken = csrf
+              , secureCookies = False
+              -- Servant consumes path segments before it calls the leaf handler.
+              , htmlCompanionShell = const (renderEditCompanion env csrf req)
+              , renderRootShell = \pageObj mCompanion ->
+                  renderInertiaRoot
+                    InertiaRootViewModel
+                      { pageTitle = "Laravel Haskell"
+                      , assetEnv = ViteDevServer "http://127.0.0.1:5173"
+                      , encodedPageJson = encode pageObj
+                      , companionHtml = mCompanion
+                      }
+              }
+          ctx = runtime :. EmptyContext
+          ctxProxy = Proxy :: Proxy '[InertiaRuntime]
+          webHandlerServer :: ServerT (NamedRoutes WebRoutes) Handler
+          webHandlerServer =
+            hoistServerWithContext (Proxy @(NamedRoutes WebRoutes)) ctxProxy (hoistWebMToHandler env sh) webRoutesServer
+          apiHandlerServer :: ServerT (NamedRoutes ApiRoutes) Handler
+          apiHandlerServer =
+            hoistServerWithContext (Proxy @(NamedRoutes ApiRoutes)) ctxProxy (hoistAppMToHandler env) apiRoutesServer
+          rootServer :: ServerT RootApi Handler
+          rootServer = healthHandler :<|> webHandlerServer :<|> apiHandlerServer
+      serveWithContext (Proxy @RootApi) ctx rootServer req respond
+
+htmlFormHeaders :: [Header] -> [Header]
+htmlFormHeaders cookies = [(hContentType, "text/html; charset=utf-8"), ("Vary", "HX-Request")] <> cookies
+
+storedPostForm :: Text -> StoredPost -> PostEditViewModel
+storedPostForm csrf sp =
+  (toPostEditViewModel csrf sp.domainPost)
+    { embargoDateText = T.pack . show <$> sp.embargoDate
+    , wordBudgetText = T.pack (show sp.wordBudget)
+    }
+
+handleHtmlPostForm ::
+  AppEnv ->
+  Text ->
+  [Header] ->
+  Bool ->
+  Text ->
+  Wai.Request ->
+  (Wai.Response -> IO Wai.ResponseReceived) ->
+  IO Wai.ResponseReceived
+handleHtmlPostForm env expectedCsrf cookieHdrs isHtmx pidTxt req respond = do
+  rawBody <- Wai.strictRequestBody req
+  let params = Map.fromList [(TE.decodeUtf8Lenient k, TE.decodeUtf8Lenient v) | (k, v) <- parseSimpleQuery (LBS.toStrict rawBody)]
+      providedToken = fromMaybe "" (Map.lookup "_token" params)
+      methodOverride = T.toUpper (fromMaybe "POST" (Map.lookup "_method" params))
+  if not (verifyCsrfConstantTime expectedCsrf providedToken)
+    then respond (Wai.responseLBS (mkStatus 419 "Page Expired") [(hContentType, "text/plain; charset=utf-8")] "CSRF token mismatch (419 Page Expired).")
+    else
+      case (methodOverride, PostId <$> readMaybe (T.unpack pidTxt)) of
+        ("PUT", Just pid) -> do
+          mSp <- runAppM env (lookupStoredPost pid)
+          case mSp of
+            Nothing -> respond (Wai.responseLBS status404 [(hContentType, "text/plain; charset=utf-8")] "Post not found")
+            Just sp -> do
+              let original = storedPostForm expectedCsrf sp
+                  rawTitle = Map.findWithDefault "" "title" params
+                  rawSubtitle = Map.lookup "subtitle" params
+                  rawEmbargo = Map.lookup "embargoDate" params
+                  rawBudget = Map.findWithDefault original.wordBudgetText "wordBudget" params
+                  rawBodyText = Map.lookup "body" params
+                  embargoPatch = case T.strip <$> rawEmbargo of
+                    Nothing -> Right Keep
+                    Just "" -> Right Clear
+                    Just value -> case parseTimeM True defaultTimeLocale "%F" (T.unpack value) of
+                      Just day -> Right (Set day)
+                      Nothing -> Left (Map.singleton "embargoDate" "Enter a date in YYYY-MM-DD format.")
+                  subtitlePatch = case T.strip <$> rawSubtitle of
+                    Nothing -> Keep
+                    Just "" -> Clear
+                    Just value -> Set value
+                  validate = do
+                    embargo <- embargoPatch
+                    budget <- maybe (Left (Map.singleton "wordBudget" "Enter an integer word budget.")) Right (readMaybe (T.unpack rawBudget))
+                    validateUpdatePost (UpdatePostInput rawTitle subtitlePatch embargo sp.domainPost.status budget)
+              case validate of
+                Left errors -> do
+                  let vm = original
+                        { titleText = rawTitle
+                        , subtitleText = rawSubtitle <|> original.subtitleText
+                        , embargoDateText = rawEmbargo <|> original.embargoDateText
+                        , wordBudgetText = rawBudget
+                        , bodyText = fromMaybe original.bodyText rawBodyText
+                        , fieldErrors = errors
+                        }
+                  respond $
+                    Wai.responseLBS status422 (htmlFormHeaders cookieHdrs)
+                      (renderHtml (renderEditPostResponse isHtmx vm))
+                Right patch -> do
+                  saved <- runAppM env $
+                    savePostPatchWithBody pid patch.validTitle patch.validSubtitle patch.validEmbargoDate patch.validStatus patch.validWordBudget rawBodyText
+                  if isHtmx
+                    then
+                      respond $
+                        Wai.responseLBS status200 (htmlFormHeaders cookieHdrs)
+                          (renderHtml (renderEditPostResponse True (storedPostForm expectedCsrf saved)))
+                    else
+                      respond $
+                        Wai.responseLBS
+                          status303
+                          ((hLocation, TE.encodeUtf8 (renderAppRoute (RouteHtmlPostEdit pid) [])) : cookieHdrs)
+                          ""
+        _ ->
+          respond (Wai.responseLBS status404 [(hContentType, "text/plain; charset=utf-8")] "Unsupported HTML form target")
 
 spawnScopedWorker :: IO (Async ())
 spawnScopedWorker =

@@ -9,7 +9,7 @@ optimization: 1
 
 package spike-app
   optimization: False
-  flags: -with-s3
+  flags: -with-s3 -with-hsx
   ghc-options:
     -Wall
     -Wcompat

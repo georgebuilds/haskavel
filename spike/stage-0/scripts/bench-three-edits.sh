@@ -17,13 +17,16 @@ mkdir -p "$OUT_DIR"
 
 CTRL_FILE="app/Http/Controllers/Posts.hs"
 HAMLET_FILE="resources/views/posts/edit.hamlet"
+RUNTIME_HAMLET_FILE="resources/views/posts/edit-runtime.hamlet"
 MODEL_FILE="app/Models/Publishing.hs"
 
 BAK_CTRL="$(mktemp "$SPIKE_DIR/.Posts.hs.3editbak.XXXXXX")"
 BAK_HAMLET="$(mktemp "$SPIKE_DIR/.edit.hamlet.3editbak.XXXXXX")"
+BAK_RUNTIME_HAMLET="$(mktemp "$SPIKE_DIR/.edit-runtime.hamlet.3editbak.XXXXXX")"
 BAK_MODEL="$(mktemp "$SPIKE_DIR/.Publishing.hs.3editbak.XXXXXX")"
 cp "$CTRL_FILE" "$BAK_CTRL"
 cp "$HAMLET_FILE" "$BAK_HAMLET"
+cp "$RUNTIME_HAMLET_FILE" "$BAK_RUNTIME_HAMLET"
 cp "$MODEL_FILE" "$BAK_MODEL"
 
 DEV_PID=""
@@ -34,6 +37,7 @@ cleanup() {
   fi
   [[ -f "$BAK_CTRL" ]] && mv "$BAK_CTRL" "$CTRL_FILE"
   [[ -f "$BAK_HAMLET" ]] && mv "$BAK_HAMLET" "$HAMLET_FILE"
+  [[ -f "$BAK_RUNTIME_HAMLET" ]] && mv "$BAK_RUNTIME_HAMLET" "$RUNTIME_HAMLET_FILE"
   [[ -f "$BAK_MODEL" ]] && mv "$BAK_MODEL" "$MODEL_FILE"
 }
 trap cleanup EXIT
@@ -156,7 +160,11 @@ def run_case(name, iterations, mutate_fn, expected_mode, verify_body_fn, forbidd
         code, hdr, body, t_http = get_edit_page()
         t1 = time.monotonic()
         assert code == 200, f"{name} iter {i}: HTTP {code}"
-        assert verify_body_fn(body, marker), f"{name} iter {i}: marker {marker} not found in body"
+        if not verify_body_fn(body, marker):
+            response_path = os.path.join(os.path.dirname(out_path), "unexpected-edit-response.html")
+            with open(response_path, "w", encoding="utf-8") as response:
+                response.write(body)
+            raise AssertionError(f"{name} iter {i}: marker {marker} missing in {response_path}")
         assert st["lastReloadMode"] == expected_mode, f"{name} iter {i}: expected mode {expected_mode}, got {st['lastReloadMode']}"
         if expected_mode == "rebuilt":
             assert st["poolRevision"] == prev_pool + 1, f"{name} iter {i}: expected poolRevision increment"
@@ -213,12 +221,12 @@ edit_b1_runs = run_case(
         atomic_write(
             hamlet_file,
             hamlet_orig.replace(
-                "<h1>Edit Post",
-                f"<h1>Edit Post B1-{i} (#{{titleText viewModel}})",
+                "<h1>Edit post:",
+                f"<h1>Edit post B1-{i}:",
                 1,
             ),
         ),
-        f"Edit Post B1-{i} (Welcome to Laravel Haskell)",
+        f"Edit post B1-{i}: Welcome to Laravel Haskell",
     ),
     "compatible",
     lambda body, marker: marker in body,
@@ -259,7 +267,7 @@ stop_dev
 echo "=== Starting spike-dev (Edit B2 runtime template comparison mode) ==="
 start_dev 1 "$OUT_DIR/three-edits-runtime.log"
 
-python3 - "$PORT" "$HAMLET_FILE" "$BAK_HAMLET" "$OUT_DIR/runtime-runs.json" <<'PY'
+python3 - "$PORT" "$RUNTIME_HAMLET_FILE" "$BAK_RUNTIME_HAMLET" "$OUT_DIR/runtime-runs.json" <<'PY'
 import json
 import os
 import sys
@@ -307,8 +315,8 @@ def wait_next_gen(prev_gen):
 runs = []
 for i in range(1, 6):
     prev_gen = get_status()["generation"]
-    marker = f"Edit Post Runtime B2-{i}"
-    t0 = atomic_write(hamlet_file, hamlet_orig.replace("<h1>Edit Post", f"<h1>{marker}", 1))
+    marker = f"hamlet-runtime-b2-{i}"
+    t0 = atomic_write(hamlet_file, hamlet_orig.replace("hamlet-runtime-v1", marker, 1))
     st, t_ready = wait_next_gen(prev_gen)
     code, body, t_http = get_edit_page()
     t1 = time.monotonic()
