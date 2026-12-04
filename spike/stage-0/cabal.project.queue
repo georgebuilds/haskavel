@@ -1,0 +1,8 @@
+import: cabal.project
+
+package spike-app
+  flags: +with-queue-candidates
+
+-- Evaluated strictly in an isolated build directory so default cabal.project.freeze stays untouched:
+--   cabal build all --project-file=cabal.project.queue --builddir=dist-newstyle-queue --dry-run
+--   python3 scripts/audit-plan.py --plan dist-newstyle-queue/cache/plan.json

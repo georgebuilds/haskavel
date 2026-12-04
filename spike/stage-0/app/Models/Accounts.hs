@@ -17,24 +17,26 @@ module Models.Accounts
   , Key (..)
   , entityDefs
   , toDomainUserId
+  , loadAccountById
   ) where
 
+import Control.Monad.IO.Class (MonadIO)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Time (UTCTime)
-import Database.Persist (EntityDef, entityDef)
-import Database.Persist.Sql (EntityField, Key, fromSqlKey)
+import Database.Persist (EntityDef, entityDef, get)
+import Database.Persist.Sql (EntityField, Key, SqlPersistT, fromSqlKey, toSqlKey)
 import Database.Persist.TH (mkPersist, persistLowerCase, share, sqlSettings)
 import Domain.Posts (UserId (..))
 
 share
   [mkPersist sqlSettings]
   [persistLowerCase|
-AccountRecord sql=accounts
+AccountRecord sql=account_record
   email Text
-  displayName Text
-  roleTag Text
-  createdAt UTCTime
+  displayName Text sql=display_name
+  roleTag Text sql=role_tag default='author'
+  createdAt UTCTime sql=created_at default=now()
   UniqueAccountEmail email
   deriving Eq Show
 |]
@@ -44,3 +46,6 @@ entityDefs = [entityDef (Proxy :: Proxy AccountRecord)]
 
 toDomainUserId :: AccountRecordId -> UserId
 toDomainUserId key = UserId (fromSqlKey key)
+
+loadAccountById :: MonadIO m => UserId -> SqlPersistT m (Maybe AccountRecord)
+loadAccountById uid = get (toSqlKey uid.unUserId)

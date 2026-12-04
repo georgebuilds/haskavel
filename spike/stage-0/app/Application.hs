@@ -8,6 +8,7 @@ module Application
   , acquireAppResources
   , releaseAppResources
   , withAppResources
+  , mkLiveAppEnv
   , withDevApp
   , runTinker
   , mkApplication
@@ -170,12 +171,14 @@ withAppResources cfg = bracket (acquireAppResources cfg) releaseAppResources
 mkLiveAppEnv :: AppResources -> IO AppEnv
 mkLiveAppEnv resources = do
   posts <- newSeededPostStore
+  sink <- newTVarIO []
   pure
     AppEnv
       { config = resources.config
       , dbPool = Just resources.dbPool
       , sessionStore = resources.sessionStore
       , postStore = posts
+      , mailSink = sink
       , assetVersion = resources.assetVersion
       , nowUtc = getCurrentTime
       }
@@ -202,12 +205,14 @@ mkTestApplication = do
   let cfg = defaultAppConfig
   sessions <- newInMemorySessionStore
   posts <- newSeededPostStore
+  sink <- newTVarIO []
   let env =
         AppEnv
           { config = cfg
           , dbPool = Nothing
           , sessionStore = sessions
           , postStore = posts
+          , mailSink = sink
           , assetVersion = cfg.assetVersion
           , nowUtc = getCurrentTime
           }

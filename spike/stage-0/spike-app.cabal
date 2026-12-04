@@ -18,6 +18,11 @@ flag with-s3
   default:     False
   manual:      True
 
+flag with-queue-candidates
+  description: Enable isolated qualification of Hackage PostgreSQL queue candidates
+  default:     False
+  manual:      True
+
 common shared-opts
   default-language: GHC2021
   default-extensions:
@@ -50,11 +55,15 @@ library
     Domain.Posts
     Framework.Contract
     Framework.Contract.TypeScript
+    Framework.Data.Tx
+    Framework.Jobs
     Framework.Web.Inertia
     Framework.Web.RouteInventory
     Framework.Web.Session
     Http.Controllers.Posts
     Http.Requests.StorePost
+    Jobs.NotifyPostPublished
+    Mail.PostPublished
     Models.Accounts
     Models.Publishing
     Policies.Post
@@ -72,6 +81,7 @@ library
     , containers            >= 0.6  && < 0.8
     , cookie                >= 0.4  && < 0.6
     , crypton               >= 0.34 && < 1.3
+    , deepseq               >= 1.4  && < 1.6
     , esqueleto             >= 3.5  && < 3.8
     , exceptions            >= 0.10 && < 0.11
     , fast-logger           >= 3.1  && < 3.4
@@ -84,6 +94,7 @@ library
     , network               >= 3.1  && < 3.4
     , persistent            >= 2.14 && < 2.19
     , persistent-postgresql >= 2.13 && < 2.19
+    , postgresql-simple     >= 0.7  && < 0.8
     , resource-pool         >= 0.4  && < 0.6
     , scientific            >= 0.3  && < 0.4
     , servant               >= 0.20 && < 0.22
@@ -100,6 +111,10 @@ library
   if flag(with-s3)
     cpp-options:   -DWITH_S3_DRIVER
     build-depends: spike-driver-s3 >= 0.1 && < 0.2
+  if flag(with-queue-candidates)
+    build-depends:
+      , odd-jobs                >= 0.2 && < 0.3
+      , postgresql-simple-queue >= 1.0 && < 1.1
 
 executable spike-app
   import:         shared-opts
@@ -162,6 +177,18 @@ executable route-list
     , spike-app
     , text       >= 2.0  && < 2.2
 
+executable spike-worker
+  import:         shared-opts
+  hs-source-dirs: cmd
+  main-is:        WorkerMain.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+  build-depends:
+    , aeson      >= 2.2  && < 2.4
+    , base       >= 4.18 && < 5
+    , spike-app
+    , text       >= 2.0  && < 2.2
+    , unix       >= 2.8  && < 2.9
+
 test-suite spike-app-test
   import:         shared-opts
   type:           exitcode-stdio-1.0
@@ -170,24 +197,32 @@ test-suite spike-app-test
   other-modules:
     Feature.ContractFixturesSpec
     Feature.InertiaProtocolSpec
+    Feature.JobQueueSpec
     Feature.ReloadLifecycleSpec
+    Feature.TransactionSpec
+    TestSupport.Postgres
     Unit.Domain.PostsSpec
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:
-    , aeson      >= 2.2  && < 2.4
-    , async      >= 2.2  && < 2.3
-    , base       >= 4.18 && < 5
-    , bytestring >= 0.11 && < 0.13
-    , containers >= 0.6  && < 0.8
-    , directory  >= 1.3  && < 1.5
-    , filepath   >= 1.4  && < 1.6
-    , hspec      >= 2.11 && < 2.13
-    , hspec-wai  >= 0.11 && < 0.13
-    , http-types >= 0.12 && < 0.13
-    , QuickCheck >= 2.14 && < 2.18
+    , aeson                 >= 2.2  && < 2.4
+    , async                 >= 2.2  && < 2.3
+    , base                  >= 4.18 && < 5
+    , bytestring            >= 0.11 && < 0.13
+    , containers            >= 0.6  && < 0.8
+    , directory             >= 1.3  && < 1.5
+    , filepath              >= 1.4  && < 1.6
+    , hspec                 >= 2.11 && < 2.13
+    , hspec-wai             >= 0.11 && < 0.13
+    , http-types            >= 0.12 && < 0.13
+    , monad-logger          >= 0.3  && < 0.4
+    , persistent            >= 2.14 && < 2.19
+    , persistent-postgresql >= 2.13 && < 2.19
+    , postgresql-simple     >= 0.7  && < 0.8
+    , QuickCheck            >= 2.14 && < 2.18
+    , resource-pool         >= 0.4  && < 0.6
     , spike-app
-    , stm        >= 2.5  && < 2.6
-    , text       >= 2.0  && < 2.2
-    , time       >= 1.12 && < 1.16
-    , wai        >= 3.2  && < 3.3
-    , wai-extra  >= 3.1  && < 3.2
+    , stm                   >= 2.5  && < 2.6
+    , text                  >= 2.0  && < 2.2
+    , time                  >= 1.12 && < 1.16
+    , wai                   >= 3.2  && < 3.3
+    , wai-extra             >= 3.1  && < 3.2

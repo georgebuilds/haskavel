@@ -42,6 +42,7 @@ data PoolConfig = PoolConfig
 
 data AppConfig = AppConfig
   { appEnv           :: Text
+  , appBaseUrl       :: Text
   , httpPort         :: Int
   , databaseUrl      :: ByteString
   , sessionSecret    :: ByteString
@@ -56,6 +57,7 @@ defaultAppConfig :: AppConfig
 defaultAppConfig =
   AppConfig
     { appEnv = "development"
+    , appBaseUrl = "http://127.0.0.1:3000"
     , httpPort = 3000
     , databaseUrl = "postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_spike?application_name=spike-app-dev"
     , sessionSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -100,6 +102,8 @@ loadConfigFromEnv = do
         mEnv <- lookupEnv k
         pure (mEnv <|> Map.lookup k dotEnv)
   mEnv    <- getKey "APP_ENV"
+  mUrl1   <- getKey "APP_BASE_URL"
+  mUrl2   <- getKey "APP_URL"
   mPort   <- getKey "PORT"
   mDbUrl  <- getKey "DATABASE_URL"
   mSecret <- getKey "SESSION_SECRET"
@@ -120,6 +124,7 @@ loadConfigFromEnv = do
   pure
     AppConfig
       { appEnv = maybe base.appEnv T.pack mEnv
+      , appBaseUrl = maybe base.appBaseUrl T.pack (mUrl1 <|> mUrl2)
       , httpPort = fromMaybe base.httpPort (mPort >>= readMaybe)
       , databaseUrl = maybe base.databaseUrl BS8.pack mDbUrl
       , sessionSecret = maybe base.sessionSecret BS8.pack mSecret
@@ -153,6 +158,7 @@ computeConfigFingerprint cfg =
         BS8.intercalate
           "|"
           [ TE.encodeUtf8 cfg.appEnv
+          , TE.encodeUtf8 cfg.appBaseUrl
           , BS8.pack (show cfg.httpPort)
           , cfg.databaseUrl
           , cfg.sessionSecret

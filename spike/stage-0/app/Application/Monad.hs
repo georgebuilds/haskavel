@@ -21,6 +21,15 @@ module Application.Monad
   , savePostPatch
   , listPostSummaries
   , pingDatabase
+  , TxM
+  , TxInfrastructureError (..)
+  , PgConstraintError (..)
+  , CapturedMail (..)
+  , transaction
+  , withSavepoint
+  , runSql
+  , runSqlStrictList
+  , tryConstraint
   ) where
 
 import Config (AppConfig)
@@ -29,6 +38,7 @@ import Control.Exception (Exception, throwIO)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.Reader (MonadReader, ReaderT (..), ask, runReaderT)
 import Data.ByteString (ByteString)
+import Data.ByteString.Lazy (LazyByteString)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -48,6 +58,16 @@ import Domain.Posts
   , unPostTitle
   )
 import Framework.Contract (Patch (..))
+import Framework.Data.Tx
+  ( PgConstraintError (..)
+  , TxInfrastructureError (..)
+  , TxM
+  , runSql
+  , runSqlStrictList
+  , runTxPool
+  , tryConstraint
+  , withSavepoint
+  )
 import Framework.Web.Session (SessionHandle (..), SessionStore (..), putFlashErrors, putFlashSuccess)
 
 data PostSummary = PostSummary
@@ -125,11 +145,21 @@ data AppResources = AppResources
   , assetVersion      :: Text
   }
 
+data CapturedMail = CapturedMail
+  { mailTo             :: !Text
+  , mailSubject        :: !Text
+  , mailHtmlBody       :: !LazyByteString
+  , mailTextBody       :: !Text
+  , mailIdempotencyKey :: !Text
+  }
+  deriving stock (Eq, Show)
+
 data AppEnv = AppEnv
   { config       :: AppConfig
   , dbPool       :: Maybe (Pool SqlBackend)
   , sessionStore :: SessionStore
   , postStore    :: PostStore
+  , mailSink     :: TVar [CapturedMail]
   , assetVersion :: Text
   , nowUtc       :: IO UTCTime
   }
@@ -247,3 +277,10 @@ pingDatabase = do
       case rows of
         Single n : _ -> pure n
         []           -> pure 0
+
+transaction :: TxM (Either e a) -> AppM (Either e a)
+transaction txAction = do
+  env <- ask
+  case env.dbPool of
+    Nothing   -> liftIO (throwIO MissingDatabasePool)
+    Just pool -> liftIO (runTxPool pool txAction)

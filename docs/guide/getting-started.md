@@ -1,5 +1,5 @@
 ---
-description: Set up the Stage 0 posts demo, run the GHCi reload server, generate TypeScript contracts and route helpers, and inspect the Laravel Haskell route inventory.
+description: Set up the Stage 0 posts demo, run the GHCi reload server and background worker, generate TypeScript contracts and route helpers, and inspect the Laravel Haskell route inventory.
 ---
 
 <script setup lang="ts">
@@ -8,12 +8,12 @@ import { data } from '../.vitepress/stage-zero.data'
 
 # Getting started
 
-Run the posts demo from a local copy of the Laravel Haskell repository. This Stage 0 spike lets you explore a small Haskell web app with Servant named routes, Inertia v3 + Vue 3 contracts, and a supervised GHCi reload loop.
+Run the posts demo from a local copy of the Laravel Haskell repository. This Stage 0 spike lets you explore a small Haskell web app with Servant named routes, Inertia v3 + Vue 3 contracts, single-connection PostgreSQL transactions (`TxM`) with a durable background worker, and a supervised GHCi reload loop.
 
 ## Prerequisites
 
 - GHC and `cabal` from [GHCup](https://www.haskell.org/ghcup/) or your existing Haskell toolchain. Make sure the pinned compiler, <code>{{ data.compiler }}</code>, is on your `PATH`. Cabal reads the pin from `spike/stage-0/cabal.project`.
-- PostgreSQL client development libraries (`libpq`) for compiling the spike, plus a running local PostgreSQL database reachable via `DATABASE_URL` when running `spike-dev` or `spike-app`. Pure REPL sessions (`cabal repl lib:spike-app`), `contract-gen`, and `route-list` do not require PostgreSQL to be running.
+- PostgreSQL client development libraries (`libpq`) for compiling the spike, plus a running local PostgreSQL database reachable via `DATABASE_URL` when running `spike-dev`, `spike-app`, `spike-worker`, or the PostgreSQL integration tests. Pure REPL sessions (`cabal repl lib:spike-app`), `contract-gen`, and `route-list` do not require PostgreSQL to be running.
 - Node.js and `npm` if you want to type-check (`vue-tsc`) and bundle (`vite build`) the Vue 3 + Inertia v3 frontend in `spike/stage-0`.
 
 ## Run the posts app
@@ -74,6 +74,22 @@ cabal run exe:route-list -- --json
 
 The table shows each declared route's HTTP method, URI, name, surface (`inertia:page`, `web:redirect`, or `api:json`), and contract target. Look for `api.posts.show` to find the route you just tried.
 
+## Run the background worker and transaction tests
+
+From `spike/stage-0`, start the durable PostgreSQL job worker (`exe:spike-worker`), which claims jobs from `job_queue` using `SELECT ... FOR UPDATE SKIP LOCKED`, renews active leases on a background heartbeat, applies exponential backoff with poison quarantine, and drains in-flight jobs cleanly on `SIGTERM` or <kbd>Ctrl</kbd>+<kbd>C</kbd>:
+
+```sh
+cd spike/stage-0
+cabal run exe:spike-worker
+```
+
+Run the unified Hspec test suite (including `TX-01..TX-08` single-connection `TxM` proofs and `Q-01..Q-06` concurrent worker drills against isolated per-test PostgreSQL schemas) and the OS-process `SIGKILL` takeover and `SIGTERM` drain verification script:
+
+```sh
+cabal test spike-app-test --test-show-details=direct
+bash scripts/qualify-queue.sh
+```
+
 ## Follow the request
 
 Open these files relative to `spike/stage-0`.
@@ -82,3 +98,4 @@ Open these files relative to `spike/stage-0`.
 - In `app/Application.hs`, Servant `serveWithContext` binds `Routes.Web` and `Routes.Api` to controller handlers.
 - In `app/Http/Controllers/Posts.hs`, `apiShow`, `edit`, and `update` execute application logic and return typed contracts or Inertia `Page` responses.
 - In `app/Http/Requests/StorePost.hs`, `PostDto`, `PostEditProps`, and `UpdatePostInput` define the single-source `Framework.Contract` codecs shared by Aeson and `types.ts`.
+- In `app/Framework/Data/Tx.hs`, `app/Framework/Jobs.hs`, and `app/Jobs/NotifyPostPublished.hs`, `TxM` composes Persistent writes and durable `job_queue` inserts on one borrowed `PG.Connection`, while `spike-worker` renders `Mail.PostPublished` strictly after commit.
