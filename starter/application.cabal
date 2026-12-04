@@ -1,0 +1,108 @@
+cabal-version: 3.4
+name:          application
+version:       0.1.0.0
+synopsis:      Reference starter application for Laravel Haskell
+description:   Laravel-shaped Haskell application library rooted at app/ with Warp server executable, CLI executable, and test suite.
+category:      Web
+license:       MIT
+license-file:  LICENSE
+author:        George Fernandez
+maintainer:    George Fernandez
+build-type:    Simple
+extra-source-files:
+  .env.example
+
+flag with-s3
+  description: Enable optional laravel-hs-driver-s3 integration via cabal.project.drivers
+  default:     False
+  manual:      True
+
+common shared-opts
+  default-language: GHC2021
+  default-extensions:
+    DataKinds
+    DerivingStrategies
+    DerivingVia
+    DuplicateRecordFields
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+    StrictData
+    TypeFamilies
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wpartial-fields
+    -Wredundant-constraints
+
+library
+  import:          shared-opts
+  hs-source-dirs:  app
+  exposed-modules:
+    Application
+    Config
+    Domain.Posts
+    Http.Controllers.Posts
+    Http.Requests.StorePost
+    Models.Accounts
+    Models.Publishing
+    Policies.Post
+    Routes.Api
+    Routes.Web
+    Views.Posts
+  build-depends:
+    , base               >= 4.18 && < 5
+    , bytestring         >= 0.11 && < 0.13
+    , containers         >= 0.6  && < 0.8
+    , http-types         >= 0.12 && < 0.13
+    , laravel-hs-core    >= 0.1  && < 0.2
+    , laravel-hs-inertia >= 0.1  && < 0.2
+    , text               >= 2.0  && < 2.2
+    , time               >= 1.12 && < 1.16
+    , wai                >= 3.2  && < 3.3
+  if flag(with-s3)
+    cpp-options:   -DWITH_S3_DRIVER
+    build-depends: laravel-hs-driver-s3 >= 0.1 && < 0.2
+
+executable application
+  import:         shared-opts
+  hs-source-dirs: cmd
+  main-is:        Main.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N -T"
+  build-depends:
+    , application
+    , base        >= 4.18 && < 5
+    , warp        >= 3.3  && < 3.6
+
+executable starter-cli
+  import:         shared-opts
+  hs-source-dirs: cmd
+  main-is:        CliMain.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+  build-depends:
+    , application
+    , base            >= 4.18 && < 5
+    , laravel-hs-cli  >= 0.1  && < 0.2
+    , laravel-hs-core >= 0.1  && < 0.2
+    , text            >= 2.0  && < 2.2
+
+test-suite application-test
+  import:         shared-opts
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Main.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+  build-depends:
+    , application
+    , base            >= 4.18 && < 5
+    , hspec           >= 2.11 && < 2.13
+    , hspec-wai       >= 0.11 && < 0.13
+    , laravel-hs-core
+    , laravel-hs-test
+    , text            >= 2.0  && < 2.2
+    , time            >= 1.12 && < 1.16
+  if flag(with-s3)
+    cpp-options: -DWITH_S3_DRIVER

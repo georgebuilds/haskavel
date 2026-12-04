@@ -10,6 +10,10 @@ import { data } from '../.vitepress/stage-zero.data'
 
 Run the posts demo from a local copy of the Laravel Haskell repository. This Stage 0 spike lets you explore a small Haskell web app with Servant named routes, Inertia v3 + Vue 3 contracts, single-connection PostgreSQL transactions (`TxM`) with a durable background worker, and a supervised GHCi reload loop.
 
+::: tip Stage 1 workspace at the repository root
+The Stage 1 multi-package Cabal monorepo now lives at the repository root (`packages/laravel-hs-{core,inertia,test,cli}` and `starter/`), while `spike/stage-0/` remains preserved intact for the Stage 0 walkthrough below. See [Packages and extensions](/guide/packages-and-extensions) for the root workspace commands, optional `cabal.project.drivers` isolation, and `laravel-hs` CLI usage.
+:::
+
 ## Prerequisites
 
 - GHC and `cabal` from [GHCup](https://www.haskell.org/ghcup/) or your existing Haskell toolchain. Make sure the pinned compiler, <code>{{ data.compiler }}</code>, is on your `PATH`. Cabal reads the pin from `spike/stage-0/cabal.project`.

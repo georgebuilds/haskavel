@@ -32,12 +32,18 @@ export default defineConfig({
     ]
   },
   themeConfig: {
-    nav: [{ text: 'Getting started', link: '/guide/getting-started' }],
+    nav: [
+      { text: 'Getting started', link: '/guide/getting-started' },
+      { text: 'Packages & extensions', link: '/guide/packages-and-extensions' },
+    ],
     sidebar: {
       '/guide/': [
         {
           text: 'Guide',
-          items: [{ text: 'Getting started', link: '/guide/getting-started' }],
+          items: [
+            { text: 'Getting started', link: '/guide/getting-started' },
+            { text: 'Packages and extensions', link: '/guide/packages-and-extensions' },
+          ],
         },
       ],
     },

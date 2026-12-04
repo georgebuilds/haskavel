@@ -1,0 +1,83 @@
+module Main (main) where
+
+import Data.List (isInfixOf)
+import Data.Map.Strict qualified as Map
+import Laravel.Config (ConfigError (..), configSourceFromList)
+import Laravel.Config.Secret (mkSecret)
+import Laravel.Core.Lifecycle (withResourceScope)
+import Laravel.Driver.S3 (
+  S3Config (..),
+  newS3Storage,
+  parseS3Config,
+  s3Extension,
+ )
+import Laravel.Extension (
+  CliCommand (..),
+  composeExtensions,
+  registryCommands,
+  validateExtensionConfigs,
+ )
+import Laravel.Services (Storage (..), StorageError (..), mkObjectKey)
+import System.Exit (ExitCode (..))
+import Test.Hspec (describe, expectationFailure, hspec, it, shouldBe, shouldSatisfy)
+
+sampleConfig :: S3Config
+sampleConfig =
+  S3Config
+    { s3Endpoint = "http://127.0.0.1:9000"
+    , s3Region = "us-east-1"
+    , s3Bucket = "laravel-hs-dev"
+    , s3AccessKey = mkSecret "ACCESS-KEY-SECRET-123"
+    , s3SecretKey = mkSecret "SUPER-SECRET-VALUE-999"
+    }
+
+main :: IO ()
+main = hspec $ describe "Laravel.Driver.S3" $ do
+  it "accumulates all missing S3 config keys deterministically" $ do
+    parseS3Config (configSourceFromList [])
+      `shouldBe` Left
+        [ MissingConfigKey "S3_ENDPOINT"
+        , MissingConfigKey "S3_REGION"
+        , MissingConfigKey "S3_BUCKET"
+        , MissingConfigKey "S3_ACCESS_KEY_ID"
+        , MissingConfigKey "S3_SECRET_ACCESS_KEY"
+        ]
+
+  it "parses valid S3 config and redacts credentials in Show" $ do
+    let src =
+          configSourceFromList
+            [ ("S3_ENDPOINT", "http://127.0.0.1:9000")
+            , ("S3_REGION", "us-east-1")
+            , ("S3_BUCKET", "laravel-hs-dev")
+            , ("S3_ACCESS_KEY_ID", "ACCESS-KEY-SECRET-123")
+            , ("S3_SECRET_ACCESS_KEY", "SUPER-SECRET-VALUE-999")
+            ]
+    case parseS3Config src of
+      Left errs -> expectationFailure ("Expected valid S3Config, got: " <> show errs)
+      Right cfg -> do
+        cfg `shouldBe` sampleConfig
+        let rendered = show cfg
+        rendered `shouldSatisfy` ("<redacted>" `isInfixOf`)
+        rendered `shouldSatisfy` (not . ("ACCESS-KEY-SECRET-123" `isInfixOf`))
+        rendered `shouldSatisfy` (not . ("SUPER-SECRET-VALUE-999" `isInfixOf`))
+
+  it "constructs Storage within ResourceScope without global state" $ do
+    withResourceScope $ \scope -> do
+      storage <- newS3Storage scope sampleConfig
+      case mkObjectKey "uploads/test.txt" of
+        Left err -> expectationFailure ("Unexpected key error: " <> show err)
+        Right key -> do
+          storage.storageExists key >>= (`shouldBe` Right False)
+          storage.storageGet key >>= (`shouldBe` Left (ObjectNotFound key))
+
+  it "registers s3Extension and executes storage:s3-status cleanly" $ do
+    case composeExtensions [s3Extension sampleConfig] of
+      Left errs -> expectationFailure ("Unexpected extension error: " <> show errs)
+      Right reg -> do
+        validateExtensionConfigs reg (configSourceFromList [])
+          `shouldSatisfy` either (not . null) (const False)
+        case Map.lookup "storage:s3-status" (registryCommands reg) of
+          Nothing -> expectationFailure "Expected storage:s3-status command"
+          Just cmd -> do
+            rc <- cmd.cmdRun []
+            rc `shouldBe` ExitSuccess

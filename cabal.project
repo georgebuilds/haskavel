@@ -1,0 +1,29 @@
+packages:
+  packages/laravel-hs-core
+  packages/laravel-hs-inertia
+  packages/laravel-hs-test
+  packages/laravel-hs-cli
+  starter
+
+with-compiler: ghc-9.10.3
+index-state: 2026-12-04T01:29:38Z
+
+tests: True
+benchmarks: False
+optimization: 1
+
+package laravel-hs-core
+  optimization: False
+
+package laravel-hs-inertia
+  optimization: False
+
+package laravel-hs-test
+  optimization: False
+
+package laravel-hs-cli
+  optimization: False
+
+package application
+  optimization: False
+  flags: -with-s3

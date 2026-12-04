@@ -1,0 +1,60 @@
+cabal-version: 3.4
+name:          laravel-hs-driver-s3
+version:       0.1.0.0
+synopsis:      Optional S3-compatible storage driver for Laravel Haskell
+description:   Opt-in Storage driver over minio-hs isolated outside the default core and starter dependency graph.
+category:      Web
+license:       MIT
+license-file:  LICENSE
+author:        George Fernandez
+maintainer:    George Fernandez
+build-type:    Simple
+
+common shared-opts
+  default-language: GHC2021
+  default-extensions:
+    DataKinds
+    DerivingStrategies
+    DerivingVia
+    DuplicateRecordFields
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+    StrictData
+    TypeFamilies
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wpartial-fields
+    -Wredundant-constraints
+
+library
+  import:          shared-opts
+  hs-source-dirs:  src
+  exposed-modules:
+    Laravel.Driver.S3
+  build-depends:
+    , base            >= 4.18 && < 5
+    , bytestring      >= 0.11 && < 0.13
+    , http-client-tls >= 0.3  && < 0.4
+    , laravel-hs-core >= 0.1  && < 0.2
+    , minio-hs        >= 1.7  && < 1.8
+    , resourcet       >= 1.2  && < 1.4
+    , text            >= 2.0  && < 2.2
+
+test-suite laravel-hs-driver-s3-test
+  import:         shared-opts
+  type:           exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is:        Main.hs
+  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+  build-depends:
+    , base                 >= 4.18 && < 5
+    , containers           >= 0.6  && < 0.8
+    , hspec                >= 2.11 && < 2.13
+    , laravel-hs-core
+    , laravel-hs-driver-s3
+    , text                 >= 2.0  && < 2.2

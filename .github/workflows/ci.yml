@@ -1,0 +1,156 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, test, and audit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native C dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install pkgconf libpq zlib openssl@3
+          echo "$(brew --prefix libpq)/bin" >> "$GITHUB_PATH"
+          echo "PKG_CONFIG_PATH=$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+
+      - name: Install native C dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
+
+      - name: Setup GHC and Cabal via GHCup
+        uses: haskell-actions/setup@v2
+        id: setup-haskell
+        with:
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+
+      - name: Cache Cabal store
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.setup-haskell.outputs.cabal-store }}
+            dist-newstyle/cache
+          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
+          restore-keys: |
+            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+
+      - name: Check all six Cabal package descriptions
+        run: |
+          for pkg in \
+            packages/laravel-hs-core \
+            packages/laravel-hs-inertia \
+            packages/laravel-hs-test \
+            packages/laravel-hs-cli \
+            packages/laravel-hs-driver-s3 \
+            starter; do
+            (cd "$pkg" && cabal check)
+          done
+
+      - name: Update Hackage index and build default packages with -Werror
+        run: |
+          cabal update
+          cabal build all --ghc-options="-Werror"
+
+      - name: Run default test suites
+        run: cabal test all --test-show-details=direct
+
+      - name: Audit default plan.json for cloud SDK isolation and MIT compatibility
+        run: |
+          python3 scripts/audit-plan.py \
+            --plan dist-newstyle/cache/plan.json \
+            --store-dir "${{ steps.setup-haskell.outputs.cabal-store }}"
+
+  drivers-check:
+    name: Optional drivers overlay (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native C dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
+
+      - name: Setup GHC and Cabal via GHCup
+        uses: haskell-actions/setup@v2
+        id: setup-haskell
+        with:
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+
+      - name: Cache Cabal store (drivers)
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.setup-haskell.outputs.cabal-store }}
+          key: cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze') }}
+          restore-keys: |
+            cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+
+      - name: Build and test optional drivers graph
+        run: |
+          cabal update
+          cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --ghc-options="-Werror"
+          cabal test laravel-hs-driver-s3-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct
+
+      - name: Audit drivers plan.json and freeze-file version parity
+        run: |
+          python3 scripts/audit-plan.py \
+            --plan dist-newstyle-drivers/cache/plan.json \
+            --store-dir "${{ steps.setup-haskell.outputs.cabal-store }}" \
+            --allow-cloud \
+            --allow-mpl
+          python3 scripts/audit-plan.py \
+            --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+
+  format-check:
+    name: Fourmolu formatting check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Fourmolu 0.17.0.0
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/fourmolu \
+            "https://github.com/fourmolu/fourmolu/releases/download/v0.17.0.0/fourmolu-0.17.0.0-linux-x86_64"
+          sudo chmod +x /usr/local/bin/fourmolu
+          fourmolu --version
+
+      - name: Verify Haskell source formatting
+        run: |
+          find packages starter -name '*.hs' -print0 | xargs -0 fourmolu --mode check
+
+  docs-build:
+    name: VitePress documentation build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install and build docs
+        run: |
+          npm --prefix docs ci
+          npm --prefix docs run build

@@ -1,0 +1,10 @@
+import: cabal.project
+
+packages:
+  packages/laravel-hs-driver-s3
+
+package application
+  flags: +with-s3
+
+package laravel-hs-driver-s3
+  optimization: False
