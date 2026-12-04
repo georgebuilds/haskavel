@@ -15,5 +15,6 @@ main = do
   cfg <- loadStarterConfigOrExit starterExtensions
   withResourceScope $ \scope -> do
     env <- acquireStarterAppEnv scope cfg
+    waiApp <- mkStarterWaiApp env
     installShutdownHandlers env.shutdown env.logger
-    runServerWithGracefulShutdown env.config.server env.shutdown env.logger (mkStarterWaiApp env)
+    runServerWithGracefulShutdown env.config.server env.shutdown env.logger waiApp

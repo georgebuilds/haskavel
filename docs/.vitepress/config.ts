@@ -36,6 +36,7 @@ export default defineConfig({
       { text: 'Getting started', link: '/guide/getting-started' },
       { text: 'Packages & extensions', link: '/guide/packages-and-extensions' },
       { text: 'Config & lifecycle', link: '/guide/configuration-and-lifecycle' },
+      { text: 'Routing & contracts', link: '/guide/routing-and-contracts' },
     ],
     sidebar: {
       '/guide/': [
@@ -45,6 +46,7 @@ export default defineConfig({
             { text: 'Getting started', link: '/guide/getting-started' },
             { text: 'Packages and extensions', link: '/guide/packages-and-extensions' },
             { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
+            { text: 'Routing and contracts', link: '/guide/routing-and-contracts' },
           ],
         },
       ],

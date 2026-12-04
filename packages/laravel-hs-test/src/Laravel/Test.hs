@@ -22,6 +22,8 @@ module Laravel.Test (
   defaultTestCoreConfig,
   mkTestAppEnv,
   mkTestRequestContext,
+  module Laravel.Test.CompileFail,
+  module Laravel.Test.Contract,
 ) where
 
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
@@ -50,6 +52,8 @@ import Laravel.Services (
   Storage (..),
   StorageError (..),
  )
+import Laravel.Test.CompileFail
+import Laravel.Test.Contract
 import Laravel.Web.Session (newInMemorySessionStore)
 import Network.Wai qualified as Wai
 

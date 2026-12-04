@@ -1,0 +1,181 @@
+module Properties.ContractPropertySpec (spec) where
+
+import Data.Aeson (Value (..), eitherDecode)
+import Data.Aeson.KeyMap qualified as KM
+import Data.Aeson.Types (parseEither)
+import Data.Int (Int64)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Time (Day, UTCTime (..), fromGregorian, secondsToDiffTime)
+import Domain.Posts (PostId (..), PostStatus (..), UserId (..))
+import Http.Requests.StorePost (PostDto (..), UpdatePostInput (..), starterExtraDecls)
+import Laravel.Contract (
+  Patch (..),
+  ValueContract (..),
+  decodeContract,
+  encodeContract,
+  int64DecimalContract,
+  isoDateContract,
+  objectContract,
+  optField,
+  rfc3339UtcContract,
+  safeIntContract,
+  textContract,
+ )
+import Laravel.Contract.TypeScript (normalizeDecls)
+import Laravel.Test (assertContractRoundTrip)
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
+import Test.QuickCheck (
+  Gen,
+  chooseInteger,
+  elements,
+  forAll,
+  frequency,
+  listOf,
+  oneof,
+  property,
+  shuffle,
+ )
+
+genSafeText :: Gen Text
+genSafeText = T.pack <$> listOf (elements (['a' .. 'z'] <> ['A' .. 'Z'] <> ['0' .. '9'] <> " -_./:<>'\""))
+
+genDay :: Gen Day
+genDay = do
+  yr <- chooseInteger (1970, 2099)
+  mo <- fromInteger <$> chooseInteger (1, 12)
+  dy <- fromInteger <$> chooseInteger (1, 28)
+  pure (fromGregorian yr mo dy)
+
+genUtcTime :: Gen UTCTime
+genUtcTime = do
+  d <- genDay
+  secs <- chooseInteger (0, 86399)
+  pure (UTCTime d (secondsToDiffTime secs))
+
+genInt64WithBoundaries :: Gen Int64
+genInt64WithBoundaries =
+  frequency
+    [
+      ( 3
+      , elements
+          [ 0
+          , 1
+          , -1
+          , 9007199254740991
+          , -9007199254740991
+          , 9007199254740993
+          , -9007199254740993
+          , maxBound
+          , minBound
+          ]
+      )
+    , (7, fromInteger <$> chooseInteger (toInteger (minBound :: Int64), toInteger (maxBound :: Int64)))
+    ]
+
+genPatch :: Gen a -> Gen (Patch a)
+genPatch g =
+  oneof
+    [ pure Keep
+    , pure Clear
+    , Set <$> g
+    ]
+
+genPostStatus :: Gen PostStatus
+genPostStatus =
+  oneof
+    [ pure Draft
+    , Scheduled <$> genUtcTime
+    , Published <$> genUtcTime <*> (UserId <$> genInt64WithBoundaries)
+    ]
+
+genPostDto :: Gen PostDto
+genPostDto =
+  PostDto
+    <$> (PostId <$> genInt64WithBoundaries)
+    <*> (UserId <$> genInt64WithBoundaries)
+    <*> genSafeText
+    <*> oneof [pure Nothing, Just <$> genSafeText]
+    <*> oneof [pure Nothing, Just <$> genDay]
+    <*> genSafeText
+    <*> genPostStatus
+    <*> genInt64WithBoundaries
+    <*> genUtcTime
+
+genUpdatePostInput :: Gen UpdatePostInput
+genUpdatePostInput =
+  UpdatePostInput
+    <$> genSafeText
+    <*> genPatch genSafeText
+    <*> genPatch genDay
+    <*> genPostStatus
+    <*> genInt64WithBoundaries
+
+spec :: Spec
+spec = describe "Properties.ContractPropertySpec (S1.3-12)" $ do
+  it "round-trips UpdatePostInput across Patch Keep (omitted), Clear (null), and Set" $
+    property $
+      forAll genUpdatePostInput $ \inp -> do
+        let raw = encodeContract inp
+        decodeContract @UpdatePostInput raw `shouldBe` Right inp
+        case eitherDecode @Value raw of
+          Right (Object o) -> do
+            case inp.subtitle of
+              Keep -> KM.member "subtitle" o `shouldBe` False
+              Clear -> KM.lookup "subtitle" o `shouldBe` Just Null
+              Set s -> KM.lookup "subtitle" o `shouldBe` Just (String s)
+          other -> fail ("Expected JSON object, got: " <> show other)
+
+  it "round-trips PostStatus across all constructors (Draft, Scheduled, Published)" $
+    property $
+      forAll genPostStatus assertContractRoundTrip
+
+  it
+    "round-trips PostDto including branded IDs, nullable fields, dates, timestamps, and Int64 boundaries"
+    $ property
+    $ forAll genPostDto assertContractRoundTrip
+
+  it "round-trips Day via isoDateContract" $
+    property $
+      forAll genDay $ \d ->
+        parseEither isoDateContract.vcDecode (isoDateContract.vcEncode d) `shouldBe` Right d
+
+  it "round-trips UTCTime via rfc3339UtcContract" $
+    property $
+      forAll genUtcTime $ \ts ->
+        parseEither rfc3339UtcContract.vcDecode (rfc3339UtcContract.vcEncode ts) `shouldBe` Right ts
+
+  it "encodes Int64 at +/-9007199254740993 as decimal strings" $
+    property $
+      forAll genInt64WithBoundaries $ \n -> do
+        let encoded = int64DecimalContract.vcEncode n
+        encoded `shouldBe` String (T.pack (show n))
+        parseEither int64DecimalContract.vcDecode encoded `shouldBe` Right n
+
+  it "rejects raw JSON numbers for Int64 decimal string fields" $ do
+    parseEither int64DecimalContract.vcDecode (Number 9007199254740993)
+      `shouldSatisfy` either (const True) (const False)
+    parseEither int64DecimalContract.vcDecode (Number (-9007199254740993))
+      `shouldSatisfy` either (const True) (const False)
+
+  it "enforces safeIntContract bounds [-9007199254740991, 9007199254740991]" $ do
+    parseEither safeIntContract.vcDecode (Number 9007199254740991) `shouldBe` Right 9007199254740991
+    parseEither safeIntContract.vcDecode (Number (-9007199254740991))
+      `shouldBe` Right (-9007199254740991)
+    parseEither safeIntContract.vcDecode (Number 9007199254740992)
+      `shouldSatisfy` either (const True) (const False)
+    parseEither safeIntContract.vcDecode (Number (-9007199254740992))
+      `shouldSatisfy` either (const True) (const False)
+
+  it "optField omits Nothing and rejects explicit null" $ do
+    let optVc = objectContract "OptBox" (optField "note" id textContract)
+    optVc.vcEncode Nothing `shouldBe` Object KM.empty
+    parseEither optVc.vcDecode (Object KM.empty) `shouldBe` Right Nothing
+    parseEither optVc.vcDecode (Object (KM.singleton "note" (String "ok"))) `shouldBe` Right (Just "ok")
+    parseEither optVc.vcDecode (Object (KM.singleton "note" Null))
+      `shouldSatisfy` either (const True) (const False)
+
+  it "normalizeDecls is invariant under arbitrary input order permutations" $
+    property $
+      forAll (shuffle starterExtraDecls) $ \permuted ->
+        normalizeDecls permuted `shouldBe` normalizeDecls starterExtraDecls

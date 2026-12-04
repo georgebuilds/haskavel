@@ -1,23 +1,41 @@
 {-# LANGUAGE CPP #-}
+{-# LANGUAGE TypeOperators #-}
 
 module Application (
   withS3DriverEnabled,
   starterExtensionList,
   starterRegistry,
   starterExtensions,
+  starterAppMounts,
   acquireStarterAppEnv,
+  buildWaiApplication,
   mkStarterWaiApp,
 ) where
 
 import Config (StarterConfig (..))
-import Data.Aeson (encode, object, (.=))
+import Data.Aeson (Value, encode, object, (.=))
+import Data.Proxy (Proxy (..))
 import Data.Text (Text)
-import Laravel.Config (CoreConfig (..), ServerConfig (..), renderRedactedSummary)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Http.Controllers.Posts qualified as PostsController
+import Laravel.Config (
+  AppEnvMode (Production),
+  CoreConfig (..),
+  ServerConfig (..),
+  renderRedactedSummary,
+ )
 import Laravel.Core.App (
   AppEnv (..),
+  AppM,
   AppResources (..),
+  RequestContext (..),
+  WebM,
   acquireCoreResources,
   acquireExtensions,
+  hoistAppMToHandler,
+  hoistWebMToHandler,
+  mkRequestContext,
  )
 import Laravel.Core.Lifecycle (
   ResourceScope,
@@ -25,14 +43,33 @@ import Laravel.Core.Lifecycle (
   withRequestTimeout,
  )
 import Laravel.Extension (
-  Extension,
+  Extension (..),
   ExtensionError,
   ExtensionRegistry,
+  MountedWai,
   composeExtensions,
  )
+import Laravel.Inertia (InertiaRuntime (..), renderInertiaDocument)
+import Laravel.Routing (
+  RouteMeta (..),
+  mountSubApp,
+  mountWai,
+  validateMountedPrefixes,
+ )
 import Laravel.Services (localDiskStorage, logCaptureMailer, logInfo, systemClock)
-import Network.HTTP.Types (hContentType, methodGet, status200, status404)
+import Network.HTTP.Types (hContentType, status200)
 import Network.Wai qualified as Wai
+import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiRouteInventory)
+import Routes.Web (PostsWebRoutes (..), WebRoutes (..), webRouteInventory)
+import Servant.API (Get, JSON, NamedRoutes, (:<|>) (..), (:>))
+import Servant.Server (
+  Context (..),
+  Handler,
+  ServerT,
+  hoistServerWithContext,
+  serveWithContext,
+ )
+import Servant.Server.Generic (AsServerT)
 
 #ifdef WITH_S3_DRIVER
 import Laravel.Config.Secret (mkSecret)
@@ -71,6 +108,40 @@ starterExtensions =
     Left errs -> error ("Invalid starter extension configuration: " <> show errs)
     Right reg -> reg
 
+internalPingApp :: Wai.Application
+internalPingApp req respond =
+  respond $
+    Wai.responseLBS
+      status200
+      [(hContentType, "application/json; charset=utf-8")]
+      ( encode
+          ( object
+              [ "mount" .= ("internal-ping" :: Text)
+              , "pathInfo" .= Wai.pathInfo req
+              , "rawPathInfo" .= TE.decodeUtf8Lenient (Wai.rawPathInfo req)
+              , "rawQueryString" .= TE.decodeUtf8Lenient (Wai.rawQueryString req)
+              , "status" .= ("ok" :: Text)
+              ]
+          )
+      )
+
+starterAppMounts :: [MountedWai]
+starterAppMounts =
+  [ mountWai ["internal", "ping"] "internal-ping" internalPingApp
+  ]
+
+type RootApi =
+  ("healthz" :> Get '[JSON] Value)
+    :<|> ("api" :> "health" :> Get '[JSON] Value)
+    :<|> NamedRoutes WebRoutes
+    :<|> NamedRoutes ApiRoutes
+
+healthRoutesMeta :: [RouteMeta]
+healthRoutesMeta =
+  [ RouteMeta "GET" [Left "healthz"] [] ["healthz"] "api:json" Nothing Nothing Nothing
+  , RouteMeta "GET" [Left "api", Left "health"] [] ["api", "health"] "api:json" Nothing Nothing Nothing
+  ]
+
 acquireStarterAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
 acquireStarterAppEnv scope cfg = do
   resources <- acquireCoreResources scope cfg.core
@@ -92,30 +163,79 @@ acquireStarterAppEnv scope cfg = do
   logInfo env.logger Nothing (renderRedactedSummary cfg.core)
   pure env
 
--- Square 1.3 replaces the placeholder router below with Servant NamedRoutes + Inertia.
-mkStarterWaiApp :: AppEnv -> Wai.Application
-mkStarterWaiApp env =
-  withMaxRequestBody env.config.server.maxRequestBodyBytes
-    . withRequestTimeout env.config.server.requestTimeout env.logger
-    $ \req respond ->
-      case (Wai.requestMethod req, Wai.pathInfo req) of
-        (m, ["healthz"])
-          | m == methodGet ->
-              respond $
-                Wai.responseLBS
-                  status200
-                  [(hContentType, "application/json; charset=utf-8")]
-                  (encode (object ["status" .= ("ok" :: Text), "app" .= env.config.appName]))
-        (m, ["api", "health"])
-          | m == methodGet ->
-              respond $
-                Wai.responseLBS
-                  status200
-                  [(hContentType, "application/json; charset=utf-8")]
-                  (encode (object ["status" .= ("ok" :: Text)]))
-        _ ->
-          respond $
-            Wai.responseLBS
-              status404
-              [(hContentType, "application/json; charset=utf-8")]
-              (encode (object ["error" .= ("Not found" :: Text)]))
+webRoutesServer :: PostsController.PostStore -> WebRoutes (AsServerT WebM)
+webRoutesServer postStore =
+  WebRoutes
+    { posts =
+        PostsWebRoutes
+          { index = PostsController.index postStore
+          , edit = PostsController.edit postStore
+          , update = PostsController.update postStore
+          , destroy = PostsController.destroy postStore
+          }
+    }
+
+apiRoutesServer :: PostsController.PostStore -> ApiRoutes (AsServerT AppM)
+apiRoutesServer postStore =
+  ApiRoutes
+    { posts =
+        PostsApiRoutes
+          { show = PostsController.apiShow postStore
+          , patch = PostsController.apiPatch postStore
+          }
+    }
+
+buildWaiApplication ::
+  AppEnv ->
+  [Extension] ->
+  [MountedWai] ->
+  IO Wai.Application
+buildWaiApplication env extensions appMounts = do
+  let extMounts = concatMap (.extRoutes) extensions
+      allMounts = extMounts <> appMounts
+      servantRoutes = healthRoutesMeta <> webRouteInventory <> apiRouteInventory
+  case validateMountedPrefixes allMounts servantRoutes of
+    Left errs -> ioError (userError (T.unpack (T.unlines errs)))
+    Right () -> pure ()
+  postStore <- PostsController.newStarterPostStore
+  let healthzHandler :: Handler Value
+      healthzHandler = pure (object ["status" .= ("ok" :: Text), "app" .= env.config.appName])
+      apiHealthHandler :: Handler Value
+      apiHealthHandler = pure (object ["status" .= ("ok" :: Text)])
+      primaryServantApp :: Wai.Application
+      primaryServantApp req respond = do
+        reqCtx <- mkRequestContext env req
+        let runtime =
+              InertiaRuntime
+                { assetVersion = env.assetVersion
+                , sessionHandle = reqCtx.sessionHandle
+                , csrfToken = reqCtx.csrfToken
+                , secureCookies = env.config.appEnv == Production
+                , htmlCompanionShell = const (pure Nothing)
+                , renderRootShell = renderInertiaDocument
+                }
+            ctx = runtime :. EmptyContext
+            ctxProxy = Proxy :: Proxy '[InertiaRuntime]
+            webServer :: ServerT (NamedRoutes WebRoutes) Handler
+            webServer =
+              hoistServerWithContext
+                (Proxy @(NamedRoutes WebRoutes))
+                ctxProxy
+                (hoistWebMToHandler env reqCtx)
+                (webRoutesServer postStore)
+            apiServer :: ServerT (NamedRoutes ApiRoutes) Handler
+            apiServer =
+              hoistServerWithContext
+                (Proxy @(NamedRoutes ApiRoutes))
+                ctxProxy
+                (hoistAppMToHandler env)
+                (apiRoutesServer postStore)
+            rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
+        serveWithContext (Proxy @RootApi) ctx rootServer req respond
+  pure
+    $ withMaxRequestBody env.config.server.maxRequestBodyBytes
+      . withRequestTimeout env.config.server.requestTimeout env.logger
+    $ mountSubApp allMounts primaryServantApp
+
+mkStarterWaiApp :: AppEnv -> IO Wai.Application
+mkStarterWaiApp env = buildWaiApplication env starterExtensionList starterAppMounts

@@ -1,0 +1,79 @@
+{
+  "contracts": [
+    {
+      "kind": "brandedId",
+      "manualOverride": false,
+      "name": "PostId"
+    },
+    {
+      "kind": "brandedId",
+      "manualOverride": false,
+      "name": "TeamSlug"
+    },
+    {
+      "kind": "brandedId",
+      "manualOverride": false,
+      "name": "UserId"
+    },
+    {
+      "kind": "taggedUnion",
+      "manualOverride": false,
+      "name": "PostStatus",
+      "variantCount": 3
+    },
+    {
+      "fieldCount": 9,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "PostDto"
+    },
+    {
+      "fieldCount": 3,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "PostEditProps"
+    },
+    {
+      "fieldCount": 2,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "PostsIndexItemDto"
+    },
+    {
+      "fieldCount": 1,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "PostsIndexProps"
+    },
+    {
+      "fieldCount": 5,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "UpdatePostInput"
+    },
+    {
+      "fixturePath": "test/Fixtures/Contracts/ExternalPermalink.json",
+      "kind": "manualOverride",
+      "manualOverride": true,
+      "name": "ExternalPermalink"
+    }
+  ],
+  "generator": "laravel-hs contract:generate",
+  "manualOverrides": [
+    {
+      "fixturePath": "test/Fixtures/Contracts/ExternalPermalink.json",
+      "name": "ExternalPermalink"
+    }
+  ],
+  "pages": [
+    {
+      "component": "Posts/Edit",
+      "propsContract": "PostEditProps"
+    },
+    {
+      "component": "Posts/Index",
+      "propsContract": "PostsIndexProps"
+    }
+  ],
+  "schemaVersion": 1
+}

@@ -1,14 +1,40 @@
 module Routes.Api (
-  apiRoutesMeta,
+  ApiRoutes (..),
+  PostsApiRoutes (..),
+  apiLinks,
+  apiRouteInventory,
 ) where
 
-import Laravel.Routing (RouteMeta (..))
+import Data.Proxy (Proxy (..))
+import Data.Text (Text)
+import Domain.Posts (PostId)
+import GHC.Generics (Generic)
+import Http.Requests.StorePost (PostDto, UpdatePostInput)
+import Laravel.Contract (ViaContract)
+import Laravel.Routing (RouteMeta (..), renderRelativeLink, routeInventory)
+import Servant.API (Capture, Get, JSON, NamedRoutes, Patch, ReqBody, (:-), (:>))
+import Servant.Links (AsLink, allFieldLinks')
 
-apiRoutesMeta :: [RouteMeta]
-apiRoutesMeta =
-  [ RouteMeta
-      { routeMethod = "GET"
-      , routePath = "/api/health"
-      , routeName = "api.health"
-      }
+data ApiRoutes mode = ApiRoutes
+  { posts :: mode :- "api" :> "posts" :> NamedRoutes PostsApiRoutes
+  }
+  deriving stock (Generic)
+
+data PostsApiRoutes mode = PostsApiRoutes
+  { show :: mode :- Capture "post" PostId :> Get '[JSON] (ViaContract PostDto)
+  , patch ::
+      mode
+        :- Capture "post" PostId
+          :> ReqBody '[JSON] (ViaContract UpdatePostInput)
+          :> Patch '[JSON] (ViaContract PostDto)
+  }
+  deriving stock (Generic)
+
+apiLinks :: ApiRoutes (AsLink Text)
+apiLinks = allFieldLinks' renderRelativeLink
+
+apiRouteInventory :: [RouteMeta]
+apiRouteInventory =
+  [ r {routeNameParts = "api" : r.routeNameParts}
+  | r <- routeInventory (Proxy @(NamedRoutes ApiRoutes))
   ]

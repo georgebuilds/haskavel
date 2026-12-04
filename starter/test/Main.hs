@@ -6,12 +6,24 @@ import AppMonadSpec qualified
 import Application (mkStarterWaiApp, starterRegistry, withS3DriverEnabled)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
-import Domain.Posts (Post (..), PostId (..), PostStatus (..), mkPostTitle, publishPost)
+import Domain.Posts (
+  DomainPost (..),
+  PostId (..),
+  PostStatus (..),
+  UserId (..),
+  mkPostTitle,
+  publishPost,
+ )
+import Feature.CompileFailSpec qualified
+import Feature.InertiaProtocolSpec qualified
+import Feature.ManualOverrideSpec qualified
+import Feature.RoutingAndMountSpec qualified
 import Laravel.Auth (Principal (..), anonymousPrincipal)
 import Laravel.Extension (Extension (..), registryExtensions)
 import Laravel.Services (Clock (..))
 import Laravel.Test (advanceFakeClock, fakeClockCapability, mkTestAppEnv, newFakeClock)
 import Policies.Post (canPublishPost)
+import Properties.ContractPropertySpec qualified
 import StarterBootSpec qualified
 import Test.Hspec (describe, expectationFailure, hspec, it, shouldBe)
 import Test.Hspec.Wai (get, shouldRespondWith, with)
@@ -34,11 +46,21 @@ main :: IO ()
 main = hspec $ do
   describe "Starter domain and policies" $ do
     it "validates PostTitle and publishes drafts" $ do
+      let pubAt = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 3600)
+          reviewer = UserId 7
       case mkPostTitle "Hello Laravel Haskell" of
         Left err -> expectationFailure ("Unexpected title error: " <> show err)
         Right title -> do
-          let draft = Post {postId = PostId 1, postTitle = title, postStatus = Draft}
-          (publishPost draft).postStatus `shouldBe` Published
+          let draft =
+                DomainPost
+                  { postId = PostId 1
+                  , authorId = UserId 42
+                  , title = title
+                  , subtitle = Nothing
+                  , body = "Published body copy"
+                  , status = Draft
+                  }
+          fmap (.status) (publishPost reviewer pubAt draft) `shouldBe` Right (Published pubAt reviewer)
 
     it "enforces editor or admin role in Policies.Post" $ do
       canPublishPost anonymousPrincipal `shouldBe` False
@@ -60,7 +82,7 @@ main = hspec $ do
           withS3DriverEnabled `shouldBe` expectedS3Enabled
           names `shouldBe` expectedExtensionNames
 
-  with (mkStarterWaiApp . fst <$> mkTestAppEnv) $ describe "Starter HTTP smoke" $ do
+  with (mkTestAppEnv >>= mkStarterWaiApp . fst) $ describe "Starter HTTP smoke" $ do
     it "serves GET /healthz with 200 OK" $ do
       get "/healthz" `shouldRespondWith` 200
     it "serves GET /api/health with 200 OK" $ do
@@ -68,3 +90,8 @@ main = hspec $ do
 
   AppMonadSpec.spec
   StarterBootSpec.spec
+  Feature.ManualOverrideSpec.spec
+  Feature.RoutingAndMountSpec.spec
+  Feature.InertiaProtocolSpec.spec
+  Feature.CompileFailSpec.spec
+  Properties.ContractPropertySpec.spec

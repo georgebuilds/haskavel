@@ -2,7 +2,7 @@ cabal-version: 3.4
 name:          laravel-hs-test
 version:       0.1.0.0
 synopsis:      Testing harness, controllable fakes, and fixture helpers for Laravel Haskell
-description:   In-process WAI testing helpers, controllable Clock, capturing Logger and Mailer, and contract test utilities.
+description:   In-process WAI testing helpers, controllable Clock, capturing Logger and Mailer, contract helpers, and compile-failure test harnesses.
 category:      Testing
 license:       MIT
 license-file:  LICENSE
@@ -36,18 +36,24 @@ library
   hs-source-dirs:  src
   exposed-modules:
     Laravel.Test
+    Laravel.Test.CompileFail
+    Laravel.Test.Contract
   build-depends:
     , aeson              >= 2.2  && < 2.4
     , base               >= 4.18 && < 5
-    , bytestring         >= 0.11 && < 0.13
+    , bytestring         >= 0.11 && < 1.13
     , containers         >= 0.6  && < 0.8
+    , directory          >= 1.3  && < 1.5
+    , filepath           >= 1.4  && < 1.6
     , hspec              >= 2.11 && < 2.13
     , hspec-wai          >= 0.11 && < 0.13
     , http-types         >= 0.12 && < 0.13
     , laravel-hs-core    >= 0.1  && < 0.2
     , laravel-hs-inertia >= 0.1  && < 0.2
+    , process            >= 1.6  && < 1.7
     , QuickCheck         >= 2.14 && < 2.18
     , stm                >= 2.5  && < 2.6
+    , temporary          >= 1.3  && < 1.4
     , text               >= 2.0  && < 2.2
     , time               >= 1.12 && < 1.16
     , wai                >= 3.2  && < 3.3
