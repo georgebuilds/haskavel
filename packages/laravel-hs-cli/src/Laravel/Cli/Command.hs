@@ -312,7 +312,7 @@ contractGenerateCommand cfg =
                     sort $
                       map
                         (\name -> T.pack (normalise (outDir </> name)))
-                        ["manifest.json", "routes.ts", "scalars.ts", "types.ts"]
+                        ["manifest.json", "patch.ts", "routes.ts", "scalars.ts", "types.ts"]
               case cfg.cgPageRegistry of
                 Left regErr -> do
                   let msg = "PageRegistry validation failed: " <> renderPageRegistryError regErr

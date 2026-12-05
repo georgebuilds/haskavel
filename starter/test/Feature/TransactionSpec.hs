@@ -308,6 +308,7 @@ spec = do
             tryConstraint . runSql . insert $
               PostRecord
                 { postRecordAuthorId = toSqlKey 999999
+                , postRecordSlug = "broken-fk-post"
                 , postRecordTitle = "Broken FK"
                 , postRecordSubtitle = Nothing
                 , postRecordEditorId = Nothing
@@ -318,6 +319,7 @@ spec = do
                 , postRecordReviewerId = Nothing
                 , postRecordEmbargoDate = Nothing
                 , postRecordWordBudget = 500
+                , postRecordVersion = 1
                 , postRecordUpdatedAt = now
                 }
           _ <-

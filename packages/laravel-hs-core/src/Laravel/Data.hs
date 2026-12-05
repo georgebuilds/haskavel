@@ -52,6 +52,11 @@ module Laravel.Data (
   batchLoadByKey,
   batchLoadEntitiesByKey,
   batchLoadHasMany,
+
+  -- * Patch updates and optimistic concurrency helpers
+  applyPatchValue,
+  applyPatchUpdate,
+  OptimisticUpdateResult (..),
 ) where
 
 import Control.Exception (throwIO)
@@ -105,10 +110,11 @@ import Database.Esqueleto.Experimental (
   (^.),
   (||.),
  )
-import Database.Persist (Key, get)
+import Database.Persist (Key, Update, get, (=.))
 import Database.Persist.Postgresql (SqlBackend)
 import Database.Persist.Sql (ToBackendKey, fromSqlKey, toSqlKey)
 import Laravel.Config.Secret (Secret, exposeSecret, mkSecret)
+import Laravel.Contract (Patch (..))
 import Laravel.Core.App (AppEnv (..), AppHttpError (..), AppM)
 import Laravel.Data.Tx (
   DbConstraintError (..),
@@ -488,3 +494,32 @@ batchLoadHasMany fkField extractFk keys =
             (\acc ent -> Map.insertWith (<>) (extractFk (entityVal ent)) [ent] acc)
             Map.empty
             rows
+
+-- * Patch updates and optimistic concurrency helpers
+
+-- | Pure value transition for in-memory domain updates and property tests.
+applyPatchValue :: Patch a -> Maybe a -> Maybe a
+applyPatchValue Keep current = current
+applyPatchValue Clear _ = Nothing
+applyPatchValue (Set v) _ = Just v
+
+{- | Translates a validated Patch a into a Persistent Update list:
+  * Keep  -> [] (leaves database column untouched in SQL SET)
+  * Clear -> [field =. Nothing]
+  * Set v -> [field =. Just v]
+-}
+applyPatchUpdate ::
+  PersistField (Maybe a) =>
+  EntityField rec (Maybe a) ->
+  Patch a ->
+  [Update rec]
+applyPatchUpdate _ Keep = []
+applyPatchUpdate fld Clear = [fld =. Nothing]
+applyPatchUpdate fld (Set v) = [fld =. Just v]
+
+-- | Outcome of an atomic optimistic-concurrency UPDATE (... WHERE id = ? AND version = ?).
+data OptimisticUpdateResult a
+  = OptimisticUpdated !a
+  | OptimisticStaleVersion !Int64
+  | OptimisticNotFound
+  deriving stock (Eq, Show, Functor)

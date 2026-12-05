@@ -31,6 +31,15 @@ module Laravel.Prelude (
   WebM (..),
   TxM,
   Patch (..),
+  FieldErrors (..),
+  Validation (..),
+  emptyFieldErrors,
+  singletonFieldError,
+  firstFieldErrors,
+  allFieldErrors,
+  andThen,
+  fromEitherField,
+  validatePatch,
 ) where
 
 import Control.Monad (unless, when)
@@ -52,5 +61,16 @@ import Data.Word (Word64)
 import Laravel.Contract (Patch (..))
 import Laravel.Core.App (AppM (..), WebM (..))
 import Laravel.Data.Tx (TxM)
+import Laravel.Validation (
+  FieldErrors (..),
+  Validation (..),
+  allFieldErrors,
+  andThen,
+  emptyFieldErrors,
+  firstFieldErrors,
+  fromEitherField,
+  singletonFieldError,
+  validatePatch,
+ )
 import Text.Read (readMaybe)
 import Prelude as SafePrelude hiding (head, init, last, maximum, minimum, read, tail, (!!))

@@ -88,12 +88,14 @@ export interface PostCreateProps {
 export interface PostDto {
   readonly id: PostId;
   readonly authorId: UserId;
+  readonly slug: string;
   readonly title: string;
   readonly subtitle: string | null;
   readonly embargoDate: IsoDate | null;
   readonly body: string;
   readonly status: PostStatus;
   readonly wordBudget: DecimalIntString;
+  readonly version: DecimalIntString;
   readonly updatedAt: Rfc3339Utc;
 }
 
@@ -112,11 +114,13 @@ export interface PostsIndexFiltersDto {
 
 export interface PostsIndexItemDto {
   readonly id: PostId;
+  readonly slug: string;
   readonly title: string;
   readonly subtitle: string | null;
   readonly authorName: string;
   readonly status: PostStatus;
   readonly wordBudget: DecimalIntString;
+  readonly version: DecimalIntString;
   readonly updatedAt: Rfc3339Utc;
 }
 
@@ -160,11 +164,13 @@ export interface ResetPasswordProps {
 }
 
 export interface UpdatePostInput {
+  readonly slug: string;
   readonly title: string;
   readonly subtitle?: string | null;
   readonly embargoDate?: IsoDate | null;
   readonly status: PostStatus;
   readonly wordBudget: DecimalIntString;
+  readonly expectedVersion: DecimalIntString;
   readonly body?: string | null;
 }
 

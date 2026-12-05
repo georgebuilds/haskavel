@@ -92,11 +92,17 @@ data PostCreateViewModel = PostCreateViewModel
 
 data PostEditViewModel = PostEditViewModel
   { postId :: !PostId
+  , slugText :: !Text
   , titleText :: !Text
   , subtitleText :: !Text
+  , initialSubtitleText :: !Text
+  , clearSubtitleChecked :: !Bool
   , embargoDateText :: !Text
+  , initialEmbargoDateText :: !Text
+  , clearEmbargoDateChecked :: !Bool
   , wordBudgetText :: !Text
   , bodyText :: !Text
+  , version :: !Int64
   , status :: !PostStatus
   , csrfToken :: !Text
   , fieldErrors :: !(Map Text Text)
@@ -183,7 +189,7 @@ mkPostFields titleTxt subTxt embargoTxt budgetTxt bodyTxt errs =
       "text"
       (Map.lookup "subtitle" errs)
       False
-      (Just "Leave blank to clear subtitle.")
+      (Just "Edit to set a new subtitle, or check Clear subtitle to set NULL.")
   , FieldSpec
       "field-embargo"
       "embargoDate"
@@ -241,7 +247,17 @@ renderCreatePost vm =
 
 editFormUrl :: PostEditViewModel -> HtmlUrl StarterRoute
 editFormUrl viewModel =
-  let (titleField, subtitleField, embargoField, wordBudgetField, bodyField) =
+  let slugField =
+        FieldSpec
+          "field-slug"
+          "slug"
+          "URL Slug"
+          viewModel.slugText
+          "text"
+          (Map.lookup "slug" viewModel.fieldErrors)
+          True
+          (Just "Lowercase letters, digits, and single hyphens (3-120 characters).")
+      (titleField, subtitleField, embargoField, wordBudgetField, bodyField) =
         mkPostFields
           viewModel.titleText
           viewModel.subtitleText
@@ -249,6 +265,9 @@ editFormUrl viewModel =
           viewModel.wordBudgetText
           viewModel.bodyText
           viewModel.fieldErrors
+      versionText = T.pack (show viewModel.version)
+      versionError = Map.lookup "version" viewModel.fieldErrors
+      conflictBanner = viewModel.flashBanner.flashErrorText
    in $(hamletFile "resources/views/posts/edit.hamlet")
 
 renderEditPostFragment :: PostEditViewModel -> Html

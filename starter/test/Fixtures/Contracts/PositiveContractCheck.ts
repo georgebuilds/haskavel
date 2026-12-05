@@ -14,22 +14,27 @@ import type {
 import { routes } from "../../../resources/js/generated/routes";
 
 export const patchKeepFixture: WireShape<UpdatePostInput> = {
+  slug: "starter-contract-proof",
   title: "Starter contract proof",
   status: { tag: "Draft" },
-  wordBudget: "9007199254740993",
+  wordBudget: "1500",
+  expectedVersion: "1",
 };
 
 export const patchClearFixture: WireShape<UpdatePostInput> = {
+  slug: "starter-contract-proof",
   title: "Starter contract proof",
   subtitle: null,
   embargoDate: null,
   status: { tag: "Scheduled", scheduledFor: "2026-12-10T14:00:00Z" },
-  wordBudget: "9007199254740993",
+  wordBudget: "1500",
+  expectedVersion: "1",
 };
 
 export const publishedPostFixture: WireShape<PostDto> = {
   id: "9007199254740993",
   authorId: "42",
+  slug: "laravel-haskell-starter-post",
   title: "Laravel Haskell Starter Post",
   subtitle: "Typed routing and contracts",
   embargoDate: "2026-12-10",
@@ -40,6 +45,7 @@ export const publishedPostFixture: WireShape<PostDto> = {
     reviewerId: "7",
   },
   wordBudget: "9007199254740993",
+  version: "1",
   updatedAt: "2026-12-04T10:00:00Z",
 };
 

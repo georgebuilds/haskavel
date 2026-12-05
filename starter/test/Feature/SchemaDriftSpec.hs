@@ -55,7 +55,7 @@ kinds = map (\(k, t, c, _, _) -> (k, t, c))
 
 spec :: Spec
 spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
-  it "D-01: reports zero findings after 0001..0005 while ignoring framework-owned tables" $
+  it "D-01: reports zero findings after 0001..0006 while ignoring framework-owned tables" $
     withMigratedSchema canonicalMigrationFiles $ \cfg -> do
       (rc, findings) <- cliDrift cfg
       rc `shouldBe` ExitSuccess
@@ -101,8 +101,11 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
       found `shouldContain` [(Just "MissingDatabaseColumn", Just "account_record", Just "updated_at")]
       found `shouldContain` [(Just "MissingDatabaseColumn", Just "post_record", Just "subtitle")]
       found `shouldContain` [(Just "MissingDatabaseColumn", Just "post_record", Just "editor_id")]
+      found `shouldContain` [(Just "MissingDatabaseColumn", Just "post_record", Just "slug")]
+      found `shouldContain` [(Just "MissingDatabaseColumn", Just "post_record", Just "version")]
+      found `shouldContain` [(Just "MissingUniqueConstraint", Just "post_record", Just "slug")]
       found `shouldContain` [(Just "MissingForeignKeyConstraint", Just "post_record", Just "editor_id")]
-      length findings `shouldBe` 6
+      length findings `shouldBe` 9
 
   it "D-04: flags type and nullability drift on post_record.subtitle" $
     withMigratedSchema canonicalMigrationFiles $ \cfg -> do

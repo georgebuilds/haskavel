@@ -8,19 +8,35 @@
     hx-swap="outerHTML">
     #{csrfHiddenInput viewModel.csrfToken}
     #{methodOverrideInput "PUT"}
+    <input type="hidden" name="expected_version" value=#{versionText}>
+    <input type="hidden" name="_initial_subtitle" value=#{viewModel.initialSubtitleText}>
+    <input type="hidden" name="_initial_embargo_date" value=#{viewModel.initialEmbargoDateText}>
     <div .lh-form-header>
       <h1>Edit post: #{viewModel.titleText}
       <a .lh-back-link href=@{RouteHtmlPostsIndex}>Back to all posts
+    $maybe errMsg <- conflictBanner
+      <div .lh-flash .lh-flash-err role="alert">#{errMsg}
+    $maybe verErr <- versionError
+      <p #field-version-error .lh-field-error role="alert">#{verErr}
     <aside .lh-editorial-bar aria-labelledby="editorial-bar-heading">
       <div .lh-editorial-bar__lead>
         <div>
           <h2 #editorial-bar-heading .lh-editorial-bar__title>Editorial workflow
-          <p #editorial-bar-hint .lh-editorial-bar__hint>Edits validate through the same domain rules as the Vue and Inertia path.
+          <p #editorial-bar-hint .lh-editorial-bar__hint>Edits validate through the same domain rules as the Vue and Inertia path. Version #{versionText}.
       <div .lh-editorial-bar__actions role="toolbar" aria-describedby="editorial-bar-hint">
         <span .lh-status-badge>Status: #{statusLabel viewModel.status}
+    ^{fieldInputHamlet slugField}
     ^{fieldInputHamlet titleField}
     ^{fieldInputHamlet subtitleField}
+    <div .lh-field .lh-field-checkbox>
+      <label for="field-clear-subtitle">
+        <input #field-clear-subtitle type="checkbox" name="clear_subtitle" value="1" :viewModel.clearSubtitleChecked:checked>
+        Clear subtitle (set NULL)
     ^{fieldInputHamlet embargoField}
+    <div .lh-field .lh-field-checkbox>
+      <label for="field-clear-embargo-date">
+        <input #field-clear-embargo-date type="checkbox" name="clear_embargo_date" value="1" :viewModel.clearEmbargoDateChecked:checked>
+        Clear embargo date (set NULL)
     ^{fieldInputHamlet wordBudgetField}
     ^{fieldTextareaHamlet 8 bodyField}
     <div .lh-form-footer>

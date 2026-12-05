@@ -13,6 +13,7 @@ import Laravel.QualifiedImportsSpec qualified as QualifiedImportsSpec
 import Laravel.ServicesSpec qualified as ServicesSpec
 import Laravel.SessionSpec qualified as SessionSpec
 import Laravel.SqliteSpec qualified as SqliteSpec
+import Laravel.ValidationSpec qualified as ValidationSpec
 import Laravel.ViewsSpec qualified as ViewsSpec
 import Test.Hspec (hspec)
 
@@ -31,4 +32,5 @@ main = hspec $ do
   ServicesSpec.spec
   SessionSpec.spec
   SqliteSpec.spec
+  ValidationSpec.spec
   ViewsSpec.spec

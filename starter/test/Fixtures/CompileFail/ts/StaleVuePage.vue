@@ -6,10 +6,12 @@ const props = defineProps<PostEditProps>();
 const brokenTarget = routes.posts.edit({});
 const wrongBrand: PostId = props.post.authorId;
 const brokenPatch: UpdatePostInput = {
+  slug: props.post.slug,
   title: props.post.title,
   subtitle: undefined,
   status: { tag: "Draft" },
   wordBudget: "100",
+  expectedVersion: props.post.version,
 };
 </script>
 

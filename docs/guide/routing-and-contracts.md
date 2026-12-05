@@ -69,7 +69,7 @@ Both commands are built in `Laravel.Cli.Command`, wired in `starter/cmd/CliMain.
 cabal run -v0 exe:laravel-hs -- route:list
 cabal run -v0 exe:laravel-hs -- route:list --json
 
-# Generate starter/resources/js/generated/{scalars.ts,types.ts,routes.ts,manifest.json}
+# Generate starter/resources/js/generated/{scalars.ts,patch.ts,types.ts,routes.ts,manifest.json}
 cabal run -v0 exe:laravel-hs -- contract:generate
 
 # CI drift gate (writes nothing; exit 0 when clean, 2 on validation error, 3 on drift)
@@ -94,7 +94,8 @@ npm --prefix starter run typecheck
 `packages/laravel-hs-test/` provides `Laravel.Test.Contract` and `Laravel.Test.CompileFail` (re-exported by `Laravel.Test`). Running `cabal test all --test-show-details=direct` verifies:
 
 - isolated GHC negative fixtures under `starter/test/Fixtures/CompileFail/` (`StaleHaskellLink.hs`, `MismatchedPageSymbol.hs`, `MismatchedPageProps.hs`, `MissingHasContract.hs`),
-- isolated TypeScript and Vue negative fixtures under `starter/test/Fixtures/CompileFail/ts/` (`StaleRouteAndProps.ts` via `tsc --noEmit` and `StaleVuePage.vue` via `vue-tsc --noEmit`),
+- isolated TypeScript and Vue negative fixtures under `starter/test/Fixtures/CompileFail/ts/` (`StaleRouteAndProps.ts` and `InvalidPatchUsage.ts` via `tsc --noEmit`, and `StaleVuePage.vue` via `vue-tsc --noEmit`),
+- generated `patch.ts` tri-state helpers (`PatchFieldState`, `diffNullableField`, `applyPatchField`) paired with `starter/resources/js/composables/usePatchForm.ts` (see [Validation, smart constructors, and Patch updates](/guide/validation-and-patches)),
 - manual override failure modes (`Feature.ManualOverrideSpec`),
 - WAI mount prefix stripping, collision rejection, and `PageRegistry` (`Feature.RoutingAndMountSpec`),
 - Inertia v3 wire protocol, CSRF, and XSS escaping (`Feature.InertiaProtocolSpec`), and

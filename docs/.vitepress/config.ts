@@ -12,6 +12,7 @@ const guide: DefaultTheme.SidebarItem = {
     { text: 'Packages and extensions', link: '/guide/packages-and-extensions' },
     { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
     { text: 'Routing and contracts', link: '/guide/routing-and-contracts' },
+    { text: 'Validation, smart constructors, and Patch', link: '/guide/validation-and-patches' },
     { text: 'Data layer and PostgreSQL testing', link: '/guide/data-and-testing' },
     { text: 'Database backends (SQLite & PostgreSQL)', link: '/guide/database-backends' },
     { text: 'Migrations and schema drift', link: '/guide/migrations' },

@@ -15,8 +15,10 @@ module Models.Publishing (
   PostRecordId,
   EntityField (..),
   Key (..),
+  Unique (..),
   entityDefs,
   PostWithAuthor (..),
+  PostPersistenceError (..),
   loadAuthorsForPosts,
   publishedPostsScope,
   postsByAuthorScope,
@@ -28,12 +30,14 @@ module Models.Publishing (
   postRecordToDomain,
   loadDomainPost,
   persistPublishedState,
+  updatePostWithVersion,
 ) where
 
 import Control.Monad.IO.Class (MonadIO)
+import Data.Bifunctor (first)
 import Data.Int (Int64)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (catMaybes, mapMaybe)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -51,17 +55,48 @@ import Database.Esqueleto.Experimental (
   (>=.),
   (^.),
  )
-import Database.Persist (EntityDef, entityDef, get, update, (=.))
-import Database.Persist.Sql (EntityField, Key, fromSqlKey, toSqlKey)
+import Database.Persist (
+  EntityDef,
+  PersistValue,
+  Unique,
+  entityDef,
+  get,
+  toPersistValue,
+  update,
+  (=.),
+ )
+import Database.Persist.Sql (
+  EntityField,
+  Key,
+  Single (..),
+  fromSqlKey,
+  rawExecuteCount,
+  rawSql,
+  toSqlKey,
+ )
 import Database.Persist.TH (mkPersistWith, persistLowerCase, share, sqlSettings)
 import Domain.Posts (
   DomainPost (..),
   PostId (..),
   PostStatus (..),
-  TitleError,
   UserId (..),
+  ValidatedPostPatch (..),
+  formatSlugError,
+  formatSubtitleError,
+  formatTitleError,
+  formatWordBudgetError,
+  mkPostSlug,
+  mkPostSubtitle,
   mkPostTitle,
+  mkWordBudget,
+  postSlugUniqueRules,
+  unExpectedVersion,
+  unPostSlug,
+  unPostSubtitle,
+  unPostTitle,
+  unWordBudget,
  )
+import Laravel.Contract (Patch (..))
 import Laravel.Core.App (AppHttpError (..))
 import Laravel.Data (
   CursorError,
@@ -76,8 +111,11 @@ import Laravel.Data (
   batchLoadEntitiesByKey,
   paginateCursor,
   paginateOffset,
+  runSql,
+  tryConstraint,
   whereScopes,
  )
+import Laravel.Validation (FieldErrors, mapConstraintToFieldErrors)
 import Models.Accounts (
   AccountRecord,
   AccountRecordId,
@@ -92,6 +130,7 @@ share
   [persistLowerCase|
 PostRecord sql=post_record
   authorId AccountRecordId sql=author_id OnDeleteRestrict
+  slug Text
   title Text
   subtitle Text Maybe
   editorId AccountRecordId Maybe sql=editor_id OnDeleteSetNull
@@ -102,7 +141,9 @@ PostRecord sql=post_record
   reviewerId AccountRecordId Maybe sql=reviewer_id OnDeleteSetNull
   embargoDate Day Maybe sql=embargo_date
   wordBudget Int64 sql=word_budget default=1000
+  version Int64 sql=version default=1
   updatedAt UTCTime sql=updated_at default=now()
+  UniquePostSlug slug
   deriving Eq Show
 |]
 
@@ -114,6 +155,13 @@ data PostWithAuthor = PostWithAuthor
   , postAuthor :: !(Entity AccountRecord)
   , postEditor :: !(Maybe (Entity AccountRecord))
   }
+  deriving stock (Eq, Show)
+
+data PostPersistenceError
+  = PostPersistValidation !FieldErrors
+  | PostPersistStaleVersion !Int64
+  | PostPersistNotFound
+  | PostPersistConflict !Text
   deriving stock (Eq, Show)
 
 publishedPostsScope :: QueryScope PostRecord
@@ -181,9 +229,15 @@ listPostsOffset scopes params =
     (whereScopes scopes)
     (\p -> [desc (p ^. PostRecordUpdatedAt), desc (p ^. PostRecordId)])
 
-postRecordToDomain :: PostRecordId -> PostRecord -> Either TitleError DomainPost
+postRecordToDomain :: PostRecordId -> PostRecord -> Either Text DomainPost
 postRecordToDomain key rec = do
-  validTitle <- mkPostTitle (postRecordTitle rec)
+  validSlug <- first formatSlugError (mkPostSlug (postRecordSlug rec))
+  validTitle <- first formatTitleError (mkPostTitle (postRecordTitle rec))
+  validSub <-
+    case postRecordSubtitle rec of
+      Nothing -> Right Nothing
+      Just rawSub -> Just <$> first formatSubtitleError (mkPostSubtitle rawSub)
+  validBudget <- first formatWordBudgetError (mkWordBudget (postRecordWordBudget rec))
   let domStatus =
         case ( postRecordStatusTag rec
              , postRecordScheduledFor rec
@@ -199,10 +253,15 @@ postRecordToDomain key rec = do
     DomainPost
       { postId = PostId (fromSqlKey key)
       , authorId = toDomainUserId (postRecordAuthorId rec)
+      , slug = validSlug
       , title = validTitle
-      , subtitle = postRecordSubtitle rec
+      , subtitle = validSub
       , body = postRecordBody rec
       , status = domStatus
+      , embargoDate = postRecordEmbargoDate rec
+      , wordBudget = validBudget
+      , version = postRecordVersion rec
+      , updatedAt = postRecordUpdatedAt rec
       }
 
 loadDomainPost :: MonadIO m => PostId -> SqlPersistT m (Maybe DomainPost)
@@ -238,3 +297,87 @@ persistPublishedState post = do
         , PostRecordPublishedAt =. Nothing
         , PostRecordReviewerId =. Nothing
         ]
+
+statusToColumns :: PostStatus -> (Text, Maybe UTCTime, Maybe UTCTime, Maybe AccountRecordId)
+statusToColumns st =
+  case st of
+    Draft -> ("Draft", Nothing, Nothing, Nothing)
+    Scheduled schedAt -> ("Scheduled", Just schedAt, Nothing, Nothing)
+    Published pubAt revId -> ("Published", Nothing, Just pubAt, Just (toSqlKey revId.unUserId))
+
+{- | Atomically updates post_record when version matches expectedVersion, incrementing
+version = version + 1 in the same statement on both PostgreSQL 16 and SQLite 3.
+
+Untouched Patch columns (Keep) are omitted from the SQL SET clause so live database
+values are preserved; Clear writes SQL NULL; Set writes the validated domain value.
+-}
+updatePostWithVersion ::
+  PostId ->
+  ValidatedPostPatch ->
+  UTCTime ->
+  TxM (Either PostPersistenceError (Entity PostRecord))
+updatePostWithVersion pid vp now = do
+  let key :: PostRecordId
+      key = toSqlKey pid.unPostId
+      (stTag, schedFor, pubAt, revId) = statusToColumns vp.validStatus
+      baseClauses :: [(Text, Maybe PersistValue)]
+      baseClauses =
+        [ ("slug = ?", Just (toPersistValue (unPostSlug vp.validSlug)))
+        , ("title = ?", Just (toPersistValue (unPostTitle vp.validTitle)))
+        , ("status_tag = ?", Just (toPersistValue stTag))
+        , ("scheduled_for = ?", Just (toPersistValue schedFor))
+        , ("published_at = ?", Just (toPersistValue pubAt))
+        , ("reviewer_id = ?", Just (toPersistValue revId))
+        , ("word_budget = ?", Just (toPersistValue (unWordBudget vp.validWordBudget)))
+        , ("updated_at = ?", Just (toPersistValue now))
+        , ("version = version + 1", Nothing)
+        ]
+      subtitleClause :: [(Text, Maybe PersistValue)]
+      subtitleClause =
+        case vp.validSubtitle of
+          Keep -> []
+          Clear -> [("subtitle = NULL", Nothing)]
+          Set s -> [("subtitle = ?", Just (toPersistValue (unPostSubtitle s)))]
+      embargoClause :: [(Text, Maybe PersistValue)]
+      embargoClause =
+        case vp.validEmbargoDate of
+          Keep -> []
+          Clear -> [("embargo_date = NULL", Nothing)]
+          Set d -> [("embargo_date = ?", Just (toPersistValue d))]
+      bodyClause :: [(Text, Maybe PersistValue)]
+      bodyClause =
+        case vp.validBody of
+          Keep -> []
+          Clear -> [("body = ?", Just (toPersistValue ("" :: Text)))]
+          Set b -> [("body = ?", Just (toPersistValue b))]
+      allClauses = baseClauses <> subtitleClause <> embargoClause <> bodyClause
+      setSql = T.intercalate ", " (map fst allClauses)
+      sqlStmt = "UPDATE post_record SET " <> setSql <> " WHERE id = ? AND version = ?"
+      params =
+        catMaybes (map snd allClauses)
+          <> [ toPersistValue pid.unPostId
+             , toPersistValue (unExpectedVersion vp.validExpectedVersion)
+             ]
+  updateRes <- tryConstraint (runSql (rawExecuteCount sqlStmt params))
+  case updateRes of
+    Left dbErr ->
+      case mapConstraintToFieldErrors postSlugUniqueRules dbErr of
+        Just fe -> pure (Left (PostPersistValidation fe))
+        Nothing -> pure (Left (PostPersistConflict "Post update conflicted with a database constraint."))
+    Right affected
+      | affected >= 1 -> do
+          mReloaded <- runSql (get key)
+          case mReloaded of
+            Nothing -> pure (Left PostPersistNotFound)
+            Just rec -> pure (Right (Entity key rec))
+      | otherwise -> do
+          rows <-
+            runSql
+              ( rawSql
+                  "SELECT version FROM post_record WHERE id = ?"
+                  [toPersistValue pid.unPostId] ::
+                  SqlPersistT IO [Single Int64]
+              )
+          case rows of
+            [] -> pure (Left PostPersistNotFound)
+            (Single curVer : _) -> pure (Left (PostPersistStaleVersion curVer))

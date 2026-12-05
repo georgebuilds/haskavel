@@ -11,7 +11,9 @@ import Domain.Posts (
   PostId (..),
   PostStatus (..),
   UserId (..),
+  mkPostSlug,
   mkPostTitle,
+  mkWordBudget,
   publishPost,
  )
 import Feature.AuthFeatureSpec qualified
@@ -27,6 +29,7 @@ import Feature.RoutingAndMountSpec qualified
 import Feature.SchemaDriftSpec qualified
 import Feature.SqliteParitySpec qualified
 import Feature.TransactionSpec qualified
+import Feature.ValidationAndPatchSpec qualified
 import Laravel.Auth (Principal (..), anonymousPrincipal)
 import Laravel.Extension (Extension (..), registryExtensions)
 import Laravel.Services (Clock (..))
@@ -57,19 +60,24 @@ main = hspec $ do
     it "validates PostTitle and publishes drafts" $ do
       let pubAt = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 3600)
           reviewer = UserId 7
-      case mkPostTitle "Hello Laravel Haskell" of
-        Left err -> expectationFailure ("Unexpected title error: " <> show err)
-        Right title -> do
+      case (mkPostSlug "hello-laravel-haskell", mkPostTitle "Hello Laravel Haskell", mkWordBudget 1200) of
+        (Right slugVal, Right titleVal, Right budgetVal) -> do
           let draft =
                 DomainPost
                   { postId = PostId 1
                   , authorId = UserId 42
-                  , title = title
+                  , slug = slugVal
+                  , title = titleVal
                   , subtitle = Nothing
                   , body = "Published body copy"
                   , status = Draft
+                  , embargoDate = Nothing
+                  , wordBudget = budgetVal
+                  , version = 1
+                  , updatedAt = pubAt
                   }
           fmap (.status) (publishPost reviewer pubAt draft) `shouldBe` Right (Published pubAt reviewer)
+        other -> expectationFailure ("Unexpected domain constructor error: " <> show other)
 
     it "enforces editor or admin role in Policies.Post" $ do
       canPublishPost anonymousPrincipal `shouldBe` False
@@ -122,4 +130,5 @@ main = hspec $ do
   Feature.MigrationRunnerSpec.spec
   Feature.SchemaDriftSpec.spec
   Feature.SqliteParitySpec.spec
+  Feature.ValidationAndPatchSpec.spec
   Properties.ContractPropertySpec.spec

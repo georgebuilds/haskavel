@@ -58,6 +58,7 @@ library
     Laravel.Prelude
     Laravel.Routing
     Laravel.Services
+    Laravel.Validation
     Laravel.Views
     Laravel.Views.Vite
     Laravel.Web.Session
@@ -126,6 +127,7 @@ test-suite laravel-hs-core-test
     Laravel.ServicesSpec
     Laravel.SessionSpec
     Laravel.SqliteSpec
+    Laravel.ValidationSpec
     Laravel.ViewsSpec
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:

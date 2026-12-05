@@ -28,6 +28,7 @@ import Control.Monad.Reader (asks)
 import Data.Aeson (Value (..))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
+import Data.Char (isAsciiLower, isDigit)
 import Data.Int (Int64)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
@@ -39,16 +40,24 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (Day, UTCTime (..), fromGregorian, secondsToDiffTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
-import Database.Persist (Entity (..), delete, get, insert, replace, selectFirst)
+import Database.Persist (Entity (..), delete, get, insert, selectFirst)
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Domain.Posts (
   DomainPost (..),
   PostId (..),
   PostStatus (..),
   UserId (..),
+  ValidatedPostPatch (..),
   applyPostEdits,
+  mkPostSlug,
+  mkPostSubtitle,
   mkPostTitle,
+  mkWordBudget,
+  unExpectedVersion,
+  unPostSlug,
+  unPostSubtitle,
   unPostTitle,
+  unWordBudget,
  )
 import Http.Requests.StorePost (
   CreatePostInput,
@@ -61,11 +70,11 @@ import Http.Requests.StorePost (
   PostsIndexProps (..),
   UpdatePostInput,
   ValidatedCreatePost (..),
-  ValidatedPostPatch (..),
-  decodeCreatePostForm,
-  decodeUpdatePostForm,
+  decodeAndValidateCreatePostForm,
+  decodeAndValidateUpdatePostForm,
   parseUrlEncodedForm,
   toPostDto,
+  updateInputToOldInput,
   validateCreatePost,
   validateUpdatePost,
  )
@@ -82,7 +91,9 @@ import Laravel.Core.App (
   askAppEnv,
   askRequestContext,
   askWaiRequest,
+  flashError,
   flashErrors,
+  flashFieldErrors,
   flashOldInput,
   flashSuccess,
   liftApp,
@@ -96,6 +107,7 @@ import Laravel.Data (
   OffsetPage (..),
   OffsetParams (..),
   TxM,
+  applyPatchValue,
   defaultOffsetParams,
   requireFound,
   runSql,
@@ -103,7 +115,13 @@ import Laravel.Data (
  )
 import Laravel.Inertia (BrowserAction, Page, page, redirectSeeOther)
 import Laravel.Services (Clock (..))
+import Laravel.Validation (
+  Validation (..),
+  firstFieldErrors,
+  singletonFieldError,
+ )
 import Laravel.Views (
+  FlashBanner (..),
   HtmlResponse (..),
   ViteConfig,
   ViteManifest,
@@ -123,6 +141,7 @@ import Laravel.Web.Session (
  )
 import Models.Accounts (AccountRecord (..), AccountRecordId)
 import Models.Publishing (
+  PostPersistenceError (..),
   PostRecord (..),
   PostRecordId,
   PostWithAuthor (..),
@@ -130,8 +149,9 @@ import Models.Publishing (
   loadAuthorsForPosts,
   postRecordToDomain,
   postsSearchTitleScope,
+  updatePostWithVersion,
  )
-import Network.HTTP.Types (Header, mkStatus, status200, status422)
+import Network.HTTP.Types (Header, mkStatus, status200, status409, status422)
 import Network.Wai qualified as Wai
 import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiLinks)
 import Routes.Web (
@@ -183,14 +203,12 @@ defaultStarterViewRuntime =
 data StoredPost = StoredPost
   { domainPost :: !DomainPost
   , authorName :: !Text
-  , embargoDate :: !(Maybe Day)
-  , wordBudget :: !Int64
-  , updatedAt :: !UTCTime
   }
   deriving stock (Eq, Show)
 
-newtype PostStore = PostStore
-  { postsVar :: TVar (Map PostId StoredPost)
+data PostStore = PostStore
+  { postsVar :: !(TVar (Map PostId StoredPost))
+  , slugSeqVar :: !(TVar Int64)
   }
 
 seedPostId :: PostId
@@ -199,9 +217,13 @@ seedPostId = PostId 9007199254740993
 newStarterPostStore :: IO PostStore
 newStarterPostStore = do
   let seedTitle =
-        case mkPostTitle "Laravel Haskell Starter Post" of
-          Right t -> t
-          Left err -> error ("Invalid seed title: " <> show err)
+        either (error . show) id (mkPostTitle "Laravel Haskell Starter Post")
+      seedSlug =
+        either (error . show) id (mkPostSlug "laravel-haskell-starter-post")
+      seedSubtitle =
+        either (error . show) id (mkPostSubtitle "Typed routing and contracts")
+      seedBudget =
+        either (error . show) id (mkWordBudget 1500)
       seedTime = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 36000)
       seedPost =
         StoredPost
@@ -209,66 +231,61 @@ newStarterPostStore = do
               DomainPost
                 { postId = seedPostId
                 , authorId = UserId 42
+                , slug = seedSlug
                 , title = seedTitle
-                , subtitle = Just "Typed routing and contracts"
+                , subtitle = Just seedSubtitle
                 , body = "Single-source contracts keep Haskell and TypeScript aligned."
                 , status = Draft
+                , embargoDate = Just (fromGregorian 2026 12 10)
+                , wordBudget = seedBudget
+                , version = 1
+                , updatedAt = seedTime
                 }
           , authorName = "Starter Author"
-          , embargoDate = Just (fromGregorian 2026 12 10)
-          , wordBudget = 9007199254740993
-          , updatedAt = seedTime
           }
-  PostStore <$> newTVarIO (Map.singleton seedPostId seedPost)
+  pVar <- newTVarIO (Map.singleton seedPostId seedPost)
+  sVar <- newTVarIO 0
+  pure PostStore {postsVar = pVar, slugSeqVar = sVar}
 
 postApiShowUrl :: PostId -> Text
 postApiShowUrl = apiLinks.posts.show
-
-applyPatch :: Patch a -> Maybe a -> Maybe a
-applyPatch Keep current = current
-applyPatch Clear _ = Nothing
-applyPatch (Set val) _ = Just val
 
 applyBodyPatch :: Patch Text -> Text -> Text
 applyBodyPatch Keep current = current
 applyBodyPatch Clear _ = ""
 applyBodyPatch (Set val) _ = val
 
-statusFields :: PostStatus -> (Text, Maybe UTCTime, Maybe UTCTime, Maybe AccountRecordId)
-statusFields st =
-  case st of
-    Draft -> ("Draft", Nothing, Nothing, Nothing)
-    Scheduled schedAt -> ("Scheduled", Just schedAt, Nothing, Nothing)
-    Published pubAt revId -> ("Published", Nothing, Just pubAt, Just (toSqlKey revId.unUserId))
-
 postRecordToDto :: Entity PostRecord -> PostDto
 postRecordToDto (Entity key rec) =
-  let fallbackDom =
-        DomainPost
-          { postId = PostId (fromSqlKey key)
-          , authorId = UserId (fromSqlKey (postRecordAuthorId rec))
-          , title = either (const fallbackTitle) id (mkPostTitle (postRecordTitle rec))
-          , subtitle = postRecordSubtitle rec
-          , body = postRecordBody rec
-          , status = Draft
-          }
-      fallbackTitle =
-        case mkPostTitle "Untitled" of
-          Right t -> t
-          Left _ -> error "Unreachable: valid fallback title"
-      dom = either (const fallbackDom) id (postRecordToDomain key rec)
-   in toPostDto dom (postRecordEmbargoDate rec) (postRecordWordBudget rec) (postRecordUpdatedAt rec)
+  case postRecordToDomain key rec of
+    Right dom -> toPostDto dom
+    Left _ ->
+      PostDto
+        { id = PostId (fromSqlKey key)
+        , authorId = UserId (fromSqlKey (postRecordAuthorId rec))
+        , slug = postRecordSlug rec
+        , title = postRecordTitle rec
+        , subtitle = postRecordSubtitle rec
+        , embargoDate = postRecordEmbargoDate rec
+        , body = postRecordBody rec
+        , status = Draft
+        , wordBudget = postRecordWordBudget rec
+        , version = postRecordVersion rec
+        , updatedAt = postRecordUpdatedAt rec
+        }
 
 postWithAuthorToIndexItem :: PostWithAuthor -> PostsIndexItemDto
 postWithAuthorToIndexItem pwa =
   let dto = postRecordToDto pwa.postEntity
    in PostsIndexItemDto
         { id = dto.id
+        , slug = dto.slug
         , title = dto.title
         , subtitle = dto.subtitle
         , authorName = accountRecordDisplayName (entityVal pwa.postAuthor)
         , status = dto.status
         , wordBudget = dto.wordBudget
+        , version = dto.version
         , updatedAt = dto.updatedAt
         }
 
@@ -278,7 +295,22 @@ normalizeSearch mSearch =
     Just q | not (T.null q) -> Just q
     _ -> Nothing
 
--- * Unified persistence service helpers (PostgreSQL when dbPool present, in-memory fallback otherwise)
+nextAutoSlug :: PostStore -> Text -> IO Text
+nextAutoSlug postStore rawTitle = do
+  seqNum <-
+    atomically $
+      stateTVar postStore.slugSeqVar $ \n ->
+        let !n' = n + 1 in (n', n')
+  let lower = T.toLower (T.strip rawTitle)
+      mapped = T.map (\c -> if isAsciiLower c || isDigit c then c else '-') lower
+      collapsed = T.intercalate "-" (filter (not . T.null) (T.splitOn "-" mapped))
+      base = T.take 80 (if T.null collapsed then "post" else collapsed)
+      trimmedBase = T.dropWhileEnd (== '-') (T.dropWhile (== '-') base)
+      prefix = if T.null trimmedBase then "post" else trimmedBase
+      candidate = prefix <> "-" <> T.pack (show seqNum)
+   in pure (if T.length candidate < 3 then "post-" <> T.pack (show seqNum) else candidate)
+
+-- * Unified persistence service helpers (PostgreSQL/SQLite when dbPool present, in-memory fallback otherwise)
 
 resolveOrCreateDefaultAuthorTx :: Maybe Principal -> UTCTime -> TxM AccountRecordId
 resolveOrCreateDefaultAuthorTx mPrincipal now = do
@@ -363,7 +395,7 @@ loadPostsPageService postStore perPage rawSearch mPage = do
               Nothing -> True
           ordered =
             sortOn
-              (\sp -> (Down sp.updatedAt, Down sp.domainPost.postId))
+              (\sp -> (Down sp.domainPost.updatedAt, Down sp.domainPost.postId))
               (filter matches (Map.elems postsMap))
           totalCnt = fromIntegral (length ordered) :: Int64
           safePerPage = max 1 perPage
@@ -375,12 +407,14 @@ loadPostsPageService postStore perPage rawSearch mPage = do
           items =
             [ PostsIndexItemDto
                 { id = sp.domainPost.postId
+                , slug = unPostSlug sp.domainPost.slug
                 , title = unPostTitle sp.domainPost.title
-                , subtitle = sp.domainPost.subtitle
+                , subtitle = fmap unPostSubtitle sp.domainPost.subtitle
                 , authorName = sp.authorName
                 , status = sp.domainPost.status
-                , wordBudget = sp.wordBudget
-                , updatedAt = sp.updatedAt
+                , wordBudget = unWordBudget sp.domainPost.wordBudget
+                , version = sp.domainPost.version
+                , updatedAt = sp.domainPost.updatedAt
                 }
             | sp <- slice
             ]
@@ -415,7 +449,7 @@ loadPostByIdService postStore pid = do
         Right mDto -> pure mDto
     Nothing -> do
       mSp <- liftIO (Map.lookup pid <$> readTVarIO postStore.postsVar)
-      pure (fmap (\sp -> toPostDto sp.domainPost sp.embargoDate sp.wordBudget sp.updatedAt) mSp)
+      pure (fmap (toPostDto . (.domainPost)) mSp)
 
 requirePostByIdService :: PostStore -> PostId -> AppM PostDto
 requirePostByIdService postStore pid = do
@@ -442,6 +476,7 @@ createPostService :: PostStore -> Maybe Principal -> ValidatedCreatePost -> AppM
 createPostService postStore mPrincipal vc = do
   clk <- asks (.clock)
   now <- liftIO clk.nowUtc
+  autoSlugTxt <- liftIO (nextAutoSlug postStore (unPostTitle vc.validTitle))
   mPool <- asks (.dbPool)
   case mPool of
     Just _ -> do
@@ -451,8 +486,9 @@ createPostService postStore mPrincipal vc = do
           let newRec =
                 PostRecord
                   { postRecordAuthorId = authorKey
+                  , postRecordSlug = autoSlugTxt
                   , postRecordTitle = unPostTitle vc.validTitle
-                  , postRecordSubtitle = vc.validSubtitle
+                  , postRecordSubtitle = fmap unPostSubtitle vc.validSubtitle
                   , postRecordEditorId = Nothing
                   , postRecordBody = vc.validBody
                   , postRecordStatusTag = "Draft"
@@ -460,7 +496,8 @@ createPostService postStore mPrincipal vc = do
                   , postRecordPublishedAt = Nothing
                   , postRecordReviewerId = Nothing
                   , postRecordEmbargoDate = vc.validEmbargoDate
-                  , postRecordWordBudget = vc.validWordBudget
+                  , postRecordWordBudget = unWordBudget vc.validWordBudget
+                  , postRecordVersion = 1
                   , postRecordUpdatedAt = now
                   }
           newKey <- runSql (insert newRec)
@@ -469,100 +506,91 @@ createPostService postStore mPrincipal vc = do
         Left err -> liftIO (throwIO err)
         Right dto -> pure dto
     Nothing ->
-      liftIO . atomically $
-        stateTVar postStore.postsVar $ \m ->
-          let nextIdNum =
-                case Map.lookupMax m of
-                  Nothing -> 1
-                  Just (PostId maxId, _) -> maxId + 1
-              pid = PostId nextIdNum
-              dom =
-                DomainPost
-                  { postId = pid
-                  , authorId = UserId 42
-                  , title = vc.validTitle
-                  , subtitle = vc.validSubtitle
-                  , body = vc.validBody
-                  , status = Draft
-                  }
-              stored =
-                StoredPost
-                  { domainPost = dom
-                  , authorName = "Starter Author"
-                  , embargoDate = vc.validEmbargoDate
-                  , wordBudget = vc.validWordBudget
-                  , updatedAt = now
-                  }
-           in (toPostDto dom vc.validEmbargoDate vc.validWordBudget now, Map.insert pid stored m)
+      let autoSlug = either (error . show) id (mkPostSlug autoSlugTxt)
+       in liftIO . atomically $
+            stateTVar postStore.postsVar $ \m ->
+              let nextIdNum =
+                    case Map.lookupMax m of
+                      Nothing -> 1
+                      Just (PostId maxId, _) -> maxId + 1
+                  pid = PostId nextIdNum
+                  dom =
+                    DomainPost
+                      { postId = pid
+                      , authorId = UserId 42
+                      , slug = autoSlug
+                      , title = vc.validTitle
+                      , subtitle = vc.validSubtitle
+                      , body = vc.validBody
+                      , status = Draft
+                      , embargoDate = vc.validEmbargoDate
+                      , wordBudget = vc.validWordBudget
+                      , version = 1
+                      , updatedAt = now
+                      }
+                  stored =
+                    StoredPost
+                      { domainPost = dom
+                      , authorName = "Starter Author"
+                      }
+               in (toPostDto dom, Map.insert pid stored m)
 
-savePostPatchService :: PostStore -> PostId -> ValidatedPostPatch -> AppM PostDto
+savePostPatchService ::
+  PostStore ->
+  PostId ->
+  ValidatedPostPatch ->
+  AppM (Either PostPersistenceError PostDto)
 savePostPatchService postStore pid vp = do
   clk <- asks (.clock)
   now <- liftIO clk.nowUtc
   mPool <- asks (.dbPool)
   case mPool of
-    Just _ -> do
-      res <-
-        transaction $ do
-          let key :: PostRecordId
-              key = toSqlKey pid.unPostId
-          mRec <- runSql (get key)
-          found <- requireFound "Post not found" mRec
-          case found of
-            Left err -> pure (Left err)
-            Right existing -> do
-              let (stTag, schedFor, pubAt, revId) = statusFields vp.validStatus
-                  updatedRec =
-                    existing
-                      { postRecordTitle = unPostTitle vp.validTitle
-                      , postRecordSubtitle = applyPatch vp.validSubtitle (postRecordSubtitle existing)
-                      , postRecordBody = applyBodyPatch vp.validBody (postRecordBody existing)
-                      , postRecordStatusTag = stTag
-                      , postRecordScheduledFor = schedFor
-                      , postRecordPublishedAt = pubAt
-                      , postRecordReviewerId = revId
-                      , postRecordEmbargoDate = applyPatch vp.validEmbargoDate (postRecordEmbargoDate existing)
-                      , postRecordWordBudget = vp.validWordBudget
-                      , postRecordUpdatedAt = now
-                      }
-              runSql (replace key updatedRec)
-              pure (Right (postRecordToDto (Entity key updatedRec)))
-      case res of
-        Left err -> liftIO (throwIO err)
-        Right dto -> pure dto
-    Nothing -> do
-      mUpdated <-
-        liftIO $
-          atomically $
-            stateTVar postStore.postsVar $ \m ->
-              case Map.lookup pid m of
-                Nothing -> (Nothing, m)
-                Just sp ->
-                  let dp = sp.domainPost
-                      nextSub = applyPatch vp.validSubtitle dp.subtitle
-                      nextEmbargo = applyPatch vp.validEmbargoDate sp.embargoDate
-                      nextBody = applyBodyPatch vp.validBody dp.body
-                      editedDom = applyPostEdits vp.validTitle nextSub nextBody dp
-                      updatedDom =
-                        DomainPost
-                          { postId = editedDom.postId
-                          , authorId = editedDom.authorId
-                          , title = editedDom.title
-                          , subtitle = editedDom.subtitle
-                          , body = editedDom.body
-                          , status = vp.validStatus
-                          }
-                      nextStored =
-                        sp
-                          { domainPost = updatedDom
-                          , embargoDate = nextEmbargo
-                          , wordBudget = vp.validWordBudget
-                          , updatedAt = now
-                          }
-                   in (Just nextStored, Map.insert pid nextStored m)
-      case mUpdated of
-        Nothing -> liftIO (throwIO (NotFoundError "Post not found"))
-        Just sp -> pure (toPostDto sp.domainPost sp.embargoDate sp.wordBudget sp.updatedAt)
+    Just _ ->
+      fmap (fmap postRecordToDto) (transaction (updatePostWithVersion pid vp now))
+    Nothing ->
+      liftIO $
+        atomically $
+          stateTVar postStore.postsVar $ \m ->
+            case Map.lookup pid m of
+              Nothing -> (Left PostPersistNotFound, m)
+              Just sp ->
+                let dp = sp.domainPost
+                    slugTaken =
+                      any
+                        (\(otherPid, otherSp) -> otherPid /= pid && otherSp.domainPost.slug == vp.validSlug)
+                        (Map.toList m)
+                 in if slugTaken
+                      then
+                        ( Left
+                            ( PostPersistValidation
+                                (singletonFieldError "slug" "This slug is already in use. Choose a different URL slug.")
+                            )
+                        , m
+                        )
+                      else
+                        if dp.version /= unExpectedVersion vp.validExpectedVersion
+                          then (Left (PostPersistStaleVersion dp.version), m)
+                          else
+                            let nextSub = applyPatchValue vp.validSubtitle dp.subtitle
+                                nextEmbargo = applyPatchValue vp.validEmbargoDate dp.embargoDate
+                                nextBody = applyBodyPatch vp.validBody dp.body
+                                editedDom = applyPostEdits vp.validTitle nextSub nextBody dp
+                                updatedDom =
+                                  DomainPost
+                                    { postId = editedDom.postId
+                                    , authorId = editedDom.authorId
+                                    , slug = vp.validSlug
+                                    , title = editedDom.title
+                                    , subtitle = editedDom.subtitle
+                                    , body = editedDom.body
+                                    , status = vp.validStatus
+                                    , embargoDate = nextEmbargo
+                                    , wordBudget = vp.validWordBudget
+                                    , version = dp.version + 1
+                                    , updatedAt = now
+                                    }
+                                nextStored = sp {domainPost = updatedDom}
+                             in (Right (toPostDto updatedDom), Map.insert pid nextStored m)
 
 deletePostService :: PostStore -> PostId -> AppM Bool
 deletePostService postStore pid = do
@@ -588,6 +616,16 @@ deletePostService postStore pid = do
       liftIO . atomically $
         stateTVar postStore.postsVar $ \posts ->
           (Map.member pid posts, Map.delete pid posts)
+
+staleVersionBannerText :: Int64 -> Text
+staleVersionBannerText curVer =
+  "This post was updated by another session (current version "
+    <> T.pack (show curVer)
+    <> "). Review the latest changes before saving again."
+
+staleVersionFieldErrorText :: Int64 -> Text
+staleVersionFieldErrorText curVer =
+  "Stale version conflict. Latest version is " <> T.pack (show curVer) <> "."
 
 -- * Inertia / Vue 3 WebM handlers
 
@@ -616,10 +654,10 @@ store :: PostStore -> CreatePostInput -> WebM BrowserAction
 store postStore rawInput = do
   principal <- requireVerifiedBrowser webLinks.auth.loginPage webLinks.auth.verifyNotice
   case validateCreatePost rawInput of
-    Left fieldErrors -> do
-      flashErrors fieldErrors
+    VFailure fe -> do
+      flashFieldErrors fe
       redirectSeeOther webLinks.posts.create
-    Right vc -> do
+    VSuccess vc -> do
       created <- liftApp (createPostService postStore (Just principal) vc)
       flashSuccess "Post created."
       redirectSeeOther (webLinks.posts.edit created.id)
@@ -639,14 +677,31 @@ edit postStore pid = do
 update :: PostStore -> PostId -> UpdatePostInput -> WebM BrowserAction
 update postStore pid rawInput = do
   _ <- requireAuthenticatedBrowser webLinks.auth.loginPage
+  let oldInputMap = updateInputToOldInput rawInput
   case validateUpdatePost rawInput of
-    Left fieldErrors -> do
-      flashErrors fieldErrors
+    VFailure fe -> do
+      flashFieldErrors fe
+      flashOldInput oldInputMap
       redirectSeeOther (webLinks.posts.edit pid)
-    Right vp -> do
-      _ <- liftApp (savePostPatchService postStore pid vp)
-      flashSuccess "Post changes saved."
-      redirectSeeOther (webLinks.posts.edit pid)
+    VSuccess vp -> do
+      res <- liftApp (savePostPatchService postStore pid vp)
+      case res of
+        Right _ -> do
+          flashSuccess "Post changes saved."
+          redirectSeeOther (webLinks.posts.edit pid)
+        Left (PostPersistValidation fe) -> do
+          flashFieldErrors fe
+          flashOldInput oldInputMap
+          redirectSeeOther (webLinks.posts.edit pid)
+        Left (PostPersistStaleVersion curVer) -> do
+          flashError (staleVersionBannerText curVer)
+          flashErrors (Map.singleton "version" (staleVersionFieldErrorText curVer))
+          flashOldInput oldInputMap
+          redirectSeeOther (webLinks.posts.edit pid)
+        Left PostPersistNotFound ->
+          liftIO (throwIO (NotFoundError "Post not found"))
+        Left (PostPersistConflict msg) ->
+          liftIO (throwIO (ConflictError msg))
 
 destroy :: PostStore -> PostId -> WebM BrowserAction
 destroy postStore pid = do
@@ -797,8 +852,8 @@ htmlStore postStore viewRt = do
       csrfOk <- liftIO (checkRequestOrFormCsrf reqCtx.sessionHandle rawReq (Map.lookup "_token" form))
       if not csrfOk
         then pure (htmlCsrfFailure cookieHdrs)
-        else case decodeCreatePostForm form >>= validateCreatePost of
-          Left fieldErrs ->
+        else case decodeAndValidateCreatePostForm form of
+          VFailure fe ->
             if reqCtx.isHtmxRequest
               then
                 let vm =
@@ -809,7 +864,7 @@ htmlStore postStore viewRt = do
                         , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
                         , bodyText = fromMaybe "" (Map.lookup "body" form)
                         , csrfToken = reqCtx.csrfToken
-                        , fieldErrors = fieldErrs
+                        , fieldErrors = firstFieldErrors fe
                         , flashBanner = emptyFlashBanner
                         , viteConfig = viewRt.viteConfig
                         , viteManifest = viewRt.viteManifest
@@ -817,10 +872,10 @@ htmlStore postStore viewRt = do
                  in pure $
                       renderHtmlResponse status422 cookieHdrs (renderCreatePostFragment vm)
               else do
-                flashErrors fieldErrs
+                flashFieldErrors fe
                 flashOldInput form
                 pure (htmxOrRedirectResponse False cookieHdrs webLinks.htmlPosts.create)
-          Right vc -> do
+          VSuccess vc -> do
             created <- liftApp (createPostService postStore (Just principal) vc)
             flashSuccess "Post created."
             pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit created.id))
@@ -853,14 +908,22 @@ htmlEdit postStore viewRt pid = do
         Just dto -> do
           (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
           let old = bag.oldInput
+              serverSub = fromMaybe "" dto.subtitle
+              serverEmbargo = formatDayIso dto.embargoDate
               vm =
                 PostEditViewModel
                   { postId = dto.id
+                  , slugText = fromMaybe dto.slug (Map.lookup "slug" old)
                   , titleText = fromMaybe dto.title (Map.lookup "title" old)
-                  , subtitleText = fromMaybe (fromMaybe "" dto.subtitle) (Map.lookup "subtitle" old)
-                  , embargoDateText = fromMaybe (formatDayIso dto.embargoDate) (Map.lookup "embargoDate" old)
+                  , subtitleText = fromMaybe serverSub (Map.lookup "subtitle" old)
+                  , initialSubtitleText = serverSub
+                  , clearSubtitleChecked = Map.lookup "clear_subtitle" old == Just "1"
+                  , embargoDateText = fromMaybe serverEmbargo (Map.lookup "embargoDate" old)
+                  , initialEmbargoDateText = serverEmbargo
+                  , clearEmbargoDateChecked = Map.lookup "clear_embargo_date" old == Just "1"
                   , wordBudgetText = fromMaybe (T.pack (show dto.wordBudget)) (Map.lookup "wordBudget" old)
                   , bodyText = fromMaybe dto.body (Map.lookup "body" old)
+                  , version = dto.version
                   , status = dto.status
                   , csrfToken = csrf
                   , fieldErrors = flatFieldErrorsFromBag bag
@@ -880,6 +943,37 @@ htmlEdit postStore viewRt pid = do
                   cookieHdrs
                   (renderEditPost vm)
                   (renderEditPostFragment vm)
+
+buildHtmlEditErrorVm ::
+  StarterViewRuntime ->
+  RequestContext ->
+  PostDto ->
+  Map Text Text ->
+  Int64 ->
+  Map Text Text ->
+  FlashBanner ->
+  PostEditViewModel
+buildHtmlEditErrorVm viewRt reqCtx existing form displayVersion flatErrs banner =
+  PostEditViewModel
+    { postId = existing.id
+    , slugText = fromMaybe existing.slug (Map.lookup "slug" form)
+    , titleText = fromMaybe "" (Map.lookup "title" form)
+    , subtitleText = fromMaybe "" (Map.lookup "subtitle" form)
+    , initialSubtitleText = fromMaybe "" existing.subtitle
+    , clearSubtitleChecked = Map.lookup "clear_subtitle" form == Just "1"
+    , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" form)
+    , initialEmbargoDateText = formatDayIso existing.embargoDate
+    , clearEmbargoDateChecked = Map.lookup "clear_embargo_date" form == Just "1"
+    , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
+    , bodyText = fromMaybe existing.body (Map.lookup "body" form)
+    , version = displayVersion
+    , status = existing.status
+    , csrfToken = reqCtx.csrfToken
+    , fieldErrors = flatErrs
+    , flashBanner = banner
+    , viteConfig = viewRt.viteConfig
+    , viteManifest = viewRt.viteManifest
+    }
 
 htmlUpdate :: PostStore -> StarterViewRuntime -> PostId -> WebM HtmlResponse
 htmlUpdate postStore viewRt pid = do
@@ -941,35 +1035,85 @@ htmlUpdate postStore viewRt pid = do
                           (renderNotFoundPost nfVm)
                           (renderNotFoundPostFragment nfVm)
                 Just existing ->
-                  case decodeUpdatePostForm existing.status form >>= validateUpdatePost of
-                    Left fieldErrs ->
+                  case decodeAndValidateUpdatePostForm existing.status form of
+                    VFailure fe ->
                       if reqCtx.isHtmxRequest
                         then
                           let vm =
-                                PostEditViewModel
-                                  { postId = existing.id
-                                  , titleText = fromMaybe "" (Map.lookup "title" form)
-                                  , subtitleText = fromMaybe "" (Map.lookup "subtitle" form)
-                                  , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" form)
-                                  , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
-                                  , bodyText = fromMaybe existing.body (Map.lookup "body" form)
-                                  , status = existing.status
-                                  , csrfToken = reqCtx.csrfToken
-                                  , fieldErrors = fieldErrs
-                                  , flashBanner = emptyFlashBanner
+                                buildHtmlEditErrorVm
+                                  viewRt
+                                  reqCtx
+                                  existing
+                                  form
+                                  existing.version
+                                  (firstFieldErrors fe)
+                                  emptyFlashBanner
+                           in pure $
+                                renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
+                        else do
+                          flashFieldErrors fe
+                          flashOldInput form
+                          pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
+                    VSuccess vp -> do
+                      res <- liftApp (savePostPatchService postStore pid vp)
+                      case res of
+                        Right _ -> do
+                          flashSuccess "Post changes saved."
+                          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+                        Left (PostPersistValidation fe) ->
+                          if reqCtx.isHtmxRequest
+                            then
+                              let vm =
+                                    buildHtmlEditErrorVm
+                                      viewRt
+                                      reqCtx
+                                      existing
+                                      form
+                                      existing.version
+                                      (firstFieldErrors fe)
+                                      emptyFlashBanner
+                               in pure $
+                                    renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
+                            else do
+                              flashFieldErrors fe
+                              flashOldInput form
+                              pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
+                        Left (PostPersistStaleVersion curVer) ->
+                          let conflictMsg = staleVersionBannerText curVer
+                              verErrs = Map.singleton "version" (staleVersionFieldErrorText curVer)
+                           in if reqCtx.isHtmxRequest
+                                then
+                                  let vm =
+                                        buildHtmlEditErrorVm
+                                          viewRt
+                                          reqCtx
+                                          existing
+                                          form
+                                          curVer
+                                          verErrs
+                                          (emptyFlashBanner {flashErrorText = Just conflictMsg})
+                                   in pure $
+                                        renderHtmlResponse status409 cookieHdrs (renderEditPostFragment vm)
+                                else do
+                                  flashError conflictMsg
+                                  flashErrors verErrs
+                                  flashOldInput form
+                                  pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
+                        Left PostPersistNotFound ->
+                          let nfVm =
+                                NotFoundViewModel
+                                  { message = "Post not found"
                                   , viteConfig = viewRt.viteConfig
                                   , viteManifest = viewRt.viteManifest
                                   }
                            in pure $
-                                renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
-                        else do
-                          flashErrors fieldErrs
-                          flashOldInput form
-                          pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
-                    Right vp -> do
-                      _ <- liftApp (savePostPatchService postStore pid vp)
-                      flashSuccess "Post changes saved."
-                      pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+                                renderNotFoundHtmlResponse
+                                  reqCtx.isHtmxRequest
+                                  cookieHdrs
+                                  (renderNotFoundPost nfVm)
+                                  (renderNotFoundPostFragment nfVm)
+                        Left (PostPersistConflict msg) ->
+                          liftIO (throwIO (ConflictError msg))
 
 -- * Authenticated JSON API handlers (401 JSON when unauthenticated, never redirect)
 
@@ -982,5 +1126,16 @@ apiPatch :: PostStore -> PostId -> ViaContract UpdatePostInput -> WebM (ViaContr
 apiPatch postStore pid (ViaContract rawInput) = do
   _ <- requireAuthenticatedApi
   case validateUpdatePost rawInput of
-    Left fieldErrs -> liftIO (throwIO (ValidationError fieldErrs))
-    Right vp -> ViaContract <$> liftApp (savePostPatchService postStore pid vp)
+    VFailure fe -> liftIO (throwIO (FieldValidationError fe))
+    VSuccess vp -> do
+      res <- liftApp (savePostPatchService postStore pid vp)
+      case res of
+        Right dto -> pure (ViaContract dto)
+        Left (PostPersistValidation fe) ->
+          liftIO (throwIO (FieldValidationError fe))
+        Left (PostPersistStaleVersion curVer) ->
+          liftIO (throwIO (StaleVersionConflict (staleVersionBannerText curVer) curVer))
+        Left PostPersistNotFound ->
+          liftIO (throwIO (NotFoundError "Post not found"))
+        Left (PostPersistConflict msg) ->
+          liftIO (throwIO (ConflictError msg))

@@ -26,6 +26,7 @@ module Laravel.Core.App (
   requireVerifiedBrowser,
   requireAuthenticatedApi,
   flashErrors,
+  flashFieldErrors,
   flashSuccess,
   flashNotice,
   flashError,
@@ -104,6 +105,7 @@ import Laravel.Services (
   stderrJsonLogger,
   systemClock,
  )
+import Laravel.Validation (FieldErrors, allFieldErrors, firstFieldErrors)
 import Laravel.Web.Session (
   ActiveSessionState (..),
   SessionConfig (..),
@@ -213,9 +215,11 @@ data RequestContext = RequestContext
 data AppHttpError
   = NotFoundError !Text
   | ValidationError !(Map Text Text)
+  | FieldValidationError !FieldErrors
   | UnauthorizedError !Text
   | ForbiddenError !Text
   | ConflictError !Text
+  | StaleVersionConflict !Text !Int64
   | TooManyRequestsError !NominalDiffTime !Text
   | RedirectSeeOtherError !Text
   | RequestTimeoutError !NominalDiffTime
@@ -333,6 +337,9 @@ flashErrors :: Map Text Text -> WebM ()
 flashErrors errs = do
   sh <- askSessionHandle
   liftIO (putFlashErrors sh errs)
+
+flashFieldErrors :: FieldErrors -> WebM ()
+flashFieldErrors = flashErrors . firstFieldErrors
 
 flashSuccess :: Text -> WebM ()
 flashSuccess msg = do
@@ -500,9 +507,27 @@ appHttpErrorToServerError err =
   case err of
     NotFoundError msg -> jsonErr err404 (object ["error" .= msg])
     ValidationError fieldErrs -> jsonErr err422 (object ["errors" .= fieldErrs])
+    FieldValidationError fe ->
+      jsonErr
+        err422
+        ( object
+            [ "error" .= ("Validation failed." :: Text)
+            , "errors" .= firstFieldErrors fe
+            , "fieldErrors" .= allFieldErrors fe
+            ]
+        )
     UnauthorizedError msg -> jsonErr err401 (object ["error" .= msg])
     ForbiddenError msg -> jsonErr err403 (object ["error" .= msg])
     ConflictError msg -> jsonErr err409 (object ["error" .= msg])
+    StaleVersionConflict msg currentVer ->
+      jsonErr
+        err409
+        ( object
+            [ "error" .= msg
+            , "code" .= ("stale_version" :: Text)
+            , "currentVersion" .= T.pack (show currentVer)
+            ]
+        )
     TooManyRequestsError retryAfter msg ->
       let secs :: Int
           secs = max 1 (ceiling retryAfter)

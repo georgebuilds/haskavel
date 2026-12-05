@@ -358,9 +358,11 @@ spec = do
             badPayload =
               encode $
                 object
-                  [ "title" .= ("   " :: Text)
+                  [ "slug" .= ("post-1" :: Text)
+                  , "title" .= ("   " :: Text)
                   , "status" .= object ["tag" .= ("Draft" :: Text)]
                   , "wordBudget" .= ("0" :: Text)
+                  , "expectedVersion" .= ("1" :: Text)
                   ]
         rBadPut <-
           sendReq
@@ -407,9 +409,11 @@ spec = do
             ]
             ( encode $
                 object
-                  [ "title" .= ("Should Not Persist" :: Text)
+                  [ "slug" .= ("post-1" :: Text)
+                  , "title" .= ("Should Not Persist" :: Text)
                   , "status" .= object ["tag" .= ("Draft" :: Text)]
                   , "wordBudget" .= ("500" :: Text)
+                  , "expectedVersion" .= ("1" :: Text)
                   ]
             )
         simpleStatus r419
@@ -440,9 +444,11 @@ spec = do
             )
             ( encode $
                 object
-                  [ "title" .= ("Missing Post" :: Text)
+                  [ "slug" .= ("missing-post" :: Text)
+                  , "title" .= ("Missing Post" :: Text)
                   , "status" .= object ["tag" .= ("Draft" :: Text)]
                   , "wordBudget" .= ("500" :: Text)
+                  , "expectedVersion" .= ("1" :: Text)
                   ]
             )
         simpleStatus r404Put `shouldBe` status404

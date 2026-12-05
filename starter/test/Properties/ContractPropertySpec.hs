@@ -95,10 +95,12 @@ genPostDto =
     <$> (PostId <$> genInt64WithBoundaries)
     <*> (UserId <$> genInt64WithBoundaries)
     <*> genSafeText
+    <*> genSafeText
     <*> oneof [pure Nothing, Just <$> genSafeText]
     <*> oneof [pure Nothing, Just <$> genDay]
     <*> genSafeText
     <*> genPostStatus
+    <*> genInt64WithBoundaries
     <*> genInt64WithBoundaries
     <*> genUtcTime
 
@@ -106,9 +108,11 @@ genUpdatePostInput :: Gen UpdatePostInput
 genUpdatePostInput =
   UpdatePostInput
     <$> genSafeText
+    <*> genSafeText
     <*> genPatch genSafeText
     <*> genPatch genDay
     <*> genPostStatus
+    <*> genInt64WithBoundaries
     <*> genInt64WithBoundaries
     <*> genPatch genSafeText
 

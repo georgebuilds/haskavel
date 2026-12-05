@@ -2,7 +2,8 @@
 import { computed, ref } from "vue";
 import { Head, Link, router, usePage } from "@inertiajs/vue3";
 import FieldError from "../../components/FieldError.vue";
-import type { IsoDate } from "../../generated/scalars";
+import { usePatchForm } from "../../composables/usePatchForm";
+import type { DecimalIntString, IsoDate } from "../../generated/scalars";
 import type {
   PostEditProps,
   PostStatus,
@@ -10,18 +11,38 @@ import type {
 } from "../../generated/types";
 import { routes } from "../../generated/routes";
 
-type PatchMode = "keep" | "clear" | "set";
+interface PostRequiredFields extends Record<string, unknown> {
+  slug: string;
+  title: string;
+  status: PostStatus;
+  wordBudget: DecimalIntString;
+  expectedVersion: DecimalIntString;
+}
+
+interface PostPatchFields extends Record<string, unknown> {
+  subtitle: string;
+  embargoDate: IsoDate;
+  body: string;
+}
 
 const props = defineProps<PostEditProps>();
 const page = usePage();
 
-const title = ref<string>(props.post.title);
-const subtitleMode = ref<PatchMode>("keep");
-const subtitleValue = ref<string>(props.post.subtitle ?? "");
-const embargoMode = ref<PatchMode>("keep");
-const embargoValue = ref<string>(props.post.embargoDate ?? "");
-const wordBudget = ref<string>(props.post.wordBudget);
-const body = ref<string>(props.post.body);
+const form = usePatchForm<PostRequiredFields, PostPatchFields>(
+  {
+    slug: props.post.slug,
+    title: props.post.title,
+    status: props.post.status,
+    wordBudget: props.post.wordBudget,
+    expectedVersion: props.post.version,
+  },
+  {
+    subtitle: props.post.subtitle,
+    embargoDate: props.post.embargoDate,
+    body: props.post.body,
+  },
+);
+
 const processing = ref<boolean>(false);
 
 const errors = computed<Record<string, string>>(() => {
@@ -31,6 +52,15 @@ const errors = computed<Record<string, string>>(() => {
   }
   return {};
 });
+
+const flashError = computed<string | null>(() => {
+  const rawFlash = page.props.flash as { error?: string | null } | undefined;
+  return rawFlash?.error ?? null;
+});
+
+const hasStaleVersionConflict = computed<boolean>(
+  () => Boolean(errors.value.version) || form.required.expectedVersion !== props.post.version,
+);
 
 function describeStatus(status: PostStatus): string {
   switch (status.tag) {
@@ -43,44 +73,56 @@ function describeStatus(status: PostStatus): string {
   }
 }
 
-function buildUpdatePayload(): UpdatePostInput {
-  const base: {
-    title: string;
-    subtitle?: string | null;
-    embargoDate?: IsoDate | null;
-    status: PostStatus;
-    wordBudget: string;
-    body?: string | null;
-  } = {
-    title: title.value,
-    status: props.post.status,
-    wordBudget: wordBudget.value,
-    body: body.value,
-  };
+function syncFromServer(): void {
+  form.resetFromServer(
+    {
+      slug: props.post.slug,
+      title: props.post.title,
+      status: props.post.status,
+      wordBudget: props.post.wordBudget,
+      expectedVersion: props.post.version,
+    },
+    {
+      subtitle: props.post.subtitle,
+      embargoDate: props.post.embargoDate,
+      body: props.post.body,
+    },
+  );
+}
 
-  if (subtitleMode.value === "clear") {
-    base.subtitle = null;
-  } else if (subtitleMode.value === "set") {
-    base.subtitle = subtitleValue.value;
+function onSubtitleInput(event: Event): void {
+  const target = event.target as HTMLInputElement;
+  form.setPatchDraft("subtitle", target.value);
+}
+
+function onEmbargoInput(event: Event): void {
+  const target = event.target as HTMLInputElement;
+  const trimmed = target.value.trim();
+  if (trimmed.length === 0) {
+    form.clearPatchField("embargoDate");
+  } else {
+    form.setPatchDraft("embargoDate", trimmed as IsoDate);
   }
+}
 
-  if (embargoMode.value === "clear") {
-    base.embargoDate = null;
-  } else if (embargoMode.value === "set" && embargoValue.value.trim().length > 0) {
-    base.embargoDate = embargoValue.value.trim() as IsoDate;
-  }
-
-  return base;
+function onBodyInput(event: Event): void {
+  const target = event.target as HTMLTextAreaElement;
+  form.setPatchDraft("body", target.value);
 }
 
 function submitUpdate(): void {
   const target = routes.posts.update({ post: props.post.id });
-  const payload: UpdatePostInput = buildUpdatePayload();
+  const payload: UpdatePostInput = form.toPayload();
   router.put(target.url, payload as unknown as Parameters<typeof router.put>[1], {
     preserveState: true,
     preserveScroll: true,
     onStart: () => {
       processing.value = true;
+    },
+    onSuccess: () => {
+      if (!errors.value.version && Object.keys(errors.value).length === 0) {
+        syncFromServer();
+      }
     },
     onFinish: () => {
       processing.value = false;
@@ -104,62 +146,118 @@ function deletePost(): void {
       </Link>
     </div>
 
+    <div
+      v-if="hasStaleVersionConflict"
+      class="lh-flash lh-flash-err"
+      role="alert"
+    >
+      <p>{{ flashError ?? errors.version ?? "A newer version of this post was saved." }}</p>
+      <button
+        type="button"
+        class="lh-btn lh-btn-ghost"
+        @click="syncFromServer"
+      >
+        Load latest server version (v{{ props.post.version }})
+      </button>
+    </div>
+
     <div class="lh-editorial-bar">
       <div>
         <strong>Current status:</strong>
         <span class="lh-status-badge">{{ describeStatus(props.post.status) }}</span>
       </div>
-      <span class="lh-muted">Updated {{ props.post.updatedAt }}</span>
+      <span class="lh-muted">
+        Version {{ props.post.version }} · Updated {{ props.post.updatedAt }}
+      </span>
+    </div>
+
+    <div class="lh-field">
+      <label class="lh-label" for="edit-slug">URL Slug</label>
+      <input id="edit-slug" v-model="form.required.slug" type="text" required />
+      <FieldError id="edit-slug-error" :message="errors.slug" />
     </div>
 
     <div class="lh-field">
       <label class="lh-label" for="edit-title">Title</label>
-      <input id="edit-title" v-model="title" type="text" required />
+      <input id="edit-title" v-model="form.required.title" type="text" required />
       <FieldError id="edit-title-error" :message="errors.title" />
     </div>
 
     <div class="lh-field">
-      <label class="lh-label" for="edit-subtitle-mode">Subtitle update mode</label>
-      <select id="edit-subtitle-mode" v-model="subtitleMode">
-        <option value="keep">Keep existing subtitle</option>
-        <option value="set">Set new subtitle</option>
-        <option value="clear">Clear subtitle</option>
-      </select>
+      <label class="lh-label" for="edit-subtitle">
+        Subtitle ({{ form.patchStateOf("subtitle").tag }})
+      </label>
       <input
-        v-if="subtitleMode === 'set'"
         id="edit-subtitle"
-        v-model="subtitleValue"
+        :value="form.drafts.subtitle ?? ''"
         type="text"
-        placeholder="New subtitle"
+        placeholder="Optional subtitle"
+        :disabled="form.cleared.subtitle"
+        @input="onSubtitleInput"
       />
+      <div class="lh-actions">
+        <button
+          type="button"
+          class="lh-btn lh-btn-ghost"
+          @click="form.clearPatchField('subtitle')"
+        >
+          Clear subtitle
+        </button>
+        <button
+          type="button"
+          class="lh-btn lh-btn-ghost"
+          @click="form.restorePatchField('subtitle')"
+        >
+          Keep original
+        </button>
+      </div>
       <FieldError id="edit-subtitle-error" :message="errors.subtitle" />
     </div>
 
     <div class="lh-field">
-      <label class="lh-label" for="edit-embargo-mode">Embargo date update mode</label>
-      <select id="edit-embargo-mode" v-model="embargoMode">
-        <option value="keep">Keep existing embargo date</option>
-        <option value="set">Set new embargo date</option>
-        <option value="clear">Clear embargo date</option>
-      </select>
+      <label class="lh-label" for="edit-embargo">
+        Embargo date ({{ form.patchStateOf("embargoDate").tag }})
+      </label>
       <input
-        v-if="embargoMode === 'set'"
         id="edit-embargo"
-        v-model="embargoValue"
+        :value="form.drafts.embargoDate ?? ''"
         type="date"
+        :disabled="form.cleared.embargoDate"
+        @input="onEmbargoInput"
       />
+      <div class="lh-actions">
+        <button
+          type="button"
+          class="lh-btn lh-btn-ghost"
+          @click="form.clearPatchField('embargoDate')"
+        >
+          Clear embargo date
+        </button>
+        <button
+          type="button"
+          class="lh-btn lh-btn-ghost"
+          @click="form.restorePatchField('embargoDate')"
+        >
+          Keep original
+        </button>
+      </div>
       <FieldError id="edit-embargo-error" :message="errors.embargoDate" />
     </div>
 
     <div class="lh-field">
       <label class="lh-label" for="edit-budget">Word budget</label>
-      <input id="edit-budget" v-model="wordBudget" type="text" required />
+      <input id="edit-budget" v-model="form.required.wordBudget" type="text" required />
       <FieldError id="edit-budget-error" :message="errors.wordBudget" />
     </div>
 
     <div class="lh-field">
       <label class="lh-label" for="edit-body">Body markdown</label>
-      <textarea id="edit-body" v-model="body" rows="8" />
+      <textarea
+        id="edit-body"
+        :value="form.drafts.body ?? ''"
+        rows="8"
+        @input="onBodyInput"
+      />
       <FieldError id="edit-body-error" :message="errors.body" />
     </div>
 

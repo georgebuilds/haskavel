@@ -218,9 +218,13 @@ spec = describe "Feature.CrossPathConsistencySpec Postgres (CP-01..CP-07)" $ do
           ( encodeForm
               [ ("_token", formTok)
               , ("_method", "PUT")
+              , ("slug", "post-a-edited-by-html")
               , ("title", "Post A Edited By HTML")
-              , ("subtitle", "")
+              , ("subtitle", "Created via Inertia")
+              , ("_initial_subtitle", "Created via Inertia")
+              , ("clear_subtitle", "1")
               , ("wordBudget", "1800")
+              , ("expected_version", "1")
               , ("body", "Edited body A")
               ]
           )
@@ -365,9 +369,11 @@ spec = describe "Feature.CrossPathConsistencySpec Postgres (CP-01..CP-07)" $ do
           )
           ( encode $
               object
-                [ "title" .= ("Flash Parity Updated 1" :: Text)
+                [ "slug" .= ("flash-parity-updated-1" :: Text)
+                , "title" .= ("Flash Parity Updated 1" :: Text)
                 , "status" .= object ["tag" .= ("Draft" :: Text)]
                 , "wordBudget" .= ("1000" :: Text)
+                , "expectedVersion" .= ("1" :: Text)
                 ]
           )
       rFlash1 <- sendReq app methodGet editLoc (withInertiaHeaders Nothing [(hCookie, cookieVal)]) ""
@@ -387,8 +393,10 @@ spec = describe "Feature.CrossPathConsistencySpec Postgres (CP-01..CP-07)" $ do
           ( encodeForm
               [ ("_token", formTok)
               , ("_method", "PUT")
+              , ("slug", "flash-parity-updated-2")
               , ("title", "Flash Parity Updated 2")
               , ("wordBudget", "1000")
+              , ("expected_version", "2")
               , ("body", "Body")
               ]
           )

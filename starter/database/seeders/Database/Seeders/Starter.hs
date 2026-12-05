@@ -42,8 +42,22 @@ seedStarterDataWithHash :: PasswordHash -> UTCTime -> TxM SeedSummary
 seedStarterDataWithHash pwdHash now = do
   (editorKey, edIns) <- upsertAccount "editor@example.test" "Ada Editor" "editor"
   (authorKey, auIns) <- upsertAccount "author@example.test" "Grace Author" "author"
-  p1Ins <- upsertPost authorKey (Just editorKey) "Welcome to Laravel Haskell" "Published" (Just now)
-  p2Ins <- upsertPost authorKey Nothing "Drafting Typed Workflows" "Draft" Nothing
+  p1Ins <-
+    upsertPost
+      authorKey
+      (Just editorKey)
+      "welcome-to-laravel-haskell"
+      "Welcome to Laravel Haskell"
+      "Published"
+      (Just now)
+  p2Ins <-
+    upsertPost
+      authorKey
+      Nothing
+      "drafting-typed-workflows"
+      "Drafting Typed Workflows"
+      "Draft"
+      Nothing
   let acctIns = fromEnum edIns + fromEnum auIns
       postIns = fromEnum p1Ins + fromEnum p2Ins
   pure
@@ -72,7 +86,7 @@ seedStarterDataWithHash pwdHash now = do
                 }
           pure (key, True)
 
-    upsertPost authorKey mEditorKey title statusTag mPubAt = do
+    upsertPost authorKey mEditorKey slug title statusTag mPubAt = do
       mExisting <-
         runSql $
           selectFirst [PostRecordAuthorId ==. authorKey, PostRecordTitle ==. title] []
@@ -83,6 +97,7 @@ seedStarterDataWithHash pwdHash now = do
             runSql . insert $
               PostRecord
                 { postRecordAuthorId = authorKey
+                , postRecordSlug = slug
                 , postRecordTitle = title
                 , postRecordSubtitle = Just "Starter seeded record"
                 , postRecordEditorId = mEditorKey
@@ -93,6 +108,7 @@ seedStarterDataWithHash pwdHash now = do
                 , postRecordReviewerId = if statusTag == "Published" then mEditorKey else Nothing
                 , postRecordEmbargoDate = Nothing
                 , postRecordWordBudget = 1200
+                , postRecordVersion = 1
                 , postRecordUpdatedAt = now
                 }
           pure True

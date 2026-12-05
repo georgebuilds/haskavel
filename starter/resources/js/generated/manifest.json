@@ -88,7 +88,7 @@
       "name": "PostCreateProps"
     },
     {
-      "fieldCount": 9,
+      "fieldCount": 11,
       "kind": "interface",
       "manualOverride": false,
       "name": "PostDto"
@@ -106,7 +106,7 @@
       "name": "PostsIndexFiltersDto"
     },
     {
-      "fieldCount": 7,
+      "fieldCount": 9,
       "kind": "interface",
       "manualOverride": false,
       "name": "PostsIndexItemDto"
@@ -142,7 +142,7 @@
       "name": "ResetPasswordProps"
     },
     {
-      "fieldCount": 6,
+      "fieldCount": 8,
       "kind": "interface",
       "manualOverride": false,
       "name": "UpdatePostInput"

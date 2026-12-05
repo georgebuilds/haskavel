@@ -11,10 +11,12 @@ export function wrongBrandCall(userId: UserId) {
 
 // 3. Explicit undefined assigned to optional Patch property under exactOptionalPropertyTypes -> TS2322
 export const undefinedSubtitlePatch: UpdatePostInput = {
+  slug: "broken-patch",
   title: "Broken patch",
   subtitle: undefined,
   status: { tag: "Draft" },
   wordBudget: "100",
+  expectedVersion: "1",
 };
 
 // 4. Non-existent field on PostDto -> TS2339

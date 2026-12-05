@@ -253,7 +253,7 @@ renderInertiaError rt req st headline = do
       shared =
         SharedProps
           { auth = sharedAuthFromPrincipal rt.principal
-          , flash = SharedFlash {success = Nothing, notice = Nothing, error = Nothing}
+          , flash = SharedFlash {success = Nothing, notice = Nothing, error = Nothing, oldInput = Map.empty}
           , errors = KM.empty
           , csrfToken = activeState.activeCsrfToken
           , extra = extraObj
@@ -371,6 +371,7 @@ serveInertiaGet compName rt req handlerAction = do
                       { success = bag.flashSuccess
                       , notice = bag.flashNotice
                       , error = bag.flashError
+                      , oldInput = bag.oldInput
                       }
                 , errors = bag.pendingErrors
                 , csrfToken = csrf

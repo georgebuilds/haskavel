@@ -241,7 +241,7 @@ spec = describe "Laravel.InertiaProtocolSpec (IN-01..IN-10)" $ do
         shared =
           SharedProps
             { auth = sharedAuthFromPrincipal (Just adminPrincipal)
-            , flash = SharedFlash (Just "ok") Nothing Nothing
+            , flash = SharedFlash (Just "ok") Nothing Nothing Map.empty
             , errors = KM.empty
             , csrfToken = "real-csrf"
             , extra = KM.singleton "locale" (String "en")

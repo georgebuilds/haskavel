@@ -47,6 +47,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
+import Data.Map.Strict (Map)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -133,6 +134,7 @@ data SharedFlash = SharedFlash
   { success :: !(Maybe Text)
   , notice :: !(Maybe Text)
   , error :: !(Maybe Text)
+  , oldInput :: !(Map Text Text)
   }
   deriving stock (Eq, Show)
 
@@ -142,6 +144,7 @@ instance ToJSON SharedFlash where
       [ "success" .= fl.success
       , "notice" .= fl.notice
       , "error" .= fl.error
+      , "oldInput" .= fl.oldInput
       ]
 
 data SharedProps = SharedProps

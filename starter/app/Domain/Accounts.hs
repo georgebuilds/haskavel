@@ -2,7 +2,12 @@ module Domain.Accounts (
   EmailAddress,
   unEmailAddress,
   EmailError (..),
+  maxEmailLength,
   mkEmailAddress,
+  formatEmailError,
+  validateEmailField,
+  accountEmailUniqueRule,
+  accountEmailUniqueRules,
   DisplayName,
   unDisplayName,
   DisplayNameError (..),
@@ -17,9 +22,17 @@ module Domain.Accounts (
 ) where
 
 import Data.ByteString qualified as BS
+import Data.Char (isAsciiLower, isControl, isDigit, isSpace)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Laravel.Validation (
+  ConstraintRule,
+  FieldErrors,
+  Validation,
+  fromEitherField,
+  uniqueConstraintRule,
+ )
 import Laravel.Web.Session (sanitizeSafeRelativeUrl)
 
 newtype EmailAddress = EmailAddress {unEmailAddress :: Text}
@@ -34,25 +47,69 @@ data EmailError
   | EmailTooLong !Int
   deriving stock (Eq, Show)
 
--- | Canonicalizes to stripped lowercase, rejects whitespace/newlines, and checks local@domain.tld structure.
+maxEmailLength :: Int
+maxEmailLength = 254
+
+{- | Canonicalizes to stripped lowercase, rejects whitespace/control characters,
+and enforces local part 1..64 chars, valid dotted domain labels, and length <= 254.
+-}
 mkEmailAddress :: Text -> Either EmailError EmailAddress
 mkEmailAddress raw =
-  let norm = T.toLower (T.strip raw)
-   in if T.null norm
+  let normalized = T.toLower (T.strip raw)
+      len = T.length normalized
+   in if T.null normalized
         then Left EmailBlank
         else
-          if T.length norm > 254
-            then Left (EmailTooLong (T.length norm))
-            else case T.splitOn "@" norm of
-              [localPart, domainPart]
-                | not (T.null localPart)
-                , not (T.null domainPart)
-                , not (T.any (<= ' ') norm)
-                , "." `T.isInfixOf` domainPart
-                , not ("." `T.isPrefixOf` domainPart)
-                , not ("." `T.isSuffixOf` domainPart) ->
-                    Right (EmailAddress norm)
-              _ -> Left EmailInvalidFormat
+          if len > maxEmailLength
+            then Left (EmailTooLong len)
+            else
+              if T.any (\c -> isSpace c || isControl c) normalized
+                then Left EmailInvalidFormat
+                else case T.splitOn "@" normalized of
+                  [localPart, domainPart]
+                    | not (T.null localPart)
+                    , T.length localPart <= 64
+                    , validDomain domainPart ->
+                        Right (EmailAddress normalized)
+                  _ -> Left EmailInvalidFormat
+  where
+    validDomain d =
+      let labels = T.splitOn "." d
+       in length labels >= 2
+            && all (\lbl -> not (T.null lbl) && T.length lbl <= 63 && validLabel lbl) labels
+    validLabel lbl =
+      not (T.isPrefixOf "-" lbl)
+        && not (T.isSuffixOf "-" lbl)
+        && T.all (\c -> isAsciiLower c || isDigit c || c == '-') lbl
+
+formatEmailError :: EmailError -> Text
+formatEmailError EmailBlank = "Email address is required."
+formatEmailError (EmailTooLong n) =
+  "Email length ("
+    <> T.pack (show n)
+    <> ") exceeds maximum of "
+    <> T.pack (show maxEmailLength)
+    <> "."
+formatEmailError EmailInvalidFormat = "Enter a valid email address."
+
+validateEmailField :: Text -> Text -> Validation FieldErrors EmailAddress
+validateEmailField fieldName = fromEitherField fieldName formatEmailError . mkEmailAddress
+
+accountEmailUniqueRule :: ConstraintRule
+accountEmailUniqueRule =
+  uniqueConstraintRule
+    "account_record_email_key"
+    "email"
+    "An account with this email address already exists."
+
+accountEmailUniqueRules :: [ConstraintRule]
+accountEmailUniqueRules =
+  [ accountEmailUniqueRule
+  , uniqueConstraintRule
+      "account_record.email"
+      "email"
+      "An account with this email address already exists."
+  ]
 
 newtype DisplayName = DisplayName {unDisplayName :: Text}
   deriving stock (Eq, Ord, Show)

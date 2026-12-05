@@ -219,6 +219,7 @@ canonicalMigrationFiles =
   , "0003_add_post_subtitle_and_editor_fk.sql"
   , "0004_posts_published_idx_concurrent.sql"
   , "0005_create_auth_sessions_and_tokens.sql"
+  , "0006_add_post_slug_and_version.sql"
   ]
 
 copyStarterMigrations :: [FilePath] -> FilePath -> IO ()

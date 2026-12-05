@@ -20,12 +20,18 @@ module Http.Requests.StorePost (
   validateCreatePost,
   validateUpdatePost,
   parseUrlEncodedForm,
+  decodeHtmlPatchText,
+  decodeHtmlPatchDay,
   decodeCreatePostForm,
+  decodeAndValidateCreatePostForm,
   decodeUpdatePostForm,
+  decodeAndValidateUpdatePostForm,
+  updateInputToOldInput,
   starterExtraDecls,
   starterManualContracts,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.Aeson (FromJSON, ToJSON)
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
@@ -38,22 +44,35 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (Day, UTCTime)
-import Data.Time.Format.ISO8601 (iso8601ParseM)
+import Data.Time.Format.ISO8601 (iso8601ParseM, iso8601Show)
 import Domain.Posts (
   DomainPost (..),
   ExternalPermalink (..),
   PostId,
   PostStatus (..),
+  PostSubtitle,
   PostTitle,
   TeamSlug,
-  TitleError (..),
   UserId,
+  ValidatedPostPatch (..),
+  WordBudget,
   externalPermalinkMeta,
-  maxPostTitleLength,
+  formatSlugError,
+  formatSubtitleError,
+  formatTitleError,
+  formatVersionError,
+  formatWordBudgetError,
+  mkExpectedVersion,
+  mkPostSlug,
+  mkPostSubtitle,
   mkPostTitle,
+  mkWordBudget,
   postIdContract,
   postStatusContract,
+  unPostSlug,
+  unPostSubtitle,
   unPostTitle,
+  unWordBudget,
   userIdContract,
  )
 import Laravel.Contract (
@@ -74,6 +93,13 @@ import Laravel.Contract (
   rfc3339UtcContract,
   safeIntContract,
   textContract,
+ )
+import Laravel.Validation (
+  FieldErrors,
+  Validation (..),
+  failField,
+  fromEitherField,
+  validatePatch,
  )
 import Network.HTTP.Types.URI (parseSimpleQuery)
 import Text.Read (readMaybe)
@@ -129,12 +155,14 @@ instance HasContract PostsIndexFiltersDto where
 data PostDto = PostDto
   { id :: !PostId
   , authorId :: !UserId
+  , slug :: !Text
   , title :: !Text
   , subtitle :: !(Maybe Text)
   , embargoDate :: !(Maybe Day)
   , body :: !Text
   , status :: !PostStatus
   , wordBudget :: !Int64
+  , version :: !Int64
   , updatedAt :: !UTCTime
   }
   deriving stock (Eq, Show)
@@ -146,21 +174,25 @@ instance HasContract PostDto where
       PostDto
         <$> reqField "id" (.id) postIdContract
         <*> reqField "authorId" (.authorId) userIdContract
+        <*> reqField "slug" (.slug) textContract
         <*> reqField "title" (.title) textContract
         <*> nullableField "subtitle" (.subtitle) textContract
         <*> nullableField "embargoDate" (.embargoDate) isoDateContract
         <*> reqField "body" (.body) textContract
         <*> reqField "status" (.status) postStatusContract
         <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
+        <*> reqField "version" (.version) int64DecimalContract
         <*> reqField "updatedAt" (.updatedAt) rfc3339UtcContract
 
 data PostsIndexItemDto = PostsIndexItemDto
   { id :: !PostId
+  , slug :: !Text
   , title :: !Text
   , subtitle :: !(Maybe Text)
   , authorName :: !Text
   , status :: !PostStatus
   , wordBudget :: !Int64
+  , version :: !Int64
   , updatedAt :: !UTCTime
   }
   deriving stock (Eq, Show)
@@ -171,11 +203,13 @@ instance HasContract PostsIndexItemDto where
     objectContract "PostsIndexItemDto" $
       PostsIndexItemDto
         <$> reqField "id" (.id) postIdContract
+        <*> reqField "slug" (.slug) textContract
         <*> reqField "title" (.title) textContract
         <*> nullableField "subtitle" (.subtitle) textContract
         <*> reqField "authorName" (.authorName) textContract
         <*> reqField "status" (.status) postStatusContract
         <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
+        <*> reqField "version" (.version) int64DecimalContract
         <*> reqField "updatedAt" (.updatedAt) rfc3339UtcContract
 
 data PostsIndexProps = PostsIndexProps
@@ -260,19 +294,21 @@ instance HasContract CreatePostInput where
 
 data ValidatedCreatePost = ValidatedCreatePost
   { validTitle :: !PostTitle
-  , validSubtitle :: !(Maybe Text)
+  , validSubtitle :: !(Maybe PostSubtitle)
   , validEmbargoDate :: !(Maybe Day)
   , validBody :: !Text
-  , validWordBudget :: !Int64
+  , validWordBudget :: !WordBudget
   }
   deriving stock (Eq, Show)
 
 data UpdatePostInput = UpdatePostInput
-  { title :: !Text
+  { slug :: !Text
+  , title :: !Text
   , subtitle :: !(Patch Text)
   , embargoDate :: !(Patch Day)
   , status :: !PostStatus
   , wordBudget :: !Int64
+  , expectedVersion :: !Int64
   , body :: !(Patch Text)
   }
   deriving stock (Eq, Show)
@@ -282,102 +318,65 @@ instance HasContract UpdatePostInput where
   contract =
     objectContract "UpdatePostInput" $
       UpdatePostInput
-        <$> reqField "title" (.title) textContract
+        <$> reqField "slug" (.slug) textContract
+        <*> reqField "title" (.title) textContract
         <*> patchField "subtitle" (.subtitle) textContract
         <*> patchField "embargoDate" (.embargoDate) isoDateContract
         <*> reqField "status" (.status) postStatusContract
         <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
+        <*> reqField "expectedVersion" (.expectedVersion) int64DecimalContract
         <*> patchField "body" (.body) textContract
 
-data ValidatedPostPatch = ValidatedPostPatch
-  { validTitle :: !PostTitle
-  , validSubtitle :: !(Patch Text)
-  , validEmbargoDate :: !(Patch Day)
-  , validStatus :: !PostStatus
-  , validWordBudget :: !Int64
-  , validBody :: !(Patch Text)
-  }
-  deriving stock (Eq, Show)
-
-toPostDto :: DomainPost -> Maybe Day -> Int64 -> UTCTime -> PostDto
-toPostDto p embargo budget updated =
+toPostDto :: DomainPost -> PostDto
+toPostDto p =
   PostDto
     { id = p.postId
     , authorId = p.authorId
+    , slug = unPostSlug p.slug
     , title = unPostTitle p.title
-    , subtitle = p.subtitle
-    , embargoDate = embargo
+    , subtitle = fmap unPostSubtitle p.subtitle
+    , embargoDate = p.embargoDate
     , body = p.body
     , status = p.status
-    , wordBudget = budget
-    , updatedAt = updated
+    , wordBudget = unWordBudget p.wordBudget
+    , version = p.version
+    , updatedAt = p.updatedAt
     }
 
-validateTitleField :: Text -> Either (Text, Text) PostTitle
-validateTitleField raw =
-  case mkPostTitle raw of
-    Right t -> Right t
-    Left TitleBlank -> Left ("title", "Title cannot be blank.")
-    Left (TitleTooLong n) ->
-      Left
-        ( "title"
-        , "Title length ("
-            <> T.pack (show n)
-            <> ") exceeds maximum of "
-            <> T.pack (show maxPostTitleLength)
-            <> "."
-        )
+validateOptionalSubtitle :: Maybe Text -> Validation FieldErrors (Maybe PostSubtitle)
+validateOptionalSubtitle mRaw =
+  case fmap T.strip mRaw of
+    Nothing -> VSuccess Nothing
+    Just trimmed
+      | T.null trimmed -> VSuccess Nothing
+      | otherwise -> Just <$> fromEitherField "subtitle" formatSubtitleError (mkPostSubtitle trimmed)
 
-validateBudgetField :: Int64 -> Either (Text, Text) Int64
-validateBudgetField wb =
-  if wb <= 0
-    then Left ("wordBudget", "Word budget must be positive.")
-    else Right wb
-
-normalizeOptionalText :: Maybe Text -> Maybe Text
-normalizeOptionalText mTxt =
-  case fmap T.strip mTxt of
-    Just t | not (T.null t) -> Just t
-    _ -> Nothing
-
-validateCreatePost :: CreatePostInput -> Either (Map Text Text) ValidatedCreatePost
+validateCreatePost :: CreatePostInput -> Validation FieldErrors ValidatedCreatePost
 validateCreatePost inp =
-  let titleCheck = validateTitleField inp.title
-      budgetCheck = validateBudgetField inp.wordBudget
-      errs =
-        Map.fromList $
-          [e | Left e <- [titleCheck]] <> [e | Left e <- [budgetCheck]]
-   in case (titleCheck, budgetCheck) of
-        (Right vt, Right wb) ->
-          Right
-            ValidatedCreatePost
-              { validTitle = vt
-              , validSubtitle = normalizeOptionalText inp.subtitle
-              , validEmbargoDate = inp.embargoDate
-              , validBody = inp.body
-              , validWordBudget = wb
-              }
-        _ -> Left errs
+  ValidatedCreatePost
+    <$> fromEitherField "title" formatTitleError (mkPostTitle inp.title)
+    <*> validateOptionalSubtitle inp.subtitle
+    <*> VSuccess inp.embargoDate
+    <*> VSuccess inp.body
+    <*> fromEitherField "wordBudget" formatWordBudgetError (mkWordBudget inp.wordBudget)
 
-validateUpdatePost :: UpdatePostInput -> Either (Map Text Text) ValidatedPostPatch
+{- | Pure applicative validator: accumulates errors across slug, title, subtitle,
+wordBudget, and expectedVersion in a single pass.
+-}
+validateUpdatePost :: UpdatePostInput -> Validation FieldErrors ValidatedPostPatch
 validateUpdatePost inp =
-  let titleCheck = validateTitleField inp.title
-      budgetCheck = validateBudgetField inp.wordBudget
-      errs =
-        Map.fromList $
-          [e | Left e <- [titleCheck]] <> [e | Left e <- [budgetCheck]]
-   in case (titleCheck, budgetCheck) of
-        (Right vt, Right wb) ->
-          Right
-            ValidatedPostPatch
-              { validTitle = vt
-              , validSubtitle = fmap T.strip inp.subtitle
-              , validEmbargoDate = inp.embargoDate
-              , validStatus = inp.status
-              , validWordBudget = wb
-              , validBody = inp.body
-              }
-        _ -> Left errs
+  ValidatedPostPatch
+    <$> fromEitherField "slug" formatSlugError (mkPostSlug inp.slug)
+    <*> fromEitherField "title" formatTitleError (mkPostTitle inp.title)
+    <*> validatePatch
+      "subtitle"
+      (fromEitherField "subtitle" formatSubtitleError . mkPostSubtitle)
+      inp.subtitle
+    <*> VSuccess inp.embargoDate
+    <*> VSuccess inp.status
+    <*> fromEitherField "wordBudget" formatWordBudgetError (mkWordBudget inp.wordBudget)
+    <*> fromEitherField "expectedVersion" formatVersionError (mkExpectedVersion inp.expectedVersion)
+    <*> VSuccess inp.body
 
 parseUrlEncodedForm :: LazyByteString -> Map Text Text
 parseUrlEncodedForm raw =
@@ -386,93 +385,199 @@ parseUrlEncodedForm raw =
     | (k, v) <- parseSimpleQuery (LBS.toStrict raw)
     ]
 
-parseOptionalIsoDay :: Text -> Either (Text, Text) (Maybe Day)
+parseOptionalIsoDay :: Text -> Validation FieldErrors (Maybe Day)
 parseOptionalIsoDay raw =
   let trimmed = T.strip raw
    in if T.null trimmed
-        then Right Nothing
+        then VSuccess Nothing
         else case iso8601ParseM (T.unpack trimmed) of
-          Just d -> Right (Just d)
-          Nothing -> Left ("embargoDate", "Embargo date must use YYYY-MM-DD format.")
+          Just d -> VSuccess (Just d)
+          Nothing -> failField "embargoDate" "Embargo date must use YYYY-MM-DD format."
 
-parseWordBudgetText :: Text -> Either (Text, Text) Int64
+parseWordBudgetText :: Text -> Validation FieldErrors Int64
 parseWordBudgetText raw =
   let trimmed = T.strip raw
    in case readMaybe @Int64 (T.unpack trimmed) of
-        Just n -> validateBudgetField n
-        Nothing -> Left ("wordBudget", "Word budget must be a valid integer.")
+        Just n -> VSuccess n
+        Nothing -> failField "wordBudget" "Word budget must be a valid integer."
 
-decodeCreatePostForm :: Map Text Text -> Either (Map Text Text) CreatePostInput
+parseExpectedVersionText :: Text -> Validation FieldErrors Int64
+parseExpectedVersionText raw =
+  let trimmed = T.strip raw
+   in case readMaybe @Int64 (T.unpack trimmed) of
+        Just n -> VSuccess n
+        Nothing -> failField "expectedVersion" "Expected version must be a valid integer."
+
+isClearFlag :: Maybe Text -> Bool
+isClearFlag mFlag =
+  case fmap (T.toLower . T.strip) mFlag of
+    Just "1" -> True
+    Just "true" -> True
+    Just "on" -> True
+    _ -> False
+
+{- | Decodes Server HTML urlencoded form fields into Patch values using explicit
+checkbox sentinels and hidden initial baselines:
+  * clear_<field> == "1" | "true" | "on" -> Clear
+  * submitted == _initial_<field>        -> Keep
+  * otherwise                            -> Set submitted
+-}
+decodeHtmlPatchText ::
+  Map Text Text ->
+  Text ->
+  Patch Text
+decodeHtmlPatchText params name =
+  let clearFlag = Map.lookup ("clear_" <> name) params
+      submitted = fromMaybe "" (Map.lookup name params)
+      initialVal = fromMaybe "" (Map.lookup ("_initial_" <> name) params)
+   in if isClearFlag clearFlag
+        then Clear
+        else
+          if submitted == initialVal
+            then Keep
+            else Set submitted
+
+-- | Decodes Server HTML ISO date patch fields using clear checkbox and initial baseline.
+decodeHtmlPatchDay ::
+  Map Text Text ->
+  Text ->
+  Text ->
+  Validation FieldErrors (Patch Day)
+decodeHtmlPatchDay params fieldName sentinelKey =
+  let clearFlag =
+        Map.lookup ("clear_" <> sentinelKey) params
+          <|> Map.lookup ("clear_" <> fieldName) params
+      submitted = T.strip (fromMaybe "" (Map.lookup fieldName params))
+      initialVal =
+        T.strip $
+          fromMaybe
+            ""
+            ( Map.lookup ("_initial_" <> sentinelKey) params
+                <|> Map.lookup ("_initial_" <> fieldName) params
+            )
+   in if isClearFlag clearFlag
+        then VSuccess Clear
+        else
+          if submitted == initialVal
+            then VSuccess Keep
+            else
+              if T.null submitted
+                then VSuccess Clear
+                else case iso8601ParseM (T.unpack submitted) of
+                  Just d -> VSuccess (Set d)
+                  Nothing -> failField fieldName "Embargo date must use YYYY-MM-DD format."
+
+decodeCreatePostForm :: Map Text Text -> Validation FieldErrors CreatePostInput
 decodeCreatePostForm form =
   let rawTitle = fromMaybe "" (Map.lookup "title" form)
       rawSubtitle = fromMaybe "" (Map.lookup "subtitle" form)
       rawEmbargo = fromMaybe "" (Map.lookup "embargoDate" form)
       rawBudget = fromMaybe "" (Map.lookup "wordBudget" form)
       rawBody = fromMaybe "" (Map.lookup "body" form)
-      titleCheck = validateTitleField rawTitle
-      embargoCheck = parseOptionalIsoDay rawEmbargo
-      budgetCheck = parseWordBudgetText rawBudget
-      errs =
-        Map.fromList $
-          [e | Left e <- [titleCheck]]
-            <> [e | Left e <- [embargoCheck]]
-            <> [e | Left e <- [budgetCheck]]
-   in case (titleCheck, embargoCheck, budgetCheck) of
-        (Right _, Right mDay, Right wb) ->
-          Right
-            CreatePostInput
-              { title = rawTitle
-              , subtitle = normalizeOptionalText (Just rawSubtitle)
-              , embargoDate = mDay
-              , body = rawBody
-              , wordBudget = wb
-              }
-        _ -> Left errs
+   in CreatePostInput
+        <$> VSuccess rawTitle
+        <*> VSuccess (let t = T.strip rawSubtitle in if T.null t then Nothing else Just t)
+        <*> parseOptionalIsoDay rawEmbargo
+        <*> VSuccess rawBody
+        <*> parseWordBudgetText rawBudget
 
-decodeUpdatePostForm :: PostStatus -> Map Text Text -> Either (Map Text Text) UpdatePostInput
-decodeUpdatePostForm currentStatus form =
+decodeAndValidateCreatePostForm :: Map Text Text -> Validation FieldErrors ValidatedCreatePost
+decodeAndValidateCreatePostForm form =
   let rawTitle = fromMaybe "" (Map.lookup "title" form)
       rawSubtitle = Map.lookup "subtitle" form
-      rawEmbargo = Map.lookup "embargoDate" form
+      rawEmbargo = fromMaybe "" (Map.lookup "embargoDate" form)
       rawBudget = fromMaybe "" (Map.lookup "wordBudget" form)
-      rawBody = Map.lookup "body" form
-      titleCheck = validateTitleField rawTitle
-      embargoCheck =
-        case rawEmbargo of
-          Nothing -> Right Keep
-          Just txt ->
-            case parseOptionalIsoDay txt of
-              Left err -> Left err
-              Right Nothing -> Right Clear
-              Right (Just d) -> Right (Set d)
-      budgetCheck = parseWordBudgetText rawBudget
-      subtitlePatch =
-        case rawSubtitle of
-          Nothing -> Keep
-          Just txt ->
-            let trimmed = T.strip txt
-             in if T.null trimmed then Clear else Set trimmed
-      bodyPatch =
-        case rawBody of
-          Nothing -> Keep
-          Just txt -> Set txt
-      errs =
-        Map.fromList $
-          [e | Left e <- [titleCheck]]
-            <> [e | Left e <- [embargoCheck]]
-            <> [e | Left e <- [budgetCheck]]
-   in case (titleCheck, embargoCheck, budgetCheck) of
-        (Right _, Right embargoPatch, Right wb) ->
-          Right
-            UpdatePostInput
-              { title = rawTitle
-              , subtitle = subtitlePatch
-              , embargoDate = embargoPatch
-              , status = currentStatus
-              , wordBudget = wb
-              , body = bodyPatch
-              }
-        _ -> Left errs
+      rawBody = fromMaybe "" (Map.lookup "body" form)
+      budgetVal =
+        case parseWordBudgetText rawBudget of
+          VFailure fe -> VFailure fe
+          VSuccess n -> fromEitherField "wordBudget" formatWordBudgetError (mkWordBudget n)
+   in ValidatedCreatePost
+        <$> fromEitherField "title" formatTitleError (mkPostTitle rawTitle)
+        <*> validateOptionalSubtitle rawSubtitle
+        <*> parseOptionalIsoDay rawEmbargo
+        <*> VSuccess rawBody
+        <*> budgetVal
+
+decodeBodyPatch :: Map Text Text -> Patch Text
+decodeBodyPatch form =
+  case Map.lookup "body" form of
+    Nothing -> Keep
+    Just b ->
+      case Map.lookup "_initial_body" form of
+        Just initB | initB == b -> Keep
+        _ -> Set b
+
+decodeUpdatePostForm :: PostStatus -> Map Text Text -> Validation FieldErrors UpdatePostInput
+decodeUpdatePostForm currentStatus form =
+  let rawSlug = fromMaybe "" (Map.lookup "slug" form)
+      rawTitle = fromMaybe "" (Map.lookup "title" form)
+      rawBudget = fromMaybe "" (Map.lookup "wordBudget" form)
+      rawVersion =
+        fromMaybe "" (Map.lookup "expected_version" form <|> Map.lookup "expectedVersion" form)
+      subtitlePatch = decodeHtmlPatchText form "subtitle"
+      embargoCheck = decodeHtmlPatchDay form "embargoDate" "embargo_date"
+      bodyPatch = decodeBodyPatch form
+   in UpdatePostInput
+        <$> VSuccess rawSlug
+        <*> VSuccess rawTitle
+        <*> VSuccess subtitlePatch
+        <*> embargoCheck
+        <*> VSuccess currentStatus
+        <*> parseWordBudgetText rawBudget
+        <*> parseExpectedVersionText rawVersion
+        <*> VSuccess bodyPatch
+
+decodeAndValidateUpdatePostForm ::
+  PostStatus ->
+  Map Text Text ->
+  Validation FieldErrors ValidatedPostPatch
+decodeAndValidateUpdatePostForm currentStatus form =
+  let rawSlug = fromMaybe "" (Map.lookup "slug" form)
+      rawTitle = fromMaybe "" (Map.lookup "title" form)
+      rawBudget = fromMaybe "" (Map.lookup "wordBudget" form)
+      rawVersion =
+        fromMaybe "" (Map.lookup "expected_version" form <|> Map.lookup "expectedVersion" form)
+      subtitlePatch = decodeHtmlPatchText form "subtitle"
+      embargoCheck = decodeHtmlPatchDay form "embargoDate" "embargo_date"
+      bodyPatch = decodeBodyPatch form
+      budgetVal =
+        case parseWordBudgetText rawBudget of
+          VFailure fe -> VFailure fe
+          VSuccess n -> fromEitherField "wordBudget" formatWordBudgetError (mkWordBudget n)
+      versionVal =
+        case parseExpectedVersionText rawVersion of
+          VFailure fe -> VFailure fe
+          VSuccess v -> fromEitherField "expectedVersion" formatVersionError (mkExpectedVersion v)
+   in ValidatedPostPatch
+        <$> fromEitherField "slug" formatSlugError (mkPostSlug rawSlug)
+        <*> fromEitherField "title" formatTitleError (mkPostTitle rawTitle)
+        <*> validatePatch
+          "subtitle"
+          (fromEitherField "subtitle" formatSubtitleError . mkPostSubtitle)
+          subtitlePatch
+        <*> embargoCheck
+        <*> VSuccess currentStatus
+        <*> budgetVal
+        <*> versionVal
+        <*> VSuccess bodyPatch
+
+-- | Converts an UpdatePostInput into a flat Map suitable for flashOldInput (secret-stripped in Session).
+updateInputToOldInput :: UpdatePostInput -> Map Text Text
+updateInputToOldInput inp =
+  Map.fromList $
+    [ ("slug", inp.slug)
+    , ("title", inp.title)
+    , ("wordBudget", T.pack (show inp.wordBudget))
+    , ("expectedVersion", T.pack (show inp.expectedVersion))
+    ]
+      <> patchEntry "subtitle" id inp.subtitle
+      <> patchEntry "embargoDate" (T.pack . iso8601Show) inp.embargoDate
+      <> patchEntry "body" id inp.body
+  where
+    patchEntry _ _ Keep = []
+    patchEntry k _ Clear = [(k, "")]
+    patchEntry k renderVal (Set v) = [(k, renderVal v)]
 
 -- | Additional non-page contract declarations emitted alongside PageRegistry declarations.
 starterExtraDecls :: [TsDecl]

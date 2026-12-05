@@ -115,7 +115,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
       let evilTitle :: Text
           evilTitle = "</script><script>evil()</script><!--"
           patchBody =
-            "{\"title\":\"</script><script>evil()</script><!--\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
+            "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"</script><script>evil()</script><!--\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"1\"}"
       patchResp <-
         sendReq
           app
@@ -226,7 +226,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
     (app, authCookie, _) <- mkTestApp
     initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, authCookie)] ""
     (Just cookieVal, Just xsrfVal) <- pure (extractCookies (simpleHeaders initResp))
-    let invalidBody = "{\"title\":\"   \",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
+    let invalidBody =
+          "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"   \",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"1\"}"
 
     putResp <-
       sendReq
@@ -305,7 +306,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
     initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, authCookie)] ""
     (Just cookieVal, Just xsrfVal) <- pure (extractCookies (simpleHeaders initResp))
     let clearBody =
-          "{\"title\":\"Cleared Subtitle\",\"subtitle\":null,\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
+          "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"Cleared Subtitle\",\"subtitle\":null,\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"1\"}"
     putClear <-
       sendReq
         app
@@ -338,7 +339,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
       other -> fail ("Missing props: " <> show other)
 
     let setBody =
-          "{\"title\":\"With Subtitle\",\"subtitle\":\"Kept Sub\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
+          "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"With Subtitle\",\"subtitle\":\"Kept Sub\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"2\"}"
     _ <-
       sendReq
         app
@@ -346,7 +347,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
         "/posts/9007199254740993"
         [(hCookie, cookieVal), ("X-XSRF-TOKEN", xsrfVal), (hContentType, "application/json")]
         setBody
-    let keepBody = "{\"title\":\"Keep Check\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
+    let keepBody =
+          "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"Keep Check\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"3\"}"
     putKeep <-
       sendReq
         app
@@ -387,7 +389,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
     (app, authCookie, _) <- mkTestApp
     initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, authCookie)] ""
     (Just cookieVal, _) <- pure (extractCookies (simpleHeaders initResp))
-    let body = "{\"title\":\"Hacked Title\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
+    let body =
+          "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"Hacked Title\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"1\"}"
     badResp <-
       sendReq
         app
@@ -406,7 +409,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
     "serves authenticated JSON API PATCH without CSRF (200 on valid, 422 JSON without Set-Cookie on invalid)"
     $ do
       (app, cookieVal, _) <- mkTestApp
-      let validBody = "{\"title\":\"API Updated\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
+      let validBody =
+            "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"API Updated\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"1\"}"
       okResp <-
         sendReq
           app
@@ -419,7 +423,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
       okObj <- decodeJsonObj (simpleBody okResp)
       KM.lookup "title" okObj `shouldBe` Just (String "API Updated")
 
-      let badBody = "{\"title\":\"   \",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
+      let badBody =
+            "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"   \",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"2\"}"
       errResp <-
         sendReq
           app

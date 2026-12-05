@@ -214,9 +214,12 @@ spec = do
             ( encodeForm
                 [ ("_token", tokenTxt)
                 , ("_method", "PUT")
+                , ("slug", "htmx-created-post-1")
                 , ("title", "   ")
                 , ("subtitle", "Preserved Draft Subtitle")
+                , ("_initial_subtitle", "Initial subtitle")
                 , ("wordBudget", "-5")
+                , ("expected_version", "1")
                 , ("body", "Preserved Draft Body")
                 ]
             )
@@ -242,9 +245,12 @@ spec = do
             ( encodeForm
                 [ ("_token", tokenTxt)
                 , ("_method", "PUT")
+                , ("slug", "htmx-updated-slug")
                 , ("title", "HTMX Updated Title")
                 , ("subtitle", "Updated Sub")
+                , ("_initial_subtitle", "Initial subtitle")
                 , ("wordBudget", "2200")
+                , ("expected_version", "1")
                 , ("body", "Updated body")
                 ]
             )

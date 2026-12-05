@@ -47,6 +47,7 @@ draftPostFactory authorKey now =
   mkFactory $ \n ->
     PostRecord
       { postRecordAuthorId = authorKey
+      , postRecordSlug = "draft-post-" <> T.pack (show n)
       , postRecordTitle = "Draft Post " <> T.pack (show n)
       , postRecordSubtitle = Nothing
       , postRecordEditorId = Nothing
@@ -57,6 +58,7 @@ draftPostFactory authorKey now =
       , postRecordReviewerId = Nothing
       , postRecordEmbargoDate = Nothing
       , postRecordWordBudget = 1000
+      , postRecordVersion = 1
       , postRecordUpdatedAt = now
       }
 
@@ -65,6 +67,7 @@ publishedPostFactory authorKey reviewerKey now =
   mkFactory $ \n ->
     PostRecord
       { postRecordAuthorId = authorKey
+      , postRecordSlug = "published-post-" <> T.pack (show n)
       , postRecordTitle = "Published Post " <> T.pack (show n)
       , postRecordSubtitle = Just ("Subtitle " <> T.pack (show n))
       , postRecordEditorId = Just reviewerKey
@@ -75,5 +78,6 @@ publishedPostFactory authorKey reviewerKey now =
       , postRecordReviewerId = Just reviewerKey
       , postRecordEmbargoDate = Nothing
       , postRecordWordBudget = 1500
+      , postRecordVersion = 1
       , postRecordUpdatedAt = now
       }
