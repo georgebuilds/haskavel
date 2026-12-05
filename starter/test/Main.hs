@@ -18,7 +18,9 @@ import Feature.CompileFailSpec qualified
 import Feature.DataLayerSpec qualified
 import Feature.InertiaProtocolSpec qualified
 import Feature.ManualOverrideSpec qualified
+import Feature.MigrationRunnerSpec qualified
 import Feature.RoutingAndMountSpec qualified
+import Feature.SchemaDriftSpec qualified
 import Feature.TransactionSpec qualified
 import Laravel.Auth (Principal (..), anonymousPrincipal)
 import Laravel.Extension (Extension (..), registryExtensions)
@@ -98,4 +100,6 @@ main = hspec $ do
   Feature.CompileFailSpec.spec
   Feature.TransactionSpec.spec
   Feature.DataLayerSpec.spec
+  Feature.MigrationRunnerSpec.spec
+  Feature.SchemaDriftSpec.spec
   Properties.ContractPropertySpec.spec

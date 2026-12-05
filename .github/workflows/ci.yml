@@ -122,7 +122,7 @@ jobs:
             --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 
   postgres-integration:
-    name: PostgreSQL 16 integration tests (ubuntu-24.04)
+    name: PostgreSQL 16 data and migration safety (ubuntu-24.04)
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -148,7 +148,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
+            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev postgresql-client
 
       - name: Setup GHC and Cabal via GHCup
         uses: haskell-actions/setup@v2
@@ -167,10 +167,36 @@ jobs:
           restore-keys: |
             cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
 
-      - name: Run PostgreSQL data, fixture, and migration test suites
+      - name: Build workspace and starter CLI with -Werror
         run: |
           cabal update
-          cabal test laravel-hs-core application-test --test-show-details=direct
+          cabal build all --ghc-options="-Werror"
+
+      - name: Run full PostgreSQL data, migration (M-01..M-11), and schema-drift (D-01..D-05) suites
+        run: |
+          cabal test all --test-show-details=direct
+
+      - name: Verify live CLI migration, status JSON, draft non-execution, and drift gate on fresh DB
+        working-directory: starter
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE laravel_hs_cli_probe"
+          export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_cli_probe"
+          CLI_BIN="$(cabal list-bin -v0 exe:starter-cli)"
+          "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is True and d['writtenPath'] is None"
+          test "$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")" = "0"
+          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==4"
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==4 and d['summary']['pendingCount']==0"
+          "$CLI_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findings']==[]"
+          "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is False"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE TABLE ci_drift_canary (id INT)"
+          set +e
+          "$CLI_BIN" migrate:check-drift --json > drift.json
+          rc=$?
+          set -e
+          test "$rc" -eq 4
+          python3 -c "import json; d=json.load(open('drift.json')); assert d['findings'][0]['kind']=='UnmappedDatabaseTable'"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP TABLE ci_drift_canary"
+          rm -f drift.json
 
   format-check:
     name: Fourmolu formatting check

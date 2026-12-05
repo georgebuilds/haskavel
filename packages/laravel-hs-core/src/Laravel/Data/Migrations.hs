@@ -29,7 +29,14 @@ module Laravel.Data.Migrations (
 ) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (Exception, IOException, bracket, throwIO, try)
+import Control.Exception (
+  Exception (..),
+  IOException,
+  SomeException,
+  bracket,
+  throwIO,
+  try,
+ )
 import Control.Monad (forM, unless, void, when)
 import Crypto.Hash (Digest, SHA256, hash)
 import Data.Aeson (ToJSON (..), object, (.=))
@@ -335,9 +342,13 @@ discoverMigrations sources = do
           , sql = sqlBytes
           }
 
+{- | Opens a connection pinned to 'targetSchema'. Connection failures are reported as
+'InvalidMigrationConfig' (with libpq's message, which does not include the password) so
+that callers can distinguish configuration and connectivity problems from SQL failures.
+-}
 withMigrationConnection :: MigrationConfig -> (PG.Connection -> IO a) -> IO a
 withMigrationConnection cfg action =
-  bracket (PG.connectPostgreSQL (exposeDatabaseUrl cfg.databaseUrl)) PG.close $ \conn -> do
+  bracket connect PG.close $ \conn -> do
     [PG.Only exists] <-
       PG.query
         conn
@@ -353,6 +364,21 @@ withMigrationConnection cfg action =
           IO [PG.Only Text]
       )
     action conn
+  where
+    connect = do
+      res <- try @SomeException (PG.connectPostgreSQL (exposeDatabaseUrl cfg.databaseUrl))
+      case res of
+        Right conn -> pure conn
+        Left err ->
+          throwIO
+            ( InvalidMigrationConfig
+                ("Could not connect to PostgreSQL: " <> T.strip (T.pack (renderConnectError err)))
+            )
+    renderConnectError err = case fromException err of
+      Just (sqlErr :: PG.SqlError) ->
+        BS8.unpack sqlErr.sqlErrorMsg <> BS8.unpack (prefixed sqlErr.sqlErrorDetail)
+      Nothing -> displayException err
+    prefixed bs = if BS8.null bs then "" else " " <> bs
 
 historyExists :: PG.Connection -> IO Bool
 historyExists conn = do
@@ -529,7 +555,7 @@ executeSqlWithDiagnostics ::
 executeSqlWithDiagnostics conn filename stmtIdx startLine sqlBytes = do
   result <- PGInternal.exec conn sqlBytes
   status <- PQ.resultStatus result
-  unless (status `elem` [PQ.CommandOk, PQ.TuplesOk]) $ do
+  unless (status `elem` [PQ.CommandOk, PQ.TuplesOk, PQ.EmptyQuery]) $ do
     mState <- PQ.resultErrorField result PQ.DiagSqlstate
     mMsg <- PQ.resultErrorField result PQ.DiagMessagePrimary
     mDetail <- PQ.resultErrorField result PQ.DiagMessageDetail
@@ -559,18 +585,28 @@ executeSqlWithDiagnostics conn filename stmtIdx startLine sqlBytes = do
             }
     throwIO (MigrationSqlError filename loc)
 
--- | Splits a nontransactional SQL file into (1-based start line, SQL bytes) chunks.
+{- | Splits a nontransactional SQL file into (1-based start line, SQL bytes) chunks on
+standalone @-- migrate:statement@ delimiter lines. Chunks that contain only blank lines
+or SQL line comments (such as the @-- migrate:no-transaction@ header) are skipped, so
+'statementIndex' counts executable blocks only.
+-}
 splitStatementBlocks :: ByteString -> [(Int, ByteString)]
 splitStatementBlocks bytes =
   go 1 [] (BS8.lines bytes)
   where
-    isDelimiter line = BS8.dropWhile (== ' ') line == "-- migrate:statement"
+    stripLine = T.strip . TE.decodeUtf8Lenient
+
+    isDelimiter line = stripLine line == "-- migrate:statement"
+
+    isInert line =
+      let s = stripLine line
+       in T.null s || "--" `T.isPrefixOf` s
 
     finishChunk startLine revAcc =
-      let chunk = BS8.unlines (reverse revAcc)
-       in if T.null (T.strip (TE.decodeUtf8Lenient chunk))
+      let chunkLines = reverse revAcc
+       in if all isInert chunkLines
             then []
-            else [(startLine, chunk)]
+            else [(startLine, BS8.unlines chunkLines)]
 
     go startLine revAcc [] = finishChunk startLine revAcc
     go startLine revAcc (ln : rest)

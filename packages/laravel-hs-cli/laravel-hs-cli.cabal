@@ -38,6 +38,7 @@ library
     Laravel.Cli.Command
     Laravel.Cli.Dev
     Laravel.Cli.Json
+    Laravel.Cli.Migrate
     Laravel.Cli.Project
     Laravel.Cli.Tinker
   build-depends:
@@ -55,6 +56,8 @@ library
     , laravel-hs-inertia   >= 0.1  && < 0.2
     , network              >= 3.2  && < 3.3
     , optparse-applicative >= 0.18 && < 0.20
+    , persistent           >= 2.14 && < 2.19
+    , postgresql-simple    >= 0.7  && < 0.8
     , process              >= 1.6  && < 1.7
     , stm                  >= 2.5  && < 2.6
     , text                 >= 2.0  && < 2.2
@@ -86,6 +89,7 @@ test-suite laravel-hs-cli-test
     Laravel.Cli.CommandSpec
     Laravel.Cli.DevSupervisorSpec
     Laravel.Cli.JsonSpec
+    Laravel.Cli.MigrateSpec
     Laravel.Cli.ProjectSpec
     Laravel.Cli.TinkerSpec
   build-tool-depends: laravel-hs-cli:laravel-hs

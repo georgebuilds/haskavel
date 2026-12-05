@@ -177,7 +177,24 @@ acceptableTypes ty = case ty of
   SqlTime -> ["time"]
   SqlDayTime -> ["timestamptz"]
   SqlBlob -> ["bytea"]
-  SqlOther name -> [name]
+  SqlOther name -> otherTypeAliases (T.toLower (T.strip name))
+
+{- | Maps a lower-cased 'SqlOther' declaration to the @udt_name@ values that PostgreSQL
+reports in @information_schema.columns@ for it.
+-}
+otherTypeAliases :: Text -> [Text]
+otherTypeAliases name = case name of
+  "timestamp with time zone" -> ["timestamptz"]
+  "timestamp without time zone" -> ["timestamp"]
+  "integer" -> ["int4"]
+  "int" -> ["int4"]
+  "bigint" -> ["int8"]
+  "smallint" -> ["int2"]
+  "boolean" -> ["bool"]
+  "double precision" -> ["float8"]
+  "real" -> ["float4"]
+  "character varying" -> ["varchar"]
+  other -> [other]
 
 pgTypeForSqlType :: SqlType -> Text
 pgTypeForSqlType ty = case ty of
@@ -460,6 +477,16 @@ fieldDefaultSql field =
 quoteIdent :: Text -> Text
 quoteIdent ident = "\"" <> T.replace "\"" "\"\"" ident <> "\""
 
+-- | Restricts a suggested slug to the @^[a-z0-9_]+$@ grammar accepted by migration filenames.
+sanitizeSlug :: Text -> Text
+sanitizeSlug raw =
+  let lowered = T.map (\c -> if isSlugChar c then c else '_') (T.toLower raw)
+      collapsed = T.intercalate "_" (filter (not . T.null) (T.splitOn "_" lowered))
+      capped = T.dropWhileEnd (== '_') (T.take 64 collapsed)
+   in if T.null capped then "schema_sync" else capped
+  where
+    isSlugChar c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'
+
 renderDraftSql :: Text -> [Text] -> CatalogSnapshot -> [EntityDef] -> DraftSqlReport
 renderDraftSql targetSchema ignoredTables snap models =
   let modelsByName = Map.fromList [(getEntityHaskellName e, e) | e <- models]
@@ -483,6 +510,19 @@ renderDraftSql targetSchema ignoredTables snap models =
         ]
       allComments = comments <> map fst unmappedTableWarns
       allWarns = warns <> map snd unmappedTableWarns
+      createdTables = [tableOf e | e <- orderedModels, tableOf e `notElem` snap.snapTables]
+      alteredTables =
+        [ tableOf e
+        | e <- orderedModels
+        , tableOf e `elem` snap.snapTables
+        , any (\f -> f.tableName == tableOf e && f.kind `elem` statementKinds) findings
+        ]
+      statementKinds = ["MissingDatabaseColumn", "MissingUniqueConstraint", "MissingForeignKeyConstraint"]
+      slug
+        | not (null createdTables) =
+            sanitizeSlug ("create_" <> T.intercalate "_and_" (take 3 createdTables))
+        | not (null alteredTables) = sanitizeSlug ("alter_" <> T.intercalate "_and_" (take 3 alteredTables))
+        | otherwise = "schema_sync"
       header =
         T.unlines
           [ "-- DRAFT: review before committing."
@@ -497,7 +537,7 @@ renderDraftSql targetSchema ignoredTables snap models =
           else header <> "\n" <> T.intercalate "\n\n" bodyParts <> "\n"
    in DraftSqlReport
         { databaseSchema = targetSchema
-        , suggestedSlug = "schema_sync"
+        , suggestedSlug = slug
         , hasChanges = not (null stmts) || not (null allWarns)
         , draftSql = fullSql
         , statementsCount = length stmts
@@ -518,12 +558,22 @@ renderDraftSql targetSchema ignoredTables snap models =
         spanReady placed = foldr classify ([], [])
           where
             classify e (rdy, blk) =
-              let deps =
+              let implicitDeps =
                     [ tableOf target
                     | f <- toList (keyAndEntityFieldsDatabase e)
                     , ForeignRef targetHs <- [fieldReference f]
                     , Just target <- [Map.lookup targetHs byName]
-                    , tableOf target /= tableOf e
+                    ]
+                  explicitDeps =
+                    [ unEntityNameDB (foreignRefTableDBName ref)
+                    | ref <- getEntityForeignDefs e
+                    ]
+                  modelTables = map tableOf (Map.elems byName)
+                  deps =
+                    [ t
+                    | t <- implicitDeps <> explicitDeps
+                    , t /= tableOf e
+                    , t `elem` modelTables
                     ]
                in if all (`elem` placed) deps
                     then (e : rdy, blk)
@@ -586,12 +636,14 @@ renderDraftSql targetSchema ignoredTables snap models =
     renderColumnDef byName entity field =
       let colNameTxt = columnOf field
           isPk = [colNameTxt] == keysOf entity
-          typeSql =
-            if isPk && fieldSqlType field == SqlInt64
-              then "BIGSERIAL PRIMARY KEY"
-              else pgTypeForSqlType (fieldSqlType field)
+          inCompositePk = length (keysOf entity) > 1 && colNameTxt `elem` keysOf entity
+          typeSql
+            | isPk && fieldSqlType field == SqlInt64 = "BIGSERIAL PRIMARY KEY"
+            | isPk = pgTypeForSqlType (fieldSqlType field) <> " PRIMARY KEY"
+            | otherwise = pgTypeForSqlType (fieldSqlType field)
           nullSql
             | isPk = ""
+            | inCompositePk = " NOT NULL"
             | otherwise = case isFieldNullable field of
                 Nullable _ -> " NULL"
                 NotNullable -> " NOT NULL"
@@ -611,14 +663,29 @@ renderDraftSql targetSchema ignoredTables snap models =
       let tbl = tableOf entity
           fields = toList (keyAndEntityFieldsDatabase entity)
           colLines = map (renderColumnDef byName entity) fields
+          pkLines =
+            [ "PRIMARY KEY (" <> T.intercalate ", " (map quoteIdent (keysOf entity)) <> ")"
+            | length (keysOf entity) > 1
+            ]
           uniqLines =
             [ "UNIQUE (" <> T.intercalate ", " (map quoteIdent (uniqueColumnsOf u)) <> ")"
             | u <- getEntityUniques entity
             ]
+          explicitFkLines =
+            [ "FOREIGN KEY ("
+                <> T.intercalate ", " (map quoteIdent fk.fkSourceColumns)
+                <> ") REFERENCES "
+                <> quoteIdent fk.fkTargetTable
+                <> "("
+                <> T.intercalate ", " (map quoteIdent fk.fkTargetColumns)
+                <> ") ON DELETE "
+                <> fk.fkDeleteRule
+            | fk <- map (explicitKey targetSchema) (getEntityForeignDefs entity)
+            ]
        in "CREATE TABLE "
             <> quoteIdent tbl
             <> " (\n  "
-            <> T.intercalate ",\n  " (colLines <> uniqLines)
+            <> T.intercalate ",\n  " (colLines <> pkLines <> uniqLines <> explicitFkLines)
             <> "\n);"
 
     renderAddColumn byName entity field =

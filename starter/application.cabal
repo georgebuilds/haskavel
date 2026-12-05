@@ -12,6 +12,7 @@ build-type:    Simple
 extra-source-files:
   .env.example
   database/migrations/*.sql
+  test/Fixtures/Migrations/*.sql
 
 flag with-s3
   description: Enable optional laravel-hs-driver-s3 integration via cabal.project.drivers
@@ -118,11 +119,17 @@ test-suite application-test
     Feature.DataLayerSpec
     Feature.InertiaProtocolSpec
     Feature.ManualOverrideSpec
+    Feature.MigrationRunnerSpec
     Feature.RoutingAndMountSpec
+    Feature.SchemaDriftSpec
     Feature.TransactionSpec
     Properties.ContractPropertySpec
     StarterBootSpec
-  build-tool-depends: application:application
+    Support.MigrationHarness
+  build-tool-depends:
+    , application:application
+    , application:starter-cli
+    , laravel-hs-cli:laravel-hs
   ghc-options:        -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:
     , aeson                 >= 2.2  && < 2.4

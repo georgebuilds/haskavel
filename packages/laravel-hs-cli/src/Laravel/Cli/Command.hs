@@ -13,6 +13,14 @@ module Laravel.Cli.Command (
   dispatchCliWithScope,
   routeListCommand,
   contractGenerateCommand,
+
+  -- * Migration command builders (re-exported from "Laravel.Cli.Migrate")
+  MigrateCliConfig (..),
+  migrateCommand,
+  migrateStatusCommand,
+  migrateCheckDriftCommand,
+  migrateDraftCommand,
+  migrationCommands,
 ) where
 
 import Data.Aeson (FromJSON (..), ToJSON (..), withObject, (.:), (.=))
@@ -27,6 +35,14 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Laravel.Cli.Json (schemaVersion, writeCanonicalJson, writeCliJsonError)
+import Laravel.Cli.Migrate (
+  MigrateCliConfig (..),
+  migrateCheckDriftCommand,
+  migrateCommand,
+  migrateDraftCommand,
+  migrateStatusCommand,
+  migrationCommands,
+ )
 import Laravel.Contract (SomeManualContract, TsDecl)
 import Laravel.Contract.TypeScript (
   ContractEmitError (..),
