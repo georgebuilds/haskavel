@@ -29,6 +29,7 @@
   --vp-c-brand-3: var(--lh-action);
   --vp-c-brand-soft: #fbe5dc;
   --vp-code-color: var(--lh-purple);
+  --vp-layout-top-height: 2.5rem;
 }
 
 .dark {
@@ -71,6 +72,47 @@
 
 .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Placeholder {
   padding-right: 0;
+}
+
+/* Persistent pre-1.0 alpha announcement banner mounted in layout-top. */
+.lh-alpha-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  min-height: var(--vp-layout-top-height, 2.5rem);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.35rem 1rem;
+  border-bottom: 1px solid var(--vp-c-divider, #e7dcd8);
+  background: var(--lh-purple-soft, #f0ebf7);
+  color: var(--vp-c-text-1, #251d20);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.lh-alpha-banner-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem 0.75rem;
+  max-width: 82rem;
+  text-align: center;
+}
+
+.lh-alpha-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  background: var(--lh-purple, #5e5086);
+  color: var(--lh-action-text, #fff);
+  font-weight: 650;
+  font-size: 0.75rem;
+  letter-spacing: 0.01em;
 }
 
 .lh-mark {
@@ -466,6 +508,10 @@
 }
 
 @media (max-width: 760px) {
+  :root {
+    --vp-layout-top-height: 4.5rem;
+  }
+
   .lh-hero,
   .lh-features,
   .lh-metrics,

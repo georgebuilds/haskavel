@@ -4,7 +4,7 @@ description: An A-to-Z glossary of Laravel Haskell types, monads, CLI concepts, 
 
 # Glossary
 
-This glossary defines the core types, conventions, and runtime mechanisms used across Laravel Haskell. Every entry links to the guide, concept, or reference page that explains it in depth.
+This glossary defines the core types, conventions, and runtime mechanisms used across Laravel Haskell. Every entry links to the guide, concept, or reference page that explains it in depth. Coming from PHP/Laravel? See the [Laravel-to-Haskell glossary](/reference/laravel-to-haskell) for a side-by-side concept map.
 
 ## A
 
@@ -126,7 +126,7 @@ A three-state type in `Laravel.Contract` (re-exported by `Laravel.Prelude`) for 
 A monotonic integer inside `InnerShell` reported by `GET /__dev/reload-status`. It starts at `1` on `InitialBoot`, stays unchanged on `CompatibleSwap` reloads, and increments only when a `DrainedRebuild` closes and recreates the PostgreSQL connection pool. See [Reloads and module boundaries](/concepts/reload-and-module-boundaries).
 
 ### `Principal`
-The caller identity seam in `Laravel.Auth` (currently carrying `anonymousPrincipal` and role checks such as `Policies.Post.canPublishPost`). Full accounts, session authentication, and route-level authorization policies arrive in Stage 2. See [Roadmap and status](/reference/roadmap).
+The authenticated caller identity in `Laravel.Auth`, loaded from server-backed sessions (`postgresSessionStore`) and evaluated by route `Access` combinators (`Laravel.Auth.Policy`) and pure resource policies (`Policies.Post`, `Policies.Attachment`). See [Authentication and sessions](/guide/authentication-and-sessions) and [Policies and browser security defaults](/guide/policies-and-security).
 
 ## Q
 

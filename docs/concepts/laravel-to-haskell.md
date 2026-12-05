@@ -6,8 +6,8 @@ description: A practical translation guide for Laravel, PHP, and TypeScript deve
 
 Laravel Haskell keeps Laravel's vocabulary wherever the idea carries over, and changes the mechanism wherever Haskell's type system can do the job better. This page is a field guide for developers who know Laravel and want to find their footing quickly.
 
-::: tip Read the status column
-Some Laravel features have a shipped equivalent today, some have a partial seam, and some are planned. The tables mark each one. Do not assume parity with Laravel's full feature list.
+::: tip Companion reference table
+Looking for a compact 13-row mapping of every core Laravel primitive onto exact modules, types, and CLI commands? See the [Laravel-to-Haskell glossary](/reference/laravel-to-haskell). This page adds short PHP-to-Haskell explanations and Haskell syntax tips.
 :::
 
 ## The big shift: explicit wiring
@@ -57,9 +57,9 @@ In Laravel Haskell, the function's type says what it can do. A function in `AppM
 | CSRF middleware | Signed `lh_session` plus `XSRF-TOKEN`, `419` on mismatch | Shipped |
 | `Inertia::render('Posts/Edit', $props)` | `pure (page props)` in a handler typed `WebM (Page "Posts/Edit" PostEditProps)` | Shipped (server adapter) |
 | Mounting another app (`Route::mount`) | `mountWai ["internal", "ping"] "label" app` | Shipped |
-| Blade | Hamlet templates (selected by Gate 3) | Planned for the starter views (Square 1.6) |
-| Gates and policies | `Policies.Post.canPublishPost :: Principal -> Bool` | Seam only; route policies are Stage 2 |
-| Authentication (Breeze, Fortify) | Accounts and session authentication | Planned (Stage 2) |
+| Blade | `Laravel.Views`, Hamlet (`resources/views/**/*.hamlet`) + `blaze-html` + HTMX | Shipped |
+| Gates and policies | `Access` route combinator, `Policies.Post`, `Policies.Attachment`, `Actions.Posts` | Shipped |
+| Authentication (Breeze, Fortify) | `Laravel.Auth.*`, `postgresSessionStore`, `0005_create_auth_sessions_and_tokens.sql` | Shipped |
 
 ### Validation without exceptions
 
@@ -109,10 +109,10 @@ Relationships are loaded explicitly into projection records such as `PostWithAut
 | `php artisan` | `laravel-hs` (`exe:laravel-hs` from `laravel-hs-cli`) | Shipped |
 | `php artisan list` | `laravel-hs list [--json]` | Shipped |
 | `php artisan tinker` | `laravel-hs tinker [--eval EXPR]` with `Dev.runTinker` and `Dev.runTinkerTx` | Shipped |
-| `php artisan serve` with Vite | `laravel-hs dev`, a supervised GHCi reload server | Shipped (`--no-vite`); Vite supervision planned (Square 1.7b) |
+| `php artisan serve` with Vite | `laravel-hs dev`, supervising GHCi and Vite 6 (`--no-vite` optional) | Shipped |
 | Custom Artisan commands | `CliCommand` values in `Extension.extCommands` | Shipped |
-| `php artisan make:*` | Generators | Planned (Square 1.7b) |
-| `laravel new` | `laravel-hs new` | Planned (Square 1.7b) |
+| `php artisan make:*` | `laravel-hs make:controller`, `make:request`, `make:model`, `make:job` | Shipped |
+| `laravel new` | `laravel-hs new` (defaults to zero-Docker `--db sqlite`, or `--db postgres`) | Shipped |
 | Composer | Cabal with a pinned compiler, index state, and freeze file | Shipped |
 | Laravel Pint | Fourmolu `0.17.0.0` with the repository's `fourmolu.yaml` | Shipped |
 | Laravel Sail | A local PostgreSQL 16 container | Documented |
@@ -148,6 +148,7 @@ You do not need advanced Haskell to work in the starter. These are the ideas tha
 
 ## Related pages
 
+- [Laravel-to-Haskell glossary](/reference/laravel-to-haskell) maps all 13 core Laravel primitives side by side.
 - [Getting started](/guide/getting-started) installs the toolchain and runs the starter.
-- [AppM, WebM, and TxM](/concepts/appm-webm-txm) explains the three monads in depth.
-- [Glossary](/reference/glossary) defines framework terms such as `InnerShell`, `poolRevision`, and `PageRegistry`.
+- [AppM, WebM, and TxM](/concepts/monads-and-transactions) explains the three monads concisely.
+- [A-to-Z framework glossary](/reference/glossary) defines framework terms such as `InnerShell`, `poolRevision`, and `PageRegistry`.

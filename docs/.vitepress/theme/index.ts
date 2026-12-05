@@ -1,12 +1,14 @@
 import { h } from 'vue'
 import DefaultTheme from 'vitepress/theme'
 import type { Theme } from 'vitepress'
+import AlphaBanner from './AlphaBanner.vue'
 import './style.css'
 
 const theme: Theme = {
   extends: DefaultTheme,
   Layout: () =>
     h(DefaultTheme.Layout, null, {
+      'layout-top': () => h(AlphaBanner),
       'nav-bar-title-before': () => h('span', { class: 'lh-mark', 'aria-hidden': 'true' }),
     }),
   enhanceApp({ router }) {

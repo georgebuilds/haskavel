@@ -85,7 +85,7 @@ Because a capability is a value, swapping an implementation is an ordinary recor
 | `requestId` | The incoming `X-Request-Id` header, or 16 random bytes in hex |
 | `sessionHandle`, `csrfToken` | `resolveOrInitSession`, which verifies the signed `lh_session` cookie or mints a new session |
 | `requestDeadline` | Current time plus `HTTP_REQUEST_TIMEOUT_SECONDS` |
-| `principal` | `Nothing` today; authentication is Stage 2 work |
+| `principal` | Authenticated `Principal` loaded from `postgresSessionStore` via `principalLoader`, or `Nothing` for guests |
 | `clientIp` | The socket address, or the first `X-Forwarded-For` entry when `TRUST_PROXY_HEADERS=true` |
 | `isInertiaRequest`, `isHtmxRequest` | `X-Inertia: true` and `HX-Request: true` headers |
 

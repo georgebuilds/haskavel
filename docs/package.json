@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
-    "preview": "vitepress preview"
+    "preview": "vitepress preview",
+    "verify:dist": "node scripts/verify-dist.mjs"
   },
   "devDependencies": {
     "vitepress": "1.6.4",

@@ -36,6 +36,9 @@ jobs:
           DOCS_ORIGIN: https://georgebuilds.github.io
         run: npm --prefix docs run build
 
+      - name: Verify base-path links, fragments, assets, banner, and search index
+        run: npm --prefix docs run verify:dist
+
       - name: Configure GitHub Pages
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/configure-pages@v5

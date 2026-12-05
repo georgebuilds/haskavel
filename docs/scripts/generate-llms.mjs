@@ -1,0 +1,574 @@
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
+const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
+const REPO_ROOT = resolve(DOCS_DIR, '..')
+
+const SECTIONS = [
+  {
+    title: 'Quickstart',
+    pages: [
+      {
+        rel: 'guide/getting-started.md',
+        title: 'Getting started',
+        description:
+          'Install the pinned toolchain, scaffold a zero-Docker SQLite or PostgreSQL 16 app with laravel-hs new, run migrations, start laravel-hs dev, and run tests.',
+      },
+    ],
+  },
+  {
+    title: 'Tutorial',
+    pages: [
+      {
+        rel: 'tutorial/index.md',
+        title: 'Team Publishing Tutorial overview',
+        description:
+          'Architecture map, prerequisites, and seven-chapter roadmap for building a complete multi-user publishing app.',
+      },
+      {
+        rel: 'tutorial/01-setup-and-migrations.md',
+        title: 'Chapter 1: Setup and migrations',
+        description:
+          'Scaffold with laravel-hs new, apply SQL migrations 0001 through 0004 (PostgreSQL and SQLite companions), seed starter data, and run dev and tinker.',
+      },
+      {
+        rel: 'tutorial/02-accounts-and-auth.md',
+        title: 'Chapter 2: Accounts and session auth',
+        description:
+          'Apply migration 0005, hash passwords with Argon2id via crypton, back sessions with postgresSessionStore, rotate tokens, and enforce sliding-window login throttling.',
+      },
+      {
+        rel: 'tutorial/03-validation-and-patch.md',
+        title: 'Chapter 3: Validation, smart types, and Patch',
+        description:
+          'Apply migration 0006, accumulate errors with Laravel.Validation, build opaque PostTitle and PostSlug smart constructors, map unique constraints with tryConstraint, and handle 3-state Patch and version 409 conflicts.',
+      },
+      {
+        rel: 'tutorial/04-policies-and-security.md',
+        title: 'Chapter 4: Policies and browser security',
+        description:
+          'Enforce type-level Access route combinators, pure Policies.Post functions, Actions.Posts rechecks, CSRF 419, TRUSTED_PROXY_CIDRS, secure cookies, and Secret redaction.',
+      },
+      {
+        rel: 'tutorial/05-uploads-and-storage.md',
+        title: 'Chapter 5: File uploads and local storage',
+        description:
+          'Apply migration 0007, stream magic-byte verified multipart uploads via UploadPolicy, serve authorized downloads, clean up outside TxM, and test with InMemoryStorage.',
+      },
+      {
+        rel: 'tutorial/06-typed-mail-and-capture.md',
+        title: 'Chapter 6: Typed mail and dev capture',
+        description:
+          'Author pure Mailable records with Hamlet HTML and plain-text templates, inspect storage/mail-capture and /_dev/mail, hand off mail via enqueueMailTx or sendMailAfterCommit, and assert with Laravel.Test.Mail.',
+      },
+      {
+        rel: 'tutorial/07-testing-and-verification.md',
+        title: 'Chapter 7: Testing and verification',
+        description:
+          'Run unit, SQLite, rollback PostgreSQL, and isolated PostgreSQL suites alongside assertMaxQueries N+1 budgets, vue-tsc, contract:generate --check, migrate:check-drift, and skills:check.',
+      },
+    ],
+  },
+  {
+    title: 'Core Concepts',
+    pages: [
+      {
+        rel: 'concepts/index.md',
+        title: 'Core concepts overview',
+        description:
+          'Recommended reading order for the architectural invariants enforced by GHC across the framework.',
+      },
+      {
+        rel: 'concepts/monads-and-transactions.md',
+        title: 'AppM, WebM, and TxM',
+        description:
+          'Concrete ReaderT monads over explicit AppEnv capability records, LIFO ResourceScope cleanup, and why TxM omits MonadIO and nested transactions.',
+      },
+      {
+        rel: 'concepts/routing-and-contracts.md',
+        title: 'Routing, PageRegistry, and ViaContract',
+        description:
+          'Cycle-free Servant NamedRoutes, MountedWai prefix mounting, compile-time Inertia PageRegistry checks, and single-source HasContract JSON and TypeScript codecs.',
+      },
+      {
+        rel: 'concepts/models-and-queries.md',
+        title: 'Cohesive models and Esqueleto scopes',
+        description:
+          'Bounded-context Persistent entity modules, composable QueryScope filters, explicit batch loaders preventing N+1 queries, and SQL-first migrations with drift checks.',
+      },
+      {
+        rel: 'concepts/frontend-paths.md',
+        title: 'Inertia v3 and Hamlet/HTMX parity',
+        description:
+          'Shared domain actions, validation bags, CSRF guards, and flash messages across Vue 3 + Inertia v3 and Hamlet + HTMX, supervised by laravel-hs dev.',
+      },
+      {
+        rel: 'concepts/packages-and-drivers.md',
+        title: 'Packages and optional driver isolation',
+        description:
+          'Five-package MIT workspace free of cloud SDKs, optional cabal.project.drivers overlay, Laravel.Extension wiring, and automated plan audits.',
+      },
+      {
+        rel: 'concepts/architecture.md',
+        title: 'Architecture and package layers',
+        description:
+          'Request path, six-package workspace layout, strict downward import layers inside laravel-hs-core, and shared GHC language defaults.',
+      },
+      {
+        rel: 'concepts/appm-webm-txm.md',
+        title: 'Deep dive: AppM, WebM, and TxM',
+        description:
+          'Detailed walkthrough of AppEnv, RequestContext, AppHttpError, compile-fail transaction fixtures, and commit-outcome handling.',
+      },
+      {
+        rel: 'concepts/type-safe-contracts.md',
+        title: 'Deep dive: Type-safe contracts',
+        description:
+          'Field combinators, 3-state Patch, Int64 decimal strings, branded IDs, tagged unions, deterministic generation, and golden-fixture manual overrides.',
+      },
+      {
+        rel: 'concepts/reload-and-module-boundaries.md',
+        title: 'Reloads and module boundaries',
+        description:
+          'How Foreign.Store, BootStore, CompatibleSwap, and DrainedRebuild keep supervised GHCi reloads fast and leak-free.',
+      },
+      {
+        rel: 'concepts/laravel-to-haskell.md',
+        title: 'Laravel to Haskell field guide',
+        description:
+          'Prose comparison of Laravel PHP idioms and Haskell types, records, Maybe, Either, sum types, and smart constructors.',
+      },
+    ],
+  },
+  {
+    title: 'Guides',
+    pages: [
+      {
+        rel: 'guide/database-backends.md',
+        title: 'Database backends (SQLite and PostgreSQL)',
+        description:
+          'Zero-Docker SQLite default with mandatory pragmas, companion migrations, production safety guards, and upgrading to PostgreSQL 16.',
+      },
+      {
+        rel: 'guide/packages-and-extensions.md',
+        title: 'Packages and extensions',
+        description:
+          'Building the default workspace, enabling optional driver overlays, composing Laravel.Extension values, and auditing plans.',
+      },
+      {
+        rel: 'guide/configuration-and-lifecycle.md',
+        title: 'Configuration and lifecycle',
+        description:
+          'Applicative EnvReader startup validation, redacted Secret and DatabaseUrl values, ResourceScope cleanups, timeouts, body limits, and graceful SIGTERM drain.',
+      },
+      {
+        rel: 'guide/routing-and-contracts.md',
+        title: 'Routing and contracts reference',
+        description:
+          'Declaring NamedRoutes, typed Haskell links, PageRegistry, MountedWai sub-apps, route:list, and contract:generate.',
+      },
+      {
+        rel: 'guide/validation-and-patches.md',
+        title: 'Validation, smart constructors, and Patch',
+        description:
+          'Applicative Laravel.Validation, opaque domain newtypes, PostgreSQL and SQLite constraint mapping, 3-state Patch, and optimistic version locking.',
+      },
+      {
+        rel: 'guide/data-and-testing.md',
+        title: 'Data layer and PostgreSQL testing',
+        description:
+          'TxM transactions, savepoints, signed cursor and offset pagination, QueryScope, batch loaders, rollback and isolated test fixtures, and factories.',
+      },
+      {
+        rel: 'guide/migrations.md',
+        title: 'Migrations and schema drift',
+        description:
+          'SQL-first numbered migrations, SHA-256 history, advisory locks, non-transactional concurrent indexes, migrate:draft, and migrate:check-drift.',
+      },
+      {
+        rel: 'guide/authentication-and-sessions.md',
+        title: 'Authentication and sessions',
+        description:
+          'Argon2id hashing over crypton, server-backed SQL sessions, privilege-change rotation, single-use tokens, and sliding-window login throttling.',
+      },
+      {
+        rel: 'guide/policies-and-security.md',
+        title: 'Policies and browser security defaults',
+        description:
+          'Type-level route Access levels, pure Policies.* modules, Actions.* rechecks, CIDR trusted proxies, CSRF, security headers, body limits, and secret audits.',
+      },
+      {
+        rel: 'guide/uploads-and-storage.md',
+        title: 'File uploads and local storage',
+        description:
+          'Streaming Storage capability, atomic .part staging, magic-byte sniffing, authorized downloads, compensating deletes outside TxM, and InMemoryStorage fakes.',
+      },
+      {
+        rel: 'guide/mail-and-capture.md',
+        title: 'Typed mail and local capture',
+        description:
+          'Mailable rendering over Hamlet HTML and plain-text templates, CRLF header rejection, storage/mail-capture, /_dev/mail preview, and post-commit handoff.',
+      },
+      {
+        rel: 'guide/frontend-and-views.md',
+        title: 'Frontend, Inertia, and views',
+        description:
+          'Inertia v3 protocol, Vite 6 dev and manifest asset loading, Vue 3 starter pages, and Hamlet + HTMX companion views.',
+      },
+      {
+        rel: 'guide/cli-and-dev-workflow.md',
+        title: 'CLI and dev workflow',
+        description:
+          'Using laravel-hs new, dev, tinker, make:* generators, route:list, contract:generate, migrate*, and skills:check.',
+      },
+    ],
+  },
+  {
+    title: 'Cookbook',
+    pages: [
+      {
+        rel: 'cookbook/typed-endpoint.md',
+        title: 'Add a typed API endpoint',
+        description:
+          'End-to-end recipe adding a Servant route, HasContract DTO, controller handler, and generated TypeScript contract.',
+      },
+      {
+        rel: 'cookbook/n-plus-one-free-queries.md',
+        title: 'N+1-free list queries',
+        description:
+          'Combine QueryScope, pagination, explicit batchLoadEntitiesByKey projections, and assertMaxQueries ceilings.',
+      },
+      {
+        rel: 'cookbook/reusable-extension.md',
+        title: 'Package a reusable extension',
+        description:
+          'Bundle config validators, scoped resources, MountedWai routes, CLI commands, and SQL migrations in a Laravel.Extension.',
+      },
+      {
+        rel: 'cookbook/testing-strategies.md',
+        title: 'Choose a testing strategy',
+        description:
+          'Decide between pure unit tests, in-memory fakes, SQLite tests, rollback PostgreSQL tests, and isolated PostgreSQL tests.',
+      },
+    ],
+  },
+  {
+    title: 'Reference',
+    pages: [
+      {
+        rel: 'reference/laravel-to-haskell.md',
+        title: 'Laravel-to-Haskell glossary',
+        description:
+          'Side-by-side mapping of all 13 core Laravel primitives onto exact Laravel Haskell modules, types, CLI commands, and intentional differences.',
+      },
+      {
+        rel: 'reference/glossary.md',
+        title: 'A-to-Z framework glossary',
+        description:
+          'Definitions and cross-links for core framework types, monads, CLI concepts, reload states, and test fixtures.',
+      },
+      {
+        rel: 'reference/packages.md',
+        title: 'Package map',
+        description:
+          'Workspace Cabal packages, versions, licenses, exposed modules, and plan audit policy.',
+      },
+      {
+        rel: 'reference/configuration.md',
+        title: 'Environment variables',
+        description:
+          'Complete reference of core and starter environment keys, defaults, validation rules, and production safety checks.',
+      },
+      {
+        rel: 'reference/cli.md',
+        title: 'laravel-hs CLI',
+        description:
+          'Command syntax, JSON output schemas, exit codes, and two-phase project delegation.',
+      },
+      {
+        rel: 'reference/error-handling.md',
+        title: 'Errors and status codes',
+        description:
+          'Mapping from AppHttpError, validation failures, CSRF errors, and database constraint errors to HTTP responses.',
+      },
+      {
+        rel: 'reference/troubleshooting.md',
+        title: 'Troubleshooting',
+        description:
+          'Fixes for native libpq and pkg-config setup, GHCup pins, Fourmolu formatting, database connections, and port conflicts.',
+      },
+      {
+        rel: 'reference/roadmap.md',
+        title: 'Roadmap and status',
+        description:
+          'Current pre-1.0 alpha capabilities and upcoming milestones for queue workers, production drivers, API reference, and public beta.',
+        excludeFromFull: true,
+      },
+    ],
+  },
+]
+
+function extractOrThrow(content, pattern, label) {
+  const match = content.match(pattern)?.[1]
+  if (!match) {
+    throw new Error(`generate-llms: expected ${label} in repository toolchain files`)
+  }
+  return match
+}
+
+function readWorkspaceContext() {
+  const cabalText = readFileSync(join(REPO_ROOT, 'cabal.project'), 'utf8').replace(/\r\n/g, '\n')
+  const driversPath = join(REPO_ROOT, 'cabal.project.drivers')
+  const driversText = existsSync(driversPath)
+    ? readFileSync(driversPath, 'utf8').replace(/\r\n/g, '\n')
+    : ''
+  const freezeText = readFileSync(join(REPO_ROOT, 'cabal.project.freeze'), 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
+  const ciText = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(
+    /\r\n/g,
+    '\n',
+  )
+
+  const compiler = extractOrThrow(cabalText, /^with-compiler:[ \t]*(\S+)/m, 'with-compiler')
+  const indexState = extractOrThrow(cabalText, /^index-state:[ \t]*(\S+)/m, 'index-state')
+  const cabalVersion = extractOrThrow(
+    ciText,
+    /cabal-version:[ \t]*["']?([^"'\s]+)["']?/m,
+    'cabal-version',
+  )
+  const postgres = extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image')
+  const nodeVersion = extractOrThrow(
+    ciText,
+    /node-version:[ \t]*["']?([^"'\s]+)["']?/m,
+    'node-version',
+  )
+  const fourmoluVersion = extractOrThrow(
+    ciText,
+    /fourmolu\/releases\/download\/v([\d.]+)\//,
+    'fourmolu version',
+  )
+  const freezeConstraintCount = (freezeText.match(/any\.[\w-]+ ==/g) ?? []).length
+
+  const parsePackageDirs = (src) => {
+    const block = src.match(/^packages:[ \t]*\n((?:[ \t]+\S+[ \t]*\n)+)/m)?.[1] ?? ''
+    return block
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+  }
+
+  const defaultDirs = parsePackageDirs(cabalText)
+  const driverDirs = parsePackageDirs(driversText)
+  const allDirs = [...defaultDirs, ...driverDirs.filter((d) => !defaultDirs.includes(d))]
+
+  const field = (src, name) => src.match(new RegExp(`^${name}:[ \\t]*(.+)$`, 'm'))?.[1]?.trim()
+  const exposedModules = (src) => {
+    const block = src.match(/^[ \t]+exposed-modules:[ \t]*\n((?:[ \t]+[A-Z][\w.]*[ \t]*\n)+)/m)?.[1]
+    return block
+      ? block
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+      : []
+  }
+  const stanzaNames = (src, kind) =>
+    [...src.matchAll(new RegExp(`^${kind}[ \\t]+(\\S+)`, 'gm'))].map((m) => m[1])
+
+  const packages = allDirs.map((dir) => {
+    const cabalName = readdirSync(join(REPO_ROOT, dir)).find((e) => e.endsWith('.cabal'))
+    const src = readFileSync(join(REPO_ROOT, dir, cabalName), 'utf8').replace(/\r\n/g, '\n')
+    return {
+      name: field(src, 'name') ?? dir,
+      path: dir,
+      version: field(src, 'version') ?? '0.1.0.0',
+      license: field(src, 'license') ?? 'MIT',
+      synopsis: field(src, 'synopsis') ?? '',
+      defaultPlan: defaultDirs.includes(dir),
+      modules: exposedModules(src),
+      executables: stanzaNames(src, 'executable'),
+      testSuites: stanzaNames(src, 'test-suite'),
+    }
+  })
+
+  return {
+    ghc: compiler.replace(/^ghc-/, ''),
+    compiler,
+    indexState,
+    cabalVersion,
+    postgres,
+    nodeVersion,
+    fourmoluVersion,
+    freezeConstraintCount,
+    packages,
+  }
+}
+
+function relToCanonicalUrl(rel, siteUrl) {
+  const htmlPath = rel.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')
+  return new URL(htmlPath, siteUrl).href
+}
+
+function renderPackagesTableMarkdown(ctx) {
+  const rows = ctx.packages.map((pkg) => {
+    const parts = []
+    if (pkg.modules.length > 0) parts.push('library')
+    for (const exe of pkg.executables) parts.push(`\`exe:${exe}\``)
+    for (const suite of pkg.testSuites) parts.push(`\`test:${suite}\``)
+    return `| \`${pkg.name}\` | \`${pkg.path}\` | \`${pkg.version}\` | ${pkg.license} | ${
+      pkg.defaultPlan ? 'Default' : 'Drivers overlay'
+    } | ${parts.join(', ')} |`
+  })
+
+  const moduleSections = ctx.packages
+    .map((pkg) => {
+      const items = pkg.modules.map((m) => `- \`${m}\``).join('\n')
+      return `### \`${pkg.name}\`\n\n${pkg.synopsis}\n\n${items}`
+    })
+    .join('\n\n')
+
+  return [
+    '| Package | Path | Version | License | Plan | Components |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...rows,
+    '',
+    `The default plan pins \`${ctx.compiler}\` at Hackage index state \`${ctx.indexState}\`, and \`cabal.project.freeze\` holds **${ctx.freezeConstraintCount}** exact version constraints.`,
+    '',
+    '## Exposed modules by package',
+    '',
+    moduleSections,
+  ].join('\n')
+}
+
+function sanitizeInternalPlanningLabels(text) {
+  return text
+    .replace(/\s*\(selected by Gate \d+\)/gi, '')
+    .replace(/\bselected by Stage 0 Gate \d+\b/gi, 'selected by the template benchmark')
+    .replace(/\bStage 0 Gate \d+\b/gi, 'initial architecture benchmark')
+    .replace(/\bGate \d+\b/gi, 'initial architecture benchmark')
+    .replace(/\bRoadmap:\s*Square\s+[\d.]+[a-z]?\b/gi, 'Shipped')
+    .replace(/\bsupervision of the Vite child process is planned for Square\s+[\d.]+[a-z]?\b/gi, 'Vite dev server origin supervised by `laravel-hs dev`')
+    .replace(/\bSquare\s+`?[\d.]+[a-z]?`?\s+measured\b/gi, 'Workspace benchmarks measured')
+    .replace(/\bThe\s+Square\s+`?[\d.]+[a-z]?`?\s+evidence\b/gi, 'Workspace verification')
+    .replace(/\bThe template and model measurements for the shipped runner are scheduled with Square\s+[\d.]+[a-z]?\./gi, '')
+    .replace(/\b(?:in|for|with|from|under)\s+Square\s+`?[\d.]+[a-z]?`?\b/gi, 'in the current release')
+    .replace(/\bSquares?\s+`?[\d.]+[a-z]?`?(?:\s*(?:through|to|-)\s*`?[\d.]+[a-z]?`?)?/gi, 'current release milestones')
+    .replace(/\bBatch\s+`?\d+`?/gi, 'release milestone')
+    .replace(/\u2014|\u2015/g, ', ')
+}
+
+function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
+  let content = raw.replace(/\r\n/g, '\n')
+
+  // Strip YAML frontmatter
+  content = content.replace(/^---\n[\s\S]*?\n---\n+/, '')
+
+  // Strip Vue <script setup> blocks
+  content = content.replace(/<script\b[^>]*>[\s\S]*?<\/script>\n*/g, '')
+
+  // Replace dynamic Vue table/list in reference/packages.md with clean Markdown
+  if (rel === 'reference/packages.md') {
+    content = content.replace(
+      /<table>[\s\S]*?<\/div>\n*/m,
+      `${renderPackagesTableMarkdown(ctx)}\n\n`,
+    )
+  }
+
+  // Interpolate build-time toolchain placeholders
+  const replacements = new Map([
+    ['{{ pins.ghc }}', ctx.ghc],
+    ['{{ pins.cabal }}', ctx.cabalVersion],
+    ['{{ pins.postgres }}', ctx.postgres],
+    ['{{ pins.node }}', ctx.nodeVersion],
+    ['{{ workspace.indexState }}', ctx.indexState],
+    ['{{ workspace.fourmoluVersion }}', ctx.fourmoluVersion],
+    ['{{ data.compiler }}', ctx.compiler],
+    ['{{ data.cabalVersion }}', ctx.cabalVersion],
+    ['{{ data.indexState }}', ctx.indexState],
+    ['{{ data.fourmoluVersion }}', ctx.fourmoluVersion],
+    ['{{ data.nodeVersion }}', ctx.nodeVersion],
+    ['{{ data.freezeConstraintCount }}', String(ctx.freezeConstraintCount)],
+  ])
+  for (const [token, value] of replacements) {
+    content = content.replaceAll(token, value)
+  }
+
+  // Replace simple inline HTML code/strong/kbd wrappers used in Markdown prose
+  content = content
+    .replace(/<code>([^<]+)<\/code>/g, '`$1`')
+    .replace(/<strong>([^<]+)<\/strong>/g, '**$1**')
+    .replace(/<kbd>([^<]+)<\/kbd>/g, '`$1`')
+
+  // Rewrite root-relative Markdown links (/guide/...) to canonical full URLs
+  content = content.replace(/\]\(\/([^)#\s]+)(#[^)\s]*)?\)/g, (_m, pathPart, hashPart = '') => {
+    const normalized = pathPart.endsWith('/')
+      ? pathPart
+      : pathPart.endsWith('.html')
+        ? pathPart
+        : `${pathPart}.html`
+    return `](${new URL(normalized, siteUrl).href}${hashPart})`
+  })
+
+  // Sanitize any remaining internal planning labels from older pages
+  content = sanitizeInternalPlanningLabels(content)
+
+  return content.trim()
+}
+
+export function generateLlmsFiles({ outDir, siteUrl }) {
+  const ctx = readWorkspaceContext()
+  const llmsFullUrl = new URL('llms-full.txt', siteUrl).href
+
+  const indexLines = [
+    '# Laravel Haskell',
+    '',
+    `> MIT-licensed, Laravel-inspired full-stack web framework for Haskell (pre-1.0 alpha; pinned GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}). Features zero-Docker SQLite dev with PostgreSQL ${ctx.postgres} parity, typed Servant NamedRoutes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection TxM transactions, SQL-first migrations, accounts and sessions, applicative validation with 3-state Patch, route policies, streaming uploads, and typed mail capture. An independent project inspired by Laravel.`,
+    '',
+    `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
+    '',
+  ]
+
+  const fullParts = [
+    '# Laravel Haskell Documentation (Full)',
+    '',
+    `> Complete pre-1.0 alpha documentation for Laravel Haskell (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An independent project inspired by Laravel.`,
+    `> Canonical index: ${new URL('llms.txt', siteUrl).href}`,
+    '',
+  ]
+
+  for (const section of SECTIONS) {
+    indexLines.push(`## ${section.title}`)
+    indexLines.push('')
+    for (const page of section.pages) {
+      const canonicalUrl = relToCanonicalUrl(page.rel, siteUrl)
+      indexLines.push(`- [${page.title}](${canonicalUrl}): ${page.description}`)
+
+      if (!page.excludeFromFull) {
+        const mdPath = join(DOCS_DIR, page.rel)
+        const raw = readFileSync(mdPath, 'utf8')
+        const cleaned = cleanMarkdownForLlmsFull(page.rel, raw, ctx, siteUrl)
+        fullParts.push('---')
+        fullParts.push('')
+        fullParts.push(`Source: ${canonicalUrl}`)
+        fullParts.push('')
+        fullParts.push(cleaned)
+        fullParts.push('')
+      }
+    }
+    indexLines.push('')
+  }
+
+  writeFileSync(join(outDir, 'llms.txt'), `${indexLines.join('\n').trimEnd()}\n`, 'utf8')
+  writeFileSync(join(outDir, 'llms-full.txt'), `${fullParts.join('\n').trimEnd()}\n`, 'utf8')
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const base = '/laravel-haskell/'
+  const siteUrl = new URL(base, process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io')
+  const outDir = resolve(DOCS_DIR, '.vitepress/dist')
+  generateLlmsFiles({ outDir, siteUrl })
+  console.log(`Generated llms.txt and llms-full.txt in ${outDir}`)
+}

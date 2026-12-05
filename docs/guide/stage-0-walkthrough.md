@@ -2,10 +2,6 @@
 description: Run the preserved Stage 0 spike in spike/stage-0, including the GHCi reload server, contract generation, PostgreSQL migrations, the durable job worker, and the request trace that proved the architecture.
 ---
 
-<script setup lang="ts">
-import { data } from '../.vitepress/stage-zero.data'
-</script>
-
 # Stage 0 spike walkthrough
 
 Before any reusable package existed, a single Cabal project under `spike/stage-0/` proved the architecture end to end. It is preserved byte for byte so the [Stage 0 benchmarks](/reference/stage-0-benchmarks) stay reproducible. This page runs it.
@@ -29,7 +25,7 @@ Stage 0 settled six questions by experiment rather than by preference. Each gate
 
 ## Prerequisites
 
-- GHC and `cabal` from [GHCup](https://www.haskell.org/ghcup/). The spike pins its own compiler, <code>{{ data.compiler }}</code>, in `spike/stage-0/cabal.project`.
+- GHC and `cabal` from [GHCup](https://www.haskell.org/ghcup/). The archived spike pins `ghc-9.10.3` in `spike/stage-0/cabal.project`.
 - PostgreSQL client libraries (`libpq`) for compiling, plus a running PostgreSQL database reachable through `DATABASE_URL` for `spike-dev`, `spike-app`, `spike-worker`, and the integration tests. Pure REPL sessions (`cabal repl lib:spike-app`), `contract-gen`, and `route-list` do not need PostgreSQL.
 - Node.js and `npm` if you want to type-check (`vue-tsc`) and bundle (`vite build`) the spike's Vue 3 and Inertia v3 frontend.
 
