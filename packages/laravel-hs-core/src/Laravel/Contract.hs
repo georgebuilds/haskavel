@@ -69,6 +69,7 @@ import Data.Text qualified as T
 import Data.Time (Day, UTCTime)
 import Data.Time.Format (defaultTimeLocale, formatTime, parseTimeM)
 import GHC.TypeLits (ErrorMessage (..), Symbol, TypeError)
+import Laravel.Config.Secret (DatabaseUrl, Secret)
 import Text.Read (readMaybe)
 
 {- | Three-state partial update field:
@@ -169,6 +170,28 @@ instance Applicative (ObjectContract r) where
 
 class HasContract a where
   contract :: ValueContract a
+
+instance
+  {-# OVERLAPPING #-}
+  TypeError
+    ( 'Text
+        "Secret values cannot be used in a Laravel Haskell contract (`HasContract (Secret a)` is forbidden)."
+        ':$$: 'Text "Remove `Secret` fields from DTOs, API responses, and Inertia page props."
+    ) =>
+  HasContract (Secret a)
+  where
+  contract = error "unreachable: HasContract (Secret a) is rejected at compile time"
+
+instance
+  {-# OVERLAPPING #-}
+  TypeError
+    ( 'Text
+        "DatabaseUrl values cannot be used in a Laravel Haskell contract (`HasContract DatabaseUrl` is forbidden)."
+        ':$$: 'Text "Do not expose database connection strings in DTOs or Inertia props."
+    ) =>
+  HasContract DatabaseUrl
+  where
+  contract = error "unreachable: HasContract DatabaseUrl is rejected at compile time"
 
 instance
   {-# OVERLAPPABLE #-}

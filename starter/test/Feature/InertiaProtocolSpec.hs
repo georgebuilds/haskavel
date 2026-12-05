@@ -111,7 +111,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
   it
     "escapes </script><script>evil()</script><!-- in initial HTML script payload and round-trips via Aeson"
     $ do
-      (app, cookieVal, _) <- mkTestApp
+      (app, cookieVal, csrfVal) <- mkTestApp
       let evilTitle :: Text
           evilTitle = "</script><script>evil()</script><!--"
           patchBody =
@@ -121,7 +121,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
           app
           methodPatch
           "/api/posts/9007199254740993"
-          [(hCookie, cookieVal), (hContentType, "application/json")]
+          [(hCookie, cookieVal), ("X-XSRF-TOKEN", csrfVal), (hContentType, "application/json")]
           patchBody
       simpleStatus patchResp `shouldBe` status200
       resp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, cookieVal)] ""
@@ -406,9 +406,9 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
     KM.lookup "title" postObj `shouldBe` Just (String "Laravel Haskell Starter Post")
 
   it
-    "serves authenticated JSON API PATCH without CSRF (200 on valid, 422 JSON without Set-Cookie on invalid)"
+    "serves authenticated JSON API PATCH with CSRF (200 on valid, 422 JSON without Set-Cookie on invalid)"
     $ do
-      (app, cookieVal, _) <- mkTestApp
+      (app, cookieVal, csrfVal) <- mkTestApp
       let validBody =
             "{\"slug\":\"laravel-haskell-starter-post\",\"title\":\"API Updated\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"1500\",\"expectedVersion\":\"1\"}"
       okResp <-
@@ -416,7 +416,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
           app
           methodPatch
           "/api/posts/9007199254740993"
-          [(hCookie, cookieVal), (hContentType, "application/json")]
+          [(hCookie, cookieVal), ("X-XSRF-TOKEN", csrfVal), (hContentType, "application/json")]
           validBody
       simpleStatus okResp `shouldBe` status200
       lookup "Set-Cookie" (simpleHeaders okResp) `shouldBe` Nothing
@@ -430,7 +430,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
           app
           methodPatch
           "/api/posts/9007199254740993"
-          [(hCookie, cookieVal), (hContentType, "application/json")]
+          [(hCookie, cookieVal), ("X-XSRF-TOKEN", csrfVal), (hContentType, "application/json")]
           badBody
       simpleStatus errResp `shouldBe` status422
       lookup "Set-Cookie" (simpleHeaders errResp) `shouldBe` Nothing

@@ -49,6 +49,7 @@ library
   import:          shared-opts
   hs-source-dirs:  app, database/seeders
   exposed-modules:
+    Actions.Posts
     Application
     Config
     Database.Seeders.Starter
@@ -64,6 +65,7 @@ library
     Mail.Welcome
     Models.Accounts
     Models.Publishing
+    Policies.Attachment
     Policies.Post
     Routes.Api
     Routes.Web
@@ -132,7 +134,9 @@ test-suite application-test
   other-modules:
     AppMonadSpec
     Factories.Publishing
+    Feature.ActionPolicySpec
     Feature.AuthFeatureSpec
+    Feature.AuthorizationSpec
     Feature.CompileFailSpec
     Feature.CrossPathConsistencySpec
     Feature.DataLayerSpec
@@ -143,9 +147,11 @@ test-suite application-test
     Feature.MigrationRunnerSpec
     Feature.RoutingAndMountSpec
     Feature.SchemaDriftSpec
+    Feature.SecurityMiddlewareSpec
     Feature.SqliteParitySpec
     Feature.TransactionSpec
     Feature.ValidationAndPatchSpec
+    Policies.PostSpec
     Properties.ContractPropertySpec
     StarterBootSpec
     Support.MigrationHarness

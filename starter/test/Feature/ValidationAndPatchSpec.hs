@@ -224,7 +224,7 @@ mustBudget n = either (error . show) id (mkWordBudget n)
 mustVersion :: Int64 -> ExpectedVersion
 mustVersion v = either (error . show) id (mkExpectedVersion v)
 
-seedAuthAndPost :: TestDbEnv -> IO (AppEnv, ByteString, PostId, UTCTime)
+seedAuthAndPost :: TestDbEnv -> IO (AppEnv, ByteString, ByteString, PostId, UTCTime)
 seedAuthAndPost tenv = do
   now <- tenv.appEnv.clock.nowUtc
   (acctKey, acctRec, postKey) <- runAppM tenv.appEnv . transaction_ $ do
@@ -258,9 +258,9 @@ seedAuthAndPost tenv = do
           , postRecordUpdatedAt = now
           }
     pure (acctKey, acctRec, postKey)
-  (authedEnv, authCookie, _) <-
+  (authedEnv, authCookie, csrfTxt) <-
     actingAsPrincipal (accountRecordToPrincipal acctKey acctRec Nothing) tenv.appEnv
-  pure (authedEnv, authCookie, PostId (fromSqlKey postKey), now)
+  pure (authedEnv, authCookie, TE.encodeUtf8 csrfTxt, PostId (fromSqlKey postKey), now)
 
 spec :: Spec
 spec = do
@@ -871,9 +871,10 @@ spec = do
       "S2.2-04, S2.2-08, S2.2-12: verifies API PATCH 200, 422 dual errors+fieldErrors, 409 stale_version, 404, and SQL Keep/Clear/Set"
       $ withIsolatedTestDb 4
       $ \tenv -> do
-        (authedEnv, authCookie, pid, _) <- seedAuthAndPost tenv
+        (authedEnv, authCookie, authCsrf, pid, _) <- seedAuthAndPost tenv
         app <- mkStarterWaiAppWithViews authedEnv defaultStarterViewRuntime
         let apiPath = TE.encodeUtf8 ("/api/posts/" <> T.pack (show pid.unPostId))
+            apiHdrs = withCsrfHeader authCsrf [(hCookie, authCookie), (hContentType, "application/json")]
 
         -- 1. API 422 returns both flat `errors` and full `fieldErrors` lists without Set-Cookie
         r422 <-
@@ -881,7 +882,7 @@ spec = do
             app
             methodPatch
             apiPath
-            [(hCookie, authCookie), (hContentType, "application/json")]
+            apiHdrs
             ( encode $
                 object
                   [ "slug" .= ("-bad--" :: Text)
@@ -914,7 +915,7 @@ spec = do
             app
             methodPatch
             apiPath
-            [(hCookie, authCookie), (hContentType, "application/json")]
+            apiHdrs
             ( encode $
                 object
                   [ "slug" .= ("updated-slug" :: Text)
@@ -938,7 +939,7 @@ spec = do
             app
             methodPatch
             apiPath
-            [(hCookie, authCookie), (hContentType, "application/json")]
+            apiHdrs
             ( encode $
                 object
                   [ "slug" .= ("client-b-slug" :: Text)
@@ -959,7 +960,7 @@ spec = do
             app
             methodPatch
             apiPath
-            [(hCookie, authCookie), (hContentType, "application/json")]
+            apiHdrs
             ( encode $
                 object
                   [ "slug" .= ("updated-slug" :: Text)
@@ -985,7 +986,7 @@ spec = do
             app
             methodPatch
             apiPath
-            [(hCookie, authCookie), (hContentType, "application/json")]
+            apiHdrs
             ( encode $
                 object
                   [ "slug" .= ("updated-slug" :: Text)
@@ -1001,7 +1002,7 @@ spec = do
       "S2.2-11, S2.2-13, S2.2-14: verifies Inertia & HTML/HTMX stale-version race, HTML clear sentinels, and secret-stripped oldInput"
       $ withIsolatedTestDb 4
       $ \tenv -> do
-        (authedEnv, authCookie, pid, _) <- seedAuthAndPost tenv
+        (authedEnv, authCookie, _, pid, _) <- seedAuthAndPost tenv
         app <- mkStarterWaiAppWithViews authedEnv defaultStarterViewRuntime
         let editPath = TE.encodeUtf8 ("/posts/" <> T.pack (show pid.unPostId) <> "/edit")
             updatePath = TE.encodeUtf8 ("/posts/" <> T.pack (show pid.unPostId))

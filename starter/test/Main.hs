@@ -16,7 +16,9 @@ import Domain.Posts (
   mkWordBudget,
   publishPost,
  )
+import Feature.ActionPolicySpec qualified
 import Feature.AuthFeatureSpec qualified
+import Feature.AuthorizationSpec qualified
 import Feature.CompileFailSpec qualified
 import Feature.CrossPathConsistencySpec qualified
 import Feature.DataLayerSpec qualified
@@ -27,14 +29,17 @@ import Feature.ManualOverrideSpec qualified
 import Feature.MigrationRunnerSpec qualified
 import Feature.RoutingAndMountSpec qualified
 import Feature.SchemaDriftSpec qualified
+import Feature.SecurityMiddlewareSpec qualified
 import Feature.SqliteParitySpec qualified
 import Feature.TransactionSpec qualified
 import Feature.ValidationAndPatchSpec qualified
 import Laravel.Auth (Principal (..), anonymousPrincipal)
+import Laravel.Auth.Policy (PolicyError (..))
 import Laravel.Extension (Extension (..), registryExtensions)
 import Laravel.Services (Clock (..))
 import Laravel.Test (advanceFakeClock, fakeClockCapability, mkTestAppEnv, newFakeClock)
 import Policies.Post (canPublishPost)
+import Policies.PostSpec qualified
 import Properties.ContractPropertySpec qualified
 import StarterBootSpec qualified
 import Test.Hspec (describe, expectationFailure, hspec, it, shouldBe)
@@ -80,7 +85,22 @@ main = hspec $ do
         other -> expectationFailure ("Unexpected domain constructor error: " <> show other)
 
     it "enforces editor or admin role in Policies.Post" $ do
-      canPublishPost anonymousPrincipal `shouldBe` False
+      let pubAt = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 3600)
+          samplePost =
+            DomainPost
+              { postId = PostId 1
+              , authorId = UserId 42
+              , slug = either (error . show) id (mkPostSlug "policy-smoke-post")
+              , title = either (error . show) id (mkPostTitle "Policy Smoke Post")
+              , subtitle = Nothing
+              , body = "Body"
+              , status = Draft
+              , embargoDate = Nothing
+              , wordBudget = either (error . show) id (mkWordBudget 1000)
+              , version = 1
+              , updatedAt = pubAt
+              }
+      canPublishPost anonymousPrincipal samplePost `shouldBe` Left (PolicyUnauthenticated "posts.publish")
       canPublishPost
         Principal
           { principalId = "u1"
@@ -91,7 +111,8 @@ main = hspec $ do
           , principalEmailVerified = True
           , principalSessionId = Nothing
           }
-        `shouldBe` True
+        samplePost
+        `shouldBe` Right ()
 
     it "integrates with laravel-hs-test fake clock" $ do
       let t0 = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 0)
@@ -131,4 +152,8 @@ main = hspec $ do
   Feature.SchemaDriftSpec.spec
   Feature.SqliteParitySpec.spec
   Feature.ValidationAndPatchSpec.spec
+  Policies.PostSpec.spec
+  Feature.AuthorizationSpec.spec
+  Feature.ActionPolicySpec.spec
+  Feature.SecurityMiddlewareSpec.spec
   Properties.ContractPropertySpec.spec

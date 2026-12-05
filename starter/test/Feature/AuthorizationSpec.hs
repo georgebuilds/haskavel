@@ -1,0 +1,258 @@
+module Feature.AuthorizationSpec (spec) where
+
+import Application (mkStarterWaiApp)
+import Data.Aeson (Value (..), eitherDecode, encode, object, (.=))
+import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString (ByteString)
+import Data.ByteString.Lazy (LazyByteString)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Vector qualified as V
+import Laravel.Auth.Policy (assertAllRoutesDeclareAccess)
+import Laravel.Inertia (hXInertia)
+import Laravel.Routing (RouteMeta (..), renderRouteJson, renderRouteTable)
+import Laravel.Test (
+  actingAsPrincipal,
+  assertHtmlContains,
+  assertInertiaComponent,
+  assertInertiaRedirect,
+  assertVaryContains,
+  encodeUrlEncodedPairs,
+  extractCookiePair,
+  mkTestAppEnv,
+  testAuthorPrincipal,
+  testEditorPrincipal,
+  testOtherAuthorPrincipal,
+  testUnverifiedPrincipal,
+  withCsrfHeader,
+ )
+import Network.HTTP.Types (
+  Header,
+  hContentType,
+  hCookie,
+  hLocation,
+  methodGet,
+  methodPatch,
+  methodPost,
+  methodPut,
+  status200,
+  status303,
+  status401,
+  status403,
+ )
+import Network.Wai qualified as Wai
+import Network.Wai.Test (
+  SRequest (..),
+  SResponse (..),
+  defaultRequest,
+  runSession,
+  setPath,
+  srequest,
+ )
+import Routes.Api (apiRouteInventory, _verifyApiRoutesAccess)
+import Routes.Web (webRouteInventory, _verifyWebRoutesAccess)
+import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
+
+sendReq :: Wai.Application -> ByteString -> ByteString -> [Header] -> LazyByteString -> IO SResponse
+sendReq app method path hdrs body =
+  runSession
+    ( srequest
+        SRequest
+          { simpleRequest =
+              (setPath defaultRequest path)
+                { Wai.requestMethod = method
+                , Wai.requestHeaders = hdrs
+                }
+          , simpleRequestBody = body
+          }
+    )
+    app
+
+initGuestCookies :: Wai.Application -> IO (ByteString, ByteString)
+initGuestCookies app = do
+  r <- sendReq app methodGet "/login" [] ""
+  case extractCookiePair (simpleHeaders r) of
+    (Just c, Just x) -> pure (c, x)
+    _ -> fail "Expected guest session cookie and XSRF token from /login"
+
+spec :: Spec
+spec = describe "Feature.AuthorizationSpec (P-01, P-02, R-04, R-05)" $ do
+  it "P-01: denies unauthenticated browser routes with 303 -> /login and API routes with 401 JSON" $ do
+    (env, _) <- mkTestAppEnv
+    app <- mkStarterWaiApp env
+    (guestC, guestX) <- initGuestCookies app
+
+    -- Anonymous GET /posts/create -> 303 /login
+    rCreate <- sendReq app methodGet "/posts/create" [] ""
+    assertInertiaRedirect "/login" rCreate
+
+    -- Anonymous PUT /posts/9007199254740993 (with valid guest CSRF) -> 303 /login before handler executes
+    rPut <-
+      sendReq
+        app
+        methodPut
+        "/posts/9007199254740993"
+        (withCsrfHeader guestX [(hCookie, guestC), (hXInertia, "true"), (hContentType, "application/json")])
+        "{}"
+    assertInertiaRedirect "/login" rPut
+
+    -- Anonymous PATCH /api/posts/9007199254740993 (with valid guest CSRF) -> 401 JSON without Location
+    rApiPatch <-
+      sendReq
+        app
+        methodPatch
+        "/api/posts/9007199254740993"
+        (withCsrfHeader guestX [(hCookie, guestC), (hContentType, "application/json")])
+        "{}"
+    simpleStatus rApiPatch `shouldBe` status401
+    lookup hLocation (simpleHeaders rApiPatch) `shouldBe` Nothing
+
+    -- Anonymous POST /api/posts/9007199254740993/publish -> 401 JSON
+    rApiPub <-
+      sendReq
+        app
+        methodPost
+        "/api/posts/9007199254740993/publish"
+        (withCsrfHeader guestX [(hCookie, guestC)])
+        ""
+    simpleStatus rApiPub `shouldBe` status401
+
+  it
+    "P-02: enforces guest-only, verified-email, and editor-role route policies across Inertia, HTML, and API"
+    $ do
+      (baseEnv, _) <- mkTestAppEnv
+      (env1, authorCookie, authorCsrf) <- actingAsPrincipal testAuthorPrincipal baseEnv
+      (env2, unverifiedCookie, unverifiedCsrf) <- actingAsPrincipal testUnverifiedPrincipal env1
+      (env3, editorCookie, editorCsrf) <- actingAsPrincipal testEditorPrincipal env2
+      (env4, otherAuthorCookie, otherAuthorCsrf) <- actingAsPrincipal testOtherAuthorPrincipal env3
+      app <- mkStarterWaiApp env4
+
+      -- Signed-in user hitting GET /login -> 303 /posts
+      rGuestLogin <- sendReq app methodGet "/login" [(hCookie, authorCookie)] ""
+      assertInertiaRedirect "/posts" rGuestLogin
+
+      -- Signed-in user hitting GET /html/login -> 303 /html/posts
+      rGuestHtmlLogin <- sendReq app methodGet "/html/login" [(hCookie, authorCookie)] ""
+      simpleStatus rGuestHtmlLogin `shouldBe` status303
+      lookup hLocation (simpleHeaders rGuestHtmlLogin) `shouldBe` Just "/html/posts"
+
+      -- Unverified user hitting GET /posts/create -> 303 /verify-email
+      rUnverWeb <- sendReq app methodGet "/posts/create" [(hCookie, unverifiedCookie)] ""
+      assertInertiaRedirect "/verify-email" rUnverWeb
+
+      -- Unverified user hitting PATCH /api/posts/9007199254740993 -> 403 JSON (no redirect)
+      rUnverApi <-
+        sendReq
+          app
+          methodPatch
+          "/api/posts/9007199254740993"
+          ( withCsrfHeader
+              (TE.encodeUtf8 unverifiedCsrf)
+              [(hCookie, unverifiedCookie), (hContentType, "application/json")]
+          )
+          "{}"
+      simpleStatus rUnverApi `shouldBe` status403
+      lookup hLocation (simpleHeaders rUnverApi) `shouldBe` Nothing
+
+      -- Author hitting POST /posts/:id/publish (RoleAccess "editor") -> 403 Inertia Errors/Status (JSON & HTML)
+      rAuthorPubJson <-
+        sendReq
+          app
+          methodPost
+          "/posts/9007199254740993/publish"
+          ( withCsrfHeader
+              (TE.encodeUtf8 authorCsrf)
+              [(hCookie, authorCookie), (hXInertia, "true"), (hContentType, "application/json")]
+          )
+          "{}"
+      simpleStatus rAuthorPubJson `shouldBe` status403
+      assertVaryContains "X-Inertia" rAuthorPubJson
+      assertVaryContains "Accept" rAuthorPubJson
+      _ <- assertInertiaComponent "Errors/Status" rAuthorPubJson
+
+      rAuthorPubHtml <-
+        sendReq
+          app
+          methodPost
+          "/html/posts/9007199254740993/publish"
+          [(hCookie, authorCookie), (hContentType, "application/x-www-form-urlencoded")]
+          (encodeUrlEncodedPairs [("_token", authorCsrf)])
+      simpleStatus rAuthorPubHtml `shouldBe` status403
+      assertHtmlContains "403 Forbidden" rAuthorPubHtml
+
+      -- Author hitting POST /api/posts/:id/publish -> 403 JSON
+      rAuthorPubApi <-
+        sendReq
+          app
+          methodPost
+          "/api/posts/9007199254740993/publish"
+          (withCsrfHeader (TE.encodeUtf8 authorCsrf) [(hCookie, authorCookie)])
+          ""
+      simpleStatus rAuthorPubApi `shouldBe` status403
+
+      -- Other author cannot edit post owned by author 42 -> 403 JSON on API PATCH
+      rOtherPatch <-
+        sendReq
+          app
+          methodPatch
+          "/api/posts/9007199254740993"
+          ( withCsrfHeader
+              (TE.encodeUtf8 otherAuthorCsrf)
+              [(hCookie, otherAuthorCookie), (hContentType, "application/json")]
+          )
+          ( encode $
+              object
+                [ "slug" .= ("laravel-haskell-starter-post" :: Text)
+                , "title" .= ("Hijacked Title" :: Text)
+                , "status" .= object ["tag" .= ("Draft" :: Text)]
+                , "wordBudget" .= ("1500" :: Text)
+                , "expectedVersion" .= ("1" :: Text)
+                ]
+          )
+      simpleStatus rOtherPatch `shouldBe` status403
+
+      -- Editor hitting POST /api/posts/:id/publish -> 200 JSON Published
+      rEditorPubApi <-
+        sendReq
+          app
+          methodPost
+          "/api/posts/9007199254740993/publish"
+          (withCsrfHeader (TE.encodeUtf8 editorCsrf) [(hCookie, editorCookie)])
+          ""
+      simpleStatus rEditorPubApi `shouldBe` status200
+
+  it
+    "R-04 & R-05: verifies assertAllRoutesDeclareAccess, route:list ACCESS column, and route:list --json access field"
+    $ do
+      _verifyWebRoutesAccess `shouldBe` ()
+      _verifyApiRoutesAccess `shouldBe` ()
+      let allRoutes = webRouteInventory <> apiRouteInventory
+      assertAllRoutesDeclareAccess allRoutes `shouldBe` Right ()
+
+      -- Undeclared route rejected cleanly
+      let broken = RouteMeta "GET" [Left "leak"] [] ["leak"] "api:json" "undeclared" Nothing Nothing Nothing
+      assertAllRoutesDeclareAccess (broken : allRoutes)
+        `shouldSatisfy` either (any (T.isInfixOf "does not declare an Access policy")) (const False)
+
+      -- Table output includes ACCESS column and expected tags
+      let tableTxt = renderRouteTable allRoutes
+      tableTxt `shouldSatisfy` T.isInfixOf "ACCESS"
+      tableTxt `shouldSatisfy` T.isInfixOf "guest"
+      tableTxt `shouldSatisfy` T.isInfixOf "verified"
+      tableTxt `shouldSatisfy` T.isInfixOf "role:editor"
+
+      -- JSON output emits non-empty "access" on every route
+      case eitherDecode @Value (renderRouteJson allRoutes) of
+        Right (Object rootObj) ->
+          case KM.lookup "routes" rootObj of
+            Just (Array arr) -> do
+              V.length arr `shouldBe` length allRoutes
+              let hasValidAccess (Object o) =
+                    case KM.lookup "access" o of
+                      Just (String acc) -> not (T.null acc) && acc /= "undeclared"
+                      _ -> False
+                  hasValidAccess _ = False
+              V.all hasValidAccess arr `shouldBe` True
+            other -> expectationFailure ("Expected routes array, got: " <> show other)
+        other -> expectationFailure ("Expected route JSON object, got: " <> show other)

@@ -30,7 +30,8 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 | `HTTP_REQUEST_TIMEOUT_SECONDS` | `server.requestTimeout` | `30` | Positive seconds (`> 0`). |
 | `HTTP_MAX_BODY_BYTES` | `server.maxRequestBodyBytes` | `1048576` | Integer `>= 1024` bytes. |
 | `SHUTDOWN_TIMEOUT_SECONDS` | `server.gracefulShutdownTimeout` | `15` | Positive seconds (`> 0`). |
-| `TRUST_PROXY_HEADERS` | `server.trustProxyHeaders` | `False` | `true \| false \| 1 \| 0 \| yes \| no`. |
+| `TRUST_PROXY_HEADERS` | `server.trustProxyHeaders` | `False` | `true \| false \| 1 \| 0 \| yes \| no`. When `true` in `production`, `TRUSTED_PROXY_CIDRS` must be non-empty. |
+| `TRUSTED_PROXY_CIDRS` | `server.trustedProxyCidrs` | `""` (empty) | Comma-separated IPv4 (`a.b.c.d/0..32`) or IPv6 (`addr/0..128`) CIDRs; invalid entries fail with `InvalidEnvValue`; empty list with `TRUST_PROXY_HEADERS=true` in `production` fails with `UnsafeProductionDefault`. |
 | `DATABASE_URL` | `databaseUrl` | Local dev URI | Required; omitting or reusing the dev placeholder fails with `UnsafeProductionDefault`. |
 | `SESSION_SECRET` | `sessionSecret` | Local dev key | Required, minimum 32 UTF-8 bytes; omitting or reusing a dev placeholder fails with `UnsafeProductionDefault`. |
 | `ASSET_VERSION` | `assetVersion` | `"dev"` | Defaults to `"v1"` in `production`. |
@@ -50,14 +51,14 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 | `AUTH_VERIFY_TOKEN_TTL_MINUTES` | `auth.verifyTokenTtl` | `60` | Integer in `5..1440`. |
 | `AUTH_RESET_TOKEN_TTL_MINUTES` | `auth.resetTokenTtl` | `60` | Integer in `5..1440`. |
 
-`computeConfigFingerprint` hashes all resource-affecting fields (including pool settings, database URL, and session secret) with SHA-256 Base16 via `crypton`, while `renderRedactedSummary` prints a safe startup banner with credentials masked.
+`computeConfigFingerprint` hashes all resource-affecting fields (including pool settings, trusted proxy CIDRs, database URL, and session secret) with SHA-256 Base16 via `crypton`, while `renderRedactedSummary` prints a safe startup banner with credentials masked.
 
 ## `Secret` and `DatabaseUrl` protection
 
 `Laravel.Config.Secret` hides the `Secret` and `DatabaseUrl` data constructors from its export list:
 
 - `Show (Secret a)` always renders `"<REDACTED>"`.
-- `ToJSON (Secret a)` and `ToJSON DatabaseUrl` fail compilation via `GHC.TypeLits.TypeError`, preventing accidental serialization in API responses, Inertia props, or JSON logs.
+- `ToJSON (Secret a)`, `ToJSON DatabaseUrl`, `HasContract (Secret a)`, and `HasContract DatabaseUrl` fail compilation via `GHC.TypeLits.TypeError`, preventing accidental serialization in API responses, shared contracts, Inertia props, or JSON logs. See [Policies and browser security defaults](/guide/policies-and-security) for route policies, trusted-proxy CIDR handling, and runtime prop auditing.
 - `eqSecretBytes` and `eqSecretText` compare secret material in constant time using `Data.ByteArray.constEq` from `ram`.
 - `redactDatabaseUrl` masks passwords in both `postgresql://user:pass@host/db` URIs and `password=...` libpq strings.
 

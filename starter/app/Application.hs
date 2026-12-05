@@ -8,11 +8,13 @@ module Application (
   starterRegistry,
   starterExtensions,
   starterAppMounts,
+  uploadAttachmentBodyOverride,
   starterPrincipalLoader,
   acquireStarterAppEnv,
   buildStarterAppEnv,
   buildWaiApplication,
   buildWaiApplicationWithViews,
+  buildWaiApplicationWithSharedProps,
   mkStarterWaiApp,
   mkStarterWaiAppWithViews,
   mkStarterWaiAppFromConfig,
@@ -32,8 +34,10 @@ import Config (
   resolveStarterAssetVersion,
   starterViteToViteConfig,
  )
-import Data.Aeson (Value, encode, object, (.=))
+import Data.Aeson (Object, Value, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString.Builder qualified as Builder
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Pool (Pool)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
@@ -45,6 +49,15 @@ import Database.Persist.Sql (SqlBackend)
 import Http.Controllers.Auth qualified as AuthController
 import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
 import Http.Controllers.Posts qualified as PostsController
+import Laravel.Auth (Principal (..))
+import Laravel.Auth.Policy (
+  Access,
+  AccessContext (..),
+  PolicyError (..),
+  RouteAccessLevel (..),
+  RouteAccessValue,
+  assertAllRoutesDeclareAccess,
+ )
 import Laravel.Config (
   AppEnvMode (Production),
   CoreConfig (..),
@@ -72,7 +85,6 @@ import Laravel.Core.Dev (
 import Laravel.Core.Dev qualified as CoreDev
 import Laravel.Core.Lifecycle (
   ResourceScope,
-  withMaxRequestBody,
   withRequestTimeout,
  )
 import Laravel.Data.Tx (TxM, runTxPool)
@@ -83,7 +95,7 @@ import Laravel.Extension (
   MountedWai (..),
   composeExtensions,
  )
-import Laravel.Inertia (InertiaRuntime (..))
+import Laravel.Inertia (InertiaRuntime (..), renderInertiaError)
 import Laravel.Routing (
   RouteMeta (..),
   mountSubApp,
@@ -96,9 +108,35 @@ import Laravel.Views (
   resolveViteRuntime,
   viteStaticAssetsMount,
  )
+import Laravel.Web.Security (
+  BodyLimitOverride (..),
+  BrowserSecurityConfig (..),
+  SecretAuditConfig (..),
+  defaultBrowserSecurityConfig,
+  defaultSecretAuditConfig,
+  effectiveSecureCookies,
+  isRequestSessionAuthenticated,
+  parseTrustedProxyCidrs,
+  withBrowserSecurityDefaults,
+ )
+import Laravel.Web.Session (
+  putFlashNotice,
+  putIntendedUrl,
+  sessionSetCookieHeadersFromHandle,
+ )
 import Models.Accounts qualified as Accounts
 import Models.Publishing qualified as Publishing
-import Network.HTTP.Types (hContentType, methodGet, status200)
+import Network.HTTP.Types (
+  hContentType,
+  hLocation,
+  methodGet,
+  methodHead,
+  methodPost,
+  status200,
+  status403,
+  statusCode,
+  statusMessage,
+ )
 import Network.Wai qualified as Wai
 import Routes.Api (ApiRoutes (..), AuthApiRoutes (..), PostsApiRoutes (..), apiRouteInventory)
 import Routes.Web (
@@ -107,18 +145,29 @@ import Routes.Web (
   HtmlPostsWebRoutes (..),
   PostsWebRoutes (..),
   WebRoutes (..),
+  webLinks,
   webRouteInventory,
  )
 import Servant.API (Get, JSON, NamedRoutes, (:<|>) (..), (:>))
 import Servant.Server (
   Context (..),
   Handler,
+  ServerError (..),
   ServerT,
+  err303,
+  err401,
+  err403,
   hoistServerWithContext,
   serveWithContext,
  )
 import Servant.Server.Generic (AsServerT)
+import Text.Blaze.Html.Renderer.Utf8 (renderHtml)
 import Views.InertiaRoot (InertiaRootViewModel (..), renderInertiaRoot)
+import Views.Posts (
+  StatusErrorViewModel (..),
+  renderStatusErrorFragment,
+  renderStatusErrorPage,
+ )
 
 #ifdef WITH_S3_DRIVER
 import Laravel.Config.Secret (mkSecret)
@@ -206,16 +255,37 @@ starterAppMounts =
   , viteStaticAssetsMount "public/build"
   ]
 
+uploadAttachmentBodyOverride :: BodyLimitOverride
+uploadAttachmentBodyOverride =
+  BodyLimitOverride
+    { bloMethod = methodPost
+    , bloPathMatcher = \segs ->
+        case segs of
+          ["posts", _postId, "attachments"] -> True
+          _ -> False
+    , bloMaxBytes = 10 * 1024 * 1024
+    , bloLabel = "posts.attachments.upload"
+    }
+
 type RootApi =
-  ("healthz" :> Get '[JSON] Value)
-    :<|> ("api" :> "health" :> Get '[JSON] Value)
+  (Access 'PublicAccess :> "healthz" :> Get '[JSON] Value)
+    :<|> (Access 'PublicAccess :> "api" :> "health" :> Get '[JSON] Value)
     :<|> NamedRoutes WebRoutes
     :<|> NamedRoutes ApiRoutes
 
 healthRoutesMeta :: [RouteMeta]
 healthRoutesMeta =
-  [ RouteMeta "GET" [Left "healthz"] [] ["healthz"] "api:json" Nothing Nothing Nothing
-  , RouteMeta "GET" [Left "api", Left "health"] [] ["api", "health"] "api:json" Nothing Nothing Nothing
+  [ RouteMeta "GET" [Left "healthz"] [] ["healthz"] "api:json" "public" Nothing Nothing Nothing
+  , RouteMeta
+      "GET"
+      [Left "api", Left "health"]
+      []
+      ["api", "health"]
+      "api:json"
+      "public"
+      Nothing
+      Nothing
+      Nothing
   ]
 
 buildStarterAppEnv :: AppResources -> IO AppEnv
@@ -293,6 +363,7 @@ webRoutesServer postStore viewRt =
           , store = PostsController.store postStore
           , edit = PostsController.edit postStore
           , update = PostsController.update postStore
+          , publish = PostsController.publish postStore
           , destroy = PostsController.destroy postStore
           }
     , htmlAuth =
@@ -317,6 +388,7 @@ webRoutesServer postStore viewRt =
           , store = PostsController.htmlStore postStore viewRt
           , edit = PostsController.htmlEdit postStore viewRt
           , update = PostsController.htmlUpdate postStore viewRt
+          , publish = PostsController.htmlPublish postStore viewRt
           }
     }
 
@@ -332,8 +404,109 @@ apiRoutesServer postStore =
         PostsApiRoutes
           { show = PostsController.apiShow postStore
           , patch = PostsController.apiPatch postStore
+          , publish = PostsController.apiPublish postStore
+          , destroy = PostsController.apiDestroy postStore
           }
     }
+
+waiResponseToServerError :: Wai.Response -> IO ServerError
+waiResponseToServerError resp = do
+  let (st, hdrs, withBody) = Wai.responseToStream resp
+  bodyBuilderRef <- newIORef mempty
+  withBody $ \streamingBody ->
+    streamingBody
+      (\chunk -> modifyIORef' bodyBuilderRef (<> chunk))
+      (pure ())
+  bodyLbs <- Builder.toLazyByteString <$> readIORef bodyBuilderRef
+  pure
+    ServerError
+      { errHTTPCode = statusCode st
+      , errReasonPhrase = T.unpack (TE.decodeUtf8Lenient (statusMessage st))
+      , errBody = bodyLbs
+      , errHeaders = hdrs
+      }
+
+renderAccessPolicyError ::
+  StarterViewRuntime ->
+  InertiaRuntime ->
+  RequestContext ->
+  Bool ->
+  Wai.Request ->
+  RouteAccessValue ->
+  PolicyError ->
+  IO ServerError
+renderAccessPolicyError viewRt runtime reqCtx secureFlag _servReq _levelVal policyErr =
+  let req = reqCtx.rawRequest
+   in case Wai.pathInfo req of
+        ("api" : _) ->
+          case policyErr of
+            PolicyUnauthenticated _ ->
+              pure
+                err401
+                  { errBody = encode (object ["error" .= ("Authentication required." :: Text)])
+                  , errHeaders = [(hContentType, "application/json; charset=utf-8")]
+                  }
+            PolicyForbidden _ publicReason ->
+              pure
+                err403
+                  { errBody = encode (object ["error" .= publicReason])
+                  , errHeaders = [(hContentType, "application/json; charset=utf-8")]
+                  }
+        segs ->
+          let isHtml = case segs of ("html" : _) -> True; _ -> False
+              loginPath = if isHtml then webLinks.htmlAuth.loginPage else webLinks.auth.loginPage
+              postsPath =
+                if isHtml
+                  then webLinks.htmlPosts.index Nothing Nothing
+                  else webLinks.posts.index Nothing Nothing
+              verifyPath = if isHtml then webLinks.htmlAuth.verifyNotice else webLinks.auth.verifyNotice
+              redirectWith loc = do
+                cookieHdrs <- sessionSetCookieHeadersFromHandle secureFlag reqCtx.sessionHandle
+                pure
+                  err303
+                    { errBody = ""
+                    , errHeaders = (hLocation, TE.encodeUtf8 loc) : cookieHdrs
+                    }
+           in case policyErr of
+                PolicyUnauthenticated _ -> do
+                  let m = Wai.requestMethod req
+                  if m == methodGet || m == methodHead
+                    then
+                      putIntendedUrl
+                        reqCtx.sessionHandle
+                        (TE.decodeUtf8Lenient (Wai.rawPathInfo req <> Wai.rawQueryString req))
+                    else pure ()
+                  putFlashNotice reqCtx.sessionHandle "Please sign in to continue."
+                  redirectWith loginPath
+                PolicyForbidden "route.guest" _ ->
+                  redirectWith postsPath
+                PolicyForbidden "route.verified" _ -> do
+                  putFlashNotice reqCtx.sessionHandle "Please verify your email address to continue."
+                  redirectWith verifyPath
+                PolicyForbidden _ publicReason ->
+                  if isHtml
+                    then do
+                      cookieHdrs <- sessionSetCookieHeadersFromHandle secureFlag reqCtx.sessionHandle
+                      let vm =
+                            StatusErrorViewModel
+                              { statusCodeNum = 403
+                              , heading = "403 Forbidden"
+                              , message = publicReason
+                              , viteConfig = viewRt.viteConfig
+                              , viteManifest = viewRt.viteManifest
+                              }
+                          htmlDoc =
+                            if reqCtx.isHtmxRequest
+                              then renderStatusErrorFragment vm
+                              else renderStatusErrorPage vm
+                      pure
+                        err403
+                          { errBody = renderHtml htmlDoc
+                          , errHeaders = (hContentType, "text/html; charset=utf-8") : cookieHdrs
+                          }
+                    else do
+                      inertiaResp <- renderInertiaError runtime req status403 publicReason
+                      waiResponseToServerError inertiaResp
 
 buildWaiApplication ::
   AppEnv ->
@@ -348,7 +521,17 @@ buildWaiApplicationWithViews ::
   [Extension] ->
   [MountedWai] ->
   IO Wai.Application
-buildWaiApplicationWithViews rawEnv viewRt extensions appMounts = do
+buildWaiApplicationWithViews env viewRt =
+  buildWaiApplicationWithSharedProps env viewRt (const (pure KM.empty))
+
+buildWaiApplicationWithSharedProps ::
+  AppEnv ->
+  StarterViewRuntime ->
+  (Wai.Request -> IO Object) ->
+  [Extension] ->
+  [MountedWai] ->
+  IO Wai.Application
+buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMounts = do
   let env = combinePrincipalLoader rawEnv
       extMounts = concatMap (.extRoutes) extensions
       hasBuildMount = any (\m -> m.mountPrefix == ["build"]) (extMounts <> appMounts)
@@ -361,6 +544,13 @@ buildWaiApplicationWithViews rawEnv viewRt extensions appMounts = do
   case validateMountedPrefixes allMounts servantRoutes of
     Left errs -> ioError (userError (T.unpack (T.unlines errs)))
     Right () -> pure ()
+  case assertAllRoutesDeclareAccess servantRoutes of
+    Left errs -> ioError (userError (T.unpack (T.unlines errs)))
+    Right () -> pure ()
+  parsedCidrs <-
+    case parseTrustedProxyCidrs env.config.server.trustedProxyCidrs of
+      Left err -> ioError (userError (T.unpack err))
+      Right list -> pure list
   postStore <- PostsController.newStarterPostStore
   let healthzHandler :: Handler Value
       healthzHandler = pure (object ["status" .= ("ok" :: Text), "app" .= env.config.appName])
@@ -375,6 +565,9 @@ buildWaiApplicationWithViews rawEnv viewRt extensions appMounts = do
             , encodedPageJson = encode pageVal
             , companionHtml = mComp
             }
+      isRequestAuthenticated :: Wai.Request -> IO Bool
+      isRequestAuthenticated = isRequestSessionAuthenticated env.config env.sessionStore
+      baseAuditCfg = defaultSecretAuditConfig env.config
       primaryServantApp :: Wai.Application
       primaryServantApp req respond
         | Wai.requestMethod req == methodGet && Wai.pathInfo req == ["healthz"] =
@@ -391,19 +584,41 @@ buildWaiApplicationWithViews rawEnv viewRt extensions appMounts = do
                 (encode (object ["status" .= ("ok" :: Text)]))
         | otherwise = do
             reqCtx <- mkRequestContext env req
-            let runtime =
+            let secureFlag = effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest
+                sessionCanaries =
+                  [ sid
+                  | Just p <- [reqCtx.principal]
+                  , Just sid <- [p.principalSessionId]
+                  ]
+                mSecretAudit =
+                  if env.config.appEnv == Production
+                    then Nothing
+                    else
+                      Just
+                        ( baseAuditCfg
+                            { canarySecretValues = baseAuditCfg.canarySecretValues <> sessionCanaries
+                            }
+                        , env.logger
+                        )
+                runtime =
                   InertiaRuntime
                     { assetVersion = env.assetVersion
                     , sessionHandle = reqCtx.sessionHandle
                     , csrfToken = reqCtx.csrfToken
                     , principal = reqCtx.principal
-                    , extraSharedProps = const (pure KM.empty)
-                    , secureCookies = env.config.appEnv == Production
+                    , extraSharedProps = extraPropsFn
+                    , secureCookies = secureFlag
+                    , secretAudit = mSecretAudit
                     , htmlCompanionShell = const (pure Nothing)
                     , renderRootShell = renderShell
                     }
-                ctx = runtime :. EmptyContext
-                ctxProxy = Proxy :: Proxy '[InertiaRuntime]
+                accessCtx =
+                  AccessContext
+                    { accessPrincipal = reqCtx.principal
+                    , accessRenderError = renderAccessPolicyError viewRt runtime reqCtx secureFlag
+                    }
+                ctx = runtime :. accessCtx :. EmptyContext
+                ctxProxy = Proxy :: Proxy '[InertiaRuntime, AccessContext]
                 webServer :: ServerT (NamedRoutes WebRoutes) Handler
                 webServer =
                   hoistServerWithContext
@@ -420,8 +635,18 @@ buildWaiApplicationWithViews rawEnv viewRt extensions appMounts = do
                     (apiRoutesServer postStore)
                 rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
             serveWithContext (Proxy @RootApi) ctx rootServer req respond
+      secCfg =
+        ( defaultBrowserSecurityConfig
+            env.config
+            parsedCidrs
+            env.sessionStore
+            env.logger
+            isRequestAuthenticated
+        )
+          { bodyLimitOverrides = [uploadAttachmentBodyOverride]
+          }
   pure
-    $ withMaxRequestBody env.config.server.maxRequestBodyBytes
+    $ withBrowserSecurityDefaults secCfg
       . withRequestTimeout env.config.server.requestTimeout env.logger
     $ mountSubApp allMounts primaryServantApp
 

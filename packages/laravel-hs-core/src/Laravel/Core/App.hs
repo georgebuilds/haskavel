@@ -25,6 +25,9 @@ module Laravel.Core.App (
   requireGuestBrowser,
   requireVerifiedBrowser,
   requireAuthenticatedApi,
+  policyErrorToAppHttpError,
+  authorizePolicy,
+  authorizePolicyWeb,
   flashErrors,
   flashFieldErrors,
   flashSuccess,
@@ -68,6 +71,7 @@ import Laravel.Auth.Password (
   newPasswordHasher,
   productionArgon2Params,
  )
+import Laravel.Auth.Policy (PolicyError (..))
 import Laravel.Auth.Throttle (
   LoginThrottle,
   ThrottleConfig (..),
@@ -106,6 +110,12 @@ import Laravel.Services (
   systemClock,
  )
 import Laravel.Validation (FieldErrors, allFieldErrors, firstFieldErrors)
+import Laravel.Web.Security (
+  ProxyResolution (..),
+  effectiveSecureCookies,
+  parseTrustedProxyCidrs,
+  resolveProxyContext,
+ )
 import Laravel.Web.Session (
   ActiveSessionState (..),
   SessionConfig (..),
@@ -207,6 +217,7 @@ data RequestContext = RequestContext
   , requestDeadline :: !UTCTime
   , principal :: !(Maybe Principal)
   , clientIp :: !(Maybe Text)
+  , isHttpsRequest :: !Bool
   , isInertiaRequest :: !Bool
   , isHtmxRequest :: !Bool
   , rawRequest :: !Wai.Request
@@ -333,6 +344,19 @@ requireAuthenticatedApi = do
     Just p | isAuthenticated p -> pure p
     _ -> liftIO (throwIO (UnauthorizedError "Authentication required."))
 
+policyErrorToAppHttpError :: PolicyError -> AppHttpError
+policyErrorToAppHttpError err =
+  case err of
+    PolicyUnauthenticated _ -> UnauthorizedError "Authentication required."
+    PolicyForbidden _ publicReason -> ForbiddenError publicReason
+
+authorizePolicy :: Either PolicyError () -> AppM ()
+authorizePolicy (Right ()) = pure ()
+authorizePolicy (Left pErr) = liftIO (throwIO (policyErrorToAppHttpError pErr))
+
+authorizePolicyWeb :: Either PolicyError () -> WebM ()
+authorizePolicyWeb = liftApp . authorizePolicy
+
 flashErrors :: Map Text Text -> WebM ()
 flashErrors errs = do
   sh <- askSessionHandle
@@ -363,8 +387,14 @@ flashOldInput inputMap = do
 
 mkRequestContext :: AppEnv -> Wai.Request -> IO RequestContext
 mkRequestContext env req = do
-  let clientAddr = resolveClientIp env.config.server.trustProxyHeaders req
-      sessCfg = sessionConfigFromCore env.config
+  let parsedCidrs = either (const []) id (parseTrustedProxyCidrs env.config.server.trustedProxyCidrs)
+      proxyRes = resolveProxyContext env.config.server.trustProxyHeaders parsedCidrs req
+      clientAddr = Just proxyRes.resolvedClientIp
+      isHttps = proxyRes.resolvedIsHttps
+      sessCfg =
+        (sessionConfigFromCore env.config)
+          { secureCookies = effectiveSecureCookies env.config.appEnv isHttps
+          }
   (sh, csrf) <- resolveOrInitSession env.sessionStore env.config.sessionSecret sessCfg clientAddr req
   activeState <- currentSessionState sh
   resolvedPrincipal <-
@@ -387,6 +417,7 @@ mkRequestContext env req = do
       , requestDeadline = deadline
       , principal = resolvedPrincipal
       , clientIp = clientAddr
+      , isHttpsRequest = isHttps
       , isInertiaRequest = isInertia
       , isHtmxRequest = isHtmx
       , rawRequest = req
@@ -402,18 +433,6 @@ mkRequestContext env req = do
     generateRequestId = do
       bytes <- getRandomBytes 16 :: IO ByteString
       pure (TE.decodeUtf8Lenient (convertToBase Base16 bytes))
-
-    resolveClientIp trustProxy r =
-      if trustProxy
-        then case lookup "X-Forwarded-For" (Wai.requestHeaders r) of
-          Just raw ->
-            case T.splitOn "," (TE.decodeUtf8Lenient raw) of
-              (firstIp : _) ->
-                let trimmed = T.strip firstIp
-                 in if T.null trimmed then Just (T.pack (show (Wai.remoteHost r))) else Just trimmed
-              [] -> Just (T.pack (show (Wai.remoteHost r)))
-          Nothing -> Just (T.pack (show (Wai.remoteHost r)))
-        else Just (T.pack (show (Wai.remoteHost r)))
 
 -- | Acquire long-lived core process resources and register LIFO cleanups on ResourceScope.
 acquireCoreResources :: ResourceScope -> CoreConfig -> IO AppResources

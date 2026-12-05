@@ -33,6 +33,7 @@ import Data.Word (Word32)
 import Database.Persist (PersistField (..), PersistValue (..), SqlType (..))
 import Database.Persist.Sql (PersistFieldSql (..))
 import GHC.TypeLits (ErrorMessage (..), TypeError)
+import Laravel.Contract (HasContract (..))
 import Laravel.Core.Lifecycle (newBoundedRunner, withBoundedPermit)
 import Text.Read (readMaybe)
 
@@ -54,8 +55,17 @@ instance
   where
   toJSON = error "unreachable: ToJSON PasswordHash is rejected at compile time"
 
--- Note: PasswordHash intentionally omits HasContract so HasContract's TypeError
--- rejects it in Inertia page props and ViaContract API payloads at compile time.
+instance
+  {-# OVERLAPPING #-}
+  TypeError
+    ( 'Text
+        "PasswordHash values cannot be used in a Laravel Haskell contract (`HasContract PasswordHash` is forbidden)."
+        ':$$: 'Text
+                "Cannot use `PasswordHash` as a Laravel Haskell contract: project accounts into a public user DTO that omits password hashes."
+    ) =>
+  HasContract PasswordHash
+  where
+  contract = error "unreachable: HasContract PasswordHash is rejected at compile time"
 
 instance PersistField PasswordHash where
   toPersistValue (PasswordHash txt) = PersistText txt

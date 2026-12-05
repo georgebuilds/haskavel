@@ -4,6 +4,7 @@ module Routes.Api (
   PostsApiRoutes (..),
   apiLinks,
   apiRouteInventory,
+  _verifyApiRoutesAccess,
 ) where
 
 import Data.Proxy (Proxy (..))
@@ -12,9 +13,25 @@ import Domain.Posts (PostId)
 import GHC.Generics (Generic)
 import Http.Requests.Auth (CurrentUserDto, LoginInput)
 import Http.Requests.StorePost (PostDto, UpdatePostInput)
+import Laravel.Auth.Policy (
+  Access,
+  RouteAccessLevel (..),
+  assertApiAccessDeclared,
+ )
 import Laravel.Contract (ViaContract)
 import Laravel.Routing (RouteMeta (..), renderRelativeLink, routeInventory)
-import Servant.API (Capture, Get, JSON, NamedRoutes, Patch, Post, ReqBody, (:-), (:>))
+import Servant.API (
+  Capture,
+  DeleteNoContent,
+  Get,
+  JSON,
+  NamedRoutes,
+  Patch,
+  Post,
+  ReqBody,
+  (:-),
+  (:>),
+ )
 import Servant.Links (AsLink, allFieldLinks')
 
 data ApiRoutes mode = ApiRoutes
@@ -24,20 +41,39 @@ data ApiRoutes mode = ApiRoutes
   deriving stock (Generic)
 
 data AuthApiRoutes mode = AuthApiRoutes
-  { me :: mode :- "me" :> Get '[JSON] (ViaContract CurrentUserDto)
+  { me :: mode :- Access 'AuthenticatedAccess :> "me" :> Get '[JSON] (ViaContract CurrentUserDto)
   , login ::
       mode
-        :- "login" :> ReqBody '[JSON] (ViaContract LoginInput) :> Post '[JSON] (ViaContract CurrentUserDto)
+        :- Access 'PublicAccess
+          :> "login"
+          :> ReqBody '[JSON] (ViaContract LoginInput)
+          :> Post '[JSON] (ViaContract CurrentUserDto)
   }
   deriving stock (Generic)
 
 data PostsApiRoutes mode = PostsApiRoutes
-  { show :: mode :- Capture "post" PostId :> Get '[JSON] (ViaContract PostDto)
+  { show ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> Capture "post" PostId
+          :> Get '[JSON] (ViaContract PostDto)
   , patch ::
       mode
-        :- Capture "post" PostId
+        :- Access 'VerifiedAccess
+          :> Capture "post" PostId
           :> ReqBody '[JSON] (ViaContract UpdatePostInput)
           :> Patch '[JSON] (ViaContract PostDto)
+  , publish ::
+      mode
+        :- Access ('RoleAccess "editor")
+          :> Capture "post" PostId
+          :> "publish"
+          :> Post '[JSON] (ViaContract PostDto)
+  , destroy ::
+      mode
+        :- Access 'VerifiedAccess
+          :> Capture "post" PostId
+          :> DeleteNoContent
   }
   deriving stock (Generic)
 
@@ -49,3 +85,7 @@ apiRouteInventory =
   [ r {routeNameParts = "api" : r.routeNameParts}
   | r <- routeInventory (Proxy @(NamedRoutes ApiRoutes))
   ]
+
+-- | Compile-time verification witness: fails compilation if any ApiRoutes endpoint omits Access.
+_verifyApiRoutesAccess :: ()
+_verifyApiRoutesAccess = assertApiAccessDeclared (Proxy @(NamedRoutes ApiRoutes))

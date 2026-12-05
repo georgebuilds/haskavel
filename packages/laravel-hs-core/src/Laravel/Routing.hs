@@ -54,6 +54,7 @@ import Servant.API (
   Capture,
   NamedRoutes,
   NoContent,
+  NoContentVerb,
   QueryFlag,
   QueryParam',
   QueryParams,
@@ -199,6 +200,7 @@ mountedWaiRouteMeta m =
         , routeQueryParams = []
         , routeNameParts = ["mount", m.mountLabel]
         , routeSurface = "wai:mount"
+        , routeAccess = "mount:public"
         , inertiaComponent = Nothing
         , requestContract = Nothing
         , responseContract = Just m.mountLabel
@@ -257,6 +259,7 @@ data RouteMeta = RouteMeta
   , routeQueryParams :: ![QueryParamMeta]
   , routeNameParts :: ![Text]
   , routeSurface :: !Text
+  , routeAccess :: !Text
   , inertiaComponent :: !(Maybe Text)
   , requestContract :: !(Maybe Text)
   , responseContract :: !(Maybe Text)
@@ -276,7 +279,8 @@ routeParams r = [p | Right p <- r.routeSegments]
 instance ToJSON RouteMeta where
   toJSON r =
     object
-      [ "inertiaComponent" .= r.inertiaComponent
+      [ "access" .= r.routeAccess
+      , "inertiaComponent" .= r.inertiaComponent
       , "method" .= r.routeMethod
       , "name" .= routeName r
       , "params" .= routeParams r
@@ -401,6 +405,7 @@ instance
         , routeQueryParams = []
         , routeNameParts = []
         , routeSurface = "api:json"
+        , routeAccess = "undeclared"
         , inertiaComponent = Nothing
         , requestContract = Nothing
         , responseContract = Just (contractNameOf (Proxy @resp))
@@ -415,6 +420,22 @@ instance ReflectMethod method => HasRouteInventory (Verb method status ct NoCont
         , routeQueryParams = []
         , routeNameParts = []
         , routeSurface = "api:empty"
+        , routeAccess = "undeclared"
+        , inertiaComponent = Nothing
+        , requestContract = Nothing
+        , responseContract = Just "NoContent"
+        }
+    ]
+
+instance ReflectMethod method => HasRouteInventory (NoContentVerb method) where
+  routeInventory _ =
+    [ RouteMeta
+        { routeMethod = TE.decodeUtf8Lenient (reflectMethod (Proxy @method))
+        , routeSegments = []
+        , routeQueryParams = []
+        , routeNameParts = []
+        , routeSurface = "api:empty"
+        , routeAccess = "undeclared"
         , inertiaComponent = Nothing
         , requestContract = Nothing
         , responseContract = Just "NoContent"
@@ -429,6 +450,7 @@ instance HasRouteInventory Raw where
         , routeQueryParams = []
         , routeNameParts = []
         , routeSurface = "wai:raw"
+        , routeAccess = "undeclared"
         , inertiaComponent = Nothing
         , requestContract = Nothing
         , responseContract = Nothing
@@ -461,11 +483,13 @@ renderRouteTable routes =
       uriW = maximumWidth 31 (map routeUri routes)
       nameW = maximumWidth 19 (map routeName routes)
       surfaceW = maximumWidth 14 (map (.routeSurface) routes)
+      accessW = maximumWidth 14 (map (.routeAccess) routes)
       header =
         T.justifyLeft methodW ' ' "METHOD"
           <> T.justifyLeft uriW ' ' "URI"
           <> T.justifyLeft nameW ' ' "NAME"
           <> T.justifyLeft surfaceW ' ' "SURFACE"
+          <> T.justifyLeft accessW ' ' "ACCESS"
           <> "CONTRACT"
       fmtContract r =
         case (r.inertiaComponent, r.requestContract, r.responseContract) of
@@ -478,6 +502,7 @@ renderRouteTable routes =
           <> T.justifyLeft uriW ' ' (routeUri r)
           <> T.justifyLeft nameW ' ' (routeName r)
           <> T.justifyLeft surfaceW ' ' r.routeSurface
+          <> T.justifyLeft accessW ' ' r.routeAccess
           <> fmtContract r
    in T.unlines (header : map fmtRow routes)
   where

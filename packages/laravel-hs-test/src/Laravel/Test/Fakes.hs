@@ -193,6 +193,7 @@ defaultTestCoreConfig =
           , maxRequestBodyBytes = 1048576
           , gracefulShutdownTimeout = 2
           , trustProxyHeaders = False
+          , trustedProxyCidrs = []
           }
     , dbDialect = DbPostgres
     , databaseUrl = mkDatabaseUrl "postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"

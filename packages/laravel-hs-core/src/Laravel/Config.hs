@@ -51,7 +51,7 @@ import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
-import Data.Char (isSpace)
+import Data.Char (isDigit, isHexDigit, isSpace)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -615,6 +615,7 @@ data ServerConfig = ServerConfig
   , maxRequestBodyBytes :: !Int64
   , gracefulShutdownTimeout :: !NominalDiffTime
   , trustProxyHeaders :: !Bool
+  , trustedProxyCidrs :: ![Text]
   }
   deriving stock (Eq, Show)
 
@@ -714,6 +715,7 @@ defaultCoreConfig =
           , maxRequestBodyBytes = 1048576
           , gracefulShutdownTimeout = 15
           , trustProxyHeaders = False
+          , trustedProxyCidrs = []
           }
     , dbDialect = DbPostgres
     , databaseUrl = mkDatabaseUrl defaultDevDatabaseUrl
@@ -893,14 +895,130 @@ lookupWithAlias src primary alias =
         Nothing -> Nothing
 
 decodeServerConfig :: AppEnvMode -> EnvReader ServerConfig
-decodeServerConfig mode =
-  ServerConfig
-    <$> defText "HTTP_HOST" (if mode == Production then "0.0.0.0" else "127.0.0.1")
-    <*> decodePort
-    <*> defSeconds "HTTP_REQUEST_TIMEOUT_SECONDS" 30
-    <*> decodeMaxBodyBytes
-    <*> defSeconds "SHUTDOWN_TIMEOUT_SECONDS" 15
-    <*> defBool "TRUST_PROXY_HEADERS" False
+decodeServerConfig mode = EnvReader $ \src ->
+  let baseRes =
+        runEnvReader src $
+          (,,,,,,)
+            <$> defText "HTTP_HOST" (if mode == Production then "0.0.0.0" else "127.0.0.1")
+            <*> decodePort
+            <*> defSeconds "HTTP_REQUEST_TIMEOUT_SECONDS" 30
+            <*> decodeMaxBodyBytes
+            <*> defSeconds "SHUTDOWN_TIMEOUT_SECONDS" 15
+            <*> defBool "TRUST_PROXY_HEADERS" False
+            <*> decodeTrustedProxyCidrs
+   in case baseRes of
+        Left errs -> Left errs
+        Right (h, p, reqTo, maxBody, shutTo, trustProxy, cidrs)
+          | mode == Production && trustProxy && null cidrs ->
+              let srcKind = maybe SourceDefault fst (src.lookupConfigKey "TRUSTED_PROXY_CIDRS")
+               in Left
+                    ( mkErr
+                        UnsafeProductionDefault
+                        "TRUSTED_PROXY_CIDRS"
+                        srcKind
+                        "non-empty comma-separated IPv4/IPv6 CIDR list when TRUST_PROXY_HEADERS=true"
+                        "TRUST_PROXY_HEADERS=true in Production requires a non-empty TRUSTED_PROXY_CIDRS allowlist"
+                        False
+                    )
+          | otherwise ->
+              Right
+                ServerConfig
+                  { host = h
+                  , port = p
+                  , requestTimeout = reqTo
+                  , maxRequestBodyBytes = maxBody
+                  , gracefulShutdownTimeout = shutTo
+                  , trustProxyHeaders = trustProxy
+                  , trustedProxyCidrs = cidrs
+                  }
+
+decodeTrustedProxyCidrs :: EnvReader [Text]
+decodeTrustedProxyCidrs = EnvReader $ \src ->
+  case src.lookupConfigKey "TRUSTED_PROXY_CIDRS" of
+    Nothing -> Right []
+    Just (kind, raw) ->
+      let trimmed = T.strip raw
+       in if T.null trimmed
+            then Right []
+            else
+              let entries = map T.strip (T.splitOn "," trimmed)
+                  validateOne entry
+                    | isValidCidrText entry = Right entry
+                    | otherwise =
+                        Left
+                          ( mkErr
+                              InvalidEnvValue
+                              "TRUSTED_PROXY_CIDRS"
+                              kind
+                              "comma-separated IPv4 (a.b.c.d/0..32) or IPv6 (addr/0..128) CIDRs"
+                              ("Invalid CIDR entry: " <> T.pack (show entry))
+                              False
+                          )
+                  results = map validateOne entries
+                  errs = concat [e | Left e <- results]
+                  ok = [c | Right c <- results]
+               in if null errs then Right ok else Left errs
+
+isValidCidrText :: Text -> Bool
+isValidCidrText raw =
+  case T.splitOn "/" (T.strip raw) of
+    [addrPart, prefixPart]
+      | not (T.null addrPart) && not (T.null prefixPart) && T.all isDigit prefixPart ->
+          case readMaybe @Int (T.unpack prefixPart) of
+            Nothing -> False
+            Just prefixLen ->
+              if ":" `T.isInfixOf` addrPart
+                then prefixLen >= 0 && prefixLen <= 128 && isValidIpv6Text addrPart
+                else prefixLen >= 0 && prefixLen <= 32 && isValidIpv4Text addrPart
+    _ -> False
+
+isValidIpv4Text :: Text -> Bool
+isValidIpv4Text txt =
+  case T.splitOn "." txt of
+    [a, b, c, d] -> all isValidOctet [a, b, c, d]
+    _ -> False
+  where
+    isValidOctet seg =
+      not (T.null seg)
+        && T.length seg <= 3
+        && T.all isDigit seg
+        && case readMaybe @Int (T.unpack seg) of
+          Just n -> n >= 0 && n <= 255
+          Nothing -> False
+
+isValidIpv6Text :: Text -> Bool
+isValidIpv6Text txt =
+  case T.splitOn "::" txt of
+    [single] ->
+      case parseHextetGroups single of
+        Just (cnt, _) -> cnt == 8
+        Nothing -> False
+    [leftPart, rightPart] ->
+      case (parseOptionalGroups leftPart, parseOptionalGroups rightPart) of
+        (Just (lCnt, False), Just (rCnt, _)) -> lCnt + rCnt < 8
+        _ -> False
+    _ -> False
+  where
+    parseOptionalGroups part
+      | T.null part = Just (0, False)
+      | otherwise = parseHextetGroups part
+
+    parseHextetGroups part =
+      let segs = T.splitOn ":" part
+       in case reverse segs of
+            [] -> Nothing
+            (lastSeg : revInit)
+              | "." `T.isInfixOf` lastSeg ->
+                  if isValidIpv4Text lastSeg && all isValidHextet revInit
+                    then Just (length revInit + 2, True)
+                    else Nothing
+            _ ->
+              if all isValidHextet segs
+                then Just (length segs, False)
+                else Nothing
+
+    isValidHextet seg =
+      not (T.null seg) && T.length seg <= 4 && T.all isHexDigit seg
 
 decodePort :: EnvReader Int
 decodePort = EnvReader $ \src ->
@@ -1578,6 +1696,8 @@ computeConfigFingerprint cfg =
           , BS8.pack (show cfg.server.requestTimeout)
           , BS8.pack (show cfg.server.maxRequestBodyBytes)
           , BS8.pack (show cfg.server.gracefulShutdownTimeout)
+          , BS8.pack (show cfg.server.trustProxyHeaders)
+          , TE.encodeUtf8 (T.intercalate "," cfg.server.trustedProxyCidrs)
           , BS8.pack (show cfg.dbDialect)
           , exposeDatabaseUrl cfg.databaseUrl
           , BS8.pack (show cfg.dbBusyTimeoutMs)
@@ -1635,6 +1755,8 @@ renderRedactedSummary cfg =
     , "  requestTimeout:  " <> T.pack (show cfg.server.requestTimeout)
     , "  maxBodyBytes:    " <> T.pack (show cfg.server.maxRequestBodyBytes)
     , "  shutdownTimeout: " <> T.pack (show cfg.server.gracefulShutdownTimeout)
+    , "  trustProxy:      " <> T.pack (show cfg.server.trustProxyHeaders)
+    , "  trustedCidrs:    " <> T.intercalate ", " cfg.server.trustedProxyCidrs
     , "  dbDialect:       " <> T.pack (show cfg.dbDialect)
     , "  databaseUrl:     " <> redactDatabaseUrl (exposeDatabaseUrl cfg.databaseUrl)
     , "  sessionSecret:   <REDACTED>"

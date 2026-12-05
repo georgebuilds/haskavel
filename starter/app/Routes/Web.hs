@@ -7,6 +7,7 @@ module Routes.Web (
   webLinks,
   webRouteInventory,
   starterPageRegistry,
+  _verifyWebRoutesAccess,
 ) where
 
 import Data.Proxy (Proxy (..))
@@ -32,6 +33,11 @@ import Http.Requests.StorePost (
   PostsIndexProps,
   UpdatePostInput,
  )
+import Laravel.Auth.Policy (
+  Access,
+  RouteAccessLevel (..),
+  assertApiAccessDeclared,
+ )
 import Laravel.Inertia (
   BrowserDelete,
   BrowserGetRedirect,
@@ -56,59 +62,103 @@ data WebRoutes mode = WebRoutes
   deriving stock (Generic)
 
 data AuthWebRoutes mode = AuthWebRoutes
-  { loginPage :: mode :- "login" :> InertiaGet "Auth/Login" LoginProps
-  , loginSubmit :: mode :- "login" :> BrowserPost LoginInput
-  , registerPage :: mode :- "register" :> InertiaGet "Auth/Register" RegisterProps
-  , registerSubmit :: mode :- "register" :> BrowserPost RegisterInput
-  , logout :: mode :- "logout" :> BrowserPost EmptyBody
-  , verifyNotice :: mode :- "verify-email" :> InertiaGet "Auth/VerifyEmail" VerifyEmailProps
-  , verifyConsume :: mode :- "verify-email" :> Capture "token" Text :> BrowserGetRedirect
-  , verifyResend :: mode :- "verify-email" :> "resend" :> BrowserPost EmptyBody
-  , forgotPage :: mode :- "forgot-password" :> InertiaGet "Auth/ForgotPassword" ForgotPasswordProps
-  , forgotSubmit :: mode :- "forgot-password" :> BrowserPost ForgotPasswordInput
+  { loginPage :: mode :- Access 'GuestOnlyAccess :> "login" :> InertiaGet "Auth/Login" LoginProps
+  , loginSubmit :: mode :- Access 'GuestOnlyAccess :> "login" :> BrowserPost LoginInput
+  , registerPage ::
+      mode :- Access 'GuestOnlyAccess :> "register" :> InertiaGet "Auth/Register" RegisterProps
+  , registerSubmit :: mode :- Access 'GuestOnlyAccess :> "register" :> BrowserPost RegisterInput
+  , logout :: mode :- Access 'AuthenticatedAccess :> "logout" :> BrowserPost EmptyBody
+  , verifyNotice ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> "verify-email"
+          :> InertiaGet "Auth/VerifyEmail" VerifyEmailProps
+  , verifyConsume ::
+      mode :- Access 'PublicAccess :> "verify-email" :> Capture "token" Text :> BrowserGetRedirect
+  , verifyResend ::
+      mode :- Access 'AuthenticatedAccess :> "verify-email" :> "resend" :> BrowserPost EmptyBody
+  , forgotPage ::
+      mode
+        :- Access 'GuestOnlyAccess
+          :> "forgot-password"
+          :> InertiaGet "Auth/ForgotPassword" ForgotPasswordProps
+  , forgotSubmit ::
+      mode :- Access 'GuestOnlyAccess :> "forgot-password" :> BrowserPost ForgotPasswordInput
   , resetPage ::
       mode
-        :- "reset-password" :> Capture "token" Text :> InertiaGet "Auth/ResetPassword" ResetPasswordProps
-  , resetSubmit :: mode :- "reset-password" :> BrowserPost ResetPasswordInput
+        :- Access 'GuestOnlyAccess
+          :> "reset-password"
+          :> Capture "token" Text
+          :> InertiaGet "Auth/ResetPassword" ResetPasswordProps
+  , resetSubmit ::
+      mode :- Access 'GuestOnlyAccess :> "reset-password" :> BrowserPost ResetPasswordInput
   }
   deriving stock (Generic)
 
 data HtmlAuthRoutes mode = HtmlAuthRoutes
-  { loginPage :: mode :- "login" :> Get '[HTML] HtmlResponse
-  , loginSubmit :: mode :- "login" :> Post '[HTML] HtmlResponse
-  , registerPage :: mode :- "register" :> Get '[HTML] HtmlResponse
-  , registerSubmit :: mode :- "register" :> Post '[HTML] HtmlResponse
-  , logout :: mode :- "logout" :> Post '[HTML] HtmlResponse
-  , verifyNotice :: mode :- "verify-email" :> Get '[HTML] HtmlResponse
-  , verifyConsume :: mode :- "verify-email" :> Capture "token" Text :> Get '[HTML] HtmlResponse
-  , verifyResend :: mode :- "verify-email" :> "resend" :> Post '[HTML] HtmlResponse
-  , forgotPage :: mode :- "forgot-password" :> Get '[HTML] HtmlResponse
-  , forgotSubmit :: mode :- "forgot-password" :> Post '[HTML] HtmlResponse
-  , resetPage :: mode :- "reset-password" :> Capture "token" Text :> Get '[HTML] HtmlResponse
-  , resetSubmit :: mode :- "reset-password" :> Post '[HTML] HtmlResponse
+  { loginPage :: mode :- Access 'GuestOnlyAccess :> "login" :> Get '[HTML] HtmlResponse
+  , loginSubmit :: mode :- Access 'GuestOnlyAccess :> "login" :> Post '[HTML] HtmlResponse
+  , registerPage :: mode :- Access 'GuestOnlyAccess :> "register" :> Get '[HTML] HtmlResponse
+  , registerSubmit :: mode :- Access 'GuestOnlyAccess :> "register" :> Post '[HTML] HtmlResponse
+  , logout :: mode :- Access 'AuthenticatedAccess :> "logout" :> Post '[HTML] HtmlResponse
+  , verifyNotice :: mode :- Access 'AuthenticatedAccess :> "verify-email" :> Get '[HTML] HtmlResponse
+  , verifyConsume ::
+      mode :- Access 'PublicAccess :> "verify-email" :> Capture "token" Text :> Get '[HTML] HtmlResponse
+  , verifyResend ::
+      mode :- Access 'AuthenticatedAccess :> "verify-email" :> "resend" :> Post '[HTML] HtmlResponse
+  , forgotPage :: mode :- Access 'GuestOnlyAccess :> "forgot-password" :> Get '[HTML] HtmlResponse
+  , forgotSubmit :: mode :- Access 'GuestOnlyAccess :> "forgot-password" :> Post '[HTML] HtmlResponse
+  , resetPage ::
+      mode
+        :- Access 'GuestOnlyAccess :> "reset-password" :> Capture "token" Text :> Get '[HTML] HtmlResponse
+  , resetSubmit :: mode :- Access 'GuestOnlyAccess :> "reset-password" :> Post '[HTML] HtmlResponse
   }
   deriving stock (Generic)
 
 data PostsWebRoutes mode = PostsWebRoutes
   { index ::
       mode
-        :- QueryParam "search" Text
+        :- Access 'AuthenticatedAccess
+          :> QueryParam "search" Text
           :> QueryParam "page" Int
           :> InertiaGet "Posts/Index" PostsIndexProps
-  , create :: mode :- "create" :> InertiaGet "Posts/Create" PostCreateProps
-  , store :: mode :- BrowserPost CreatePostInput
-  , edit :: mode :- Capture "post" PostId :> "edit" :> InertiaGet "Posts/Edit" PostEditProps
-  , update :: mode :- Capture "post" PostId :> BrowserPut UpdatePostInput
-  , destroy :: mode :- Capture "post" PostId :> BrowserDelete
+  , create :: mode :- Access 'VerifiedAccess :> "create" :> InertiaGet "Posts/Create" PostCreateProps
+  , store :: mode :- Access 'VerifiedAccess :> BrowserPost CreatePostInput
+  , edit ::
+      mode
+        :- Access 'VerifiedAccess
+          :> Capture "post" PostId
+          :> "edit"
+          :> InertiaGet "Posts/Edit" PostEditProps
+  , update :: mode :- Access 'VerifiedAccess :> Capture "post" PostId :> BrowserPut UpdatePostInput
+  , publish ::
+      mode
+        :- Access ('RoleAccess "editor")
+          :> Capture "post" PostId
+          :> "publish"
+          :> BrowserPost EmptyBody
+  , destroy :: mode :- Access 'VerifiedAccess :> Capture "post" PostId :> BrowserDelete
   }
   deriving stock (Generic)
 
 data HtmlPostsWebRoutes mode = HtmlPostsWebRoutes
-  { index :: mode :- QueryParam "search" Text :> QueryParam "page" Int :> Get '[HTML] HtmlResponse
-  , create :: mode :- "create" :> Get '[HTML] HtmlResponse
-  , store :: mode :- Post '[HTML] HtmlResponse
-  , edit :: mode :- Capture "post" PostId :> "edit" :> Get '[HTML] HtmlResponse
-  , update :: mode :- Capture "post" PostId :> Post '[HTML] HtmlResponse
+  { index ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> QueryParam "search" Text
+          :> QueryParam "page" Int
+          :> Get '[HTML] HtmlResponse
+  , create :: mode :- Access 'VerifiedAccess :> "create" :> Get '[HTML] HtmlResponse
+  , store :: mode :- Access 'VerifiedAccess :> Post '[HTML] HtmlResponse
+  , edit ::
+      mode :- Access 'VerifiedAccess :> Capture "post" PostId :> "edit" :> Get '[HTML] HtmlResponse
+  , update :: mode :- Access 'VerifiedAccess :> Capture "post" PostId :> Post '[HTML] HtmlResponse
+  , publish ::
+      mode
+        :- Access ('RoleAccess "editor")
+          :> Capture "post" PostId
+          :> "publish"
+          :> Post '[HTML] HtmlResponse
   }
   deriving stock (Generic)
 
@@ -120,3 +170,7 @@ webRouteInventory = routeInventory (Proxy @(NamedRoutes WebRoutes))
 
 starterPageRegistry :: Either PageRegistryError PageRegistry
 starterPageRegistry = pageRegistryFromApi (Proxy @(NamedRoutes WebRoutes))
+
+-- | Compile-time verification witness: fails compilation if any WebRoutes endpoint omits Access.
+_verifyWebRoutesAccess :: ()
+_verifyWebRoutesAccess = assertApiAccessDeclared (Proxy @(NamedRoutes WebRoutes))

@@ -88,7 +88,7 @@ import Laravel.Auth.Tokens (
   hashOpaqueToken,
   hashTokenSha256,
  )
-import Laravel.Config (AppEnvMode (Production), AuthConfig (..), CoreConfig (..))
+import Laravel.Config (AuthConfig (..), CoreConfig (..))
 import Laravel.Contract (ViaContract (..))
 import Laravel.Core.App (
   AppEnv (..),
@@ -123,6 +123,7 @@ import Laravel.Views (
   renderHtmlResponse,
   renderHtmxOrLayout,
  )
+import Laravel.Web.Security (effectiveSecureCookies)
 import Laravel.Web.Session (
   FlashBag (..),
   checkRequestOrFormCsrf,
@@ -205,7 +206,8 @@ currentCookieHeaders :: WebM [Header]
 currentCookieHeaders = do
   env <- askAppEnv
   reqCtx <- askRequestContext
-  liftIO (sessionSetCookieHeadersFromHandle (env.config.appEnv == Production) reqCtx.sessionHandle)
+  let isSec = effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest
+  liftIO (sessionSetCookieHeadersFromHandle isSec reqCtx.sessionHandle)
 
 htmlCsrfFailure :: [Header] -> HtmlResponse
 htmlCsrfFailure cookieHdrs =

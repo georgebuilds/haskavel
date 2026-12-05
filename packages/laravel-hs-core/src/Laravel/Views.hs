@@ -265,6 +265,7 @@ instance ReflectMethod method => HasRouteInventory (Verb method status '[HTML] H
             , routeQueryParams = []
             , routeNameParts = []
             , routeSurface = surface
+            , routeAccess = "undeclared"
             , inertiaComponent = Nothing
             , requestContract = Nothing
             , responseContract = Just "HtmlResponse"

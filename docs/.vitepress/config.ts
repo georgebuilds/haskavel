@@ -17,6 +17,7 @@ const guide: DefaultTheme.SidebarItem = {
     { text: 'Database backends (SQLite & PostgreSQL)', link: '/guide/database-backends' },
     { text: 'Migrations and schema drift', link: '/guide/migrations' },
     { text: 'Authentication and sessions', link: '/guide/authentication-and-sessions' },
+    { text: 'Policies and security', link: '/guide/policies-and-security' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Stage 0 spike walkthrough', link: '/guide/stage-0-walkthrough' },

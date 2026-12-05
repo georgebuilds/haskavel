@@ -4,7 +4,7 @@ An MIT-licensed, Laravel-inspired web framework for Haskell.
 
 Laravel Haskell pairs familiar full-stack web ergonomics with static guarantees from GHC: cycle-free Servant named routes, one contract definition driving both Aeson JSON codecs and generated TypeScript declarations, single-connection database transactions, dual SQLite and PostgreSQL 16 support, and a supervised GHCi + Vite development server.
 
-> **Pre-1.0 status:** Laravel Haskell is in active early development. Core runtime, routing, contracts, migrations, authentication, validation, and the Inertia/Vue 3 + Hamlet starter are working and tested, while authorization policies, file uploads, mail capture, durable background workers, and production drivers are still under active construction.
+> **Pre-1.0 status:** Laravel Haskell is in active early development. Core runtime, routing, contracts, migrations, authentication, validation, authorization policies, browser security defaults, and the Inertia/Vue 3 + Hamlet starter are working and tested, while file uploads, mail capture, durable background workers, and production drivers are still under active construction.
 
 ## Quick start (zero Docker)
 
@@ -28,6 +28,7 @@ Pass `--db postgres` to `laravel-hs new` when you want a PostgreSQL 16 scaffold 
 - **Transactions, migrations, and drift checks:** Opaque single-connection `TxM` transactions with savepoints, constraint translation, cursor/offset pagination, Esqueleto scopes, batch loaders, ordered SQL migrations with SHA-256 history and 1-to-1 PostgreSQL/SQLite parity, and live catalog schema drift verification (`migrate:check-drift`).
 - **Authentication and sessions:** Argon2id password hashing via `crypton`, database-backed sessions with privilege-change rotation, email verification, password reset tokens, and persistent login throttling.
 - **Applicative validation, smart constructors, and `Patch` updates:** Non-monadic `Validation e a` accumulating all field errors in one pass, opaque domain newtypes (`PostTitle`, `PostSlug`, `PostSubtitle`, `WordBudget`, `ExpectedVersion`, `EmailAddress`), race-free PostgreSQL and SQLite unique-constraint mapping, end-to-end 3-state `Patch` (`Keep | Clear | Set`), and atomic optimistic concurrency.
+- **Route access policies and browser security defaults:** Compile-time route access level declarations (`Public`, `Authenticated`, `AdminOnly`) verified at the type level, pure resource policies rechecked across HTTP and `AppM` actions, CIDR-aware trusted proxy resolution, Origin and Fetch Metadata checks with constant-time CSRF verification, default browser security headers, per-route body limits, and compile-time plus dev-mode secret leakage guards.
 - **Unified CLI and developer loop:** `laravel-hs new`, `dev` (supervising GHCi reloads and Vite 6 with clean shutdown), `tinker` (`cabal repl`), `route:list`, `migrate*`, `contract:generate`, and `make:*` generators.
 
 ## Repository layout

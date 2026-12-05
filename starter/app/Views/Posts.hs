@@ -7,6 +7,7 @@ module Views.Posts (
   PostCreateViewModel (..),
   PostEditViewModel (..),
   NotFoundViewModel (..),
+  StatusErrorViewModel (..),
   layoutAppHamlet,
   flashBannerHamlet,
   fieldInputHamlet,
@@ -19,6 +20,8 @@ module Views.Posts (
   renderEditPostFragment,
   renderNotFoundPost,
   renderNotFoundPostFragment,
+  renderStatusErrorPage,
+  renderStatusErrorFragment,
   renderEditPostDevReload,
 ) where
 
@@ -114,6 +117,15 @@ data PostEditViewModel = PostEditViewModel
 
 data NotFoundViewModel = NotFoundViewModel
   { message :: !Text
+  , viteConfig :: !ViteConfig
+  , viteManifest :: !(Maybe ViteManifest)
+  }
+  deriving stock (Eq, Show)
+
+data StatusErrorViewModel = StatusErrorViewModel
+  { statusCodeNum :: !Int
+  , heading :: !Text
+  , message :: !Text
   , viteConfig :: !ViteConfig
   , viteManifest :: !(Maybe ViteManifest)
   }
@@ -305,6 +317,28 @@ renderNotFoundPost vm =
           , flashBanner = emptyFlashBanner
           }
    in layoutAppHamlet layout (notFoundUrl vm)
+
+statusErrorUrl :: StatusErrorViewModel -> HtmlUrl StarterRoute
+statusErrorUrl vm renderFn =
+  H.section H.! A.class_ "lh-card lh-status-error" H.! H.customAttribute "role" "alert" $ do
+    H.h1 (toHtml vm.heading)
+    H.p (toHtml vm.message)
+    H.a H.! A.class_ "lh-btn lh-btn-primary" H.! A.href (H.toValue (renderFn RouteHtmlPostsIndex [])) $
+      "Back to all posts"
+
+renderStatusErrorFragment :: StatusErrorViewModel -> Html
+renderStatusErrorFragment vm = statusErrorUrl vm renderStarterRoute
+
+renderStatusErrorPage :: StatusErrorViewModel -> Html
+renderStatusErrorPage vm =
+  let layout =
+        PageLayout
+          { pageTitle = vm.heading <> " - Laravel Haskell"
+          , viteConfig = vm.viteConfig
+          , viteManifest = vm.viteManifest
+          , flashBanner = emptyFlashBanner
+          }
+   in layoutAppHamlet layout (statusErrorUrl vm)
 
 {- | Optional development runtime reload renderer via Text.Hamlet.Runtime.
 Requires DEV_RUNTIME_TEMPLATES=1 in Development mode and uses a flat Map binding table.

@@ -41,7 +41,9 @@ export const routes = {
       me: (): RouteTarget<"get"> => ({ method: "get", url: "/api/auth/me" }),
     },
     posts: {
+      destroy: (params: { readonly post: PostId }): RouteTarget<"delete"> => ({ method: "delete", url: `/api/posts/${encodeURIComponent(String(params.post))}` }),
       patch: (params: { readonly post: PostId }): RouteTarget<"patch"> => ({ method: "patch", url: `/api/posts/${encodeURIComponent(String(params.post))}` }),
+      publish: (params: { readonly post: PostId }): RouteTarget<"post"> => ({ method: "post", url: `/api/posts/${encodeURIComponent(String(params.post))}/publish` }),
       show: (params: { readonly post: PostId }): RouteTarget<"get"> => ({ method: "get", url: `/api/posts/${encodeURIComponent(String(params.post))}` }),
     },
   },
@@ -64,6 +66,7 @@ export const routes = {
     destroy: (params: { readonly post: PostId }): RouteTarget<"delete"> => ({ method: "delete", url: `/posts/${encodeURIComponent(String(params.post))}` }),
     edit: (params: { readonly post: PostId }): RouteTarget<"get"> => ({ method: "get", url: `/posts/${encodeURIComponent(String(params.post))}/edit` }),
     index: (query?: { readonly search?: string; readonly page?: number }): RouteTarget<"get"> => ({ method: "get", url: appendQuery("/posts", query) }),
+    publish: (params: { readonly post: PostId }): RouteTarget<"post"> => ({ method: "post", url: `/posts/${encodeURIComponent(String(params.post))}/publish` }),
     store: (): RouteTarget<"post"> => ({ method: "post", url: "/posts" }),
     update: (params: { readonly post: PostId }): RouteTarget<"put"> => ({ method: "put", url: `/posts/${encodeURIComponent(String(params.post))}` }),
   },

@@ -29,7 +29,8 @@ Every error is reported together, with the key, the source (`process env`, `.env
 | `HTTP_REQUEST_TIMEOUT_SECONDS` | seconds | `30` | same | same | Greater than `0` |
 | `HTTP_MAX_BODY_BYTES` | bytes | `1048576` | same | same | At least `1024` |
 | `SHUTDOWN_TIMEOUT_SECONDS` | seconds | `15` | same | same | Greater than `0` |
-| `TRUST_PROXY_HEADERS` | boolean | `false` | same | same | When true, `X-Forwarded-For` sets the client IP |
+| `TRUST_PROXY_HEADERS` | boolean | `false` | same | same | When true, trusted peers may supply `X-Forwarded-For` and `X-Forwarded-Proto`. Production requires non-empty `TRUSTED_PROXY_CIDRS` |
+| `TRUSTED_PROXY_CIDRS` | CIDR list | empty | same | empty (required if `TRUST_PROXY_HEADERS=true`) | Comma-separated IPv4 (`a.b.c.d/0..32`) and IPv6 (`addr/0..128`) CIDRs; malformed entries fail with `InvalidEnvValue` |
 | `DATABASE_URL` | secret URL | local `laravel_hs_dev` URL | same | **required** | PostgreSQL URI or libpq string. Production rejects the development placeholder |
 | `SESSION_SECRET` | secret bytes | built-in development key | same | **required** | At least 32 UTF-8 bytes. Production rejects known placeholder values |
 | `ASSET_VERSION` | text | `dev` | same | `v1` | Non-blank; sent as the Inertia asset version |
@@ -53,6 +54,7 @@ When `APP_ENV=production`, `decodeCoreConfig` refuses to boot with values that a
 | `APP_BASE_URL` | Missing, or not `https://` while `APP_ALLOW_INSECURE_BASE_URL` is not `true` |
 | `DATABASE_URL` | Missing, or equal to the development placeholder `postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_dev` |
 | `SESSION_SECRET` | Missing, or equal to a known placeholder such as the built-in development key, the starter's example value, `changeme`, or `secret` |
+| `TRUSTED_PROXY_CIDRS` | Empty when `TRUST_PROXY_HEADERS=true` |
 
 The process prints every error to `stderr` and exits `2` before opening a socket or a database pool.
 
@@ -72,7 +74,7 @@ The process prints every error to `stderr` and exits `2` before opening a socket
 
 | Included in the fingerprint | Not included |
 | --- | --- |
-| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `DATABASE_URL`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES` | `APP_NAME`, `LOG_LEVEL`, `TRUST_PROXY_HEADERS`, and application keys such as `POSTS_PER_PAGE` |
+| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUSTED_PROXY_CIDRS`, `DATABASE_URL`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES` | `APP_NAME`, `LOG_LEVEL`, `TRUST_PROXY_HEADERS`, and application keys such as `POSTS_PER_PAGE` |
 
 Changing a key in the right-hand column takes effect on the next compatible reload without rebuilding the pool.
 

@@ -8,8 +8,10 @@ import Laravel.Core.DevSpec qualified as DevSpec
 import Laravel.DataHelpersSpec qualified as DataHelpersSpec
 import Laravel.ExtensionSpec qualified as ExtensionSpec
 import Laravel.LifecycleSpec qualified as LifecycleSpec
+import Laravel.PolicySpec qualified as PolicySpec
 import Laravel.PreludeCompatSpec qualified as PreludeCompatSpec
 import Laravel.QualifiedImportsSpec qualified as QualifiedImportsSpec
+import Laravel.SecuritySpec qualified as SecuritySpec
 import Laravel.ServicesSpec qualified as ServicesSpec
 import Laravel.SessionSpec qualified as SessionSpec
 import Laravel.SqliteSpec qualified as SqliteSpec
@@ -27,8 +29,10 @@ main = hspec $ do
   DataHelpersSpec.spec
   ExtensionSpec.spec
   LifecycleSpec.spec
+  PolicySpec.spec
   PreludeCompatSpec.spec
   QualifiedImportsSpec.spec
+  SecuritySpec.spec
   ServicesSpec.spec
   SessionSpec.spec
   SqliteSpec.spec

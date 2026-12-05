@@ -1,0 +1,221 @@
+module Actions.Posts (
+  ActionError (..),
+  actionErrorToAppHttpError,
+  createPostAction,
+  updatePostAction,
+  publishPostAction,
+  deletePostAction,
+) where
+
+import Control.Monad.IO.Class (liftIO)
+import Control.Monad.Reader (asks)
+import Data.Char (isAsciiLower, isDigit)
+import Data.Int (Int64)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Unique (hashUnique, newUnique)
+import Database.Persist (Entity (..), delete, get, insert)
+import Database.Persist.Sql (fromSqlKey, toSqlKey)
+import Domain.Posts (
+  PostId (..),
+  PostStatus (..),
+  PublishError (..),
+  UserId (..),
+  ValidatedPostPatch,
+  publishPost,
+  unPostSubtitle,
+  unPostTitle,
+  unWordBudget,
+ )
+import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..), toPostDto)
+import Laravel.Auth (Principal (..))
+import Laravel.Auth.Policy (PolicyError (..))
+import Laravel.Core.App (
+  AppEnv (..),
+  AppHttpError (..),
+  AppM,
+  policyErrorToAppHttpError,
+ )
+import Laravel.Data (runSql, transaction)
+import Laravel.Services (Clock (..))
+import Laravel.Validation (FieldErrors)
+import Models.Accounts (AccountRecordId)
+import Models.Publishing (
+  PostPersistenceError (..),
+  PostRecord (..),
+  PostRecordId,
+  loadDomainPost,
+  persistPublishedState,
+  postRecordToDomain,
+  updatePostWithVersion,
+ )
+import Policies.Post (canCreatePost, canDeletePost, canEditPost, canPublishPost)
+
+data ActionError
+  = ActionPolicyError !PolicyError
+  | ActionNotFound !Text
+  | ActionValidationError !(Map Text Text)
+  | ActionFieldErrors !FieldErrors
+  | ActionStaleVersion !Int64
+  | ActionDomainError !PublishError
+  | ActionConflict !Text
+  deriving stock (Eq, Show)
+
+actionErrorToAppHttpError :: ActionError -> AppHttpError
+actionErrorToAppHttpError err =
+  case err of
+    ActionPolicyError pErr -> policyErrorToAppHttpError pErr
+    ActionNotFound msg -> NotFoundError msg
+    ActionValidationError fields -> ValidationError fields
+    ActionFieldErrors fe -> FieldValidationError fe
+    ActionStaleVersion curVer ->
+      StaleVersionConflict
+        ( "This post was updated by another session (current version "
+            <> T.pack (show curVer)
+            <> "). Review the latest changes before saving again."
+        )
+        curVer
+    ActionDomainError AlreadyPublished {} -> ConflictError "Post is already published."
+    ActionDomainError EmptyBodyCannotPublish ->
+      ValidationError (Map.singleton "body" "Post body cannot be empty when publishing.")
+    ActionConflict msg -> ConflictError msg
+
+postEntityToDto :: Entity PostRecord -> PostDto
+postEntityToDto (Entity key rec) =
+  case postRecordToDomain key rec of
+    Right dom -> toPostDto dom
+    Left _ ->
+      PostDto
+        { id = PostId (fromSqlKey key)
+        , authorId = UserId (fromSqlKey (postRecordAuthorId rec))
+        , slug = postRecordSlug rec
+        , title = postRecordTitle rec
+        , subtitle = postRecordSubtitle rec
+        , embargoDate = postRecordEmbargoDate rec
+        , body = postRecordBody rec
+        , status = Draft
+        , wordBudget = postRecordWordBudget rec
+        , version = postRecordVersion rec
+        , updatedAt = postRecordUpdatedAt rec
+        }
+
+buildAutoSlug :: Text -> Int64 -> Text
+buildAutoSlug rawTitle suffixNum =
+  let lower = T.toLower (T.strip rawTitle)
+      mapped = T.map (\c -> if isAsciiLower c || isDigit c then c else '-') lower
+      collapsed = T.intercalate "-" (filter (not . T.null) (T.splitOn "-" mapped))
+      base = T.take 80 (if T.null collapsed then "post" else collapsed)
+      trimmedBase = T.dropWhileEnd (== '-') (T.dropWhile (== '-') base)
+      prefix = if T.null trimmedBase then "post" else trimmedBase
+      candidate = prefix <> "-" <> T.pack (show suffixNum)
+   in if T.length candidate < 3 then "post-" <> T.pack (show suffixNum) else candidate
+
+createPostAction :: Principal -> ValidatedCreatePost -> AppM (Either ActionError PostDto)
+createPostAction actor validInput =
+  case (canCreatePost actor, actor.principalAccountId) of
+    (Left pErr, _) -> pure (Left (ActionPolicyError pErr))
+    (Right (), Nothing) -> pure (Left (ActionPolicyError (PolicyUnauthenticated "posts.create")))
+    (Right (), Just acctId) -> do
+      clk <- asks (.clock)
+      now <- liftIO clk.nowUtc
+      uniqSuffix <- liftIO (fromIntegral . hashUnique <$> newUnique)
+      let authorKey :: AccountRecordId
+          authorKey = toSqlKey acctId
+          slugCandidate = buildAutoSlug (unPostTitle validInput.validTitle) uniqSuffix
+      transaction $ do
+        let newRec =
+              PostRecord
+                { postRecordAuthorId = authorKey
+                , postRecordSlug = slugCandidate
+                , postRecordTitle = unPostTitle validInput.validTitle
+                , postRecordSubtitle = fmap unPostSubtitle validInput.validSubtitle
+                , postRecordEditorId = Nothing
+                , postRecordBody = validInput.validBody
+                , postRecordStatusTag = "Draft"
+                , postRecordScheduledFor = Nothing
+                , postRecordPublishedAt = Nothing
+                , postRecordReviewerId = Nothing
+                , postRecordEmbargoDate = validInput.validEmbargoDate
+                , postRecordWordBudget = unWordBudget validInput.validWordBudget
+                , postRecordVersion = 1
+                , postRecordUpdatedAt = now
+                }
+        newKey <- runSql (insert newRec)
+        pure (Right (postEntityToDto (Entity newKey newRec)))
+
+updatePostAction :: Principal -> PostId -> ValidatedPostPatch -> AppM (Either ActionError PostDto)
+updatePostAction actor pid validPatch = do
+  now <- asks (.clock) >>= liftIO . (.nowUtc)
+  transaction $ do
+    mDom <- runSql (loadDomainPost pid)
+    case mDom of
+      Nothing -> pure (Left (ActionNotFound "Post not found."))
+      Just domPost ->
+        case canEditPost actor domPost of
+          Left pErr -> pure (Left (ActionPolicyError pErr))
+          Right () -> do
+            res <- updatePostWithVersion pid validPatch now
+            case res of
+              Left (PostPersistValidation fe) -> pure (Left (ActionFieldErrors fe))
+              Left (PostPersistStaleVersion curVer) -> pure (Left (ActionStaleVersion curVer))
+              Left PostPersistNotFound -> pure (Left (ActionNotFound "Post not found."))
+              Left (PostPersistConflict msg) -> pure (Left (ActionConflict msg))
+              Right ent -> pure (Right (postEntityToDto ent))
+
+publishPostAction :: Principal -> PostId -> AppM (Either ActionError PostDto)
+publishPostAction actor pid = do
+  now <- asks (.clock) >>= liftIO . (.nowUtc)
+  transaction $ do
+    mDom <- runSql (loadDomainPost pid)
+    case mDom of
+      Nothing -> pure (Left (ActionNotFound "Post not found."))
+      Just domPost ->
+        case (canPublishPost actor domPost, actor.principalAccountId) of
+          (Left pErr, _) -> pure (Left (ActionPolicyError pErr))
+          (Right (), Nothing) ->
+            pure (Left (ActionPolicyError (PolicyUnauthenticated "posts.publish")))
+          (Right (), Just acctId) ->
+            case publishPost (UserId acctId) now domPost of
+              Left pubErr -> pure (Left (ActionDomainError pubErr))
+              Right publishedDom -> do
+                runSql (persistPublishedState publishedDom)
+                let key :: PostRecordId
+                    key = toSqlKey pid.unPostId
+                mReloaded <- runSql (get key)
+                case mReloaded of
+                  Just rec -> pure (Right (postEntityToDto (Entity key rec)))
+                  Nothing ->
+                    let dto = toPostDto publishedDom
+                     in pure
+                          ( Right
+                              PostDto
+                                { id = dto.id
+                                , authorId = dto.authorId
+                                , slug = dto.slug
+                                , title = dto.title
+                                , subtitle = dto.subtitle
+                                , embargoDate = dto.embargoDate
+                                , body = dto.body
+                                , status = dto.status
+                                , wordBudget = dto.wordBudget
+                                , version = dto.version
+                                , updatedAt = now
+                                }
+                          )
+
+deletePostAction :: Principal -> PostId -> AppM (Either ActionError ())
+deletePostAction actor pid =
+  transaction $ do
+    mDom <- runSql (loadDomainPost pid)
+    case mDom of
+      Nothing -> pure (Left (ActionNotFound "Post not found."))
+      Just domPost ->
+        case canDeletePost actor domPost of
+          Left pErr -> pure (Left (ActionPolicyError pErr))
+          Right () -> do
+            let key :: PostRecordId
+                key = toSqlKey pid.unPostId
+            runSql (delete key)
+            pure (Right ())

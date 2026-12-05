@@ -149,3 +149,52 @@ spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
         , ghcExtraArgs = starterGhcPkgArgs
         , ghcExpectedSubstrings = ["Secret", "ToJSON"]
         }
+
+  it "CF-01: rejects SecretHasContractFail.hs with HasContract (Secret a) TypeError" $ do
+    dir <- resolveStarterDir
+    assertGhcCompileFails
+      GhcFixtureSpec
+        { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "SecretHasContractFail.hs"
+        , ghcExtraArgs = starterGhcPkgArgs
+        , ghcExpectedSubstrings =
+            ["Secret values cannot be used in a Laravel Haskell contract", "HasContract (Secret a)"]
+        }
+
+  it "CF-02: rejects DatabaseUrlHasContractFail.hs with HasContract DatabaseUrl TypeError" $ do
+    dir <- resolveStarterDir
+    assertGhcCompileFails
+      GhcFixtureSpec
+        { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "DatabaseUrlHasContractFail.hs"
+        , ghcExtraArgs = starterGhcPkgArgs
+        , ghcExpectedSubstrings =
+            ["DatabaseUrl values cannot be used in a Laravel Haskell contract", "HasContract DatabaseUrl"]
+        }
+
+  it "CF-03: rejects PasswordHashToJsonFail.hs with ToJSON PasswordHash TypeError" $ do
+    dir <- resolveStarterDir
+    assertGhcCompileFails
+      GhcFixtureSpec
+        { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "PasswordHashToJsonFail.hs"
+        , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
+        , ghcExpectedSubstrings = ["PasswordHash values cannot be serialized via ToJSON"]
+        }
+
+  it "CF-04: rejects PasswordHashHasContractFail.hs with HasContract PasswordHash TypeError" $ do
+    dir <- resolveStarterDir
+    assertGhcCompileFails
+      GhcFixtureSpec
+        { ghcFixturePath =
+            dir </> "test" </> "Fixtures" </> "CompileFail" </> "PasswordHashHasContractFail.hs"
+        , ghcExtraArgs = starterGhcPkgArgs
+        , ghcExpectedSubstrings =
+            ["PasswordHash values cannot be used in a Laravel Haskell contract", "HasContract PasswordHash"]
+        }
+
+  it "CF-05: rejects UndeclaredAccessRouteFail.hs with RequireDeclaredAccess TypeError" $ do
+    dir <- resolveStarterDir
+    assertGhcCompileFails
+      GhcFixtureSpec
+        { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "UndeclaredAccessRouteFail.hs"
+        , ghcExtraArgs = starterGhcPkgArgs
+        , ghcExpectedSubstrings = ["missing an explicit `Access` policy declaration", "NoContentVerb"]
+        }

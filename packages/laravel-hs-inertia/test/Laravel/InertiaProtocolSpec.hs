@@ -149,6 +149,7 @@ mkDemoApp = do
             , principal = principalVal
             , extraSharedProps = const (pure (KM.singleton "appTag" (String "demo")))
             , secureCookies = False
+            , secretAudit = Nothing
             , htmlCompanionShell = const (pure Nothing)
             , renderRootShell = renderInertiaDocument
             }
@@ -431,6 +432,7 @@ spec = describe "Laravel.InertiaProtocolSpec (IN-01..IN-10)" $ do
             , principal = Nothing
             , extraSharedProps = const (pure KM.empty)
             , secureCookies = False
+            , secretAudit = Nothing
             , htmlCompanionShell = const (pure Nothing)
             , renderRootShell = renderInertiaDocument
             }

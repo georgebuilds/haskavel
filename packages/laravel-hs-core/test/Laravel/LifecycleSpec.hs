@@ -371,6 +371,7 @@ spec = describe "Laravel.Core.Lifecycle (L-01..L-08)" $ do
             , maxRequestBodyBytes = 1048576
             , gracefulShutdownTimeout = 5
             , trustProxyHeaders = False
+            , trustedProxyCidrs = []
             }
         testApp :: Wai.Application
         testApp req respond =

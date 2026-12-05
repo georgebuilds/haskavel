@@ -417,3 +417,42 @@ spec = describe "Laravel.Config (C-01..C-06)" $ do
       Left errs ->
         [(e.errKey, e.errKind) | e <- errs]
           `shouldSatisfy` (("SCHEDULER_DISTRIBUTED_LOCKS", UnsafeProductionDefault) `elem`)
+
+  it
+    "S-01: validates TRUSTED_PROXY_CIDRS, rejects malformed CIDRs, and requires non-empty CIDRs in Production when TRUST_PROXY_HEADERS=true"
+    $ do
+      -- Invalid CIDR entries emit InvalidEnvValue
+      let badCidrSrc =
+            configSourceFromList
+              [ ("TRUSTED_PROXY_CIDRS", "10.0.0.0/8, not-a-cidr, 192.168.1.1/33")
+              ]
+      case runEnvReader badCidrSrc decodeCoreConfig of
+        Right _ -> expectationFailure "Expected InvalidEnvValue for malformed TRUSTED_PROXY_CIDRS"
+        Left errs -> do
+          all (\e -> e.errKind == InvalidEnvValue && e.errKey == "TRUSTED_PROXY_CIDRS") errs `shouldBe` True
+          length errs `shouldBe` 2
+
+      -- Production + TRUST_PROXY_HEADERS=true + empty TRUSTED_PROXY_CIDRS fails with UnsafeProductionDefault
+      let unsafeProdProxy =
+            ("TRUST_PROXY_HEADERS", "true") : validProdEnv
+      case runEnvReader (configSourceFromList unsafeProdProxy) decodeCoreConfig of
+        Right _ ->
+          expectationFailure "Expected UnsafeProductionDefault for empty TRUSTED_PROXY_CIDRS in Production"
+        Left errs ->
+          [(e.errKey, e.errKind) | e <- errs]
+            `shouldSatisfy` (("TRUSTED_PROXY_CIDRS", UnsafeProductionDefault) `elem`)
+
+      -- Valid IPv4 + IPv6 CIDRs decode cleanly and alter ConfigFingerprint
+      let validProdProxy =
+            ("TRUST_PROXY_HEADERS", "true")
+              : ("TRUSTED_PROXY_CIDRS", "10.0.0.0/8, 127.0.0.1/32, ::1/128")
+              : validProdEnv
+      case ( runEnvReader (configSourceFromList validProdEnv) decodeCoreConfig
+           , runEnvReader (configSourceFromList validProdProxy) decodeCoreConfig
+           ) of
+        (Right cfgBase, Right cfgProxy) -> do
+          cfgProxy.server.trustProxyHeaders `shouldBe` True
+          cfgProxy.server.trustedProxyCidrs `shouldBe` ["10.0.0.0/8", "127.0.0.1/32", "::1/128"]
+          computeConfigFingerprint cfgProxy `shouldNotBe` computeConfigFingerprint cfgBase
+          renderRedactedSummary cfgProxy `shouldSatisfy` T.isInfixOf "10.0.0.0/8"
+        other -> expectationFailure ("Expected both production configs to decode, got: " <> show other)

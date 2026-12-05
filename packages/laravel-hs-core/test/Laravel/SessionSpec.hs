@@ -42,6 +42,7 @@ import Laravel.Web.Session (
   sessionCookieName,
   sessionSetCookieHeaders,
   sessionSetCookieHeadersFromHandle,
+  stripSecretInputKeys,
   verifyCsrfConstantTime,
   xsrfCookieName,
  )
@@ -261,4 +262,27 @@ spec = describe "Laravel.Web.Session (A-04, AU-08, AU-09)" $ do
           , "notice" .= Null
           , "error" .= Null
           , "oldInput" .= object []
+          ]
+
+  it
+    "R-02: stripSecretInputKeys removes passwords, reset/verification tokens, session_id, _token, and secret while keeping safe fields"
+    $ do
+      let stripped =
+            stripSecretInputKeys $
+              Map.fromList
+                [ ("email", "ada@example.test")
+                , ("title", "Safe Post Title")
+                , ("password", "pw-1")
+                , ("password_confirmation", "pw-1")
+                , ("reset_token", "raw-reset-tok")
+                , ("verification_token", "raw-verify-tok")
+                , ("session_id", "raw-session-id")
+                , ("_token", "raw-csrf-tok")
+                , ("secret", "raw-secret")
+                , ("api_key", "sk-123")
+                ]
+      stripped
+        `shouldBe` Map.fromList
+          [ ("email", "ada@example.test")
+          , ("title", "Safe Post Title")
           ]

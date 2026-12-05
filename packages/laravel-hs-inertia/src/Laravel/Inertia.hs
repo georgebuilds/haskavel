@@ -57,6 +57,7 @@ import Data.Text.Encoding qualified as TE
 import GHC.Generics (C, D, Generic (..), K1 (..), M1 (..), S, (:*:) (..))
 import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
 import Laravel.Auth (Principal)
+import Laravel.Auth.Policy (Access)
 import Laravel.Contract (
   HasContract,
   TsDecl,
@@ -67,6 +68,8 @@ import Laravel.Contract (
  )
 import Laravel.Inertia.Protocol
 import Laravel.Routing (HasRouteInventory (..), RouteMeta (..))
+import Laravel.Services (LogLevel (..), Logger, logWithLevel)
+import Laravel.Web.Security (SecretAuditConfig, SecretLeakFinding (..), assertNoSecretLeak)
 import Laravel.Web.Session (
   ActiveSessionState (..),
   FlashBag (..),
@@ -89,6 +92,7 @@ import Network.HTTP.Types (
   status200,
   status303,
   status422,
+  status500,
   statusCode,
  )
 import Network.Wai qualified as Wai
@@ -96,6 +100,7 @@ import Servant.API (
   Capture,
   HasLink (..),
   NamedRoutes,
+  NoContentVerb,
   QueryFlag,
   QueryParam',
   QueryParams,
@@ -148,6 +153,7 @@ data InertiaRuntime = InertiaRuntime
   , principal :: !(Maybe Principal)
   , extraSharedProps :: !(Wai.Request -> IO Object)
   , secureCookies :: !Bool
+  , secretAudit :: !(Maybe (SecretAuditConfig, Logger))
   , htmlCompanionShell :: !(Wai.Request -> IO (Maybe LazyByteString))
   , renderRootShell :: !(Value -> Maybe LazyByteString -> LazyByteString)
   }
@@ -178,6 +184,7 @@ instance (KnownSymbol pageId, HasContract props) => HasRouteInventory (InertiaGe
         , routeQueryParams = []
         , routeNameParts = []
         , routeSurface = "inertia:page"
+        , routeAccess = "undeclared"
         , inertiaComponent = Just (T.pack (symbolVal (Proxy @pageId)))
         , requestContract = Nothing
         , responseContract = Just (contractNameOf (Proxy @props))
@@ -192,6 +199,7 @@ instance (ReflectMethod method, HasContract req) => HasRouteInventory (BrowserFo
         , routeQueryParams = []
         , routeNameParts = []
         , routeSurface = "web:redirect"
+        , routeAccess = "undeclared"
         , inertiaComponent = Nothing
         , requestContract = Just (contractNameOf (Proxy @req))
         , responseContract = Just "303"
@@ -206,6 +214,7 @@ instance HasRouteInventory BrowserDelete where
         , routeQueryParams = []
         , routeNameParts = []
         , routeSurface = "web:redirect"
+        , routeAccess = "undeclared"
         , inertiaComponent = Nothing
         , requestContract = Nothing
         , responseContract = Just "303"
@@ -220,6 +229,7 @@ instance HasRouteInventory BrowserGetRedirect where
         , routeQueryParams = []
         , routeNameParts = []
         , routeSurface = "web:redirect"
+        , routeAccess = "undeclared"
         , inertiaComponent = Nothing
         , requestContract = Nothing
         , responseContract = Just "303"
@@ -237,6 +247,47 @@ rtCookiesIO rt =
 {- | Renders a structured Inertia error page ("Errors/Status") with the exact HTTP status code
 (404, 403, 419, 500) as either HTML root document or X-Inertia JSON, preserving Vary: X-Inertia, Accept.
 -}
+auditEnvelopeOrRespond ::
+  InertiaRuntime ->
+  Bool ->
+  Value ->
+  IO Wai.Response ->
+  IO Wai.Response
+auditEnvelopeOrRespond rt isInertia pageEnvelope mkOkResp =
+  case rt.secretAudit of
+    Nothing -> mkOkResp
+    Just (auditCfg, logger) ->
+      case assertNoSecretLeak auditCfg pageEnvelope of
+        Right () -> mkOkResp
+        Left findings -> do
+          let findingPaths = map findingPath findings
+          logWithLevel
+            logger
+            LogError
+            Nothing
+            "http.security.secret_leak_blocked"
+            (Map.singleton "paths" (Aeson.toJSON findingPaths))
+          if isInertia
+            then
+              pure $
+                Wai.responseLBS
+                  status500
+                  [ (hContentType, "application/json; charset=utf-8")
+                  , (hVary, varyInertiaAcceptValue)
+                  ]
+                  (Aeson.encode (object ["error" .= ("Secret leakage guard triggered." :: Text)]))
+            else
+              pure $
+                Wai.responseLBS
+                  status500
+                  [ (hContentType, "text/plain; charset=utf-8")
+                  , (hVary, varyInertiaAcceptValue)
+                  ]
+                  "Internal Server Error: secret leakage guard triggered."
+  where
+    findingPath (ForbiddenKeyLeak p _) = p
+    findingPath (SecretValueLeak p _) = p
+
 renderInertiaError ::
   InertiaRuntime ->
   Wai.Request ->
@@ -270,28 +321,29 @@ renderInertiaError rt req st headline = do
           mergedProps
           (TE.decodeUtf8Lenient rawUrlBytes)
           rt.assetVersion
-  if isInertia
-    then
-      pure $
-        Wai.responseLBS
-          st
-          ( [ (hContentType, "application/json; charset=utf-8")
-            , (hXInertia, "true")
-            , (hVary, varyInertiaAcceptValue)
-            ]
-              <> cookieHdrs
-          )
-          (Aeson.encode pageEnvelope)
-    else
-      pure $
-        Wai.responseLBS
-          st
-          ( [ (hContentType, "text/html; charset=utf-8")
-            , (hVary, varyInertiaAcceptValue)
-            ]
-              <> cookieHdrs
-          )
-          (rt.renderRootShell pageEnvelope Nothing)
+  auditEnvelopeOrRespond rt isInertia pageEnvelope $
+    if isInertia
+      then
+        pure $
+          Wai.responseLBS
+            st
+            ( [ (hContentType, "application/json; charset=utf-8")
+              , (hXInertia, "true")
+              , (hVary, varyInertiaAcceptValue)
+              ]
+                <> cookieHdrs
+            )
+            (Aeson.encode pageEnvelope)
+      else
+        pure $
+          Wai.responseLBS
+            st
+            ( [ (hContentType, "text/html; charset=utf-8")
+              , (hVary, varyInertiaAcceptValue)
+              ]
+                <> cookieHdrs
+            )
+            (rt.renderRootShell pageEnvelope Nothing)
 
 extractServerErrorMessage :: ServerError -> Text
 extractServerErrorMessage se =
@@ -380,29 +432,30 @@ serveInertiaGet compName rt req handlerAction = do
             mergedProps = mergeSharedProps filteredObj shared
             pageEnvelope =
               buildPageEnvelope compName mergedProps (TE.decodeUtf8Lenient rawUrlBytes) rt.assetVersion
-        if isInertia
-          then
-            pure $
-              Wai.responseLBS
-                status200
-                ( [ (hContentType, "application/json; charset=utf-8")
-                  , (hXInertia, "true")
-                  , (hVary, varyInertiaAcceptValue)
-                  ]
-                    <> cookieHdrs
-                )
-                (Aeson.encode pageEnvelope)
-          else do
-            mCompanion <- liftIO (rt.htmlCompanionShell req)
-            pure $
-              Wai.responseLBS
-                status200
-                ( [ (hContentType, "text/html; charset=utf-8")
-                  , (hVary, varyInertiaAcceptValue)
-                  ]
-                    <> cookieHdrs
-                )
-                (rt.renderRootShell pageEnvelope mCompanion)
+        liftIO . auditEnvelopeOrRespond rt isInertia pageEnvelope $
+          if isInertia
+            then
+              pure $
+                Wai.responseLBS
+                  status200
+                  ( [ (hContentType, "application/json; charset=utf-8")
+                    , (hXInertia, "true")
+                    , (hVary, varyInertiaAcceptValue)
+                    ]
+                      <> cookieHdrs
+                  )
+                  (Aeson.encode pageEnvelope)
+            else do
+              mCompanion <- rt.htmlCompanionShell req
+              pure $
+                Wai.responseLBS
+                  status200
+                  ( [ (hContentType, "text/html; charset=utf-8")
+                    , (hVary, varyInertiaAcceptValue)
+                    ]
+                      <> cookieHdrs
+                  )
+                  (rt.renderRootShell pageEnvelope mCompanion)
 
 instance
   (ReflectMethod method, HasContract req, HasContextEntry ctx InertiaRuntime) =>
@@ -560,6 +613,9 @@ instance CollectPages sub => CollectPages (QueryFlag name :> sub) where
 instance CollectPages sub => CollectPages (ReqBody ct a :> sub) where
   collectPages _ = collectPages (Proxy @sub)
 
+instance CollectPages sub => CollectPages (Access level :> sub) where
+  collectPages _ = collectPages (Proxy @sub)
+
 instance (KnownSymbol pageId, HasContract props) => CollectPages (InertiaGet pageId props) where
   collectPages _ =
     [ PageEntry
@@ -579,6 +635,9 @@ instance CollectPages BrowserGetRedirect where
   collectPages _ = []
 
 instance CollectPages (Verb method status ct a) where
+  collectPages _ = []
+
+instance CollectPages (NoContentVerb method) where
   collectPages _ = []
 
 instance CollectPages Raw where

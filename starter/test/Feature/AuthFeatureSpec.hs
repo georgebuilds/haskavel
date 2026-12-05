@@ -685,15 +685,20 @@ spec = do
           registerViaInertia app "throttle@example.test" "Throttle User" "correct-horse-battery-staple"
 
         -- 5 failed API login attempts (with varying spoofed X-Forwarded-For while trustProxyHeaders=False)
+        (apiC, apiX) <- initGuestCookies app "/login"
         replicateM_ 5 $ do
           rBad <-
             sendReq
               app
               methodPost
               "/api/auth/login"
-              [ (hContentType, "application/json")
-              , ("X-Forwarded-For", "203.0.113.99")
-              ]
+              ( withCsrfHeader
+                  apiX
+                  [ (hCookie, apiC)
+                  , (hContentType, "application/json")
+                  , ("X-Forwarded-For", "203.0.113.99")
+                  ]
+              )
               ( encode
                   (object ["email" .= ("throttle@example.test" :: Text), "password" .= ("wrong-pw-12345" :: Text)])
               )
@@ -705,7 +710,7 @@ spec = do
             app
             methodPost
             "/api/auth/login"
-            [(hContentType, "application/json")]
+            (withCsrfHeader apiX [(hCookie, apiC), (hContentType, "application/json")])
             ( encode
                 ( object
                     [ "email" .= ("throttle@example.test" :: Text)
@@ -732,7 +737,7 @@ spec = do
             app
             methodPost
             "/api/auth/login"
-            [(hContentType, "application/json")]
+            (withCsrfHeader apiX [(hCookie, apiC), (hContentType, "application/json")])
             ( encode
                 ( object
                     [ "email" .= ("throttle@example.test" :: Text)
