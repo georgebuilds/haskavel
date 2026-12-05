@@ -30,6 +30,7 @@ import Feature.MailSpec qualified
 import Feature.ManualOverrideSpec qualified
 import Feature.MigrationRunnerSpec qualified
 import Feature.QualityRegressionSpec qualified
+import Feature.QueueWorkerSpec qualified
 import Feature.RoutingAndMountSpec qualified
 import Feature.SchemaDriftSpec qualified
 import Feature.SecurityMiddlewareSpec qualified
@@ -162,4 +163,5 @@ main = hspec $ do
   Feature.AttachmentUploadSpec.spec
   Feature.SecurityMiddlewareSpec.spec
   Feature.QualityRegressionSpec.spec
+  Feature.QueueWorkerSpec.spec
   Properties.ContractPropertySpec.spec

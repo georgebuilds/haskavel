@@ -67,6 +67,7 @@ import Laravel.Config (
   ServerConfig (..),
   defaultAuthConfig,
   defaultMailConfig,
+  defaultQueueConfig,
  )
 import Laravel.Config.Secret (mkDatabaseUrl, mkSecret)
 import Laravel.Core.App (
@@ -337,6 +338,7 @@ defaultTestCoreConfig =
     , logLevel = LogDebug
     , auth = defaultAuthConfig Test
     , mail = (defaultMailConfig Test) {mailFromName = "Laravel Haskell Test"}
+    , queue = defaultQueueConfig
     }
 
 testPasswordHasher :: IO PasswordHasher

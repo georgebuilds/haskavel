@@ -55,7 +55,7 @@ kinds = map (\(k, t, c, _, _) -> (k, t, c))
 
 spec :: Spec
 spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
-  it "D-01: reports zero findings after 0001..0007 while ignoring framework-owned tables" $
+  it "D-01: reports zero findings after 0001..0008 while ignoring framework-owned tables" $
     withMigratedSchema canonicalMigrationFiles $ \cfg -> do
       (rc, findings) <- cliDrift cfg
       rc `shouldBe` ExitSuccess

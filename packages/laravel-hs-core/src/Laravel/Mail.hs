@@ -99,7 +99,7 @@ import Laravel.Data (transaction)
 import Laravel.Data.Tx (TxM)
 import Laravel.Data.Tx.Internal (TxBackendHandle (..), TxEnv (..), TxM (..))
 import Laravel.Extension (MountedWai)
-import Laravel.Jobs (JobId (..))
+import Laravel.Jobs.Types (JobId (..))
 import Laravel.Routing (mountWai)
 import Laravel.Services (
   Clock (..),

@@ -63,6 +63,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Policies and security', link: '/guide/policies-and-security' },
     { text: 'Uploads and local storage', link: '/guide/uploads-and-storage' },
     { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
+    { text: 'Queues and background jobs', link: '/guide/queues-and-jobs' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Stage 0 spike walkthrough', link: '/guide/stage-0-walkthrough' },

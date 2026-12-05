@@ -56,6 +56,9 @@ library
     Laravel.Data.Tx.Internal
     Laravel.Extension
     Laravel.Jobs
+    Laravel.Jobs.Store
+    Laravel.Jobs.Types
+    Laravel.Jobs.Worker
     Laravel.Mail
     Laravel.Prelude
     Laravel.Routing
@@ -126,6 +129,7 @@ test-suite laravel-hs-core-test
     Laravel.Core.DevSpec
     Laravel.DataHelpersSpec
     Laravel.ExtensionSpec
+    Laravel.JobsSpec
     Laravel.LifecycleSpec
     Laravel.MailSpec
     Laravel.PolicySpec

@@ -10,6 +10,8 @@ module Laravel.Core.Lifecycle (
   newShutdownHandle,
   requestShutdown,
   isShuttingDown,
+  waitForShutdown,
+  waitForShutdownOrDelay,
   currentInFlightCount,
   spawnScopedTask,
   drainInFlight,
@@ -382,6 +384,26 @@ requestShutdown handle = do
 
 isShuttingDown :: ShutdownHandle -> IO Bool
 isShuttingDown handle = readTVarIO handle.shutdownRequestedVar
+
+waitForShutdown :: ShutdownHandle -> IO ()
+waitForShutdown handle =
+  atomically $ do
+    shutting <- readTVar handle.shutdownRequestedVar
+    check shutting
+
+-- | Waits until either shutdown is requested (returns True) or delayMicros elapses (returns False).
+waitForShutdownOrDelay :: ShutdownHandle -> Int -> IO Bool
+waitForShutdownOrDelay handle delayMicros = do
+  timer <- registerDelay (max 1 delayMicros)
+  atomically $ do
+    shutting <- readTVar handle.shutdownRequestedVar
+    if shutting
+      then pure True
+      else do
+        expired <- readTVar timer
+        if expired
+          then pure False
+          else retry
 
 currentInFlightCount :: ShutdownHandle -> IO Int
 currentInFlightCount handle = readTVarIO handle.inFlightVar

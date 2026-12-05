@@ -1,14 +1,21 @@
 module Main (main) where
 
 import Application (
+  acquireStarterWorkerAppEnv,
   allStarterEntityDefs,
   starterAppMounts,
   starterExtensionList,
   starterExtensions,
+  starterJobRegistry,
  )
 import Config (StarterConfig (..), loadStarterConfig)
+import Control.Concurrent (threadDelay)
 import Control.Exception (throwIO)
-import Data.Foldable (foldlM)
+import Control.Monad.IO.Class (liftIO)
+import Data.Aeson (object, withObject, (.:), (.:?), (.=))
+import Data.Aeson.Types (parseEither)
+import Data.Foldable (foldlM, for_)
+import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Http.Requests.Auth (authExtraDecls)
@@ -16,15 +23,19 @@ import Http.Requests.StorePost (starterExtraDecls, starterManualContracts)
 import Laravel.Cli.Command (
   ContractGenConfig (..),
   MigrateCliConfig (..),
+  QueueCliConfig (..),
   contractGenerateCommand,
   dispatchCli,
   emptyCommandRegistry,
   migrationCommands,
+  queueCommands,
   registerCommand,
   registerExtensionCommands,
   routeListCommand,
  )
 import Laravel.Config (CoreConfig (..), renderConfigErrors)
+import Laravel.Core.App (AppEnv)
+import Laravel.Core.Lifecycle (ResourceScope)
 import Laravel.Data.Migrations (
   MigrationConfig (..),
   MigrationError (..),
@@ -33,10 +44,17 @@ import Laravel.Data.Migrations (
   withExtensionMigrations,
  )
 import Laravel.Extension (Extension (..))
+import Laravel.Jobs (
+  JobContext (..),
+  JobDefinition (..),
+  JobError (..),
+  JobRegistry,
+  registerJob,
+ )
 import Routes.Api (apiRouteInventory)
 import Routes.Web (starterPageRegistry, webRouteInventory)
 import System.Directory (doesFileExist)
-import System.Environment (getArgs)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (normalise, (</>))
 import System.IO (stderr)
@@ -71,10 +89,70 @@ loadStarterMigrationConfig migrationsDir = do
             , lockTimeoutMs = base.lockTimeoutMs
             }
 
+loadStarterWorkerAppEnv :: ResourceScope -> IO (Either Text AppEnv)
+loadStarterWorkerAppEnv scope = do
+  loaded <- loadStarterConfig starterExtensions
+  case loaded of
+    Left errs -> pure (Left (renderConfigErrors errs))
+    Right cfg -> Right <$> acquireStarterWorkerAppEnv scope cfg
+
+data TestSleepDrillPayload = TestSleepDrillPayload
+  { tsdSleepMs :: !Int
+  , tsdAttempt1SleepMs :: !(Maybe Int)
+  , tsdReadyFile :: !(Maybe FilePath)
+  }
+
+testSleepDrillJob :: JobDefinition TestSleepDrillPayload
+testSleepDrillJob =
+  JobDefinition
+    { jobTypeName = "test.sleep_drill"
+    , jobPayloadVersion = 1
+    , jobDefaultQueue = "default"
+    , jobDefaultMaxAttempts = 3
+    , jobDefaultTimeout = 30
+    , jobEncodePayload = \p ->
+        object
+          [ "attempt1SleepMs" .= p.tsdAttempt1SleepMs
+          , "readyFile" .= p.tsdReadyFile
+          , "sleepMs" .= p.tsdSleepMs
+          ]
+    , jobDecodePayload = \ver val ->
+        if ver /= 1
+          then Left (JobUnsupportedPayloadVersion "test.sleep_drill" ver [1])
+          else
+            either (Left . JobDecodeError 1 . T.pack) Right $
+              parseEither
+                ( withObject "TestSleepDrillPayload" $ \o ->
+                    TestSleepDrillPayload
+                      <$> o .: "sleepMs"
+                      <*> o .:? "attempt1SleepMs"
+                      <*> o .:? "readyFile"
+                )
+                val
+    , jobHandler = \ctx payload -> liftIO $ do
+        for_ payload.tsdReadyFile $ \fp -> writeFile fp ("attempt:" <> show ctx.jobCtxAttempt)
+        let waitMs =
+              case (ctx.jobCtxAttempt, payload.tsdAttempt1SleepMs) of
+                (1, Just firstMs) -> firstMs
+                _ -> payload.tsdSleepMs
+        threadDelay (max 1 waitMs * 1000)
+    }
+
+resolveCliJobRegistry :: IO JobRegistry
+resolveCliJobRegistry = do
+  mEnv <- lookupEnv "APP_ENV"
+  let isTestEnv = maybe False (\raw -> T.toLower (T.strip (T.pack raw)) == "test") mEnv
+  if isTestEnv
+    then case registerJob testSleepDrillJob starterJobRegistry of
+      Right reg -> pure reg
+      Left err -> error ("Failed to register test drill job: " <> show err)
+    else pure starterJobRegistry
+
 main :: IO ()
 main = do
   args <- map T.pack <$> getArgs
   starterRoot <- resolveStarterRoot
+  cliJobReg <- resolveCliJobRegistry
   let allRoutes = webRouteInventory <> apiRouteInventory
       allMounts = concatMap (.extRoutes) starterExtensionList <> starterAppMounts
       genCfg =
@@ -94,11 +172,17 @@ main = do
           , extraFrameworkTables = []
           , defaultMigrationsDir = migrationsDir
           }
+      queueCliCfg =
+        QueueCliConfig
+          { qccLoadAppEnv = loadStarterWorkerAppEnv
+          , qccJobRegistry = cliJobReg
+          }
       builtIns =
         [ routeListCommand allRoutes allMounts
         , contractGenerateCommand genCfg
         ]
           <> migrationCommands migCliCfg
+          <> queueCommands queueCliCfg
       regResult =
         foldlM (flip registerCommand) emptyCommandRegistry builtIns
           >>= registerExtensionCommands starterExtensionList

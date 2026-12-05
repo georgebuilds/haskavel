@@ -129,12 +129,15 @@ spec = describe "Laravel.Cli.Make" $ do
           migTxt `shouldSatisfy` T.isInfixOf "-- DRAFT: review before running laravel-hs migrate"
           migTxt `shouldSatisfy` T.isInfixOf "CREATE TABLE comments"
 
-          -- 4. Job with versioned ID payload
+          -- 4. Job with versioned ID payload and runnable JobDefinition
           rcJob <- runMakeJob ctx (MakeJobOptions "SendCommentDigest" False False)
           rcJob `shouldBe` ExitSuccess
           jobTxt <- TIO.readFile (tmpDir </> "app/Jobs/SendCommentDigest.hs")
           jobTxt `shouldSatisfy` T.isInfixOf "jobPayloadVersion = 1"
-          jobTxt `shouldSatisfy` T.isInfixOf "handleSendCommentDigest"
+          jobTxt
+            `shouldSatisfy` T.isInfixOf "handleSendCommentDigest :: JobContext -> SendCommentDigestPayload -> AppM ()"
+          jobTxt `shouldSatisfy` T.isInfixOf "jobDefinition :: JobDefinition SendCommentDigestPayload"
+          jobTxt `shouldSatisfy` T.isInfixOf "JobUnsupportedPayloadVersion"
 
     it "emits canonical schemaVersion 1 JSON via exe:laravel-hs make:model --json" $ do
       mExe <- findExecutable "laravel-hs"

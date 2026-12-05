@@ -36,6 +36,8 @@ module Laravel.Config (
   MailDriverMode (..),
   MailConfig (..),
   defaultMailConfig,
+  QueueConfig (..),
+  defaultQueueConfig,
   CoreConfig (..),
   ConfigFingerprint (..),
   defaultCoreConfig,
@@ -54,7 +56,7 @@ import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
-import Data.Char (isDigit, isHexDigit, isSpace, ord)
+import Data.Char (isAsciiLower, isDigit, isHexDigit, isSpace, ord)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -701,6 +703,37 @@ defaultMailConfig mode =
     , mailCaptureDir = defaultMailCaptureDir
     }
 
+data QueueConfig = QueueConfig
+  { queueWorkersEnabled :: !Bool
+  , queueNames :: ![Text]
+  , queueWorkerConcurrency :: !Int
+  , queuePollIntervalMs :: !Int
+  , queueLeaseSeconds :: !NominalDiffTime
+  , queueHeartbeatSeconds :: !NominalDiffTime
+  , queueDefaultMaxAttempts :: !Int
+  , queueDefaultTimeoutSeconds :: !NominalDiffTime
+  , queueBackoffBaseSeconds :: !NominalDiffTime
+  , queueBackoffMaxSeconds :: !NominalDiffTime
+  , queueDrainTimeoutSeconds :: !NominalDiffTime
+  }
+  deriving stock (Eq, Show)
+
+defaultQueueConfig :: QueueConfig
+defaultQueueConfig =
+  QueueConfig
+    { queueWorkersEnabled = False
+    , queueNames = ["default", "mail"]
+    , queueWorkerConcurrency = 4
+    , queuePollIntervalMs = 500
+    , queueLeaseSeconds = 60
+    , queueHeartbeatSeconds = 20
+    , queueDefaultMaxAttempts = 5
+    , queueDefaultTimeoutSeconds = 60
+    , queueBackoffBaseSeconds = 2
+    , queueBackoffMaxSeconds = 300
+    , queueDrainTimeoutSeconds = 25
+    }
+
 data CoreConfig = CoreConfig
   { appEnv :: !AppEnvMode
   , appName :: !Text
@@ -716,6 +749,7 @@ data CoreConfig = CoreConfig
   , logLevel :: !LogLevel
   , auth :: !AuthConfig
   , mail :: !MailConfig
+  , queue :: !QueueConfig
   }
   deriving stock (Show)
 
@@ -768,6 +802,7 @@ defaultCoreConfig =
     , logLevel = LogDebug
     , auth = defaultAuthConfig Development
     , mail = defaultMailConfig Development
+    , queue = defaultQueueConfig
     }
 
 decodeCoreConfig :: EnvReader CoreConfig
@@ -804,7 +839,7 @@ decodeAppEnv src =
 decodeCoreFields :: AppEnvMode -> EnvReader CoreConfig
 decodeCoreFields mode = EnvReader $ \src ->
   let effectiveDialect = inferDialectForDefaults src
-      buildCore name baseUrl srv (dialect, dbUrl, busyMs, allowSqliteProd) sessSec assetVer poolCfg lvl authCfg mailCfg =
+      buildCore name baseUrl srv (dialect, dbUrl, busyMs, allowSqliteProd) sessSec assetVer poolCfg lvl authCfg mailCfg queueCfg =
         CoreConfig
           { appEnv = mode
           , appName = name
@@ -823,6 +858,7 @@ decodeCoreFields mode = EnvReader $ \src ->
               if T.null mailCfg.mailFromName
                 then mailCfg {mailFromName = name}
                 else mailCfg
+          , queue = queueCfg
           }
    in runEnvReader src $
         buildCore
@@ -836,6 +872,7 @@ decodeCoreFields mode = EnvReader $ \src ->
           <*> decodeLogLevel mode
           <*> decodeAuthConfig mode
           <*> decodeMailConfig mode
+          <*> decodeQueueConfig effectiveDialect
 
 inferDialectForDefaults :: ConfigSource -> DbDialect
 inferDialectForDefaults src =
@@ -1126,7 +1163,6 @@ decodeDatabaseSettings mode = EnvReader $ \src ->
   let connRes = decodeDbConnection src
       allowProdRes = runEnvReader src (defBool "ALLOW_SQLITE_PRODUCTION" False)
       busyRes = runEnvReader src (decodeBoundedInt "DB_SQLITE_BUSY_TIMEOUT_MS" 100 60000 5000)
-      queueWorkersRes = runEnvReader src (defBool "QUEUE_WORKERS_ENABLED" False)
       distLocksRes = runEnvReader src (defBool "SCHEDULER_DISTRIBUTED_LOCKS" False)
       effectiveDialect =
         case connRes of
@@ -1172,17 +1208,6 @@ decodeDatabaseSettings mode = EnvReader $ \src ->
                     _ -> []
                 stage3Msg =
                   "SQLite does not support multi-worker SKIP LOCKED queues or distributed advisory locks; configure PostgreSQL 16"
-                queueErr =
-                  case queueWorkersRes of
-                    Right True ->
-                      mkErr
-                        UnsafeProductionDefault
-                        "QUEUE_WORKERS_ENABLED"
-                        SourceProcessEnv
-                        "false on SQLite (or configure PostgreSQL 16)"
-                        stage3Msg
-                        False
-                    _ -> []
                 lockErr =
                   case distLocksRes of
                     Right True ->
@@ -1194,13 +1219,12 @@ decodeDatabaseSettings mode = EnvReader $ \src ->
                         stage3Msg
                         False
                     _ -> []
-             in prodOptInErr <> memErr <> queueErr <> lockErr
+             in prodOptInErr <> memErr <> lockErr
       allFieldErrs =
         either id (const []) connRes
           <> either id (const []) urlRes
           <> either id (const []) allowProdRes
           <> either id (const []) busyRes
-          <> either id (const []) queueWorkersRes
           <> either id (const []) distLocksRes
           <> guardErrs
    in case (connRes, urlRes, busyRes, allowProdRes) of
@@ -1914,6 +1938,141 @@ decodeMailFromName = EnvReader $ \src ->
                     )
                 else Right trimmed
 
+decodeQueueConfig :: DbDialect -> EnvReader QueueConfig
+decodeQueueConfig dialect = EnvReader $ \src ->
+  let d = defaultQueueConfig
+      rawRes =
+        runEnvReader src $
+          (,,,,,,,,,,)
+            <$> defBool "QUEUE_WORKERS_ENABLED" d.queueWorkersEnabled
+            <*> decodeQueueNames d.queueNames
+            <*> decodeBoundedInt "QUEUE_WORKER_CONCURRENCY" 1 64 d.queueWorkerConcurrency
+            <*> decodeBoundedInt "QUEUE_POLL_INTERVAL_MS" 50 60000 d.queuePollIntervalMs
+            <*> decodeMinSeconds "QUEUE_LEASE_SECONDS" 5 d.queueLeaseSeconds
+            <*> decodeMinSeconds "QUEUE_HEARTBEAT_SECONDS" 1 d.queueHeartbeatSeconds
+            <*> decodeBoundedInt "QUEUE_DEFAULT_MAX_ATTEMPTS" 1 50 d.queueDefaultMaxAttempts
+            <*> decodeMinSeconds "QUEUE_DEFAULT_TIMEOUT_SECONDS" 1 d.queueDefaultTimeoutSeconds
+            <*> decodeMinSeconds "QUEUE_BACKOFF_BASE_SECONDS" 1 d.queueBackoffBaseSeconds
+            <*> decodeMinSeconds "QUEUE_BACKOFF_MAX_SECONDS" 1 d.queueBackoffMaxSeconds
+            <*> decodeMinSeconds "QUEUE_DRAIN_TIMEOUT_SECONDS" 1 d.queueDrainTimeoutSeconds
+   in case rawRes of
+        Left errs -> Left errs
+        Right
+          ( workersEnabled
+            , names
+            , concurrency
+            , pollMs
+            , leaseSecs
+            , hbSecs
+            , maxAttempts
+            , timeoutSecs
+            , backoffBase
+            , backoffMax
+            , drainSecs
+            ) ->
+            let sqliteGuardErr =
+                  case dialect of
+                    DbSqlite
+                      | workersEnabled ->
+                          let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey "QUEUE_WORKERS_ENABLED")
+                           in mkErr
+                                UnsafeProductionDefault
+                                "QUEUE_WORKERS_ENABLED"
+                                srcKind
+                                "false on SQLite (or configure PostgreSQL 16)"
+                                "SQLite does not support multi-worker SKIP LOCKED queues or distributed advisory locks; configure PostgreSQL 16"
+                                False
+                    _ -> []
+                hbErr =
+                  if hbSecs >= leaseSecs
+                    then
+                      let srcKind = maybe SourceDefault fst (src.lookupConfigKey "QUEUE_HEARTBEAT_SECONDS")
+                       in mkErr
+                            InvalidEnvValue
+                            "QUEUE_HEARTBEAT_SECONDS"
+                            srcKind
+                            "strictly less than QUEUE_LEASE_SECONDS"
+                            "QUEUE_HEARTBEAT_SECONDS must be strictly less than QUEUE_LEASE_SECONDS"
+                            False
+                    else []
+                backoffErr =
+                  if backoffMax < backoffBase
+                    then
+                      let srcKind = maybe SourceDefault fst (src.lookupConfigKey "QUEUE_BACKOFF_MAX_SECONDS")
+                       in mkErr
+                            InvalidEnvValue
+                            "QUEUE_BACKOFF_MAX_SECONDS"
+                            srcKind
+                            "greater than or equal to QUEUE_BACKOFF_BASE_SECONDS"
+                            "QUEUE_BACKOFF_MAX_SECONDS must be greater than or equal to QUEUE_BACKOFF_BASE_SECONDS"
+                            False
+                    else []
+                crossErrs = sqliteGuardErr <> hbErr <> backoffErr
+             in if null crossErrs
+                  then
+                    Right
+                      QueueConfig
+                        { queueWorkersEnabled = workersEnabled
+                        , queueNames = names
+                        , queueWorkerConcurrency = concurrency
+                        , queuePollIntervalMs = pollMs
+                        , queueLeaseSeconds = leaseSecs
+                        , queueHeartbeatSeconds = hbSecs
+                        , queueDefaultMaxAttempts = maxAttempts
+                        , queueDefaultTimeoutSeconds = timeoutSecs
+                        , queueBackoffBaseSeconds = backoffBase
+                        , queueBackoffMaxSeconds = backoffMax
+                        , queueDrainTimeoutSeconds = drainSecs
+                        }
+                  else Left crossErrs
+
+decodeQueueNames :: [Text] -> EnvReader [Text]
+decodeQueueNames fallback = EnvReader $ \src ->
+  case src.lookupConfigKey "QUEUE_NAMES" of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      let trimmed = T.strip raw
+       in if T.null trimmed
+            then
+              Left
+                ( mkErr
+                    InvalidEnvValue
+                    "QUEUE_NAMES"
+                    kind
+                    "comma-separated queue names matching ^[a-z0-9_.:-]+$ (1..64 chars each)"
+                    "QUEUE_NAMES must list at least one queue name"
+                    False
+                )
+            else
+              let entries = map T.strip (T.splitOn "," trimmed)
+                  validateOne q
+                    | isValidQueueName q = Right q
+                    | otherwise =
+                        Left
+                          ( mkErr
+                              InvalidEnvValue
+                              "QUEUE_NAMES"
+                              kind
+                              "comma-separated queue names matching ^[a-z0-9_.:-]+$ (1..64 chars each)"
+                              ("Invalid queue name in QUEUE_NAMES: " <> T.pack (show q))
+                              False
+                          )
+                  results = map validateOne entries
+                  errs = concat [e | Left e <- results]
+                  ok = [q | Right q <- results]
+               in if null errs
+                    then Right ok
+                    else Left errs
+
+isValidQueueName :: Text -> Bool
+isValidQueueName q =
+  not (T.null q)
+    && T.length q <= 64
+    && T.all isAllowedQueueChar q
+  where
+    isAllowedQueueChar c =
+      isAsciiLower c || isDigit c || c == '_' || c == '.' || c == ':' || c == '-'
+
 loadCoreConfig :: Maybe FilePath -> IO (Either [ConfigError] CoreConfig)
 loadCoreConfig mEnvPath = do
   srcResult <- loadConfigSource mEnvPath
@@ -1956,6 +2115,17 @@ computeConfigFingerprint cfg =
           , TE.encodeUtf8 cfg.mail.mailFromAddress
           , TE.encodeUtf8 cfg.mail.mailFromName
           , BS8.pack cfg.mail.mailCaptureDir
+          , BS8.pack (show cfg.queue.queueWorkersEnabled)
+          , TE.encodeUtf8 (T.intercalate "," cfg.queue.queueNames)
+          , BS8.pack (show cfg.queue.queueWorkerConcurrency)
+          , BS8.pack (show cfg.queue.queuePollIntervalMs)
+          , BS8.pack (show cfg.queue.queueLeaseSeconds)
+          , BS8.pack (show cfg.queue.queueHeartbeatSeconds)
+          , BS8.pack (show cfg.queue.queueDefaultMaxAttempts)
+          , BS8.pack (show cfg.queue.queueDefaultTimeoutSeconds)
+          , BS8.pack (show cfg.queue.queueBackoffBaseSeconds)
+          , BS8.pack (show cfg.queue.queueBackoffMaxSeconds)
+          , BS8.pack (show cfg.queue.queueDrainTimeoutSeconds)
           ]
    in ConfigFingerprint (convertToBase Base16 (hashWith SHA256 raw))
 
@@ -2015,5 +2185,18 @@ renderRedactedSummary cfg =
     , "  mailFromAddress: " <> cfg.mail.mailFromAddress
     , "  mailFromName:    " <> cfg.mail.mailFromName
     , "  mailCaptureDir:  " <> T.pack cfg.mail.mailCaptureDir
+    , "  queueWorkers:    " <> T.pack (show cfg.queue.queueWorkersEnabled)
+    , "  queueNames:      " <> T.intercalate "," cfg.queue.queueNames
+    , "  queueConcur:     " <> T.pack (show cfg.queue.queueWorkerConcurrency)
+    , "  queuePollMs:     " <> T.pack (show cfg.queue.queuePollIntervalMs)
+    , "  queueLease:      " <> T.pack (show cfg.queue.queueLeaseSeconds)
+    , "  queueHeartbeat:  " <> T.pack (show cfg.queue.queueHeartbeatSeconds)
+    , "  queueMaxAtt:     " <> T.pack (show cfg.queue.queueDefaultMaxAttempts)
+    , "  queueTimeout:    " <> T.pack (show cfg.queue.queueDefaultTimeoutSeconds)
+    , "  queueBackoff:    "
+        <> T.pack (show cfg.queue.queueBackoffBaseSeconds)
+        <> ".."
+        <> T.pack (show cfg.queue.queueBackoffMaxSeconds)
+    , "  queueDrain:      " <> T.pack (show cfg.queue.queueDrainTimeoutSeconds)
     , "  logLevel:        " <> T.pack (show cfg.logLevel)
     ]

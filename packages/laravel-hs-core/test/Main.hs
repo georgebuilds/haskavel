@@ -7,6 +7,7 @@ import Laravel.ConfigSpec qualified as ConfigSpec
 import Laravel.Core.DevSpec qualified as DevSpec
 import Laravel.DataHelpersSpec qualified as DataHelpersSpec
 import Laravel.ExtensionSpec qualified as ExtensionSpec
+import Laravel.JobsSpec qualified as JobsSpec
 import Laravel.LifecycleSpec qualified as LifecycleSpec
 import Laravel.MailSpec qualified as MailSpec
 import Laravel.PolicySpec qualified as PolicySpec
@@ -30,6 +31,7 @@ main = hspec $ do
   DevSpec.spec
   DataHelpersSpec.spec
   ExtensionSpec.spec
+  JobsSpec.spec
   LifecycleSpec.spec
   MailSpec.spec
   PolicySpec.spec
