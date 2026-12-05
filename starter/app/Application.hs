@@ -8,6 +8,7 @@ module Application (
   starterRegistry,
   starterExtensions,
   starterAppMounts,
+  starterPrincipalLoader,
   acquireStarterAppEnv,
   buildStarterAppEnv,
   buildWaiApplication,
@@ -33,12 +34,15 @@ import Config (
  )
 import Data.Aeson (Value, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
+import Data.Pool (Pool)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Word (Word64)
 import Database.Persist (EntityDef)
+import Database.Persist.Sql (SqlBackend)
+import Http.Controllers.Auth qualified as AuthController
 import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
 import Http.Controllers.Posts qualified as PostsController
 import Laravel.Config (
@@ -53,11 +57,11 @@ import Laravel.Core.App (
   AppEnv (..),
   AppM,
   AppResources (..),
+  PrincipalLoader,
   RequestContext (..),
   WebM,
   acquireCoreResources,
   acquireExtensions,
-  hoistAppMToHandler,
   hoistWebMToHandler,
   mkRequestContext,
  )
@@ -71,7 +75,7 @@ import Laravel.Core.Lifecycle (
   withMaxRequestBody,
   withRequestTimeout,
  )
-import Laravel.Data.Tx (TxM)
+import Laravel.Data.Tx (TxM, runTxPool)
 import Laravel.Extension (
   Extension (..),
   ExtensionError,
@@ -94,10 +98,12 @@ import Laravel.Views (
  )
 import Models.Accounts qualified as Accounts
 import Models.Publishing qualified as Publishing
-import Network.HTTP.Types (hContentType, status200)
+import Network.HTTP.Types (hContentType, methodGet, status200)
 import Network.Wai qualified as Wai
-import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiRouteInventory)
+import Routes.Api (ApiRoutes (..), AuthApiRoutes (..), PostsApiRoutes (..), apiRouteInventory)
 import Routes.Web (
+  AuthWebRoutes (..),
+  HtmlAuthRoutes (..),
   HtmlPostsWebRoutes (..),
   PostsWebRoutes (..),
   WebRoutes (..),
@@ -154,6 +160,29 @@ starterExtensions =
     Left errs -> error ("Invalid starter extension configuration: " <> show errs)
     Right reg -> reg
 
+starterPrincipalLoader :: Maybe (Pool SqlBackend) -> PrincipalLoader
+starterPrincipalLoader mPool acctId =
+  case mPool of
+    Nothing -> pure Nothing
+    Just pool -> do
+      res <- runTxPool pool (Right @() <$> Accounts.loadPrincipalByAccountIdTx acctId)
+      pure (either (\() -> Nothing) id res)
+
+combinePrincipalLoader :: AppEnv -> AppEnv
+combinePrincipalLoader env =
+  case env.dbPool of
+    Nothing -> env
+    Just _ ->
+      let existing = env.principalLoader
+          dbLoader = starterPrincipalLoader env.dbPool
+       in env
+            { principalLoader = \acctId -> do
+                mFound <- existing acctId
+                case mFound of
+                  Just p -> pure (Just p)
+                  Nothing -> dbLoader acctId
+            }
+
 internalPingApp :: Wai.Application
 internalPingApp req respond =
   respond $
@@ -202,6 +231,9 @@ buildStarterAppEnv resources = do
       , mailer = mailer
       , storage = storage
       , sessionStore = resources.sessionStore
+      , passwordHasher = resources.passwordHasher
+      , loginThrottle = resources.loginThrottle
+      , principalLoader = starterPrincipalLoader resources.dbPool
       , shutdown = resources.shutdown
       , assetVersion = resources.assetVersion
       }
@@ -223,6 +255,8 @@ acquireStarterAppEnv scope cfg = do
           , configFingerprint = resources.configFingerprint
           , dbPool = resources.dbPool
           , sessionStore = resources.sessionStore
+          , passwordHasher = resources.passwordHasher
+          , loginThrottle = resources.loginThrottle
           , logger = resources.logger
           , shutdown = resources.shutdown
           , assetVersion = resolvedAssetVer
@@ -237,7 +271,22 @@ webRoutesServer ::
   WebRoutes (AsServerT WebM)
 webRoutesServer postStore viewRt =
   WebRoutes
-    { posts =
+    { auth =
+        AuthWebRoutes
+          { loginPage = AuthController.showLogin
+          , loginSubmit = AuthController.submitLogin
+          , registerPage = AuthController.showRegister
+          , registerSubmit = AuthController.submitRegister
+          , logout = AuthController.submitLogout
+          , verifyNotice = AuthController.showVerifyEmail
+          , verifyConsume = AuthController.consumeVerifyEmail
+          , verifyResend = AuthController.resendVerifyEmail
+          , forgotPage = AuthController.showForgotPassword
+          , forgotSubmit = AuthController.submitForgotPassword
+          , resetPage = AuthController.showResetPassword
+          , resetSubmit = AuthController.submitResetPassword
+          }
+    , posts =
         PostsWebRoutes
           { index = PostsController.index postStore viewRt
           , create = PostsController.create
@@ -245,6 +294,21 @@ webRoutesServer postStore viewRt =
           , edit = PostsController.edit postStore
           , update = PostsController.update postStore
           , destroy = PostsController.destroy postStore
+          }
+    , htmlAuth =
+        HtmlAuthRoutes
+          { loginPage = AuthController.htmlShowLogin viewRt
+          , loginSubmit = AuthController.htmlSubmitLogin viewRt
+          , registerPage = AuthController.htmlShowRegister viewRt
+          , registerSubmit = AuthController.htmlSubmitRegister viewRt
+          , logout = AuthController.htmlSubmitLogout
+          , verifyNotice = AuthController.htmlShowVerifyEmail viewRt
+          , verifyConsume = AuthController.htmlConsumeVerifyEmail
+          , verifyResend = AuthController.htmlResendVerifyEmail
+          , forgotPage = AuthController.htmlShowForgotPassword viewRt
+          , forgotSubmit = AuthController.htmlSubmitForgotPassword viewRt
+          , resetPage = AuthController.htmlShowResetPassword viewRt
+          , resetSubmit = AuthController.htmlSubmitResetPassword viewRt
           }
     , htmlPosts =
         HtmlPostsWebRoutes
@@ -256,10 +320,15 @@ webRoutesServer postStore viewRt =
           }
     }
 
-apiRoutesServer :: PostsController.PostStore -> ApiRoutes (AsServerT AppM)
+apiRoutesServer :: PostsController.PostStore -> ApiRoutes (AsServerT WebM)
 apiRoutesServer postStore =
   ApiRoutes
-    { posts =
+    { auth =
+        AuthApiRoutes
+          { me = AuthController.apiMe
+          , login = AuthController.apiLogin
+          }
+    , posts =
         PostsApiRoutes
           { show = PostsController.apiShow postStore
           , patch = PostsController.apiPatch postStore
@@ -279,8 +348,9 @@ buildWaiApplicationWithViews ::
   [Extension] ->
   [MountedWai] ->
   IO Wai.Application
-buildWaiApplicationWithViews env viewRt extensions appMounts = do
-  let extMounts = concatMap (.extRoutes) extensions
+buildWaiApplicationWithViews rawEnv viewRt extensions appMounts = do
+  let env = combinePrincipalLoader rawEnv
+      extMounts = concatMap (.extRoutes) extensions
       hasBuildMount = any (\m -> m.mountPrefix == ["build"]) (extMounts <> appMounts)
       viteMountList =
         if hasBuildMount
@@ -306,37 +376,50 @@ buildWaiApplicationWithViews env viewRt extensions appMounts = do
             , companionHtml = mComp
             }
       primaryServantApp :: Wai.Application
-      primaryServantApp req respond = do
-        reqCtx <- mkRequestContext env req
-        let runtime =
-              InertiaRuntime
-                { assetVersion = env.assetVersion
-                , sessionHandle = reqCtx.sessionHandle
-                , csrfToken = reqCtx.csrfToken
-                , principal = reqCtx.principal
-                , extraSharedProps = const (pure KM.empty)
-                , secureCookies = env.config.appEnv == Production
-                , htmlCompanionShell = const (pure Nothing)
-                , renderRootShell = renderShell
-                }
-            ctx = runtime :. EmptyContext
-            ctxProxy = Proxy :: Proxy '[InertiaRuntime]
-            webServer :: ServerT (NamedRoutes WebRoutes) Handler
-            webServer =
-              hoistServerWithContext
-                (Proxy @(NamedRoutes WebRoutes))
-                ctxProxy
-                (hoistWebMToHandler env reqCtx)
-                (webRoutesServer postStore viewRt)
-            apiServer :: ServerT (NamedRoutes ApiRoutes) Handler
-            apiServer =
-              hoistServerWithContext
-                (Proxy @(NamedRoutes ApiRoutes))
-                ctxProxy
-                (hoistAppMToHandler env)
-                (apiRoutesServer postStore)
-            rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
-        serveWithContext (Proxy @RootApi) ctx rootServer req respond
+      primaryServantApp req respond
+        | Wai.requestMethod req == methodGet && Wai.pathInfo req == ["healthz"] =
+            respond $
+              Wai.responseLBS
+                status200
+                [(hContentType, "application/json; charset=utf-8")]
+                (encode (object ["status" .= ("ok" :: Text), "app" .= env.config.appName]))
+        | Wai.requestMethod req == methodGet && Wai.pathInfo req == ["api", "health"] =
+            respond $
+              Wai.responseLBS
+                status200
+                [(hContentType, "application/json; charset=utf-8")]
+                (encode (object ["status" .= ("ok" :: Text)]))
+        | otherwise = do
+            reqCtx <- mkRequestContext env req
+            let runtime =
+                  InertiaRuntime
+                    { assetVersion = env.assetVersion
+                    , sessionHandle = reqCtx.sessionHandle
+                    , csrfToken = reqCtx.csrfToken
+                    , principal = reqCtx.principal
+                    , extraSharedProps = const (pure KM.empty)
+                    , secureCookies = env.config.appEnv == Production
+                    , htmlCompanionShell = const (pure Nothing)
+                    , renderRootShell = renderShell
+                    }
+                ctx = runtime :. EmptyContext
+                ctxProxy = Proxy :: Proxy '[InertiaRuntime]
+                webServer :: ServerT (NamedRoutes WebRoutes) Handler
+                webServer =
+                  hoistServerWithContext
+                    (Proxy @(NamedRoutes WebRoutes))
+                    ctxProxy
+                    (hoistWebMToHandler env reqCtx)
+                    (webRoutesServer postStore viewRt)
+                apiServer :: ServerT (NamedRoutes ApiRoutes) Handler
+                apiServer =
+                  hoistServerWithContext
+                    (Proxy @(NamedRoutes ApiRoutes))
+                    ctxProxy
+                    (hoistWebMToHandler env reqCtx)
+                    (apiRoutesServer postStore)
+                rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
+            serveWithContext (Proxy @RootApi) ctx rootServer req respond
   pure
     $ withMaxRequestBody env.config.server.maxRequestBodyBytes
       . withRequestTimeout env.config.server.requestTimeout env.logger

@@ -46,9 +46,14 @@ import Database.Persist.Postgresql (SqlBackend, createPostgresqlPool)
 import Database.PostgreSQL.Simple qualified as PG
 import Database.PostgreSQL.Simple.Types (Identifier (..))
 import GHC.Stack (HasCallStack)
-import Laravel.Config (CoreConfig (..), PoolConfig (..))
+import Laravel.Auth.Throttle (postgresLoginThrottle)
+import Laravel.Config (AuthConfig (..), CoreConfig (..), PoolConfig (..), SessionDriver (..))
 import Laravel.Config.Secret (DatabaseUrl, exposeDatabaseUrl, mkDatabaseUrl)
-import Laravel.Core.App (AppEnv (..))
+import Laravel.Core.App (
+  AppEnv (..),
+  sessionConfigFromCore,
+  throttleConfigFromCore,
+ )
 import Laravel.Data.Migrations (
   MigrationConfig (..),
   MigrationSource (..),
@@ -57,6 +62,7 @@ import Laravel.Data.Migrations (
 import Laravel.Data.Tx (TxM)
 import Laravel.Data.Tx.Internal (runRollbackTxOnBackend)
 import Laravel.Test.Fakes (TestHandles, mkTestAppEnv)
+import Laravel.Web.Session (postgresSessionStore)
 import System.Directory (doesDirectoryExist)
 import System.Environment (lookupEnv)
 import System.Log.FastLogger (LogStr, fromLogStr)
@@ -273,7 +279,10 @@ withIsolatedDbTest cfg specBody =
                       , stripeCount = baseEnv.config.pool.stripeCount
                       }
                 , logLevel = baseEnv.config.logLevel
+                , auth = baseEnv.config.auth {sessionDriver = SessionDriverPostgres}
                 }
+            pgSessions = postgresSessionStore pool baseEnv.clock (sessionConfigFromCore updatedCoreCfg)
+            pgThrottle = postgresLoginThrottle pool baseEnv.clock (throttleConfigFromCore updatedCoreCfg)
             env =
               AppEnv
                 { config = updatedCoreCfg
@@ -282,7 +291,10 @@ withIsolatedDbTest cfg specBody =
                 , logger = baseEnv.logger
                 , mailer = baseEnv.mailer
                 , storage = baseEnv.storage
-                , sessionStore = baseEnv.sessionStore
+                , sessionStore = pgSessions
+                , passwordHasher = baseEnv.passwordHasher
+                , loginThrottle = pgThrottle
+                , principalLoader = baseEnv.principalLoader
                 , shutdown = baseEnv.shutdown
                 , assetVersion = baseEnv.assetVersion
                 }

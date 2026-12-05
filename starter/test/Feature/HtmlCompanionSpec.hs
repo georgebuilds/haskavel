@@ -8,26 +8,33 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Database.Persist (insert)
 import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
+import Laravel.Auth.Password (emptyPasswordHash)
 import Laravel.Config (
   ConfigError (..),
   ConfigErrorKind (..),
   CoreConfig (..),
   configSourceFromList,
  )
-import Laravel.Core.App (AppEnv (..))
+import Laravel.Core.App (AppEnv (..), runAppM, sessionConfigFromCore)
+import Laravel.Data (runSql, transaction_)
+import Laravel.Services (Clock (..))
 import Laravel.Test (
   TestDbEnv (..),
+  actingAsPrincipal,
   assertHtmlContains,
   assertHtmlNotContains,
   extractCookiePair,
   extractHiddenToken,
   mkTestAppEnv,
+  testAuthorPrincipal,
   withHtmxHeaders,
   withIsolatedTestDb,
  )
 import Laravel.Views (hHxRedirect)
 import Laravel.Web.Session (putFlashSuccess, resolveOrInitSession)
+import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Network.HTTP.Types (
   Header,
   hContentType,
@@ -103,14 +110,15 @@ spec = do
 
         -- In Development mode, DEV_RUNTIME_TEMPLATES=1 renders edit-runtime.hamlet
         runtimeTemplatePath <- resolveRuntimeTemplatePath
-        (env, _) <- mkTestAppEnv
+        (baseEnv, _) <- mkTestAppEnv
+        (env, authCookie, _) <- actingAsPrincipal testAuthorPrincipal baseEnv
         let devRuntimeView =
               defaultStarterViewRuntime
                 { devRuntimeTemplates = True
                 , runtimeEditTemplatePath = runtimeTemplatePath
                 }
         app <- mkStarterWaiAppWithViews env devRuntimeView
-        resp <- sendReq app methodGet "/html/posts/9007199254740993/edit" [] ""
+        resp <- sendReq app methodGet "/html/posts/9007199254740993/edit" [(hCookie, authCookie)] ""
         simpleStatus resp `shouldBe` status200
         assertHtmlContains "data-marker=\"hamlet-runtime-v1\"" resp
         assertHtmlContains "Laravel Haskell Starter Post" resp
@@ -118,17 +126,31 @@ spec = do
   describe "Feature.HtmlCompanionSpec Postgres (HT-01..HT-04, XSS-01..XSS-06)" $ do
     it "verifies HT-01..HT-04 full Hamlet layout, bare HTMX fragments, 422 validation, and HX-Redirect" $
       withIsolatedTestDb 4 $ \tenv -> do
-        app <- mkStarterWaiAppWithViews tenv.appEnv defaultStarterViewRuntime
+        now <- tenv.appEnv.clock.nowUtc
+        let acctRec =
+              AccountRecord
+                { accountRecordEmail = "html-companion@example.test"
+                , accountRecordDisplayName = "Starter Author"
+                , accountRecordRoleTag = "author"
+                , accountRecordPasswordHash = emptyPasswordHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
+                , accountRecordCreatedAt = now
+                }
+        acctKey <- runAppM tenv.appEnv (transaction_ (runSql (insert acctRec)))
+        (authedEnv, authCookie, _) <-
+          actingAsPrincipal (accountRecordToPrincipal acctKey acctRec Nothing) tenv.appEnv
+        app <- mkStarterWaiAppWithViews authedEnv defaultStarterViewRuntime
 
         -- HT-01: Full GET /html/posts and GET /html/posts/create include DOCTYPE, Vite tags, typed links, CSRF token
-        rIndex <- sendReq app methodGet "/html/posts" [] ""
+        rIndex <- sendReq app methodGet "/html/posts" [(hCookie, authCookie)] ""
         simpleStatus rIndex `shouldBe` status200
         assertHtmlContains "<!DOCTYPE html>" rIndex
         assertHtmlContains "http://127.0.0.1:5173/@vite/client" rIndex
         assertHtmlContains "data-empty-state=\"posts\"" rIndex
         assertHtmlContains "href=\"/html/posts/create\"" rIndex
 
-        rCreate <- sendReq app methodGet "/html/posts/create" [] ""
+        rCreate <- sendReq app methodGet "/html/posts/create" [(hCookie, authCookie)] ""
         simpleStatus rCreate `shouldBe` status200
         let (mCookie, _) = extractCookiePair (simpleHeaders rCreate)
             createHtml = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rCreate))
@@ -230,23 +252,38 @@ spec = do
         lookup hHxRedirect (simpleHeaders rOkHtmx) `shouldBe` Just editLoc
 
         -- Missing record returns clean 404 layout / bare HTMX 404
-        r404Full <- sendReq app methodGet "/html/posts/999999/edit" [] ""
+        r404Full <- sendReq app methodGet "/html/posts/999999/edit" [(hCookie, cookieVal)] ""
         simpleStatus r404Full `shouldBe` status404
         assertHtmlContains "<!DOCTYPE html>" r404Full
         assertHtmlContains "404 Not Found" r404Full
 
-        r404Htmx <- sendReq app methodGet "/html/posts/999999/edit" (withHtmxHeaders []) ""
+        r404Htmx <-
+          sendReq app methodGet "/html/posts/999999/edit" (withHtmxHeaders [(hCookie, cookieVal)]) ""
         simpleStatus r404Htmx `shouldBe` status404
         assertHtmlNotContains "<!DOCTYPE" r404Htmx
         assertHtmlContains "404 Not Found" r404Htmx
 
     it "verifies XSS-01, XSS-02, XSS-03, XSS-04, and XSS-06 automatic escaping across Hamlet templates" $
       withIsolatedTestDb 4 $ \tenv -> do
+        now <- tenv.appEnv.clock.nowUtc
+        let acctRec =
+              AccountRecord
+                { accountRecordEmail = "html-xss@example.test"
+                , accountRecordDisplayName = "Starter Author"
+                , accountRecordRoleTag = "author"
+                , accountRecordPasswordHash = emptyPasswordHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
+                , accountRecordCreatedAt = now
+                }
+        acctKey <- runAppM tenv.appEnv (transaction_ (runSql (insert acctRec)))
+        (authedEnv, authCookie, _) <-
+          actingAsPrincipal (accountRecordToPrincipal acctKey acctRec Nothing) tenv.appEnv
         -- Configure postsPerPage = 1 so pagination link renders @?{(RouteHtmlPostsIndex, [("search", ...), ("page", "2")])}
         let viewRt = defaultStarterViewRuntime {postsPerPage = 1}
-        app <- mkStarterWaiAppWithViews tenv.appEnv viewRt
+        app <- mkStarterWaiAppWithViews authedEnv viewRt
 
-        rCreate <- sendReq app methodGet "/html/posts/create" [] ""
+        rCreate <- sendReq app methodGet "/html/posts/create" [(hCookie, authCookie)] ""
         (cookieVal, tokenTxt) <-
           case ( extractCookiePair (simpleHeaders rCreate)
                , extractHiddenToken (TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rCreate)))
@@ -326,7 +363,13 @@ spec = do
 
         -- XSS-06: Flash banner escapes <b>injected</b> inside role="status" and field errors escape inside role="alert"
         let sessReq = Wai.defaultRequest {Wai.requestHeaders = [(hCookie, cookieVal)]}
-        (sh, _) <- resolveOrInitSession tenv.appEnv.sessionStore tenv.appEnv.config.sessionSecret sessReq
+        (sh, _) <-
+          resolveOrInitSession
+            tenv.appEnv.sessionStore
+            tenv.appEnv.config.sessionSecret
+            (sessionConfigFromCore tenv.appEnv.config)
+            Nothing
+            sessReq
         putFlashSuccess sh "<b>injected</b>"
         rFlashXss <- sendReq app methodGet "/html/posts" [(hCookie, cookieVal)] ""
         simpleStatus rFlashXss `shouldBe` status200

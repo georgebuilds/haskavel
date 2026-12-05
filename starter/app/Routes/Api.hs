@@ -1,5 +1,6 @@
 module Routes.Api (
   ApiRoutes (..),
+  AuthApiRoutes (..),
   PostsApiRoutes (..),
   apiLinks,
   apiRouteInventory,
@@ -9,14 +10,24 @@ import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Domain.Posts (PostId)
 import GHC.Generics (Generic)
+import Http.Requests.Auth (CurrentUserDto, LoginInput)
 import Http.Requests.StorePost (PostDto, UpdatePostInput)
 import Laravel.Contract (ViaContract)
 import Laravel.Routing (RouteMeta (..), renderRelativeLink, routeInventory)
-import Servant.API (Capture, Get, JSON, NamedRoutes, Patch, ReqBody, (:-), (:>))
+import Servant.API (Capture, Get, JSON, NamedRoutes, Patch, Post, ReqBody, (:-), (:>))
 import Servant.Links (AsLink, allFieldLinks')
 
 data ApiRoutes mode = ApiRoutes
-  { posts :: mode :- "api" :> "posts" :> NamedRoutes PostsApiRoutes
+  { auth :: mode :- "api" :> "auth" :> NamedRoutes AuthApiRoutes
+  , posts :: mode :- "api" :> "posts" :> NamedRoutes PostsApiRoutes
+  }
+  deriving stock (Generic)
+
+data AuthApiRoutes mode = AuthApiRoutes
+  { me :: mode :- "me" :> Get '[JSON] (ViaContract CurrentUserDto)
+  , login ::
+      mode
+        :- "login" :> ReqBody '[JSON] (ViaContract LoginInput) :> Post '[JSON] (ViaContract CurrentUserDto)
   }
   deriving stock (Generic)
 

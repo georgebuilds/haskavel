@@ -12,6 +12,7 @@ build-type:    Simple
 extra-source-files:
   .env.example
   database/migrations/*.sql
+  resources/views/auth/*.hamlet
   resources/views/layouts/*.hamlet
   resources/views/partials/*.hamlet
   resources/views/posts/*.hamlet
@@ -51,14 +52,21 @@ library
     Config
     Database.Seeders.Starter
     Dev
+    Domain.Accounts
     Domain.Posts
+    Http.Controllers.Auth
     Http.Controllers.Posts
+    Http.Requests.Auth
     Http.Requests.StorePost
+    Mail.ResetPassword
+    Mail.VerifyEmail
+    Mail.Welcome
     Models.Accounts
     Models.Publishing
     Policies.Post
     Routes.Api
     Routes.Web
+    Views.Auth
     Views.InertiaRoot
     Views.Posts
     Views.Routes
@@ -123,6 +131,7 @@ test-suite application-test
   other-modules:
     AppMonadSpec
     Factories.Publishing
+    Feature.AuthFeatureSpec
     Feature.CompileFailSpec
     Feature.CrossPathConsistencySpec
     Feature.DataLayerSpec

@@ -36,6 +36,7 @@ import Data.Maybe (fromMaybe)
 import Data.Ord (Down (..))
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import Data.Time (Day, UTCTime (..), fromGregorian, secondsToDiffTime)
 import Data.Time.Format.ISO8601 (iso8601Show)
 import Database.Persist (Entity (..), delete, get, insert, replace, selectFirst)
@@ -69,6 +70,7 @@ import Http.Requests.StorePost (
   validateUpdatePost,
  )
 import Laravel.Auth (Principal (..))
+import Laravel.Auth.Password (emptyPasswordHash)
 import Laravel.Config (AppEnvMode (Production), CoreConfig (..))
 import Laravel.Contract (Patch (..), ViaContract (..))
 import Laravel.Core.App (
@@ -84,6 +86,11 @@ import Laravel.Core.App (
   flashOldInput,
   flashSuccess,
   liftApp,
+  requireAuthenticatedApi,
+  requireAuthenticatedBrowser,
+  requireAuthenticatedWeb,
+  requireVerifiedBrowser,
+  requireVerifiedWeb,
  )
 import Laravel.Data (
   OffsetPage (..),
@@ -110,10 +117,9 @@ import Laravel.Views (
  )
 import Laravel.Web.Session (
   FlashBag (..),
-  SessionHandle (..),
   checkRequestOrFormCsrf,
   popFlashBag,
-  sessionSetCookieHeaders,
+  sessionSetCookieHeadersFromHandle,
  )
 import Models.Accounts (AccountRecord (..), AccountRecordId)
 import Models.Publishing (
@@ -128,7 +134,14 @@ import Models.Publishing (
 import Network.HTTP.Types (Header, mkStatus, status200, status422)
 import Network.Wai qualified as Wai
 import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiLinks)
-import Routes.Web (HtmlPostsWebRoutes (..), PostsWebRoutes (..), WebRoutes (..), webLinks)
+import Routes.Web (
+  AuthWebRoutes (..),
+  HtmlAuthRoutes (..),
+  HtmlPostsWebRoutes (..),
+  PostsWebRoutes (..),
+  WebRoutes (..),
+  webLinks,
+ )
 import Text.Blaze.Html5 qualified as H
 import Text.Read (readMaybe)
 import Views.Posts (
@@ -270,12 +283,18 @@ normalizeSearch mSearch =
 resolveOrCreateDefaultAuthorTx :: Maybe Principal -> UTCTime -> TxM AccountRecordId
 resolveOrCreateDefaultAuthorTx mPrincipal now = do
   mByPrincipal <-
-    case mPrincipal >>= (\p -> readMaybe @Int64 (T.unpack p.principalId)) of
+    case mPrincipal >>= (.principalAccountId) of
       Just uid -> do
         let key = toSqlKey uid
         mAcct <- runSql (get key)
         pure (fmap (const key) mAcct)
-      Nothing -> pure Nothing
+      Nothing ->
+        case mPrincipal >>= (\p -> readMaybe @Int64 (T.unpack p.principalId)) of
+          Just uid -> do
+            let key = toSqlKey uid
+            mAcct <- runSql (get key)
+            pure (fmap (const key) mAcct)
+          Nothing -> pure Nothing
   case mByPrincipal of
     Just k -> pure k
     Nothing -> do
@@ -289,6 +308,9 @@ resolveOrCreateDefaultAuthorTx mPrincipal now = do
                 { accountRecordEmail = "author@example.test"
                 , accountRecordDisplayName = "Starter Author"
                 , accountRecordRoleTag = "author"
+                , accountRecordPasswordHash = emptyPasswordHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
                 , accountRecordCreatedAt = now
                 }
 
@@ -576,11 +598,13 @@ index ::
   Maybe Int ->
   WebM (Page "Posts/Index" PostsIndexProps)
 index postStore viewRt mSearch mPage = do
+  _ <- requireAuthenticatedBrowser webLinks.auth.loginPage
   props <- liftApp (loadPostsPageService postStore viewRt.postsPerPage mSearch mPage)
   pure (page props)
 
 create :: WebM (Page "Posts/Create" PostCreateProps)
-create =
+create = do
+  _ <- requireVerifiedBrowser webLinks.auth.loginPage webLinks.auth.verifyNotice
   pure $
     page
       PostCreateProps
@@ -589,19 +613,20 @@ create =
         }
 
 store :: PostStore -> CreatePostInput -> WebM BrowserAction
-store postStore rawInput =
+store postStore rawInput = do
+  principal <- requireVerifiedBrowser webLinks.auth.loginPage webLinks.auth.verifyNotice
   case validateCreatePost rawInput of
     Left fieldErrors -> do
       flashErrors fieldErrors
       redirectSeeOther webLinks.posts.create
     Right vc -> do
-      reqCtx <- askRequestContext
-      created <- liftApp (createPostService postStore reqCtx.principal vc)
+      created <- liftApp (createPostService postStore (Just principal) vc)
       flashSuccess "Post created."
       redirectSeeOther (webLinks.posts.edit created.id)
 
 edit :: PostStore -> PostId -> WebM (Page "Posts/Edit" PostEditProps)
 edit postStore pid = do
+  _ <- requireAuthenticatedBrowser webLinks.auth.loginPage
   dto <- liftApp (requirePostByIdService postStore pid)
   pure $
     page
@@ -612,7 +637,8 @@ edit postStore pid = do
         }
 
 update :: PostStore -> PostId -> UpdatePostInput -> WebM BrowserAction
-update postStore pid rawInput =
+update postStore pid rawInput = do
+  _ <- requireAuthenticatedBrowser webLinks.auth.loginPage
   case validateUpdatePost rawInput of
     Left fieldErrors -> do
       flashErrors fieldErrors
@@ -624,6 +650,7 @@ update postStore pid rawInput =
 
 destroy :: PostStore -> PostId -> WebM BrowserAction
 destroy postStore pid = do
+  _ <- requireAuthenticatedBrowser webLinks.auth.loginPage
   existed <- liftApp (deletePostService postStore pid)
   if existed
     then do
@@ -637,13 +664,10 @@ webCookieHeaders :: WebM [Header]
 webCookieHeaders = do
   env <- askAppEnv
   reqCtx <- askRequestContext
-  let sh = reqCtx.sessionHandle
-  pure $
-    sessionSetCookieHeaders
-      (env.config.appEnv == Production)
-      sh.secret
-      sh.sessionId
-      reqCtx.csrfToken
+  liftIO (sessionSetCookieHeadersFromHandle (env.config.appEnv == Production) reqCtx.sessionHandle)
+
+currentHtmlPath :: Wai.Request -> Text
+currentHtmlPath req = TE.decodeUtf8Lenient (Wai.rawPathInfo req <> Wai.rawQueryString req)
 
 flatFieldErrorsFromBag :: FlashBag -> Map Text Text
 flatFieldErrorsFromBag bag =
@@ -666,69 +690,85 @@ htmlIndex ::
   WebM HtmlResponse
 htmlIndex postStore viewRt mSearch mPage = do
   reqCtx <- askRequestContext
-  cookieHdrs <- webCookieHeaders
-  (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
-  props <- liftApp (loadPostsPageService postStore viewRt.postsPerPage mSearch mPage)
-  let rows =
-        [ PostSummaryRow
-            { postId = item.id
-            , title = item.title
-            , subtitle = item.subtitle
-            , authorName = item.authorName
-            , status = item.status
-            , wordBudget = item.wordBudget
-            , updatedAtText = formatUtcIso item.updatedAt
-            }
-        | item <- props.posts
-        ]
-      vm =
-        PostsIndexViewModel
-          { posts = rows
-          , searchQuery = props.filters.search
-          , currentPage = props.pagination.currentPage
-          , totalPages = props.pagination.totalPages
-          , totalCount = props.pagination.totalCount
-          , hasPrevPage = props.pagination.hasPrevPage
-          , hasNextPage = props.pagination.hasNextPage
-          , csrfToken = csrf
-          , flashBanner = flashBannerFromBag bag
-          , viteConfig = viewRt.viteConfig
-          , viteManifest = viewRt.viteManifest
-          }
-  pure $
-    renderHtmxOrLayout
-      reqCtx.isHtmxRequest
-      status200
-      cookieHdrs
-      (renderPostsIndex vm)
-      (renderPostsIndexFragment vm)
+  authChk <- requireAuthenticatedWeb webLinks.htmlAuth.loginPage (currentHtmlPath reqCtx.rawRequest)
+  case authChk of
+    Left loginPath -> do
+      cookieHdrs <- webCookieHeaders
+      pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs loginPath)
+    Right _ -> do
+      cookieHdrs <- webCookieHeaders
+      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      props <- liftApp (loadPostsPageService postStore viewRt.postsPerPage mSearch mPage)
+      let rows =
+            [ PostSummaryRow
+                { postId = item.id
+                , title = item.title
+                , subtitle = item.subtitle
+                , authorName = item.authorName
+                , status = item.status
+                , wordBudget = item.wordBudget
+                , updatedAtText = formatUtcIso item.updatedAt
+                }
+            | item <- props.posts
+            ]
+          vm =
+            PostsIndexViewModel
+              { posts = rows
+              , searchQuery = props.filters.search
+              , currentPage = props.pagination.currentPage
+              , totalPages = props.pagination.totalPages
+              , totalCount = props.pagination.totalCount
+              , hasPrevPage = props.pagination.hasPrevPage
+              , hasNextPage = props.pagination.hasNextPage
+              , csrfToken = csrf
+              , flashBanner = flashBannerFromBag bag
+              , viteConfig = viewRt.viteConfig
+              , viteManifest = viewRt.viteManifest
+              }
+      pure $
+        renderHtmxOrLayout
+          reqCtx.isHtmxRequest
+          status200
+          cookieHdrs
+          (renderPostsIndex vm)
+          (renderPostsIndexFragment vm)
 
 htmlCreate :: StarterViewRuntime -> WebM HtmlResponse
 htmlCreate viewRt = do
   reqCtx <- askRequestContext
-  cookieHdrs <- webCookieHeaders
-  (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
-  let old = bag.oldInput
-      vm =
-        PostCreateViewModel
-          { titleText = fromMaybe "" (Map.lookup "title" old)
-          , subtitleText = fromMaybe "" (Map.lookup "subtitle" old)
-          , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" old)
-          , wordBudgetText = fromMaybe "1200" (Map.lookup "wordBudget" old)
-          , bodyText = fromMaybe "" (Map.lookup "body" old)
-          , csrfToken = csrf
-          , fieldErrors = flatFieldErrorsFromBag bag
-          , flashBanner = flashBannerFromBag bag
-          , viteConfig = viewRt.viteConfig
-          , viteManifest = viewRt.viteManifest
-          }
-  pure $
-    renderHtmxOrLayout
-      reqCtx.isHtmxRequest
-      status200
-      cookieHdrs
-      (renderCreatePost vm)
-      (renderCreatePostFragment vm)
+  authChk <-
+    requireVerifiedWeb
+      webLinks.htmlAuth.loginPage
+      webLinks.htmlAuth.verifyNotice
+      (currentHtmlPath reqCtx.rawRequest)
+  case authChk of
+    Left redirPath -> do
+      cookieHdrs <- webCookieHeaders
+      pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs redirPath)
+    Right _ -> do
+      cookieHdrs <- webCookieHeaders
+      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      let old = bag.oldInput
+          vm =
+            PostCreateViewModel
+              { titleText = fromMaybe "" (Map.lookup "title" old)
+              , subtitleText = fromMaybe "" (Map.lookup "subtitle" old)
+              , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" old)
+              , wordBudgetText = fromMaybe "1200" (Map.lookup "wordBudget" old)
+              , bodyText = fromMaybe "" (Map.lookup "body" old)
+              , csrfToken = csrf
+              , fieldErrors = flatFieldErrorsFromBag bag
+              , flashBanner = flashBannerFromBag bag
+              , viteConfig = viewRt.viteConfig
+              , viteManifest = viewRt.viteManifest
+              }
+      pure $
+        renderHtmxOrLayout
+          reqCtx.isHtmxRequest
+          status200
+          cookieHdrs
+          (renderCreatePost vm)
+          (renderCreatePostFragment vm)
 
 htmlCsrfFailure :: [Header] -> HtmlResponse
 htmlCsrfFailure cookieHdrs =
@@ -741,181 +781,206 @@ htmlStore :: PostStore -> StarterViewRuntime -> WebM HtmlResponse
 htmlStore postStore viewRt = do
   reqCtx <- askRequestContext
   rawReq <- askWaiRequest
-  cookieHdrs <- webCookieHeaders
-  rawBody <- liftIO (Wai.strictRequestBody rawReq)
-  let form = parseUrlEncodedForm rawBody
-  csrfOk <- liftIO (checkRequestOrFormCsrf reqCtx.sessionHandle rawReq (Map.lookup "_token" form))
-  if not csrfOk
-    then pure (htmlCsrfFailure cookieHdrs)
-    else case decodeCreatePostForm form >>= validateCreatePost of
-      Left fieldErrs ->
-        if reqCtx.isHtmxRequest
-          then
-            let vm =
-                  PostCreateViewModel
-                    { titleText = fromMaybe "" (Map.lookup "title" form)
-                    , subtitleText = fromMaybe "" (Map.lookup "subtitle" form)
-                    , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" form)
-                    , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
-                    , bodyText = fromMaybe "" (Map.lookup "body" form)
-                    , csrfToken = reqCtx.csrfToken
-                    , fieldErrors = fieldErrs
-                    , flashBanner = emptyFlashBanner
-                    , viteConfig = viewRt.viteConfig
-                    , viteManifest = viewRt.viteManifest
-                    }
-             in pure $
-                  renderHtmlResponse status422 cookieHdrs (renderCreatePostFragment vm)
-          else do
-            flashErrors fieldErrs
-            flashOldInput form
-            pure (htmxOrRedirectResponse False cookieHdrs webLinks.htmlPosts.create)
-      Right vc -> do
-        created <- liftApp (createPostService postStore reqCtx.principal vc)
-        flashSuccess "Post created."
-        pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit created.id))
+  authChk <-
+    requireVerifiedWeb
+      webLinks.htmlAuth.loginPage
+      webLinks.htmlAuth.verifyNotice
+      (currentHtmlPath rawReq)
+  case authChk of
+    Left redirPath -> do
+      cookieHdrs <- webCookieHeaders
+      pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs redirPath)
+    Right principal -> do
+      cookieHdrs <- webCookieHeaders
+      rawBody <- liftIO (Wai.strictRequestBody rawReq)
+      let form = parseUrlEncodedForm rawBody
+      csrfOk <- liftIO (checkRequestOrFormCsrf reqCtx.sessionHandle rawReq (Map.lookup "_token" form))
+      if not csrfOk
+        then pure (htmlCsrfFailure cookieHdrs)
+        else case decodeCreatePostForm form >>= validateCreatePost of
+          Left fieldErrs ->
+            if reqCtx.isHtmxRequest
+              then
+                let vm =
+                      PostCreateViewModel
+                        { titleText = fromMaybe "" (Map.lookup "title" form)
+                        , subtitleText = fromMaybe "" (Map.lookup "subtitle" form)
+                        , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" form)
+                        , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
+                        , bodyText = fromMaybe "" (Map.lookup "body" form)
+                        , csrfToken = reqCtx.csrfToken
+                        , fieldErrors = fieldErrs
+                        , flashBanner = emptyFlashBanner
+                        , viteConfig = viewRt.viteConfig
+                        , viteManifest = viewRt.viteManifest
+                        }
+                 in pure $
+                      renderHtmlResponse status422 cookieHdrs (renderCreatePostFragment vm)
+              else do
+                flashErrors fieldErrs
+                flashOldInput form
+                pure (htmxOrRedirectResponse False cookieHdrs webLinks.htmlPosts.create)
+          Right vc -> do
+            created <- liftApp (createPostService postStore (Just principal) vc)
+            flashSuccess "Post created."
+            pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit created.id))
 
 htmlEdit :: PostStore -> StarterViewRuntime -> PostId -> WebM HtmlResponse
 htmlEdit postStore viewRt pid = do
   reqCtx <- askRequestContext
-  cookieHdrs <- webCookieHeaders
-  mDto <- liftApp (loadPostByIdService postStore pid)
-  case mDto of
-    Nothing ->
-      let nfVm =
-            NotFoundViewModel
-              { message = "Post not found"
-              , viteConfig = viewRt.viteConfig
-              , viteManifest = viewRt.viteManifest
-              }
-       in pure $
-            renderNotFoundHtmlResponse
-              reqCtx.isHtmxRequest
-              cookieHdrs
-              (renderNotFoundPost nfVm)
-              (renderNotFoundPostFragment nfVm)
-    Just dto -> do
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
-      let old = bag.oldInput
-          vm =
-            PostEditViewModel
-              { postId = dto.id
-              , titleText = fromMaybe dto.title (Map.lookup "title" old)
-              , subtitleText = fromMaybe (fromMaybe "" dto.subtitle) (Map.lookup "subtitle" old)
-              , embargoDateText = fromMaybe (formatDayIso dto.embargoDate) (Map.lookup "embargoDate" old)
-              , wordBudgetText = fromMaybe (T.pack (show dto.wordBudget)) (Map.lookup "wordBudget" old)
-              , bodyText = fromMaybe dto.body (Map.lookup "body" old)
-              , status = dto.status
-              , csrfToken = csrf
-              , fieldErrors = flatFieldErrorsFromBag bag
-              , flashBanner = flashBannerFromBag bag
-              , viteConfig = viewRt.viteConfig
-              , viteManifest = viewRt.viteManifest
-              }
-      if viewRt.devRuntimeTemplates
-        then do
-          rtHtml <- liftIO (renderEditPostDevReload viewRt.runtimeEditTemplatePath vm)
-          pure (renderHtmlResponse status200 cookieHdrs rtHtml)
-        else
-          pure $
-            renderHtmxOrLayout
-              reqCtx.isHtmxRequest
-              status200
-              cookieHdrs
-              (renderEditPost vm)
-              (renderEditPostFragment vm)
+  authChk <- requireAuthenticatedWeb webLinks.htmlAuth.loginPage (currentHtmlPath reqCtx.rawRequest)
+  case authChk of
+    Left loginPath -> do
+      cookieHdrs <- webCookieHeaders
+      pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs loginPath)
+    Right _ -> do
+      cookieHdrs <- webCookieHeaders
+      mDto <- liftApp (loadPostByIdService postStore pid)
+      case mDto of
+        Nothing ->
+          let nfVm =
+                NotFoundViewModel
+                  { message = "Post not found"
+                  , viteConfig = viewRt.viteConfig
+                  , viteManifest = viewRt.viteManifest
+                  }
+           in pure $
+                renderNotFoundHtmlResponse
+                  reqCtx.isHtmxRequest
+                  cookieHdrs
+                  (renderNotFoundPost nfVm)
+                  (renderNotFoundPostFragment nfVm)
+        Just dto -> do
+          (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+          let old = bag.oldInput
+              vm =
+                PostEditViewModel
+                  { postId = dto.id
+                  , titleText = fromMaybe dto.title (Map.lookup "title" old)
+                  , subtitleText = fromMaybe (fromMaybe "" dto.subtitle) (Map.lookup "subtitle" old)
+                  , embargoDateText = fromMaybe (formatDayIso dto.embargoDate) (Map.lookup "embargoDate" old)
+                  , wordBudgetText = fromMaybe (T.pack (show dto.wordBudget)) (Map.lookup "wordBudget" old)
+                  , bodyText = fromMaybe dto.body (Map.lookup "body" old)
+                  , status = dto.status
+                  , csrfToken = csrf
+                  , fieldErrors = flatFieldErrorsFromBag bag
+                  , flashBanner = flashBannerFromBag bag
+                  , viteConfig = viewRt.viteConfig
+                  , viteManifest = viewRt.viteManifest
+                  }
+          if viewRt.devRuntimeTemplates
+            then do
+              rtHtml <- liftIO (renderEditPostDevReload viewRt.runtimeEditTemplatePath vm)
+              pure (renderHtmlResponse status200 cookieHdrs rtHtml)
+            else
+              pure $
+                renderHtmxOrLayout
+                  reqCtx.isHtmxRequest
+                  status200
+                  cookieHdrs
+                  (renderEditPost vm)
+                  (renderEditPostFragment vm)
 
 htmlUpdate :: PostStore -> StarterViewRuntime -> PostId -> WebM HtmlResponse
 htmlUpdate postStore viewRt pid = do
   reqCtx <- askRequestContext
   rawReq <- askWaiRequest
-  cookieHdrs <- webCookieHeaders
-  rawBody <- liftIO (Wai.strictRequestBody rawReq)
-  let form = parseUrlEncodedForm rawBody
-  csrfOk <- liftIO (checkRequestOrFormCsrf reqCtx.sessionHandle rawReq (Map.lookup "_token" form))
-  if not csrfOk
-    then pure (htmlCsrfFailure cookieHdrs)
-    else do
-      let overrideMethod = T.toUpper (T.strip (fromMaybe "PUT" (Map.lookup "_method" form)))
-      if overrideMethod == "DELETE"
-        then do
-          existed <- liftApp (deletePostService postStore pid)
-          if existed
-            then do
-              flashSuccess "Post deleted."
-              pure
-                ( htmxOrRedirectResponse
-                    reqCtx.isHtmxRequest
-                    cookieHdrs
-                    (webLinks.htmlPosts.index Nothing Nothing)
-                )
-            else
-              let nfVm =
-                    NotFoundViewModel
-                      { message = "Post not found"
-                      , viteConfig = viewRt.viteConfig
-                      , viteManifest = viewRt.viteManifest
-                      }
-               in pure $
-                    renderNotFoundHtmlResponse
-                      reqCtx.isHtmxRequest
-                      cookieHdrs
-                      (renderNotFoundPost nfVm)
-                      (renderNotFoundPostFragment nfVm)
+  authChk <- requireAuthenticatedWeb webLinks.htmlAuth.loginPage (currentHtmlPath rawReq)
+  case authChk of
+    Left loginPath -> do
+      cookieHdrs <- webCookieHeaders
+      pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs loginPath)
+    Right _ -> do
+      cookieHdrs <- webCookieHeaders
+      rawBody <- liftIO (Wai.strictRequestBody rawReq)
+      let form = parseUrlEncodedForm rawBody
+      csrfOk <- liftIO (checkRequestOrFormCsrf reqCtx.sessionHandle rawReq (Map.lookup "_token" form))
+      if not csrfOk
+        then pure (htmlCsrfFailure cookieHdrs)
         else do
-          mExisting <- liftApp (loadPostByIdService postStore pid)
-          case mExisting of
-            Nothing ->
-              let nfVm =
-                    NotFoundViewModel
-                      { message = "Post not found"
-                      , viteConfig = viewRt.viteConfig
-                      , viteManifest = viewRt.viteManifest
-                      }
-               in pure $
-                    renderNotFoundHtmlResponse
-                      reqCtx.isHtmxRequest
-                      cookieHdrs
-                      (renderNotFoundPost nfVm)
-                      (renderNotFoundPostFragment nfVm)
-            Just existing ->
-              case decodeUpdatePostForm existing.status form >>= validateUpdatePost of
-                Left fieldErrs ->
-                  if reqCtx.isHtmxRequest
-                    then
-                      let vm =
-                            PostEditViewModel
-                              { postId = existing.id
-                              , titleText = fromMaybe "" (Map.lookup "title" form)
-                              , subtitleText = fromMaybe "" (Map.lookup "subtitle" form)
-                              , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" form)
-                              , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
-                              , bodyText = fromMaybe existing.body (Map.lookup "body" form)
-                              , status = existing.status
-                              , csrfToken = reqCtx.csrfToken
-                              , fieldErrors = fieldErrs
-                              , flashBanner = emptyFlashBanner
-                              , viteConfig = viewRt.viteConfig
-                              , viteManifest = viewRt.viteManifest
-                              }
-                       in pure $
-                            renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
-                    else do
-                      flashErrors fieldErrs
-                      flashOldInput form
-                      pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
-                Right vp -> do
-                  _ <- liftApp (savePostPatchService postStore pid vp)
-                  flashSuccess "Post changes saved."
-                  pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+          let overrideMethod = T.toUpper (T.strip (fromMaybe "PUT" (Map.lookup "_method" form)))
+          if overrideMethod == "DELETE"
+            then do
+              existed <- liftApp (deletePostService postStore pid)
+              if existed
+                then do
+                  flashSuccess "Post deleted."
+                  pure
+                    ( htmxOrRedirectResponse
+                        reqCtx.isHtmxRequest
+                        cookieHdrs
+                        (webLinks.htmlPosts.index Nothing Nothing)
+                    )
+                else
+                  let nfVm =
+                        NotFoundViewModel
+                          { message = "Post not found"
+                          , viteConfig = viewRt.viteConfig
+                          , viteManifest = viewRt.viteManifest
+                          }
+                   in pure $
+                        renderNotFoundHtmlResponse
+                          reqCtx.isHtmxRequest
+                          cookieHdrs
+                          (renderNotFoundPost nfVm)
+                          (renderNotFoundPostFragment nfVm)
+            else do
+              mExisting <- liftApp (loadPostByIdService postStore pid)
+              case mExisting of
+                Nothing ->
+                  let nfVm =
+                        NotFoundViewModel
+                          { message = "Post not found"
+                          , viteConfig = viewRt.viteConfig
+                          , viteManifest = viewRt.viteManifest
+                          }
+                   in pure $
+                        renderNotFoundHtmlResponse
+                          reqCtx.isHtmxRequest
+                          cookieHdrs
+                          (renderNotFoundPost nfVm)
+                          (renderNotFoundPostFragment nfVm)
+                Just existing ->
+                  case decodeUpdatePostForm existing.status form >>= validateUpdatePost of
+                    Left fieldErrs ->
+                      if reqCtx.isHtmxRequest
+                        then
+                          let vm =
+                                PostEditViewModel
+                                  { postId = existing.id
+                                  , titleText = fromMaybe "" (Map.lookup "title" form)
+                                  , subtitleText = fromMaybe "" (Map.lookup "subtitle" form)
+                                  , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" form)
+                                  , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
+                                  , bodyText = fromMaybe existing.body (Map.lookup "body" form)
+                                  , status = existing.status
+                                  , csrfToken = reqCtx.csrfToken
+                                  , fieldErrors = fieldErrs
+                                  , flashBanner = emptyFlashBanner
+                                  , viteConfig = viewRt.viteConfig
+                                  , viteManifest = viewRt.viteManifest
+                                  }
+                           in pure $
+                                renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
+                        else do
+                          flashErrors fieldErrs
+                          flashOldInput form
+                          pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
+                    Right vp -> do
+                      _ <- liftApp (savePostPatchService postStore pid vp)
+                      flashSuccess "Post changes saved."
+                      pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
 
--- * Stateless JSON API handlers
+-- * Authenticated JSON API handlers (401 JSON when unauthenticated, never redirect)
 
-apiShow :: PostStore -> PostId -> AppM (ViaContract PostDto)
-apiShow postStore pid = ViaContract <$> requirePostByIdService postStore pid
+apiShow :: PostStore -> PostId -> WebM (ViaContract PostDto)
+apiShow postStore pid = do
+  _ <- requireAuthenticatedApi
+  ViaContract <$> liftApp (requirePostByIdService postStore pid)
 
-apiPatch :: PostStore -> PostId -> ViaContract UpdatePostInput -> AppM (ViaContract PostDto)
-apiPatch postStore pid (ViaContract rawInput) =
+apiPatch :: PostStore -> PostId -> ViaContract UpdatePostInput -> WebM (ViaContract PostDto)
+apiPatch postStore pid (ViaContract rawInput) = do
+  _ <- requireAuthenticatedApi
   case validateUpdatePost rawInput of
     Left fieldErrs -> liftIO (throwIO (ValidationError fieldErrs))
-    Right vp -> ViaContract <$> savePostPatchService postStore pid vp
+    Right vp -> ViaContract <$> liftApp (savePostPatchService postStore pid vp)

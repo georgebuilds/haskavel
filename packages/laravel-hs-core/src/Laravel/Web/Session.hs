@@ -1,14 +1,26 @@
 module Laravel.Web.Session (
   SessionId (..),
+  SessionConfig (..),
+  defaultSessionConfig,
   FlashBag (..),
   emptyFlashBag,
-  SessionData (..),
+  SessionRecord (..),
   SessionStore (..),
+  ActiveSessionState (..),
   SessionHandle (..),
   sessionCookieName,
   xsrfCookieName,
+  signSessionToken,
+  verifySessionToken,
+  sanitizeSafeRelativeUrl,
   newInMemorySessionStore,
+  postgresSessionStore,
   resolveOrInitSession,
+  currentSessionState,
+  rotateHandleSession,
+  bindHandleAccount,
+  revokeHandleSession,
+  revokeAccountSessionsFromHandle,
   verifyCsrfConstantTime,
   checkRequestCsrf,
   checkRequestOrFormCsrf,
@@ -17,17 +29,34 @@ module Laravel.Web.Session (
   putFlashNotice,
   putFlashError,
   putFlashOldInput,
+  putIntendedUrl,
+  popIntendedUrl,
   stripSecretInputKeys,
   popFlashBag,
   popFlashAndErrors,
   sessionSetCookieHeaders,
+  sessionSetCookieHeadersWithMaxAge,
+  sessionSetCookieHeadersFromHandle,
 ) where
 
-import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVar, stateTVar)
+import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, stateTVar)
+import Control.Monad (void, when)
 import Crypto.Hash.Algorithms (SHA256)
 import Crypto.MAC.HMAC (HMAC, hmac, hmacGetDigest)
 import Crypto.Random (getRandomBytes)
-import Data.Aeson (Object, Value (..), object, (.=))
+import Data.Aeson (
+  FromJSON (..),
+  Object,
+  ToJSON (..),
+  Value (..),
+  eitherDecodeStrict',
+  encode,
+  object,
+  withObject,
+  (.!=),
+  (.:?),
+  (.=),
+ )
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteArray (constEq)
@@ -37,13 +66,23 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Pool (Pool, withResource)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime, secondsToDiffTime)
+import Database.Persist.Sql (SqlBackend)
+import Database.PostgreSQL.Simple qualified as PG
+import Database.PostgreSQL.Simple.Transaction qualified as PGTx
+import Laravel.Auth.Tokens (TokenHash (..), hashTokenSha256)
 import Laravel.Config.Secret (Secret, exposeSecret)
-import Network.HTTP.Types (Header, hCookie)
+import Laravel.Data.Tx (extractSimpleConn)
+import Laravel.Services (Clock (..))
+import Network.HTTP.Types (Header, hCookie, hUserAgent)
 import Network.HTTP.Types.URI (urlDecode)
 import Network.Wai qualified as Wai
 import Web.Cookie (
@@ -52,6 +91,7 @@ import Web.Cookie (
   renderSetCookie,
   sameSiteLax,
   setCookieHttpOnly,
+  setCookieMaxAge,
   setCookieName,
   setCookiePath,
   setCookieSameSite,
@@ -62,12 +102,30 @@ import Web.Cookie (
 newtype SessionId = SessionId {unSessionId :: Text}
   deriving stock (Eq, Ord, Show)
 
+data SessionConfig = SessionConfig
+  { idleTimeout :: !NominalDiffTime
+  , absoluteLifetime :: !NominalDiffTime
+  , touchInterval :: !NominalDiffTime
+  , secureCookies :: !Bool
+  }
+  deriving stock (Eq, Show)
+
+defaultSessionConfig :: SessionConfig
+defaultSessionConfig =
+  SessionConfig
+    { idleTimeout = 7200
+    , absoluteLifetime = 604800
+    , touchInterval = 60
+    , secureCookies = False
+    }
+
 data FlashBag = FlashBag
   { flashSuccess :: !(Maybe Text)
   , flashNotice :: !(Maybe Text)
   , flashError :: !(Maybe Text)
   , pendingErrors :: !Object
   , oldInput :: !(Map Text Text)
+  , intendedUrl :: !(Maybe Text)
   }
   deriving stock (Eq, Show)
 
@@ -79,31 +137,93 @@ emptyFlashBag =
     , flashError = Nothing
     , pendingErrors = KM.empty
     , oldInput = Map.empty
+    , intendedUrl = Nothing
     }
 
-data SessionData = SessionData
-  { csrfToken :: !Text
+instance ToJSON FlashBag where
+  toJSON bag =
+    object
+      [ "flashSuccess" .= bag.flashSuccess
+      , "flashNotice" .= bag.flashNotice
+      , "flashError" .= bag.flashError
+      , "pendingErrors" .= bag.pendingErrors
+      , "oldInput" .= bag.oldInput
+      , "intendedUrl" .= bag.intendedUrl
+      ]
+
+instance FromJSON FlashBag where
+  parseJSON = withObject "FlashBag" $ \o ->
+    FlashBag
+      <$> o .:? "flashSuccess"
+      <*> o .:? "flashNotice"
+      <*> o .:? "flashError"
+      <*> o .:? "pendingErrors" .!= KM.empty
+      <*> o .:? "oldInput" .!= Map.empty
+      <*> o .:? "intendedUrl"
+
+encodeFlashBagText :: FlashBag -> Text
+encodeFlashBagText = TE.decodeUtf8Lenient . LBS.toStrict . encode
+
+decodeFlashBagText :: Text -> FlashBag
+decodeFlashBagText raw =
+  case eitherDecodeStrict' (TE.encodeUtf8 raw) of
+    Right bag -> bag
+    Left _ -> emptyFlashBag
+
+clearOneShotFlashes :: FlashBag -> FlashBag
+clearOneShotFlashes bag = emptyFlashBag {intendedUrl = bag.intendedUrl}
+
+data SessionRecord = SessionRecord
+  { sessionHash :: !TokenHash
+  , accountId :: !(Maybe Int64)
+  , csrfToken :: !Text
   , flashBag :: !FlashBag
+  , ipAddress :: !(Maybe Text)
+  , userAgent :: !(Maybe Text)
+  , lastActivityAt :: !UTCTime
+  , expiresAt :: !UTCTime
+  , createdAt :: !UTCTime
   }
   deriving stock (Eq, Show)
 
-newtype SessionStore = SessionStore
-  { sessionsVar :: TVar (Map SessionId SessionData)
+data SessionStore = SessionStore
+  { loadSession :: SessionId -> IO (Maybe SessionRecord)
+  , createSession :: Maybe Int64 -> Maybe Text -> Maybe Text -> IO (SessionId, SessionRecord)
+  , saveFlash :: SessionId -> (FlashBag -> FlashBag) -> IO ()
+  , popFlash :: SessionId -> IO (FlashBag, Text)
+  , rotateSession ::
+      SessionId ->
+      Maybe Int64 ->
+      Maybe Text ->
+      Maybe Text ->
+      IO (SessionId, SessionRecord)
+  , bindAccount :: SessionId -> Int64 -> IO ()
+  , revokeSession :: SessionId -> IO ()
+  , revokeAccountSessions :: Int64 -> Maybe SessionId -> IO Int64
+  , pruneExpiredSessions :: IO Int64
   }
 
+data ActiveSessionState = ActiveSessionState
+  { activeSessionId :: !SessionId
+  , activeCsrfToken :: !Text
+  , activeAccountId :: !(Maybe Int64)
+  , activeRevoked :: !Bool
+  }
+  deriving stock (Eq, Show)
+
 data SessionHandle = SessionHandle
-  { sessionId :: !SessionId
+  { activeStateRef :: !(IORef ActiveSessionState)
   , store :: !SessionStore
   , secret :: !(Secret ByteString)
   , errorBag :: !(Maybe Text)
+  , requestIp :: !(Maybe Text)
+  , requestUserAgent :: !(Maybe Text)
+  , sessionConfig :: !SessionConfig
   }
 
 sessionCookieName, xsrfCookieName :: ByteString
 sessionCookieName = "lh_session"
 xsrfCookieName = "XSRF-TOKEN"
-
-newInMemorySessionStore :: IO SessionStore
-newInMemorySessionStore = SessionStore <$> newTVarIO Map.empty
 
 randomTokenText :: IO Text
 randomTokenText = do
@@ -132,25 +252,433 @@ verifySessionToken secretKey cookieVal =
                     else Nothing
         _ -> Nothing
 
-resolveOrInitSession :: SessionStore -> Secret ByteString -> Wai.Request -> IO (SessionHandle, Text)
-resolveOrInitSession store secretKey req = do
+{- | Accepts only safe relative paths starting with a single '/'.
+Rejects protocol-relative URLs ("//evil.test"), backslashes ("/\\evil.test"),
+control characters, and absolute origins ("https://evil.test").
+-}
+sanitizeSafeRelativeUrl :: Text -> Maybe Text
+sanitizeSafeRelativeUrl raw =
+  let candidate = T.strip raw
+   in if "/" `T.isPrefixOf` candidate
+        && not ("//" `T.isPrefixOf` candidate)
+        && not ("/\\" `T.isPrefixOf` candidate)
+        && not (T.any (\c -> c == '\r' || c == '\n' || c == '\0') candidate)
+        then Just candidate
+        else Nothing
+
+data InMemoryEntry = InMemoryEntry
+  { entryRecord :: !SessionRecord
+  , entryRevokedAt :: !(Maybe UTCTime)
+  }
+
+isEntryActive :: SessionConfig -> UTCTime -> InMemoryEntry -> Bool
+isEntryActive cfg now entry =
+  case entry.entryRevokedAt of
+    Just _ -> False
+    Nothing ->
+      let rec = entry.entryRecord
+          idleCutoff = addUTCTime (negate cfg.idleTimeout) now
+       in rec.expiresAt > now && rec.lastActivityAt > idleCutoff
+
+newInMemorySessionStore :: Clock -> SessionConfig -> IO SessionStore
+newInMemorySessionStore clock cfg = do
+  sessionsVar <- newTVarIO (Map.empty :: Map TokenHash InMemoryEntry)
+  pure
+    SessionStore
+      { loadSession = \sid -> do
+          now <- clock.nowUtc
+          let key = hashTokenSha256 sid.unSessionId
+          atomically $ stateTVar sessionsVar $ \m ->
+            case Map.lookup key m of
+              Just entry
+                | isEntryActive cfg now entry ->
+                    let rec = entry.entryRecord
+                        needsTouch = diffUTCTime now rec.lastActivityAt >= cfg.touchInterval
+                        rec' = if needsTouch then rec {lastActivityAt = now} else rec
+                        m' = if needsTouch then Map.insert key entry {entryRecord = rec'} m else m
+                     in (Just rec', m')
+              _ -> (Nothing, m)
+      , createSession = \mAcct mIp mUa -> do
+          now <- clock.nowUtc
+          freshSid <- SessionId <$> randomTokenText
+          freshCsrf <- randomTokenText
+          let shash = hashTokenSha256 freshSid.unSessionId
+              rec =
+                SessionRecord
+                  { sessionHash = shash
+                  , accountId = mAcct
+                  , csrfToken = freshCsrf
+                  , flashBag = emptyFlashBag
+                  , ipAddress = mIp
+                  , userAgent = fmap (T.take 512) mUa
+                  , lastActivityAt = now
+                  , expiresAt = addUTCTime cfg.absoluteLifetime now
+                  , createdAt = now
+                  }
+          atomically $
+            modifyTVar'
+              sessionsVar
+              (Map.insert shash InMemoryEntry {entryRecord = rec, entryRevokedAt = Nothing})
+          pure (freshSid, rec)
+      , saveFlash = \sid f -> do
+          let key = hashTokenSha256 sid.unSessionId
+          atomically $
+            modifyTVar'
+              sessionsVar
+              ( Map.adjust
+                  ( \e ->
+                      let rec = e.entryRecord
+                       in e {entryRecord = rec {flashBag = f rec.flashBag}}
+                  )
+                  key
+              )
+      , popFlash = \sid -> do
+          let key = hashTokenSha256 sid.unSessionId
+          atomically $ stateTVar sessionsVar $ \m ->
+            case Map.lookup key m of
+              Nothing -> ((emptyFlashBag, ""), m)
+              Just e ->
+                let rec = e.entryRecord
+                    clearedRec = rec {flashBag = clearOneShotFlashes rec.flashBag}
+                 in ((rec.flashBag, rec.csrfToken), Map.insert key e {entryRecord = clearedRec} m)
+      , rotateSession = \oldSid mAcct mIp mUa -> do
+          now <- clock.nowUtc
+          freshSid <- SessionId <$> randomTokenText
+          freshCsrf <- randomTokenText
+          let oldKey = hashTokenSha256 oldSid.unSessionId
+              newKey = hashTokenSha256 freshSid.unSessionId
+          atomically $ stateTVar sessionsVar $ \m ->
+            let inheritedFlash = maybe emptyFlashBag (\e -> e.entryRecord.flashBag) (Map.lookup oldKey m)
+                mRevoked =
+                  Map.adjust (\e -> e {entryRevokedAt = Just now}) oldKey m
+                newRec =
+                  SessionRecord
+                    { sessionHash = newKey
+                    , accountId = mAcct
+                    , csrfToken = freshCsrf
+                    , flashBag = inheritedFlash
+                    , ipAddress = mIp
+                    , userAgent = fmap (T.take 512) mUa
+                    , lastActivityAt = now
+                    , expiresAt = addUTCTime cfg.absoluteLifetime now
+                    , createdAt = now
+                    }
+                mFinal =
+                  Map.insert
+                    newKey
+                    InMemoryEntry {entryRecord = newRec, entryRevokedAt = Nothing}
+                    mRevoked
+             in ((freshSid, newRec), mFinal)
+      , bindAccount = \sid acctId -> do
+          let key = hashTokenSha256 sid.unSessionId
+          atomically $
+            modifyTVar'
+              sessionsVar
+              (Map.adjust (\e -> e {entryRecord = e.entryRecord {accountId = Just acctId}}) key)
+      , revokeSession = \sid -> do
+          now <- clock.nowUtc
+          let key = hashTokenSha256 sid.unSessionId
+          atomically $
+            modifyTVar'
+              sessionsVar
+              (Map.adjust (\e -> e {entryRevokedAt = Just now}) key)
+      , revokeAccountSessions = \acctId mKeepSid -> do
+          now <- clock.nowUtc
+          let mKeepHash = fmap (hashTokenSha256 . (.unSessionId)) mKeepSid
+          atomically $ stateTVar sessionsVar $ \m ->
+            let step (cnt, acc) (k, e) =
+                  if e.entryRecord.accountId == Just acctId
+                    && e.entryRevokedAt == Nothing
+                    && Just k /= mKeepHash
+                    then (cnt + 1, Map.insert k e {entryRevokedAt = Just now} acc)
+                    else (cnt, Map.insert k e acc)
+             in foldl' step (0 :: Int64, Map.empty) (Map.toList m)
+      , pruneExpiredSessions = do
+          now <- clock.nowUtc
+          atomically $ stateTVar sessionsVar $ \m ->
+            let (active, expired) = Map.partition (isEntryActive cfg now) m
+             in (fromIntegral (Map.size expired), active)
+      }
+
+postgresSessionStore :: Pool SqlBackend -> Clock -> SessionConfig -> SessionStore
+postgresSessionStore pool clock cfg =
+  SessionStore
+    { loadSession = \sid -> do
+        now <- clock.nowUtc
+        let shash = hashTokenSha256 sid.unSessionId
+            idleCutoff = addUTCTime (negate cfg.idleTimeout) now
+        withConn $ \conn -> do
+          rows <-
+            PG.query
+              conn
+              "SELECT session_hash, account_id, csrf_token, flash_json::text, ip_address, user_agent, last_activity_at, expires_at, created_at \
+              \FROM auth_session \
+              \WHERE session_hash = ? AND revoked_at IS NULL AND expires_at > ? AND last_activity_at > ?"
+              (shash.unTokenHash, now, idleCutoff) ::
+              IO [(Text, Maybe Int64, Text, Text, Maybe Text, Maybe Text, UTCTime, UTCTime, UTCTime)]
+          case rows of
+            [(h, mAcct, csrf, flashTxt, mIp, mUa, lastAct, expAt, createdAt)] -> do
+              let needsTouch = diffUTCTime now lastAct >= cfg.touchInterval
+              when needsTouch $
+                void $
+                  PG.execute
+                    conn
+                    "UPDATE auth_session SET last_activity_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                    (now, h)
+              pure $
+                Just
+                  SessionRecord
+                    { sessionHash = TokenHash h
+                    , accountId = mAcct
+                    , csrfToken = csrf
+                    , flashBag = decodeFlashBagText flashTxt
+                    , ipAddress = mIp
+                    , userAgent = mUa
+                    , lastActivityAt = if needsTouch then now else lastAct
+                    , expiresAt = expAt
+                    , createdAt = createdAt
+                    }
+            _ -> pure Nothing
+    , createSession = \mAcct mIp mUa -> do
+        now <- clock.nowUtc
+        freshSid <- SessionId <$> randomTokenText
+        freshCsrf <- randomTokenText
+        let shash = hashTokenSha256 freshSid.unSessionId
+            expAt = addUTCTime cfg.absoluteLifetime now
+            cleanUa = fmap (T.take 512) mUa
+            flashTxt = encodeFlashBagText emptyFlashBag
+        withConn $ \conn ->
+          void $
+            PG.execute
+              conn
+              "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
+              \VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)"
+              (shash.unTokenHash, mAcct, freshCsrf, flashTxt, mIp, cleanUa, now, expAt, now)
+        pure
+          ( freshSid
+          , SessionRecord
+              { sessionHash = shash
+              , accountId = mAcct
+              , csrfToken = freshCsrf
+              , flashBag = emptyFlashBag
+              , ipAddress = mIp
+              , userAgent = cleanUa
+              , lastActivityAt = now
+              , expiresAt = expAt
+              , createdAt = now
+              }
+          )
+    , saveFlash = \sid f -> do
+        let shash = hashTokenSha256 sid.unSessionId
+        withConn $ \conn ->
+          PGTx.withTransaction conn $ do
+            rows <-
+              PG.query
+                conn
+                "SELECT flash_json::text FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL FOR UPDATE"
+                (PG.Only shash.unTokenHash) ::
+                IO [PG.Only Text]
+            case rows of
+              [PG.Only flashTxt] -> do
+                let updated = f (decodeFlashBagText flashTxt)
+                void $
+                  PG.execute
+                    conn
+                    "UPDATE auth_session SET flash_json = ?::jsonb WHERE session_hash = ?"
+                    (encodeFlashBagText updated, shash.unTokenHash)
+              _ -> pure ()
+    , popFlash = \sid -> do
+        let shash = hashTokenSha256 sid.unSessionId
+        withConn $ \conn ->
+          PGTx.withTransaction conn $ do
+            rows <-
+              PG.query
+                conn
+                "SELECT flash_json::text, csrf_token FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL FOR UPDATE"
+                (PG.Only shash.unTokenHash) ::
+                IO [(Text, Text)]
+            case rows of
+              [(flashTxt, csrf)] -> do
+                let bag = decodeFlashBagText flashTxt
+                    cleared = clearOneShotFlashes bag
+                void $
+                  PG.execute
+                    conn
+                    "UPDATE auth_session SET flash_json = ?::jsonb WHERE session_hash = ?"
+                    (encodeFlashBagText cleared, shash.unTokenHash)
+                pure (bag, csrf)
+              _ -> pure (emptyFlashBag, "")
+    , rotateSession = \oldSid mAcct mIp mUa -> do
+        now <- clock.nowUtc
+        freshSid <- SessionId <$> randomTokenText
+        freshCsrf <- randomTokenText
+        let oldHash = hashTokenSha256 oldSid.unSessionId
+            newHash = hashTokenSha256 freshSid.unSessionId
+            expAt = addUTCTime cfg.absoluteLifetime now
+            cleanUa = fmap (T.take 512) mUa
+        withConn $ \conn ->
+          PGTx.withTransaction conn $ do
+            oldRows <-
+              PG.query
+                conn
+                "SELECT flash_json::text FROM auth_session WHERE session_hash = ? FOR UPDATE"
+                (PG.Only oldHash.unTokenHash) ::
+                IO [PG.Only Text]
+            let inheritedFlash =
+                  case oldRows of
+                    [PG.Only txt] -> decodeFlashBagText txt
+                    _ -> emptyFlashBag
+            void $
+              PG.execute
+                conn
+                "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                (now, oldHash.unTokenHash)
+            void $
+              PG.execute
+                conn
+                "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
+                \VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)"
+                ( newHash.unTokenHash
+                , mAcct
+                , freshCsrf
+                , encodeFlashBagText inheritedFlash
+                , mIp
+                , cleanUa
+                , now
+                , expAt
+                , now
+                )
+            pure
+              ( freshSid
+              , SessionRecord
+                  { sessionHash = newHash
+                  , accountId = mAcct
+                  , csrfToken = freshCsrf
+                  , flashBag = inheritedFlash
+                  , ipAddress = mIp
+                  , userAgent = cleanUa
+                  , lastActivityAt = now
+                  , expiresAt = expAt
+                  , createdAt = now
+                  }
+              )
+    , bindAccount = \sid acctId -> do
+        let shash = hashTokenSha256 sid.unSessionId
+        withConn $ \conn ->
+          void $
+            PG.execute
+              conn
+              "UPDATE auth_session SET account_id = ? WHERE session_hash = ? AND revoked_at IS NULL"
+              (acctId, shash.unTokenHash)
+    , revokeSession = \sid -> do
+        now <- clock.nowUtc
+        let shash = hashTokenSha256 sid.unSessionId
+        withConn $ \conn ->
+          void $
+            PG.execute
+              conn
+              "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+              (now, shash.unTokenHash)
+    , revokeAccountSessions = \acctId mKeepSid -> do
+        now <- clock.nowUtc
+        withConn $ \conn ->
+          case mKeepSid of
+            Nothing ->
+              PG.execute
+                conn
+                "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL"
+                (now, acctId)
+            Just keepSid ->
+              let keepHash = (hashTokenSha256 keepSid.unSessionId).unTokenHash
+               in PG.execute
+                    conn
+                    "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND session_hash <> ?"
+                    (now, acctId, keepHash)
+    , pruneExpiredSessions = do
+        now <- clock.nowUtc
+        let idleCutoff = addUTCTime (negate cfg.idleTimeout) now
+        withConn $ \conn ->
+          PG.execute
+            conn
+            "DELETE FROM auth_session WHERE expires_at <= ? OR last_activity_at <= ? OR revoked_at IS NOT NULL"
+            (now, idleCutoff)
+    }
+  where
+    withConn :: (PG.Connection -> IO a) -> IO a
+    withConn action = withResource pool (\backend -> extractSimpleConn backend >>= action)
+
+resolveOrInitSession ::
+  SessionStore ->
+  Secret ByteString ->
+  SessionConfig ->
+  Maybe Text ->
+  Wai.Request ->
+  IO (SessionHandle, Text)
+resolveOrInitSession store secretKey cfg mClientIp req = do
   let hdrs = Wai.requestHeaders req
       cookies = maybe [] parseCookies (lookup hCookie hdrs)
       mSid = lookup sessionCookieName cookies >>= verifySessionToken secretKey
       mBag = lookup "X-Inertia-Error-Bag" hdrs >>= sanitizeErrorBag . TE.decodeUtf8Lenient
+      mUa = fmap (T.take 512 . TE.decodeUtf8Lenient) (lookup hUserAgent hdrs)
   existing <- case mSid of
     Nothing -> pure Nothing
-    Just sid -> atomically (fmap (sid,) . Map.lookup sid <$> readTVar store.sessionsVar)
-  case existing of
-    Just (sid, sd) -> pure (SessionHandle sid store secretKey mBag, sd.csrfToken)
-    Nothing -> do
-      freshSid <- SessionId <$> randomTokenText
-      freshCsrf <- randomTokenText
-      atomically $
-        modifyTVar'
-          store.sessionsVar
-          (Map.insert freshSid SessionData {csrfToken = freshCsrf, flashBag = emptyFlashBag})
-      pure (SessionHandle freshSid store secretKey mBag, freshCsrf)
+    Just sid -> fmap (sid,) <$> store.loadSession sid
+  (activeSid, rec) <- case existing of
+    Just pair -> pure pair
+    Nothing -> store.createSession Nothing mClientIp mUa
+  stateRef <-
+    newIORef
+      ActiveSessionState
+        { activeSessionId = activeSid
+        , activeCsrfToken = rec.csrfToken
+        , activeAccountId = rec.accountId
+        , activeRevoked = False
+        }
+  let handle =
+        SessionHandle
+          { activeStateRef = stateRef
+          , store = store
+          , secret = secretKey
+          , errorBag = mBag
+          , requestIp = mClientIp
+          , requestUserAgent = mUa
+          , sessionConfig = cfg
+          }
+  pure (handle, rec.csrfToken)
+
+currentSessionState :: SessionHandle -> IO ActiveSessionState
+currentSessionState sh = readIORef sh.activeStateRef
+
+rotateHandleSession :: SessionHandle -> Maybe Int64 -> IO ActiveSessionState
+rotateHandleSession sh mAcct = do
+  prev <- readIORef sh.activeStateRef
+  (newSid, newRec) <-
+    sh.store.rotateSession prev.activeSessionId mAcct sh.requestIp sh.requestUserAgent
+  let nextState =
+        ActiveSessionState
+          { activeSessionId = newSid
+          , activeCsrfToken = newRec.csrfToken
+          , activeAccountId = newRec.accountId
+          , activeRevoked = False
+          }
+  writeIORef sh.activeStateRef nextState
+  pure nextState
+
+bindHandleAccount :: SessionHandle -> Int64 -> IO ()
+bindHandleAccount sh acctId = do
+  st <- readIORef sh.activeStateRef
+  sh.store.bindAccount st.activeSessionId acctId
+  writeIORef sh.activeStateRef st {activeAccountId = Just acctId}
+
+revokeHandleSession :: SessionHandle -> IO ()
+revokeHandleSession sh = do
+  st <- readIORef sh.activeStateRef
+  sh.store.revokeSession st.activeSessionId
+  writeIORef sh.activeStateRef st {activeAccountId = Nothing, activeRevoked = True}
+
+revokeAccountSessionsFromHandle :: SessionHandle -> Int64 -> Maybe SessionId -> IO Int64
+revokeAccountSessionsFromHandle sh acctId mKeepSid =
+  sh.store.revokeAccountSessions acctId mKeepSid
 
 sanitizeErrorBag :: Text -> Maybe Text
 sanitizeErrorBag raw =
@@ -180,17 +708,19 @@ checkRequestOrFormCsrf sh req mFormToken = do
         case mHeaderToken of
           Just tok -> Just tok
           Nothing -> mFormToken
-  mData <- atomically (Map.lookup sh.sessionId <$> readTVar sh.store.sessionsVar)
-  pure $ case (mData, mProvided) of
-    (Just sd, Just provided) -> verifyCsrfConstantTime sd.csrfToken provided
-    _ -> False
+  st <- readIORef sh.activeStateRef
+  if st.activeRevoked
+    then pure False
+    else do
+      mRec <- sh.store.loadSession st.activeSessionId
+      pure $ case (mRec, mProvided) of
+        (Just rec, Just provided) -> verifyCsrfConstantTime rec.csrfToken provided
+        _ -> False
 
 modifyFlashBag :: SessionHandle -> (FlashBag -> FlashBag) -> IO ()
-modifyFlashBag sh f =
-  atomically $
-    modifyTVar'
-      sh.store.sessionsVar
-      (Map.adjust (\sd -> sd {flashBag = f sd.flashBag}) sh.sessionId)
+modifyFlashBag sh f = do
+  st <- readIORef sh.activeStateRef
+  sh.store.saveFlash st.activeSessionId f
 
 putFlashErrors :: SessionHandle -> Map Text Text -> IO ()
 putFlashErrors sh fieldErrs =
@@ -241,14 +771,26 @@ putFlashOldInput sh inputMap =
   let sanitized = stripSecretInputKeys inputMap
    in modifyFlashBag sh (\bag -> bag {oldInput = sanitized})
 
+putIntendedUrl :: SessionHandle -> Text -> IO ()
+putIntendedUrl sh rawUrl =
+  case sanitizeSafeRelativeUrl rawUrl of
+    Nothing -> pure ()
+    Just safeUrl -> modifyFlashBag sh (\bag -> bag {intendedUrl = Just safeUrl})
+
+popIntendedUrl :: SessionHandle -> IO (Maybe Text)
+popIntendedUrl sh = do
+  st <- readIORef sh.activeStateRef
+  mRec <- sh.store.loadSession st.activeSessionId
+  let mTarget = mRec >>= (.flashBag.intendedUrl) >>= sanitizeSafeRelativeUrl
+  sh.store.saveFlash st.activeSessionId (\bag -> bag {intendedUrl = Nothing})
+  pure mTarget
+
 popFlashBag :: SessionHandle -> IO (FlashBag, Text)
-popFlashBag sh =
-  atomically $ stateTVar sh.store.sessionsVar $ \m ->
-    case Map.lookup sh.sessionId m of
-      Nothing -> ((emptyFlashBag, ""), m)
-      Just sd ->
-        let cleared = sd {flashBag = emptyFlashBag}
-         in ((sd.flashBag, sd.csrfToken), Map.insert sh.sessionId cleared m)
+popFlashBag sh = do
+  st <- readIORef sh.activeStateRef
+  (bag, csrf) <- sh.store.popFlash st.activeSessionId
+  let effectiveCsrf = if T.null csrf then st.activeCsrfToken else csrf
+  pure (bag, effectiveCsrf)
 
 popFlashAndErrors :: SessionHandle -> IO (Value, Value, Text)
 popFlashAndErrors sh = do
@@ -264,17 +806,58 @@ popFlashAndErrors sh = do
 
 sessionSetCookieHeaders :: Bool -> Secret ByteString -> SessionId -> Text -> [Header]
 sessionSetCookieHeaders isSecure secretKey sid csrf =
+  sessionSetCookieHeadersWithMaxAge isSecure defaultSessionConfig.absoluteLifetime secretKey sid csrf
+
+sessionSetCookieHeadersWithMaxAge ::
+  Bool -> NominalDiffTime -> Secret ByteString -> SessionId -> Text -> [Header]
+sessionSetCookieHeadersWithMaxAge isSecure maxAgeSecs secretKey sid csrf =
   [ ("Set-Cookie", mkCookie sessionCookieName (signSessionToken secretKey sid) True)
   , ("Set-Cookie", mkCookie xsrfCookieName (TE.encodeUtf8 csrf) False)
   ]
   where
+    maxAgeDiff = secondsToDiffTime (max 1 (round maxAgeSecs))
     mkCookie name val httpOnly =
       LBS.toStrict . Builder.toLazyByteString . renderSetCookie $
         defaultSetCookie
           { setCookieName = name
           , setCookieValue = val
           , setCookiePath = Just "/"
+          , setCookieMaxAge = Just maxAgeDiff
           , setCookieHttpOnly = httpOnly
           , setCookieSameSite = Just sameSiteLax
           , setCookieSecure = isSecure
           }
+
+clearedSessionCookieHeaders :: Bool -> [Header]
+clearedSessionCookieHeaders isSecure =
+  [ ("Set-Cookie", mkExpired sessionCookieName True)
+  , ("Set-Cookie", mkExpired xsrfCookieName False)
+  ]
+  where
+    mkExpired name httpOnly =
+      LBS.toStrict . Builder.toLazyByteString . renderSetCookie $
+        defaultSetCookie
+          { setCookieName = name
+          , setCookieValue = ""
+          , setCookiePath = Just "/"
+          , setCookieMaxAge = Just 0
+          , setCookieHttpOnly = httpOnly
+          , setCookieSameSite = Just sameSiteLax
+          , setCookieSecure = isSecure
+          }
+
+sessionSetCookieHeadersFromHandle :: Bool -> SessionHandle -> IO [Header]
+sessionSetCookieHeadersFromHandle isSecure sh = do
+  st <- readIORef sh.activeStateRef
+  let effectiveSecure = isSecure || sh.sessionConfig.secureCookies
+  if st.activeRevoked
+    then pure (clearedSessionCookieHeaders effectiveSecure)
+    else
+      pure
+        ( sessionSetCookieHeadersWithMaxAge
+            effectiveSecure
+            sh.sessionConfig.absoluteLifetime
+            sh.secret
+            st.activeSessionId
+            st.activeCsrfToken
+        )

@@ -1,13 +1,17 @@
 module Database.Seeders.Starter (
   SeedSummary (..),
+  starterDevPassword,
   seedStarterData,
+  seedStarterDataWithHash,
   runStarterSeeders,
 ) where
 
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (asks)
+import Data.Text (Text)
 import Data.Time (UTCTime)
 import Database.Persist (Entity (..), getBy, insert, selectFirst, (==.))
+import Laravel.Auth.Password (PasswordHash, PasswordHasher (..), emptyPasswordHash)
 import Laravel.Core.App (AppEnv (..), AppM)
 import Laravel.Data (transaction_)
 import Laravel.Data.Tx (TxM, runSql)
@@ -23,11 +27,19 @@ data SeedSummary = SeedSummary
   }
   deriving stock (Eq, Show)
 
-{- | Idempotently inserts the default starter accounts (author and editor) and
-initial draft and published sample posts inside the caller's TxM transaction.
--}
+-- | Development-only password seeded for editor@example.test and author@example.test.
+starterDevPassword :: Text
+starterDevPassword = "laravel-hs-dev-password"
+
+-- | Backwards-compatible pure TxM seeder using emptyPasswordHash when no Argon2 hash is supplied.
 seedStarterData :: UTCTime -> TxM SeedSummary
-seedStarterData now = do
+seedStarterData = seedStarterDataWithHash emptyPasswordHash
+
+{- | Idempotently inserts the default starter accounts (author and editor) with
+the given Argon2id PasswordHash and verified email timestamps alongside initial sample posts.
+-}
+seedStarterDataWithHash :: PasswordHash -> UTCTime -> TxM SeedSummary
+seedStarterDataWithHash pwdHash now = do
   (editorKey, edIns) <- upsertAccount "editor@example.test" "Ada Editor" "editor"
   (authorKey, auIns) <- upsertAccount "author@example.test" "Grace Author" "author"
   p1Ins <- upsertPost authorKey (Just editorKey) "Welcome to Laravel Haskell" "Published" (Just now)
@@ -53,6 +65,9 @@ seedStarterData now = do
                 { accountRecordEmail = email
                 , accountRecordDisplayName = displayName
                 , accountRecordRoleTag = roleTag
+                , accountRecordPasswordHash = pwdHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
                 , accountRecordCreatedAt = now
                 }
           pure (key, True)
@@ -85,5 +100,10 @@ seedStarterData now = do
 runStarterSeeders :: AppM SeedSummary
 runStarterSeeders = do
   clk <- asks (.clock)
+  hasher <- asks (.passwordHasher)
   now <- liftIO clk.nowUtc
-  transaction_ (seedStarterData now)
+  hashRes <- liftIO (hasher.hashPassword starterDevPassword)
+  pwdHash <- case hashRes of
+    Right h -> pure h
+    Left err -> liftIO (ioError (userError ("Failed to hash starter dev password: " <> show err)))
+  transaction_ (seedStarterDataWithHash pwdHash now)

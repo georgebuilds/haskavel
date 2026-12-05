@@ -20,6 +20,9 @@ module Laravel.Test.Fakes (
   inMemoryStorageCapability,
   TestHandles (..),
   defaultTestCoreConfig,
+  testPasswordHasher,
+  testAuthorPrincipal,
+  actingAsPrincipal,
   mkTestAppEnv,
   mkTestRequestContext,
 ) where
@@ -28,16 +31,28 @@ import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVa
 import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian, secondsToDiffTime)
 import Data.Word (Word64)
+import Laravel.Auth (Principal (..))
+import Laravel.Auth.Password (PasswordHasher, newPasswordHasher, testArgon2Params)
+import Laravel.Auth.Throttle (inMemoryLoginThrottle)
 import Laravel.Config (
   AppEnvMode (Test),
   CoreConfig (..),
   PoolConfig (..),
   ServerConfig (..),
+  defaultAuthConfig,
  )
 import Laravel.Config.Secret (mkDatabaseUrl, mkSecret)
-import Laravel.Core.App (AppEnv (..), RequestContext, mkRequestContext)
+import Laravel.Core.App (
+  AppEnv (..),
+  RequestContext,
+  mkRequestContext,
+  sessionConfigFromCore,
+  throttleConfigFromCore,
+ )
 import Laravel.Core.Lifecycle (newShutdownHandle)
 import Laravel.Services (
   Clock (..),
@@ -50,7 +65,14 @@ import Laravel.Services (
   Storage (..),
   StorageError (..),
  )
-import Laravel.Web.Session (newInMemorySessionStore)
+import Laravel.Web.Session (
+  SessionRecord (..),
+  SessionStore (..),
+  newInMemorySessionStore,
+  sessionCookieName,
+  signSessionToken,
+  xsrfCookieName,
+ )
 import Network.Wai qualified as Wai
 
 data FakeClock = FakeClock
@@ -181,7 +203,48 @@ defaultTestCoreConfig =
           , stripeCount = Nothing
           }
     , logLevel = LogDebug
+    , auth = defaultAuthConfig Test
     }
+
+testPasswordHasher :: IO PasswordHasher
+testPasswordHasher = newPasswordHasher 2 testArgon2Params
+
+testAuthorPrincipal :: Principal
+testAuthorPrincipal =
+  Principal
+    { principalId = "42"
+    , principalAccountId = Just 42
+    , principalEmail = Just "author@example.test"
+    , principalDisplayName = Just "Starter Author"
+    , principalRoles = ["author"]
+    , principalEmailVerified = True
+    , principalSessionId = Nothing
+    }
+
+{- | Creates a signed authenticated session for the given Principal on AppEnv and
+installs a PrincipalLoader matching its principalAccountId. Returns the updated
+AppEnv, the Cookie header value, and the active CSRF token text.
+-}
+actingAsPrincipal :: Principal -> AppEnv -> IO (AppEnv, ByteString, Text)
+actingAsPrincipal p env = do
+  let mAcctId = p.principalAccountId
+  (sid, rec) <- env.sessionStore.createSession mAcctId (Just "127.0.0.1") (Just "laravel-hs-test")
+  let signed = signSessionToken env.config.sessionSecret sid
+      cookieHeader =
+        sessionCookieName
+          <> "="
+          <> signed
+          <> "; "
+          <> xsrfCookieName
+          <> "="
+          <> TE.encodeUtf8 rec.csrfToken
+      prevLoader = env.principalLoader
+      nextLoader acctId =
+        if Just acctId == mAcctId
+          then pure (Just p)
+          else prevLoader acctId
+      env' = env {principalLoader = nextLoader}
+  pure (env', cookieHeader, rec.csrfToken)
 
 mkTestAppEnv :: IO (AppEnv, TestHandles)
 mkTestAppEnv = do
@@ -190,7 +253,11 @@ mkTestAppEnv = do
   cl <- newCapturingLogger
   cm <- newCapturingMailer
   ims <- newInMemoryStorage
-  sessions <- newInMemorySessionStore
+  let clk = fakeClockCapability fc
+      cfg = defaultTestCoreConfig
+  sessions <- newInMemorySessionStore clk (sessionConfigFromCore cfg)
+  hasher <- testPasswordHasher
+  throttle <- inMemoryLoginThrottle clk (throttleConfigFromCore cfg)
   shutdown <- newShutdownHandle
   let handles =
         TestHandles
@@ -201,15 +268,18 @@ mkTestAppEnv = do
           }
       env =
         AppEnv
-          { config = defaultTestCoreConfig
+          { config = cfg
           , dbPool = Nothing
-          , clock = fakeClockCapability fc
+          , clock = clk
           , logger = capturingLoggerCapability cl
           , mailer = capturingMailerCapability cm
           , storage = inMemoryStorageCapability ims
           , sessionStore = sessions
+          , passwordHasher = hasher
+          , loginThrottle = throttle
+          , principalLoader = const (pure Nothing)
           , shutdown = shutdown
-          , assetVersion = defaultTestCoreConfig.assetVersion
+          , assetVersion = cfg.assetVersion
           }
   pure (env, handles)
 

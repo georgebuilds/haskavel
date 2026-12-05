@@ -55,16 +55,28 @@ kinds = map (\(k, t, c, _, _) -> (k, t, c))
 
 spec :: Spec
 spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
-  it "D-01: reports zero findings after 0001..0004 while ignoring framework-owned tables" $
+  it "D-01: reports zero findings after 0001..0005 while ignoring framework-owned tables" $
     withMigratedSchema canonicalMigrationFiles $ \cfg -> do
       (rc, findings) <- cliDrift cfg
       rc `shouldBe` ExitSuccess
       findings `shouldBe` []
       checkSchemaDrift cfg allStarterEntityDefs >>= (`shouldBe` [])
-      frameworkOwnedTables `shouldBe` ["schema_migrations", "job_queue", "job_outbox"]
+      frameworkOwnedTables
+        `shouldBe` [ "schema_migrations"
+                   , "job_queue"
+                   , "job_outbox"
+                   , "auth_session"
+                   , "auth_token"
+                   , "login_attempt"
+                   ]
       unignored <- checkSchemaDriftWith cfg allStarterEntityDefs []
       map (\f -> (f.kind, f.tableName)) unignored
-        `shouldBe` [("UnmappedDatabaseTable", "job_queue"), ("UnmappedDatabaseTable", "schema_migrations")]
+        `shouldBe` [ ("UnmappedDatabaseTable", "auth_session")
+                   , ("UnmappedDatabaseTable", "auth_token")
+                   , ("UnmappedDatabaseTable", "job_queue")
+                   , ("UnmappedDatabaseTable", "login_attempt")
+                   , ("UnmappedDatabaseTable", "schema_migrations")
+                   ]
 
   it "D-02: flags an unmapped column and an unmapped table with exit 4" $
     withMigratedSchema canonicalMigrationFiles $ \cfg -> do
@@ -83,10 +95,14 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
       (rc, findings) <- cliDrift cfg
       rc `shouldBe` ExitFailure 4
       let found = kinds findings
+      found `shouldContain` [(Just "MissingDatabaseColumn", Just "account_record", Just "password_hash")]
+      found
+        `shouldContain` [(Just "MissingDatabaseColumn", Just "account_record", Just "email_verified_at")]
+      found `shouldContain` [(Just "MissingDatabaseColumn", Just "account_record", Just "updated_at")]
       found `shouldContain` [(Just "MissingDatabaseColumn", Just "post_record", Just "subtitle")]
       found `shouldContain` [(Just "MissingDatabaseColumn", Just "post_record", Just "editor_id")]
       found `shouldContain` [(Just "MissingForeignKeyConstraint", Just "post_record", Just "editor_id")]
-      length findings `shouldBe` 3
+      length findings `shouldBe` 6
 
   it "D-04: flags type and nullability drift on post_record.subtitle" $
     withMigratedSchema canonicalMigrationFiles $ \cfg -> do

@@ -10,8 +10,11 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Database.Persist (insert)
 import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
-import Laravel.Core.App (AppEnv (..))
+import Laravel.Auth.Password (emptyPasswordHash)
+import Laravel.Core.App (AppEnv (..), runAppM)
+import Laravel.Data (runSql, transaction_)
 import Laravel.Inertia (
   hXInertia,
   hXInertiaErrorBag,
@@ -21,9 +24,11 @@ import Laravel.Inertia (
   hXInertiaPartialExcept,
   hXInertiaVersion,
  )
+import Laravel.Services (Clock (..))
 import Laravel.Test (
   InertiaPageSnapshot (..),
   TestDbEnv (..),
+  actingAsPrincipal,
   assertHtmlContains,
   assertHtmlNotContains,
   assertInertiaComponent,
@@ -36,6 +41,7 @@ import Laravel.Test (
   extractCookiePair,
   extractInertiaPageJson,
   mkTestAppEnv,
+  testAuthorPrincipal,
   withCsrfHeader,
   withInertiaHeaders,
   withIsolatedTestDb,
@@ -49,6 +55,7 @@ import Laravel.Views (
   defaultProdViteConfig,
   loadViteManifest,
  )
+import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Network.HTTP.Types (
   Header,
   hContentType,
@@ -127,9 +134,10 @@ spec = do
         resolveStarterAssetVersion (Just "release-sha-999") defaultDevViteConfig Nothing
           `shouldBe` "release-sha-999"
 
-        (baseEnv, _) <- mkTestAppEnv
+        (baseEnvRaw, _) <- mkTestAppEnv
+        (baseEnv, authCookie, _) <- actingAsPrincipal testAuthorPrincipal baseEnvRaw
         devApp <- mkStarterWaiAppWithViews baseEnv {assetVersion = "dev"} defaultStarterViewRuntime
-        devResp <- sendReq devApp methodGet "/posts" [] ""
+        devResp <- sendReq devApp methodGet "/posts" [(hCookie, authCookie)] ""
         simpleStatus devResp `shouldBe` status200
         assertHtmlContains "http://127.0.0.1:5173/@vite/client" devResp
         assertHtmlContains "http://127.0.0.1:5173/resources/js/app.ts" devResp
@@ -155,7 +163,7 @@ spec = do
                     , viteManifest = Just m1
                     }
             prodApp <- mkStarterWaiAppWithViews baseEnv {assetVersion = v1} prodViewRt
-            prodResp <- sendReq prodApp methodGet "/posts" [] ""
+            prodResp <- sendReq prodApp methodGet "/posts" [(hCookie, authCookie)] ""
             simpleStatus prodResp `shouldBe` status200
             assertHtmlContains "/build/assets/app-v1.css" prodResp
             assertHtmlContains "/build/assets/app-v1.js" prodResp
@@ -208,7 +216,7 @@ spec = do
                     prodApp2
                     methodGet
                     "/posts"
-                    (withInertiaHeaders (Just v1) [])
+                    (withInertiaHeaders (Just v1) [(hCookie, authCookie)])
                     ""
                 simpleStatus r409 `shouldBe` status409
                 lookup hXInertiaLocation (simpleHeaders r409) `shouldBe` Just "/posts"
@@ -216,11 +224,25 @@ spec = do
   describe "Feature.InertiaStarterSpec Postgres (IN-01..IN-10, XSS-05)" $ do
     it "verifies IN-01 through IN-10 and XSS-05 against an isolated PostgreSQL 16 schema" $
       withIsolatedTestDb 4 $ \tenv -> do
-        let appEnv = tenv.appEnv {assetVersion = "vite-0123456789abcdef"}
-        app <- mkStarterWaiAppWithViews appEnv defaultStarterViewRuntime
+        now <- tenv.appEnv.clock.nowUtc
+        let acctRec =
+              AccountRecord
+                { accountRecordEmail = "starter-inertia@example.test"
+                , accountRecordDisplayName = "Starter Author"
+                , accountRecordRoleTag = "author"
+                , accountRecordPasswordHash = emptyPasswordHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
+                , accountRecordCreatedAt = now
+                }
+        acctKey <- runAppM tenv.appEnv (transaction_ (runSql (insert acctRec)))
+        let principal = accountRecordToPrincipal acctKey acctRec Nothing
+        (authedEnv, authCookie, _) <-
+          actingAsPrincipal principal tenv.appEnv {assetVersion = "vite-0123456789abcdef"}
+        app <- mkStarterWaiAppWithViews authedEnv defaultStarterViewRuntime
 
         -- IN-01: Initial HTML load + cookies + Vary: X-Inertia, Accept
-        rInit <- sendReq app methodGet "/posts" [] ""
+        rInit <- sendReq app methodGet "/posts" [(hCookie, authCookie)] ""
         simpleStatus rInit `shouldBe` status200
         assertVaryContains "X-Inertia" rInit
         assertVaryContains "Accept" rInit
@@ -394,13 +416,14 @@ spec = do
           `shouldSatisfy` (\st -> show st == "Status {statusCode = 419, statusMessage = \"Page Expired\"}")
 
         -- IN-10: Missing record returns 404 rendering Errors/Status in HTML and JSON
-        r404Html <- sendReq app methodGet "/posts/999999/edit" [] ""
+        r404Html <- sendReq app methodGet "/posts/999999/edit" [(hCookie, cookieVal)] ""
         simpleStatus r404Html `shouldBe` status404
         assertVaryContains "X-Inertia" r404Html
         assertVaryContains "Accept" r404Html
         _ <- assertInertiaComponent "Errors/Status" r404Html
 
-        r404Json <- sendReq app methodGet "/posts/999999/edit" (withInertiaHeaders Nothing []) ""
+        r404Json <-
+          sendReq app methodGet "/posts/999999/edit" (withInertiaHeaders Nothing [(hCookie, cookieVal)]) ""
         simpleStatus r404Json `shouldBe` status404
         assertVaryContains "X-Inertia" r404Json
         assertVaryContains "Accept" r404Json

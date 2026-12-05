@@ -52,7 +52,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Laravel.Auth (Principal (..))
+import Laravel.Auth (Principal (..), isAuthenticated)
 import Network.HTTP.Types (
   Header,
   HeaderName,
@@ -101,7 +101,10 @@ inertiaErrorBagHeader = hXInertiaErrorBag
 
 data SharedUser = SharedUser
   { id :: !Text
+  , email :: !(Maybe Text)
+  , displayName :: !(Maybe Text)
   , roles :: ![Text]
+  , emailVerified :: !Bool
   }
   deriving stock (Eq, Show)
 
@@ -109,7 +112,10 @@ instance ToJSON SharedUser where
   toJSON u =
     object
       [ "id" .= u.id
+      , "email" .= u.email
+      , "displayName" .= u.displayName
       , "roles" .= u.roles
+      , "emailVerified" .= u.emailVerified
       ]
 
 newtype SharedAuth = SharedAuth
@@ -148,8 +154,20 @@ data SharedProps = SharedProps
   deriving stock (Eq, Show)
 
 sharedAuthFromPrincipal :: Maybe Principal -> SharedAuth
-sharedAuthFromPrincipal =
-  SharedAuth . fmap (\p -> SharedUser {id = p.principalId, roles = p.principalRoles})
+sharedAuthFromPrincipal mPrincipal =
+  SharedAuth $ do
+    p <- mPrincipal
+    if isAuthenticated p
+      then
+        Just
+          SharedUser
+            { id = p.principalId
+            , email = p.principalEmail
+            , displayName = p.principalDisplayName
+            , roles = p.principalRoles
+            , emailVerified = p.principalEmailVerified
+            }
+      else Nothing
 
 sharedPropsToObject :: SharedProps -> Object
 sharedPropsToObject shared =

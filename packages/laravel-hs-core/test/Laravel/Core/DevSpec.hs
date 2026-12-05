@@ -87,6 +87,9 @@ mkTestDevHooks dbUrl =
                 , mailer = logCaptureMailer resources.logger
                 , storage = storage
                 , sessionStore = resources.sessionStore
+                , passwordHasher = resources.passwordHasher
+                , loginThrottle = resources.loginThrottle
+                , principalLoader = const (pure Nothing)
                 , shutdown = resources.shutdown
                 , assetVersion = resources.assetVersion
                 }

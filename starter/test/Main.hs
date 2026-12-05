@@ -14,6 +14,7 @@ import Domain.Posts (
   mkPostTitle,
   publishPost,
  )
+import Feature.AuthFeatureSpec qualified
 import Feature.CompileFailSpec qualified
 import Feature.CrossPathConsistencySpec qualified
 import Feature.DataLayerSpec qualified
@@ -71,7 +72,17 @@ main = hspec $ do
 
     it "enforces editor or admin role in Policies.Post" $ do
       canPublishPost anonymousPrincipal `shouldBe` False
-      canPublishPost Principal {principalId = "u1", principalRoles = ["editor"]} `shouldBe` True
+      canPublishPost
+        Principal
+          { principalId = "u1"
+          , principalAccountId = Just 1
+          , principalEmail = Just "editor@example.test"
+          , principalDisplayName = Just "Editor"
+          , principalRoles = ["editor"]
+          , principalEmailVerified = True
+          , principalSessionId = Nothing
+          }
+        `shouldBe` True
 
     it "integrates with laravel-hs-test fake clock" $ do
       let t0 = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 0)
@@ -103,6 +114,7 @@ main = hspec $ do
   Feature.InertiaStarterSpec.spec
   Feature.HtmlCompanionSpec.spec
   Feature.CrossPathConsistencySpec.spec
+  Feature.AuthFeatureSpec.spec
   Feature.CompileFailSpec.spec
   Feature.TransactionSpec.spec
   Feature.DataLayerSpec.spec

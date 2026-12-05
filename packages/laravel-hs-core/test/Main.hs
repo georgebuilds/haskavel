@@ -1,5 +1,8 @@
 module Main (main) where
 
+import Laravel.AuthPasswordSpec qualified as AuthPasswordSpec
+import Laravel.AuthThrottleSpec qualified as AuthThrottleSpec
+import Laravel.AuthTokensSpec qualified as AuthTokensSpec
 import Laravel.ConfigSpec qualified as ConfigSpec
 import Laravel.Core.DevSpec qualified as DevSpec
 import Laravel.DataHelpersSpec qualified as DataHelpersSpec
@@ -14,6 +17,9 @@ import Test.Hspec (hspec)
 
 main :: IO ()
 main = hspec $ do
+  AuthPasswordSpec.spec
+  AuthTokensSpec.spec
+  AuthThrottleSpec.spec
   ConfigSpec.spec
   DevSpec.spec
   DataHelpersSpec.spec

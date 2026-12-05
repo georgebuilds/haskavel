@@ -13,7 +13,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Laravel.Inertia (escapeJsonForScriptTag)
-import Laravel.Test (mkTestAppEnv)
+import Laravel.Test (actingAsPrincipal, mkTestAppEnv, testAuthorPrincipal)
 import Network.HTTP.Types (
   Header,
   hContentType,
@@ -39,10 +39,12 @@ import Network.Wai.Test (
  )
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
-mkTestApp :: IO Wai.Application
+mkTestApp :: IO (Wai.Application, ByteString, ByteString)
 mkTestApp = do
-  (env, _) <- mkTestAppEnv
-  mkStarterWaiApp env
+  (baseEnv, _) <- mkTestAppEnv
+  (env, cookieVal, csrfTxt) <- actingAsPrincipal testAuthorPrincipal baseEnv
+  app <- mkStarterWaiApp env
+  pure (app, cookieVal, TE.encodeUtf8 csrfTxt)
 
 sendReq :: Wai.Application -> ByteString -> ByteString -> [Header] -> LazyByteString -> IO SResponse
 sendReq app method path hdrs body =
@@ -90,8 +92,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
   it
     "serves Inertia v3 initial HTML with <div id=\"app\"></div>, script data-page, Vary, and session/XSRF cookies"
     $ do
-      app <- mkTestApp
-      resp <- sendReq app methodGet "/posts/9007199254740993/edit" [] ""
+      (app, cookieVal, _) <- mkTestApp
+      resp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, cookieVal)] ""
       simpleStatus resp `shouldBe` status200
       lookup hContentType (simpleHeaders resp) `shouldBe` Just "text/html; charset=utf-8"
       lookup "Vary" (simpleHeaders resp) `shouldBe` Just "X-Inertia, Accept"
@@ -109,15 +111,20 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
   it
     "escapes </script><script>evil()</script><!-- in initial HTML script payload and round-trips via Aeson"
     $ do
-      app <- mkTestApp
+      (app, cookieVal, _) <- mkTestApp
       let evilTitle :: Text
           evilTitle = "</script><script>evil()</script><!--"
           patchBody =
             "{\"title\":\"</script><script>evil()</script><!--\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
       patchResp <-
-        sendReq app methodPatch "/api/posts/9007199254740993" [(hContentType, "application/json")] patchBody
+        sendReq
+          app
+          methodPatch
+          "/api/posts/9007199254740993"
+          [(hCookie, cookieVal), (hContentType, "application/json")]
+          patchBody
       simpleStatus patchResp `shouldBe` status200
-      resp <- sendReq app methodGet "/posts/9007199254740993/edit" [] ""
+      resp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, cookieVal)] ""
       simpleStatus resp `shouldBe` status200
       let htmlTxt = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody resp))
       T.isInfixOf "</script><script>" htmlTxt `shouldBe` False
@@ -133,13 +140,13 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
         other -> fail ("Missing props object: " <> show other)
 
   it "serves Inertia JSON visit when X-Inertia: true and X-Inertia-Version matches" $ do
-    app <- mkTestApp
+    (app, cookieVal, _) <- mkTestApp
     resp <-
       sendReq
         app
         methodGet
         "/posts/9007199254740993/edit"
-        [("X-Inertia", "true"), ("X-Inertia-Version", "test")]
+        [(hCookie, cookieVal), ("X-Inertia", "true"), ("X-Inertia-Version", "test")]
         ""
     simpleStatus resp `shouldBe` status200
     lookup hContentType (simpleHeaders resp) `shouldBe` Just "application/json; charset=utf-8"
@@ -156,13 +163,13 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
       other -> fail ("Missing props: " <> show other)
 
   it "returns 409 Conflict with X-Inertia-Location and empty body on stale X-Inertia-Version" $ do
-    app <- mkTestApp
+    (app, cookieVal, _) <- mkTestApp
     resp <-
       sendReq
         app
         methodGet
         "/posts/9007199254740993/edit"
-        [("X-Inertia", "true"), ("X-Inertia-Version", "stale-v0")]
+        [(hCookie, cookieVal), ("X-Inertia", "true"), ("X-Inertia-Version", "stale-v0")]
         ""
     simpleStatus resp `shouldBe` status409
     lookup "X-Inertia-Location" (simpleHeaders resp) `shouldBe` Just "/posts/9007199254740993/edit"
@@ -171,13 +178,14 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
   it
     "filters props on matching X-Inertia-Partial-Component while retaining errors, flash, and csrfToken"
     $ do
-      app <- mkTestApp
+      (app, cookieVal, _) <- mkTestApp
       resp <-
         sendReq
           app
           methodGet
           "/posts/9007199254740993/edit"
-          [ ("X-Inertia", "true")
+          [ (hCookie, cookieVal)
+          , ("X-Inertia", "true")
           , ("X-Inertia-Version", "test")
           , ("X-Inertia-Partial-Component", "Posts/Edit")
           , ("X-Inertia-Partial-Data", "post")
@@ -200,7 +208,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
           app
           methodGet
           "/posts/9007199254740993/edit"
-          [ ("X-Inertia", "true")
+          [ (hCookie, cookieVal)
+          , ("X-Inertia", "true")
           , ("X-Inertia-Version", "test")
           , ("X-Inertia-Partial-Component", "Other/Page")
           , ("X-Inertia-Partial-Data", "post")
@@ -214,8 +223,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
         other -> fail ("Missing props: " <> show other)
 
   it "flashes validation errors on 303 redirect once (default bag and named X-Inertia-Error-Bag)" $ do
-    app <- mkTestApp
-    initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [] ""
+    (app, authCookie, _) <- mkTestApp
+    initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, authCookie)] ""
     (Just cookieVal, Just xsrfVal) <- pure (extractCookies (simpleHeaders initResp))
     let invalidBody = "{\"title\":\"   \",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
 
@@ -292,8 +301,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
       other -> fail ("Missing props: " <> show other)
 
   it "applies Patch Clear and Patch Keep over PUT and supports BrowserDelete 303 redirect" $ do
-    app <- mkTestApp
-    initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [] ""
+    (app, authCookie, _) <- mkTestApp
+    initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, authCookie)] ""
     (Just cookieVal, Just xsrfVal) <- pure (extractCookies (simpleHeaders initResp))
     let clearBody =
           "{\"title\":\"Cleared Subtitle\",\"subtitle\":null,\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
@@ -375,8 +384,8 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
     lookup hLocation (simpleHeaders delResp) `shouldBe` Just "/posts"
 
   it "rejects PUT with tampered X-XSRF-TOKEN using 419 Page Expired without mutating state" $ do
-    app <- mkTestApp
-    initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [] ""
+    (app, authCookie, _) <- mkTestApp
+    initResp <- sendReq app methodGet "/posts/9007199254740993/edit" [(hCookie, authCookie)] ""
     (Just cookieVal, _) <- pure (extractCookies (simpleHeaders initResp))
     let body = "{\"title\":\"Hacked Title\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
     badResp <-
@@ -389,17 +398,22 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
     simpleStatus badResp
       `shouldSatisfy` (\st -> show st == "Status {statusCode = 419, statusMessage = \"Page Expired\"}")
 
-    checkResp <- sendReq app methodGet "/api/posts/9007199254740993" [] ""
+    checkResp <- sendReq app methodGet "/api/posts/9007199254740993" [(hCookie, cookieVal)] ""
     postObj <- decodeJsonObj (simpleBody checkResp)
     KM.lookup "title" postObj `shouldBe` Just (String "Laravel Haskell Starter Post")
 
   it
-    "serves stateless JSON API PATCH without cookies/CSRF (200 on valid, 422 JSON without Set-Cookie on invalid)"
+    "serves authenticated JSON API PATCH without CSRF (200 on valid, 422 JSON without Set-Cookie on invalid)"
     $ do
-      app <- mkTestApp
+      (app, cookieVal, _) <- mkTestApp
       let validBody = "{\"title\":\"API Updated\",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
       okResp <-
-        sendReq app methodPatch "/api/posts/9007199254740993" [(hContentType, "application/json")] validBody
+        sendReq
+          app
+          methodPatch
+          "/api/posts/9007199254740993"
+          [(hCookie, cookieVal), (hContentType, "application/json")]
+          validBody
       simpleStatus okResp `shouldBe` status200
       lookup "Set-Cookie" (simpleHeaders okResp) `shouldBe` Nothing
       okObj <- decodeJsonObj (simpleBody okResp)
@@ -407,7 +421,12 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
 
       let badBody = "{\"title\":\"   \",\"status\":{\"tag\":\"Draft\"},\"wordBudget\":\"9007199254740993\"}"
       errResp <-
-        sendReq app methodPatch "/api/posts/9007199254740993" [(hContentType, "application/json")] badBody
+        sendReq
+          app
+          methodPatch
+          "/api/posts/9007199254740993"
+          [(hCookie, cookieVal), (hContentType, "application/json")]
+          badBody
       simpleStatus errResp `shouldBe` status422
       lookup "Set-Cookie" (simpleHeaders errResp) `shouldBe` Nothing
       errObj <- decodeJsonObj (simpleBody errResp)

@@ -11,7 +11,7 @@ import { data } from '../.vitepress/workspace.data'
 Laravel Haskell is an MIT-licensed, Laravel-inspired web framework for Haskell. It is organized as a multi-package Cabal workspace at the repository root, with a reference application under `starter/`. This page takes you from a fresh checkout to a running server, a regenerated TypeScript contract, a live reload loop, and a REPL session.
 
 ::: info Project status
-Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped and verified). Stage 0 passed all six architecture gates, and Stage 1 ships the core packages, typed configuration and lifecycle, routing and contracts, the data layer and PostgreSQL test fixtures, SQL migrations with live catalog drift checks, the Inertia v3 plus Vue 3 starter and Hamlet/HTMX companion views, and the full `laravel-hs` CLI (`new`, dual GHCi + Vite 6 `dev`, `tinker`, `make:*`, `skills:check`, `route:list`, `contract:generate`, and `migrate*`). Authentication, mail delivery, file uploads, durable queue workers, and production drivers are planned for Stage 2 and Stage 3. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
+Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped) and **Stage 2 Square 2.1** (accounts, Argon2id password hashing, PostgreSQL sessions, login throttling, and starter auth flows). Stage 0 passed all six architecture gates, Stage 1 ships the core packages, typed configuration and lifecycle, routing and contracts, the data layer and PostgreSQL test fixtures, SQL migrations (`0001..0005`) with live catalog drift checks, the Inertia v3 plus Vue 3 starter and Hamlet/HTMX companion views, and the full `laravel-hs` CLI (`new`, dual GHCi + Vite 6 `dev`, `tinker`, `make:*`, `skills:check`, `route:list`, `contract:generate`, and `migrate*`). Remaining Stage 2 and Stage 3 squares (shared validation DSL, resource policies, uploads, full mail capture UI, durable queue workers, and production drivers) are in progress. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
 :::
 
 ## What you will build
@@ -78,6 +78,10 @@ docker run --name laravel-hs-postgres -d \
 docker exec laravel-hs-postgres createdb -U postgres laravel_hs_dev
 ```
 
+::: info Upcoming zero-Docker SQLite default (Square 2.7)
+PostgreSQL 16 is required today because migrations, catalog drift checks, and production-parity tests run directly against PostgreSQL. **Square 2.7** (specified in Stage 2) pulls a lightweight, zero-config SQLite profile (`database/database.sqlite` via `persistent-sqlite`) forward so `laravel-hs new` defaults to SQLite without Docker while keeping PostgreSQL 16 available via `--db postgres` and required for Stage 3 durable queues. See [Roadmap and status](/reference/roadmap#stage-2-private-product-alpha-in-progress-1-7).
+:::
+
 If a step fails, [Troubleshooting](/reference/troubleshooting) covers the common `libpq`, `pkg-config`, and port conflicts.
 
 ## Build and test the workspace
@@ -102,37 +106,26 @@ cabal test all --test-show-details=direct
 
 The Stage 1 evidence for Square 1.7 recorded all default test suites passing with PostgreSQL running and with `--skip=Postgres`.
 
-## Run the starter server
+## Run the starter server and sign in
 
-The starter reads typed configuration from the live environment and an optional `.env` file in the working directory. Copy the template and start the server:
+Apply migrations `0001..0005` to your development database first so `account_record`, `post_record`, `auth_session`, `auth_token`, and `login_attempt` are in place:
 
 ```sh
 cp starter/.env.example .env
+cabal run -v0 exe:laravel-hs -- migrate
+cabal run -v0 exe:laravel-hs -- migrate:check-drift --json
 cabal run exe:application
 ```
 
-The server validates every configuration key in one pass before it opens a socket. A bad value exits with code `2` and a redacted list of every problem, rather than failing on the first key. When it is ready, check the health endpoint and fetch the seeded post from a second terminal:
+The server validates every configuration key in one pass before it opens a socket. A bad value exits with code `2` and a redacted list of every problem, rather than failing on the first key. When it is ready, check the health endpoint and verify that protected API endpoints require authentication:
 
 ```sh
 curl -fsS http://127.0.0.1:3000/healthz
-curl -fsS http://127.0.0.1:3000/api/posts/9007199254740993
+curl -i http://127.0.0.1:3000/api/auth/me
+# HTTP/1.1 401 Unauthorized -> {"error":"Authentication required."}
 ```
 
-The post ID is `2^53 + 1` on purpose. It is larger than JavaScript's largest safe integer, so the response shows the contract layer at work: IDs and 64-bit integers travel as decimal strings, dates use ISO 8601, and the post status is a tagged union. Formatted for readability, the response looks like this:
-
-```json
-{
-  "id": "9007199254740993",
-  "authorId": "42",
-  "title": "Laravel Haskell Starter Post",
-  "subtitle": "Typed routing and contracts",
-  "embargoDate": "2026-12-10",
-  "body": "Single-source contracts keep Haskell and TypeScript aligned.",
-  "status": { "tag": "Draft" },
-  "wordBudget": "9007199254740993",
-  "updatedAt": "2026-12-04T10:00:00Z"
-}
-```
+Visit `http://127.0.0.1:3000/register` (or `http://127.0.0.1:3000/html/register`) to create an account, or seed the development accounts (`editor@example.test` and `author@example.test`, both using development-only password `laravel-hs-dev-password` with verified emails) via `Database.Seeders.Starter.runStarterSeeders` in `laravel-hs tinker`. See [Authentication and sessions](/guide/authentication-and-sessions) for Argon2id defaults, PostgreSQL session rotation, and login throttling.
 
 ::: tip Database-backed CRUD with an in-memory unit-test fallback
 When the starter server boots with PostgreSQL configured (`DATABASE_URL`), the `/posts`, `/html/posts`, and `/api/posts` controllers persist posts and authors through `Models.Publishing` and `TxM`. Non-PostgreSQL unit tests fall back to an in-memory `TVar` store so `--skip=Postgres` runs without a database server. See [Data layer and PostgreSQL testing](/guide/data-and-testing) and [Frontend, Inertia, and views](/guide/frontend-and-views).
@@ -224,6 +217,7 @@ See [CLI and dev workflow](/guide/cli-and-dev-workflow) for all generator flags,
 - Learn how the packages fit together in [Packages and extensions](/guide/packages-and-extensions) and [Architecture and package layers](/concepts/architecture).
 - Read [AppM, WebM, and TxM](/concepts/appm-webm-txm) before writing your first handler.
 - Read [Migrations and schema drift](/guide/migrations) to apply SQL migrations, draft DDL from Persistent models, and gate pull requests with `migrate:check-drift`.
+- Read [Authentication and sessions](/guide/authentication-and-sessions) for Argon2id password hashing, PostgreSQL sessions, single-use tokens, and login throttling.
 - Read [Frontend, Inertia, and views](/guide/frontend-and-views) to work with Inertia v3, Vue 3, Vite 6 manifests, and the Hamlet plus HTMX server HTML companion.
 - Coming from Laravel? Start with [Laravel to Haskell](/concepts/laravel-to-haskell).
 - Curious about the original proof of concept? The [Stage 0 spike walkthrough](/guide/stage-0-walkthrough) runs the preserved `spike/stage-0/` project.

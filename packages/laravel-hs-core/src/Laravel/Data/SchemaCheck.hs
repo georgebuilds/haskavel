@@ -140,7 +140,14 @@ data CatalogSnapshot = CatalogSnapshot
 
 -- | Tables managed by framework infrastructure rather than application Persistent models.
 frameworkOwnedTables :: [Text]
-frameworkOwnedTables = ["schema_migrations", "job_queue", "job_outbox"]
+frameworkOwnedTables =
+  [ "schema_migrations"
+  , "job_queue"
+  , "job_outbox"
+  , "auth_session"
+  , "auth_token"
+  , "login_attempt"
+  ]
 
 tableOf :: EntityDef -> Text
 tableOf = unEntityNameDB . getEntityDBName

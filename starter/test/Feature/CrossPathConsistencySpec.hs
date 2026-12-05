@@ -10,11 +10,17 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Vector qualified as V
+import Database.Persist (insert)
 import Http.Controllers.Posts (defaultStarterViewRuntime)
+import Laravel.Auth.Password (emptyPasswordHash)
+import Laravel.Core.App (AppEnv (..), runAppM)
+import Laravel.Data (runSql, transaction_)
 import Laravel.Inertia (hXInertia)
+import Laravel.Services (Clock (..))
 import Laravel.Test (
   InertiaPageSnapshot (..),
   TestDbEnv (..),
+  actingAsPrincipal,
   assertHtmlContains,
   assertHtmlNotContains,
   assertInertiaComponent,
@@ -30,6 +36,7 @@ import Laravel.Test (
   withInertiaHeaders,
   withIsolatedTestDb,
  )
+import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Network.HTTP.Types (
   Header,
   hContentType,
@@ -74,17 +81,36 @@ encodeForm :: [(Text, Text)] -> LazyByteString
 encodeForm pairs =
   LBS.fromStrict (renderSimpleQuery False [(TE.encodeUtf8 k, TE.encodeUtf8 v) | (k, v) <- pairs])
 
+seedAuthSession :: TestDbEnv -> IO (AppEnv, ByteString)
+seedAuthSession tenv = do
+  now <- tenv.appEnv.clock.nowUtc
+  let acctRec =
+        AccountRecord
+          { accountRecordEmail = "cross-path@example.test"
+          , accountRecordDisplayName = "Starter Author"
+          , accountRecordRoleTag = "author"
+          , accountRecordPasswordHash = emptyPasswordHash
+          , accountRecordEmailVerifiedAt = Just now
+          , accountRecordUpdatedAt = now
+          , accountRecordCreatedAt = now
+          }
+  acctKey <- runAppM tenv.appEnv (transaction_ (runSql (insert acctRec)))
+  (authedEnv, cookieVal, _) <-
+    actingAsPrincipal (accountRecordToPrincipal acctKey acctRec Nothing) tenv.appEnv
+  pure (authedEnv, cookieVal)
+
 spec :: Spec
 spec = describe "Feature.CrossPathConsistencySpec Postgres (CP-01..CP-07)" $ do
   it
     "CP-01: matches empty state across Inertia and HTML paths with <= 2 SQL queries (0 author queries)"
     $ withIsolatedTestDb 4
     $ \tenv -> do
-      app <- mkStarterWaiAppWithViews tenv.appEnv defaultStarterViewRuntime
+      (authedEnv, authCookie) <- seedAuthSession tenv
+      app <- mkStarterWaiAppWithViews authedEnv defaultStarterViewRuntime
 
       rInertia <-
         assertMaxQueries tenv.queryCounter 2 $
-          sendReq app methodGet "/posts" (withInertiaHeaders Nothing []) ""
+          sendReq app methodGet "/posts" (withInertiaHeaders Nothing [(hCookie, authCookie)]) ""
       simpleStatus rInertia `shouldBe` status200
       snap <- assertInertiaComponent "Posts/Index" rInertia
       case (KM.lookup "posts" snap.pageProps, KM.lookup "pagination" snap.pageProps) of
@@ -95,16 +121,17 @@ spec = describe "Feature.CrossPathConsistencySpec Postgres (CP-01..CP-07)" $ do
 
       rHtml <-
         assertMaxQueries tenv.queryCounter 2 $
-          sendReq app methodGet "/html/posts" [] ""
+          sendReq app methodGet "/html/posts" [(hCookie, authCookie)] ""
       simpleStatus rHtml `shouldBe` status200
       assertHtmlContains "data-empty-state=\"posts\"" rHtml
       assertHtmlContains "href=\"/html/posts/create\"" rHtml
 
   it "CP-02: shares create, list (N+1-free PostWithAuthor), edit, and delete across Inertia and HTML" $
     withIsolatedTestDb 4 $ \tenv -> do
-      app <- mkStarterWaiAppWithViews tenv.appEnv defaultStarterViewRuntime
+      (authedEnv, authCookie) <- seedAuthSession tenv
+      app <- mkStarterWaiAppWithViews authedEnv defaultStarterViewRuntime
 
-      rInit <- sendReq app methodGet "/posts" [] ""
+      rInit <- sendReq app methodGet "/posts" [(hCookie, authCookie)] ""
       (cookieVal, xsrfVal) <-
         case extractCookiePair (simpleHeaders rInit) of
           (Just c, Just x) -> pure (c, x)
@@ -229,9 +256,10 @@ spec = describe "Feature.CrossPathConsistencySpec Postgres (CP-01..CP-07)" $ do
     "CP-03 & CP-05: matches invalid form errors, PRG draft preservation, and one-shot success flashes"
     $ withIsolatedTestDb 4
     $ \tenv -> do
-      app <- mkStarterWaiAppWithViews tenv.appEnv defaultStarterViewRuntime
+      (authedEnv, authCookie) <- seedAuthSession tenv
+      app <- mkStarterWaiAppWithViews authedEnv defaultStarterViewRuntime
 
-      rInit <- sendReq app methodGet "/html/posts/create" [] ""
+      rInit <- sendReq app methodGet "/html/posts/create" [(hCookie, authCookie)] ""
       (cookieVal, xsrfVal, formTok) <-
         case ( extractCookiePair (simpleHeaders rInit)
              , extractHiddenToken (TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rInit)))
@@ -374,23 +402,25 @@ spec = describe "Feature.CrossPathConsistencySpec Postgres (CP-01..CP-07)" $ do
     "CP-04, CP-06, CP-07: matches 404 missing records, 419 CSRF rejection, and XSS escaping across both paths"
     $ withIsolatedTestDb 4
     $ \tenv -> do
-      app <- mkStarterWaiAppWithViews tenv.appEnv defaultStarterViewRuntime
+      (authedEnv, authCookie) <- seedAuthSession tenv
+      app <- mkStarterWaiAppWithViews authedEnv defaultStarterViewRuntime
 
       -- CP-04: Missing record returns 404 on both paths without SQL leaks
-      r404Inertia <- sendReq app methodGet "/posts/999999/edit" (withInertiaHeaders Nothing []) ""
+      r404Inertia <-
+        sendReq app methodGet "/posts/999999/edit" (withInertiaHeaders Nothing [(hCookie, authCookie)]) ""
       simpleStatus r404Inertia `shouldBe` status404
       assertVaryContains "X-Inertia" r404Inertia
       assertVaryContains "Accept" r404Inertia
       _ <- assertInertiaComponent "Errors/Status" r404Inertia
       assertHtmlNotContains "SELECT" r404Inertia
 
-      r404Html <- sendReq app methodGet "/html/posts/999999/edit" [] ""
+      r404Html <- sendReq app methodGet "/html/posts/999999/edit" [(hCookie, authCookie)] ""
       simpleStatus r404Html `shouldBe` status404
       assertHtmlContains "404 Not Found" r404Html
       assertHtmlNotContains "SELECT" r404Html
 
       -- CP-06: CSRF rejection returns 419 on both paths with 0 DB mutations
-      rInit <- sendReq app methodGet "/html/posts/create" [] ""
+      rInit <- sendReq app methodGet "/html/posts/create" [(hCookie, authCookie)] ""
       (cookieVal, formTok) <-
         case ( extractCookiePair (simpleHeaders rInit)
              , extractHiddenToken (TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rInit)))

@@ -1,0 +1,17 @@
+<form #auth-register-form .lh-form
+  method="post"
+  action=@{RouteHtmlRegisterSubmit}
+  hx-post=@{RouteHtmlRegisterSubmit}
+  hx-target="#auth-register-form"
+  hx-swap="outerHTML">
+  #{csrfHiddenInput viewModel.csrfToken}
+  <div .lh-form-header>
+    <h1>Create account
+    <a .lh-nav-link href=@{RouteHtmlLogin}>Already have an account?
+  ^{fieldInputHamlet displayNameField}
+  ^{fieldInputHamlet emailField}
+  ^{fieldInputHamlet passwordField}
+  ^{fieldInputHamlet confirmField}
+  <div .lh-form-footer>
+    <a .lh-nav-link href=@{RouteRegister}>Open in Vue UI
+    <button type="submit" .lh-btn .lh-btn-primary>Create account

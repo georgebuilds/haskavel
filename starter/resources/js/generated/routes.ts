@@ -36,10 +36,28 @@ function appendQuery(base: string, query?: Readonly<Record<string, QueryValue>>)
 
 export const routes = {
   api: {
+    auth: {
+      login: (): RouteTarget<"post"> => ({ method: "post", url: "/api/auth/login" }),
+      me: (): RouteTarget<"get"> => ({ method: "get", url: "/api/auth/me" }),
+    },
     posts: {
       patch: (params: { readonly post: PostId }): RouteTarget<"patch"> => ({ method: "patch", url: `/api/posts/${encodeURIComponent(String(params.post))}` }),
       show: (params: { readonly post: PostId }): RouteTarget<"get"> => ({ method: "get", url: `/api/posts/${encodeURIComponent(String(params.post))}` }),
     },
+  },
+  auth: {
+    forgotPage: (): RouteTarget<"get"> => ({ method: "get", url: "/forgot-password" }),
+    forgotSubmit: (): RouteTarget<"post"> => ({ method: "post", url: "/forgot-password" }),
+    loginPage: (): RouteTarget<"get"> => ({ method: "get", url: "/login" }),
+    loginSubmit: (): RouteTarget<"post"> => ({ method: "post", url: "/login" }),
+    logout: (): RouteTarget<"post"> => ({ method: "post", url: "/logout" }),
+    registerPage: (): RouteTarget<"get"> => ({ method: "get", url: "/register" }),
+    registerSubmit: (): RouteTarget<"post"> => ({ method: "post", url: "/register" }),
+    resetPage: (params: { readonly token: string }): RouteTarget<"get"> => ({ method: "get", url: `/reset-password/${encodeURIComponent(String(params.token))}` }),
+    resetSubmit: (): RouteTarget<"post"> => ({ method: "post", url: "/reset-password" }),
+    verifyConsume: (params: { readonly token: string }): RouteTarget<"get"> => ({ method: "get", url: `/verify-email/${encodeURIComponent(String(params.token))}` }),
+    verifyNotice: (): RouteTarget<"get"> => ({ method: "get", url: "/verify-email" }),
+    verifyResend: (): RouteTarget<"post"> => ({ method: "post", url: "/verify-email/resend" }),
   },
   posts: {
     create: (): RouteTarget<"get"> => ({ method: "get", url: "/posts/create" }),

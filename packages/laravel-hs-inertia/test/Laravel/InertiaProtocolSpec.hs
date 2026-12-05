@@ -15,13 +15,14 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.Generics (Generic)
-import Laravel.Auth (Principal (..))
+import Laravel.Auth (Principal (..), anonymousPrincipal)
 import Laravel.Config.Secret (mkSecret)
 import Laravel.Contract (HasContract (..), objectContract, reqField, textContract)
 import Laravel.Inertia (
   BrowserPost,
   InertiaGet,
   InertiaRuntime (..),
+  SharedAuth (..),
   SharedFlash (..),
   SharedProps (..),
   SharedUser (..),
@@ -43,7 +44,9 @@ import Laravel.Inertia (
   sharedAuthFromPrincipal,
   varyInertiaAcceptValue,
  )
+import Laravel.Services (systemClock)
 import Laravel.Web.Session (
+  defaultSessionConfig,
   newInMemorySessionStore,
   putFlashErrors,
   putFlashNotice,
@@ -123,11 +126,21 @@ sendWai app method path hdrs body =
 
 mkDemoApp :: IO Wai.Application
 mkDemoApp = do
-  store <- newInMemorySessionStore
+  store <- newInMemorySessionStore systemClock defaultSessionConfig
   let secretKey = mkSecret "inertia-protocol-spec-secret-key-at-least-32-bytes"
-      principalVal = Just Principal {principalId = "user-7", principalRoles = ["editor"]}
+      principalVal =
+        Just
+          Principal
+            { principalId = "user-7"
+            , principalAccountId = Just 7
+            , principalEmail = Just "editor@example.test"
+            , principalDisplayName = Just "Demo Editor"
+            , principalRoles = ["editor"]
+            , principalEmailVerified = True
+            , principalSessionId = Nothing
+            }
   pure $ \req respond -> do
-    (sh, csrf) <- resolveOrInitSession store secretKey req
+    (sh, csrf) <- resolveOrInitSession store secretKey defaultSessionConfig Nothing req
     let rt =
           InertiaRuntime
             { assetVersion = "vite-0123456789abcdef"
@@ -214,9 +227,20 @@ spec = describe "Laravel.InertiaProtocolSpec (IN-01..IN-10)" $ do
       KM.member "csrfToken" filtered `shouldBe` True
 
   it "IN-06: merges SharedProps with reserved keys taking precedence over page collisions" $ do
-    let shared =
+    sharedAuthFromPrincipal (Just anonymousPrincipal) `shouldBe` SharedAuth Nothing
+    let adminPrincipal =
+          Principal
+            { principalId = "u-9"
+            , principalAccountId = Just 9
+            , principalEmail = Just "admin@example.test"
+            , principalDisplayName = Just "Admin"
+            , principalRoles = ["admin"]
+            , principalEmailVerified = True
+            , principalSessionId = Just "secret-session-id"
+            }
+        shared =
           SharedProps
-            { auth = sharedAuthFromPrincipal (Just Principal {principalId = "u-9", principalRoles = ["admin"]})
+            { auth = sharedAuthFromPrincipal (Just adminPrincipal)
             , flash = SharedFlash (Just "ok") Nothing Nothing
             , errors = KM.empty
             , csrfToken = "real-csrf"
@@ -229,7 +253,18 @@ spec = describe "Laravel.InertiaProtocolSpec (IN-01..IN-10)" $ do
         KM.lookup "locale" o `shouldBe` Just (String "en")
         KM.lookup "csrfToken" o `shouldBe` Just (String "real-csrf")
         KM.lookup "auth" o
-          `shouldBe` Just (object ["user" .= SharedUser {id = "u-9", roles = ["admin"]}])
+          `shouldBe` Just
+            ( object
+                [ "user"
+                    .= SharedUser
+                      { id = "u-9"
+                      , email = Just "admin@example.test"
+                      , displayName = Just "Admin"
+                      , roles = ["admin"]
+                      , emailVerified = True
+                      }
+                ]
+            )
       other -> expectationFailure ("Expected JSON object, got: " <> show other)
 
   it
@@ -380,9 +415,14 @@ spec = describe "Laravel.InertiaProtocolSpec (IN-01..IN-10)" $ do
       `shouldSatisfy` T.isInfixOf "Errors/Status"
 
     -- Direct renderInertiaError call check
-    store <- newInMemorySessionStore
+    store <- newInMemorySessionStore systemClock defaultSessionConfig
     (sh, csrf) <-
-      resolveOrInitSession store (mkSecret "0123456789abcdef0123456789abcdef01234567") defaultRequest
+      resolveOrInitSession
+        store
+        (mkSecret "0123456789abcdef0123456789abcdef01234567")
+        defaultSessionConfig
+        Nothing
+        defaultRequest
     let rt =
           InertiaRuntime
             { assetVersion = "v1"

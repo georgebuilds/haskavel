@@ -37,8 +37,24 @@ import Data.Word (Word32, Word64)
 import Database.Persist (EntityDef)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (GCDetails (..), RTSStats (..), getRTSStats, getRTSStatsEnabled)
-import Laravel.Config (ConfigFingerprint (..), CoreConfig (..), PoolConfig (..))
-import Laravel.Core.App (AppEnv, AppM, AppResources (..), runAppM)
+import Laravel.Auth.Password (newPasswordHasher)
+import Laravel.Auth.Throttle (inMemoryLoginThrottle, postgresLoginThrottle)
+import Laravel.Config (
+  AuthConfig (..),
+  ConfigFingerprint (..),
+  CoreConfig (..),
+  PoolConfig (..),
+  SessionDriver (..),
+ )
+import Laravel.Core.App (
+  AppEnv,
+  AppM,
+  AppResources (..),
+  argon2ParamsFromCore,
+  runAppM,
+  sessionConfigFromCore,
+  throttleConfigFromCore,
+ )
 import Laravel.Core.Dev.BootStore
 import Laravel.Core.Lifecycle (
   ResourceScope,
@@ -51,8 +67,8 @@ import Laravel.Data (transaction_)
 import Laravel.Data.Migrations (defaultMigrationConfig, readSchemaFingerprint)
 import Laravel.Data.SchemaCheck (modelWitness)
 import Laravel.Data.Tx (TxM)
-import Laravel.Services (stderrJsonLogger)
-import Laravel.Web.Session (newInMemorySessionStore)
+import Laravel.Services (stderrJsonLogger, systemClock)
+import Laravel.Web.Session (newInMemorySessionStore, postgresSessionStore)
 import Network.HTTP.Types (hContentType, methodGet, methodPost, status200)
 import Network.Socket (
   AddrInfo (..),
@@ -247,7 +263,17 @@ devReload hooks = do
       oldPoolRev <- readTVarIO shell.poolRevision
       if newCfgFp == oldCfgFp && newSchFp == oldSchFp
         then do
-          sessions <- newInMemorySessionStore
+          let sessCfg = sessionConfigFromCore cfg
+              throttleCfg = throttleConfigFromCore cfg
+          sessions <-
+            case (cfg.auth.sessionDriver, oldPool) of
+              (SessionDriverPostgres, Just pool) -> pure (postgresSessionStore pool systemClock sessCfg)
+              _ -> newInMemorySessionStore systemClock sessCfg
+          hasher <- newPasswordHasher cfg.auth.hashConcurrency (argon2ParamsFromCore cfg)
+          throttle <-
+            case (cfg.auth.sessionDriver, oldPool) of
+              (SessionDriverPostgres, Just pool) -> pure (postgresLoginThrottle pool systemClock throttleCfg)
+              _ -> inMemoryLoginThrottle systemClock throttleCfg
           shutdown <- newShutdownHandle
           let logger = stderrJsonLogger cfg.logLevel
               reusedResources =
@@ -256,6 +282,8 @@ devReload hooks = do
                   , configFingerprint = cfgFp
                   , dbPool = oldPool
                   , sessionStore = sessions
+                  , passwordHasher = hasher
+                  , loginThrottle = throttle
                   , logger = logger
                   , shutdown = shutdown
                   , assetVersion = cfg.assetVersion

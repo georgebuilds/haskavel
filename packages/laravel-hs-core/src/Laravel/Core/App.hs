@@ -1,10 +1,14 @@
 module Laravel.Core.App (
+  PrincipalLoader,
   AppResources (..),
   AppEnv (..),
   RequestContext (..),
   AppHttpError (..),
   AppM (..),
   WebM (..),
+  sessionConfigFromCore,
+  argon2ParamsFromCore,
+  throttleConfigFromCore,
   runAppM,
   runWebM,
   liftApp,
@@ -13,6 +17,14 @@ module Laravel.Core.App (
   askRequestContext,
   askWaiRequest,
   askSessionHandle,
+  currentPrincipal,
+  requireAuthenticatedWeb,
+  requireGuestWeb,
+  requireVerifiedWeb,
+  requireAuthenticatedBrowser,
+  requireGuestBrowser,
+  requireVerifiedBrowser,
+  requireAuthenticatedApi,
   flashErrors,
   flashSuccess,
   flashNotice,
@@ -26,8 +38,8 @@ module Laravel.Core.App (
   hoistWebMToHandler,
 ) where
 
-import Control.Concurrent.STM (atomically, writeTVar)
-import Control.Exception (Exception, try)
+import Control.Exception (Exception, throwIO, try)
+import Control.Monad (when)
 import Control.Monad.Except (throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.IO.Unlift (MonadUnliftIO)
@@ -37,9 +49,9 @@ import Crypto.Random (getRandomBytes)
 import Data.Aeson (encode, object, (.=))
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
+import Data.ByteString.Char8 qualified as BS8
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
-import Data.Map.Strict qualified as Map
 import Data.Pool (Pool, destroyAllResources)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -47,12 +59,27 @@ import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime)
 import Database.Persist.Postgresql (createPostgresqlPool)
 import Database.Persist.Sql (SqlBackend)
-import Laravel.Auth (Principal)
+import Laravel.Auth (Principal (..), isAuthenticated)
+import Laravel.Auth.Password (
+  Argon2Params (..),
+  PasswordHasher,
+  newPasswordHasher,
+  productionArgon2Params,
+ )
+import Laravel.Auth.Throttle (
+  LoginThrottle,
+  ThrottleConfig (..),
+  inMemoryLoginThrottle,
+  postgresLoginThrottle,
+ )
 import Laravel.Config (
+  AppEnvMode (Production),
+  AuthConfig (..),
   ConfigFingerprint,
   CoreConfig (..),
   PoolConfig (..),
   ServerConfig (..),
+  SessionDriver (..),
   computeConfigFingerprint,
  )
 import Laravel.Config.Secret (exposeDatabaseUrl)
@@ -65,23 +92,30 @@ import Laravel.Core.Lifecycle (
   requestShutdown,
  )
 import Laravel.Extension (acquireExtensions, validateExtensionConfigs)
-import Laravel.Services (Clock (..), Logger, Mailer, Storage, stderrJsonLogger)
+import Laravel.Services (Clock (..), Logger, Mailer, Storage, stderrJsonLogger, systemClock)
 import Laravel.Web.Session (
+  ActiveSessionState (..),
+  SessionConfig (..),
   SessionHandle,
+  SessionId (..),
   SessionStore (..),
+  currentSessionState,
   newInMemorySessionStore,
+  postgresSessionStore,
   putFlashError,
   putFlashErrors,
   putFlashNotice,
   putFlashOldInput,
   putFlashSuccess,
+  putIntendedUrl,
   resolveOrInitSession,
  )
-import Network.HTTP.Types (hContentType)
+import Network.HTTP.Types (hContentType, hLocation, methodGet, methodHead)
 import Network.Wai qualified as Wai
 import Servant.Server (
   Handler,
   ServerError (..),
+  err303,
   err401,
   err403,
   err404,
@@ -92,12 +126,44 @@ import Servant.Server (
  )
 import System.IO (hFlush, stderr)
 
+-- | Injects account lookup from the starter app without creating a core -> starter cycle.
+type PrincipalLoader = Int64 -> IO (Maybe Principal)
+
+sessionConfigFromCore :: CoreConfig -> SessionConfig
+sessionConfigFromCore cfg =
+  SessionConfig
+    { idleTimeout = cfg.auth.sessionIdleTimeout
+    , absoluteLifetime = cfg.auth.sessionAbsoluteLifetime
+    , touchInterval = cfg.auth.sessionTouchInterval
+    , secureCookies = cfg.appEnv == Production
+    }
+
+argon2ParamsFromCore :: CoreConfig -> Argon2Params
+argon2ParamsFromCore cfg =
+  Argon2Params
+    { memoryKiB = cfg.auth.argon2MemoryKiB
+    , iterations = cfg.auth.argon2Iterations
+    , parallelism = cfg.auth.argon2Parallelism
+    , hashLengthBytes = productionArgon2Params.hashLengthBytes
+    , saltLengthBytes = productionArgon2Params.saltLengthBytes
+    }
+
+throttleConfigFromCore :: CoreConfig -> ThrottleConfig
+throttleConfigFromCore cfg =
+  ThrottleConfig
+    { maxEmailIpAttempts = cfg.auth.loginMaxAttempts
+    , maxIpAttempts = cfg.auth.loginIpMaxAttempts
+    , windowSeconds = cfg.auth.loginWindowSeconds
+    }
+
 -- | Long-lived process resources owned by ResourceScope during startup.
 data AppResources = AppResources
   { coreConfig :: !CoreConfig
   , configFingerprint :: !ConfigFingerprint
   , dbPool :: !(Maybe (Pool SqlBackend))
   , sessionStore :: !SessionStore
+  , passwordHasher :: !PasswordHasher
+  , loginThrottle :: !LoginThrottle
   , logger :: !Logger
   , shutdown :: !ShutdownHandle
   , assetVersion :: !Text
@@ -114,6 +180,9 @@ data AppEnv = AppEnv
   , mailer :: !Mailer
   , storage :: !Storage
   , sessionStore :: !SessionStore
+  , passwordHasher :: !PasswordHasher
+  , loginThrottle :: !LoginThrottle
+  , principalLoader :: !PrincipalLoader
   , shutdown :: !ShutdownHandle
   , assetVersion :: !Text
   }
@@ -136,6 +205,8 @@ data AppHttpError
   | UnauthorizedError !Text
   | ForbiddenError !Text
   | ConflictError !Text
+  | TooManyRequestsError !NominalDiffTime !Text
+  | RedirectSeeOtherError !Text
   | RequestTimeoutError !NominalDiffTime
   | PayloadTooLargeError !Int64
   deriving stock (Eq, Show)
@@ -185,6 +256,68 @@ askWaiRequest = asks (.rawRequest)
 askSessionHandle :: WebM SessionHandle
 askSessionHandle = asks (.sessionHandle)
 
+currentPrincipal :: WebM (Maybe Principal)
+currentPrincipal = asks (.principal)
+
+-- | Given loginPath and currentPath, saves sanitized relative intendedUrl on GET/HEAD and returns Left loginPath if unauthenticated.
+requireAuthenticatedWeb :: Text -> Text -> WebM (Either Text Principal)
+requireAuthenticatedWeb loginPath currentPath = do
+  reqCtx <- askRequestContext
+  case reqCtx.principal of
+    Just p | isAuthenticated p -> pure (Right p)
+    _ -> do
+      let method = Wai.requestMethod reqCtx.rawRequest
+      when (method == methodGet || method == methodHead) $
+        liftIO (putIntendedUrl reqCtx.sessionHandle currentPath)
+      pure (Left loginPath)
+
+-- | Redirects authenticated users to homePath (/posts or /html/posts).
+requireGuestWeb :: Text -> WebM (Either Text ())
+requireGuestWeb homePath = do
+  mPrincipal <- currentPrincipal
+  case mPrincipal of
+    Just p | isAuthenticated p -> pure (Left homePath)
+    _ -> pure (Right ())
+
+-- | Requires an authenticated principal with principalEmailVerified == True.
+requireVerifiedWeb :: Text -> Text -> Text -> WebM (Either Text Principal)
+requireVerifiedWeb loginPath verifyNoticePath currentPath = do
+  authRes <- requireAuthenticatedWeb loginPath currentPath
+  case authRes of
+    Left redir -> pure (Left redir)
+    Right p
+      | p.principalEmailVerified -> pure (Right p)
+      | otherwise -> pure (Left verifyNoticePath)
+
+currentRequestRelativePath :: Wai.Request -> Text
+currentRequestRelativePath req =
+  TE.decodeUtf8Lenient (Wai.rawPathInfo req <> Wai.rawQueryString req)
+
+requireAuthenticatedBrowser :: Text -> WebM Principal
+requireAuthenticatedBrowser loginPath = do
+  rawReq <- askWaiRequest
+  res <- requireAuthenticatedWeb loginPath (currentRequestRelativePath rawReq)
+  either (liftIO . throwIO . RedirectSeeOtherError) pure res
+
+requireGuestBrowser :: Text -> WebM ()
+requireGuestBrowser homePath = do
+  res <- requireGuestWeb homePath
+  either (liftIO . throwIO . RedirectSeeOtherError) pure res
+
+requireVerifiedBrowser :: Text -> Text -> WebM Principal
+requireVerifiedBrowser loginPath verifyNoticePath = do
+  rawReq <- askWaiRequest
+  res <- requireVerifiedWeb loginPath verifyNoticePath (currentRequestRelativePath rawReq)
+  either (liftIO . throwIO . RedirectSeeOtherError) pure res
+
+-- | Throws AppHttpError.UnauthorizedError (HTTP 401 JSON, no redirect).
+requireAuthenticatedApi :: WebM Principal
+requireAuthenticatedApi = do
+  mPrincipal <- currentPrincipal
+  case mPrincipal of
+    Just p | isAuthenticated p -> pure p
+    _ -> liftIO (throwIO (UnauthorizedError "Authentication required."))
+
 flashErrors :: Map Text Text -> WebM ()
 flashErrors errs = do
   sh <- askSessionHandle
@@ -212,12 +345,20 @@ flashOldInput inputMap = do
 
 mkRequestContext :: AppEnv -> Wai.Request -> IO RequestContext
 mkRequestContext env req = do
-  (sh, csrf) <- resolveOrInitSession env.sessionStore env.config.sessionSecret req
+  let clientAddr = resolveClientIp env.config.server.trustProxyHeaders req
+      sessCfg = sessionConfigFromCore env.config
+  (sh, csrf) <- resolveOrInitSession env.sessionStore env.config.sessionSecret sessCfg clientAddr req
+  activeState <- currentSessionState sh
+  resolvedPrincipal <-
+    case activeState.activeAccountId of
+      Nothing -> pure Nothing
+      Just acctId -> do
+        mLoaded <- env.principalLoader acctId
+        pure (fmap (\p -> p {principalSessionId = Just activeState.activeSessionId.unSessionId}) mLoaded)
   reqId <- resolveRequestId req
   now <- env.clock.nowUtc
   let hdrs = Wai.requestHeaders req
       deadline = addUTCTime env.config.server.requestTimeout now
-      clientAddr = resolveClientIp env.config.server.trustProxyHeaders req
       isInertia = lookup "X-Inertia" hdrs == Just "true"
       isHtmx = lookup "HX-Request" hdrs == Just "true"
   pure
@@ -226,7 +367,7 @@ mkRequestContext env req = do
       , sessionHandle = sh
       , csrfToken = csrf
       , requestDeadline = deadline
-      , principal = Nothing
+      , principal = resolvedPrincipal
       , clientIp = clientAddr
       , isInertiaRequest = isInertia
       , isHtmxRequest = isHtmx
@@ -260,6 +401,9 @@ mkRequestContext env req = do
 acquireCoreResources :: ResourceScope -> CoreConfig -> IO AppResources
 acquireCoreResources scope cfg = do
   let logger = stderrJsonLogger cfg.logLevel
+      sessCfg = sessionConfigFromCore cfg
+      argonParams = argon2ParamsFromCore cfg
+      throttleCfg = throttleConfigFromCore cfg
   registerCleanup scope "core.logger.flush" (hFlush stderr)
   pool <-
     acquireInScope
@@ -271,8 +415,26 @@ acquireCoreResources scope cfg = do
     acquireInScope
       scope
       "core.session-store"
-      newInMemorySessionStore
-      (\store -> atomically (writeTVar store.sessionsVar Map.empty))
+      ( case cfg.auth.sessionDriver of
+          SessionDriverPostgres -> pure (postgresSessionStore pool systemClock sessCfg)
+          SessionDriverMemory -> newInMemorySessionStore systemClock sessCfg
+      )
+      (\_ -> pure ())
+  hasher <-
+    acquireInScope
+      scope
+      "core.password-hasher"
+      (newPasswordHasher cfg.auth.hashConcurrency argonParams)
+      (\_ -> pure ())
+  throttle <-
+    acquireInScope
+      scope
+      "core.login-throttle"
+      ( case cfg.auth.sessionDriver of
+          SessionDriverPostgres -> pure (postgresLoginThrottle pool systemClock throttleCfg)
+          SessionDriverMemory -> inMemoryLoginThrottle systemClock throttleCfg
+      )
+      (\_ -> pure ())
   shutdown <-
     acquireInScope
       scope
@@ -285,6 +447,8 @@ acquireCoreResources scope cfg = do
       , configFingerprint = computeConfigFingerprint cfg
       , dbPool = Just pool
       , sessionStore = sessions
+      , passwordHasher = hasher
+      , loginThrottle = throttle
       , logger = logger
       , shutdown = shutdown
       , assetVersion = cfg.assetVersion
@@ -311,6 +475,23 @@ appHttpErrorToServerError err =
     UnauthorizedError msg -> jsonErr err401 (object ["error" .= msg])
     ForbiddenError msg -> jsonErr err403 (object ["error" .= msg])
     ConflictError msg -> jsonErr err409 (object ["error" .= msg])
+    TooManyRequestsError retryAfter msg ->
+      let secs :: Int
+          secs = max 1 (ceiling retryAfter)
+       in ServerError
+            { errHTTPCode = 429
+            , errReasonPhrase = "Too Many Requests"
+            , errBody = encode (object ["error" .= msg, "retryAfterSeconds" .= secs])
+            , errHeaders =
+                [ (hContentType, "application/json; charset=utf-8")
+                , ("Retry-After", BS8.pack (show secs))
+                ]
+            }
+    RedirectSeeOtherError loc ->
+      err303
+        { errBody = ""
+        , errHeaders = [(hLocation, TE.encodeUtf8 loc)]
+        }
     RequestTimeoutError _ -> jsonErr err504 (object ["error" .= ("Request timed out" :: Text)])
     PayloadTooLargeError lim ->
       jsonErr err413 (object ["error" .= ("Request body exceeds limit" :: Text), "maxBytes" .= lim])

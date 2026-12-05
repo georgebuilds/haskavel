@@ -26,6 +26,9 @@ module Laravel.Config (
   parseDotEnv,
   ServerConfig (..),
   PoolConfig (..),
+  SessionDriver (..),
+  AuthConfig (..),
+  defaultAuthConfig,
   CoreConfig (..),
   ConfigFingerprint (..),
   defaultCoreConfig,
@@ -53,6 +56,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Text.IO qualified as TIO
 import Data.Time (NominalDiffTime)
+import Data.Word (Word32)
 import Laravel.Config.Secret (
   DatabaseUrl,
   Secret,
@@ -609,6 +613,46 @@ data PoolConfig = PoolConfig
   }
   deriving stock (Eq, Show)
 
+data SessionDriver
+  = SessionDriverPostgres
+  | SessionDriverMemory
+  deriving stock (Eq, Show)
+
+data AuthConfig = AuthConfig
+  { sessionDriver :: !SessionDriver
+  , sessionIdleTimeout :: !NominalDiffTime
+  , sessionAbsoluteLifetime :: !NominalDiffTime
+  , sessionTouchInterval :: !NominalDiffTime
+  , argon2MemoryKiB :: !Word32
+  , argon2Iterations :: !Word32
+  , argon2Parallelism :: !Word32
+  , hashConcurrency :: !Int
+  , loginMaxAttempts :: !Int
+  , loginIpMaxAttempts :: !Int
+  , loginWindowSeconds :: !NominalDiffTime
+  , verifyTokenTtl :: !NominalDiffTime
+  , resetTokenTtl :: !NominalDiffTime
+  }
+  deriving stock (Eq, Show)
+
+defaultAuthConfig :: AppEnvMode -> AuthConfig
+defaultAuthConfig mode =
+  AuthConfig
+    { sessionDriver = if mode == Test then SessionDriverMemory else SessionDriverPostgres
+    , sessionIdleTimeout = 7200
+    , sessionAbsoluteLifetime = 604800
+    , sessionTouchInterval = 60
+    , argon2MemoryKiB = if mode == Test then 1024 else 19456
+    , argon2Iterations = if mode == Test then 1 else 2
+    , argon2Parallelism = 1
+    , hashConcurrency = 2
+    , loginMaxAttempts = 5
+    , loginIpMaxAttempts = 25
+    , loginWindowSeconds = 900
+    , verifyTokenTtl = 3600
+    , resetTokenTtl = 3600
+    }
+
 data CoreConfig = CoreConfig
   { appEnv :: !AppEnvMode
   , appName :: !Text
@@ -619,6 +663,7 @@ data CoreConfig = CoreConfig
   , assetVersion :: !Text
   , pool :: !PoolConfig
   , logLevel :: !LogLevel
+  , auth :: !AuthConfig
   }
   deriving stock (Show)
 
@@ -665,6 +710,7 @@ defaultCoreConfig =
           , stripeCount = Nothing
           }
     , logLevel = LogDebug
+    , auth = defaultAuthConfig Development
     }
 
 decodeCoreConfig :: EnvReader CoreConfig
@@ -709,6 +755,7 @@ decodeCoreFields mode =
     <*> defText "ASSET_VERSION" (if mode == Production then "v1" else "dev")
     <*> decodePoolConfig mode
     <*> decodeLogLevel mode
+    <*> decodeAuthConfig mode
 
 decodeAppBaseUrl :: AppEnvMode -> EnvReader Text
 decodeAppBaseUrl mode = EnvReader $ \src ->
@@ -1020,6 +1067,245 @@ decodeLogLevel mode = EnvReader $ \src ->
                     False
                 )
 
+decodeAuthConfig :: AppEnvMode -> EnvReader AuthConfig
+decodeAuthConfig mode = EnvReader $ \src ->
+  let defaults = defaultAuthConfig mode
+      rawRes =
+        runEnvReader src $
+          (,,,,,,,,,,,,)
+            <$> decodeSessionDriver mode defaults.sessionDriver
+            <*> decodeMinutesField "SESSION_IDLE_MINUTES" 1 525600 120
+            <*> decodeHoursField "SESSION_ABSOLUTE_HOURS" 1 8760 168
+            <*> defSeconds "SESSION_TOUCH_INTERVAL_SECONDS" defaults.sessionTouchInterval
+            <*> decodeArgon2Memory mode defaults.argon2MemoryKiB
+            <*> decodeArgon2Iterations mode defaults.argon2Iterations
+            <*> decodeBoundedWord32 "AUTH_ARGON2_PARALLELISM" 1 4 defaults.argon2Parallelism
+            <*> decodeBoundedInt "AUTH_HASH_CONCURRENCY" 1 16 defaults.hashConcurrency
+            <*> decodeBoundedInt "AUTH_LOGIN_MAX_ATTEMPTS" 1 100 defaults.loginMaxAttempts
+            <*> decodeBoundedInt "AUTH_LOGIN_IP_MAX_ATTEMPTS" 1 500 defaults.loginIpMaxAttempts
+            <*> decodeMinSeconds "AUTH_LOGIN_WINDOW_SECONDS" 10 defaults.loginWindowSeconds
+            <*> decodeMinutesField "AUTH_VERIFY_TOKEN_TTL_MINUTES" 5 1440 60
+            <*> decodeMinutesField "AUTH_RESET_TOKEN_TTL_MINUTES" 5 1440 60
+   in case rawRes of
+        Left errs -> Left errs
+        Right
+          ( drv
+            , idleSecs
+            , absSecs
+            , touchSecs
+            , memKiB
+            , iters
+            , par
+            , conc
+            , maxEmailIp
+            , maxIp
+            , winSecs
+            , verifyTtl
+            , resetTtl
+            )
+            | absSecs < idleSecs ->
+                let srcKind = maybe SourceDefault fst (src.lookupConfigKey "SESSION_ABSOLUTE_HOURS")
+                 in Left
+                      ( mkErr
+                          InvalidEnvValue
+                          "SESSION_ABSOLUTE_HOURS"
+                          srcKind
+                          "lifetime >= SESSION_IDLE_MINUTES"
+                          "SESSION_ABSOLUTE_HOURS must be greater than or equal to SESSION_IDLE_MINUTES"
+                          False
+                      )
+            | otherwise ->
+                Right
+                  AuthConfig
+                    { sessionDriver = drv
+                    , sessionIdleTimeout = idleSecs
+                    , sessionAbsoluteLifetime = absSecs
+                    , sessionTouchInterval = touchSecs
+                    , argon2MemoryKiB = memKiB
+                    , argon2Iterations = iters
+                    , argon2Parallelism = par
+                    , hashConcurrency = conc
+                    , loginMaxAttempts = maxEmailIp
+                    , loginIpMaxAttempts = maxIp
+                    , loginWindowSeconds = winSecs
+                    , verifyTokenTtl = verifyTtl
+                    , resetTokenTtl = resetTtl
+                    }
+
+decodeSessionDriver :: AppEnvMode -> SessionDriver -> EnvReader SessionDriver
+decodeSessionDriver mode fallback = EnvReader $ \src ->
+  case src.lookupConfigKey "SESSION_DRIVER" of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case T.toLower (T.strip raw) of
+        "postgres" -> Right SessionDriverPostgres
+        "memory"
+          | mode == Production ->
+              Left
+                ( mkErr
+                    UnsafeProductionDefault
+                    "SESSION_DRIVER"
+                    kind
+                    "postgres in Production"
+                    "SESSION_DRIVER=memory is not allowed in Production; use postgres"
+                    False
+                )
+          | otherwise -> Right SessionDriverMemory
+        other ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "SESSION_DRIVER"
+                kind
+                "postgres | memory"
+                ("Unknown SESSION_DRIVER value: " <> T.pack (show other))
+                False
+            )
+
+decodeArgon2Memory :: AppEnvMode -> Word32 -> EnvReader Word32
+decodeArgon2Memory mode fallback = EnvReader $ \src ->
+  case src.lookupConfigKey "AUTH_ARGON2_MEMORY_KIB" of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case readMaybe @Word32 (T.unpack (T.strip raw)) of
+        Just n
+          | n < 1024 ->
+              Left
+                ( mkErr
+                    InvalidEnvValue
+                    "AUTH_ARGON2_MEMORY_KIB"
+                    kind
+                    "Word32 >= 1024 (and >= 19456 in Production)"
+                    ("AUTH_ARGON2_MEMORY_KIB is too low: " <> T.pack (show n))
+                    False
+                )
+          | mode == Production && n < 19456 ->
+              Left
+                ( mkErr
+                    UnsafeProductionDefault
+                    "AUTH_ARGON2_MEMORY_KIB"
+                    kind
+                    "at least 19456 KiB in Production"
+                    "AUTH_ARGON2_MEMORY_KIB must be at least 19456 KiB in Production"
+                    False
+                )
+          | otherwise -> Right n
+        Nothing ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "AUTH_ARGON2_MEMORY_KIB"
+                kind
+                "positive integer KiB"
+                ("Could not parse AUTH_ARGON2_MEMORY_KIB from " <> T.pack (show (T.strip raw)))
+                False
+            )
+
+decodeArgon2Iterations :: AppEnvMode -> Word32 -> EnvReader Word32
+decodeArgon2Iterations mode fallback = EnvReader $ \src ->
+  case src.lookupConfigKey "AUTH_ARGON2_ITERATIONS" of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case readMaybe @Word32 (T.unpack (T.strip raw)) of
+        Just n
+          | n < 1 ->
+              Left
+                ( mkErr
+                    InvalidEnvValue
+                    "AUTH_ARGON2_ITERATIONS"
+                    kind
+                    "positive integer (>= 2 in Production)"
+                    "AUTH_ARGON2_ITERATIONS must be at least 1"
+                    False
+                )
+          | mode == Production && n < 2 ->
+              Left
+                ( mkErr
+                    UnsafeProductionDefault
+                    "AUTH_ARGON2_ITERATIONS"
+                    kind
+                    "at least 2 in Production"
+                    "AUTH_ARGON2_ITERATIONS must be at least 2 in Production"
+                    False
+                )
+          | otherwise -> Right n
+        Nothing ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "AUTH_ARGON2_ITERATIONS"
+                kind
+                "positive integer"
+                ("Could not parse AUTH_ARGON2_ITERATIONS from " <> T.pack (show (T.strip raw)))
+                False
+            )
+
+decodeBoundedWord32 :: Text -> Word32 -> Word32 -> Word32 -> EnvReader Word32
+decodeBoundedWord32 key lo hi fallback = EnvReader $ \src ->
+  case src.lookupConfigKey key of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case readMaybe @Word32 (T.unpack (T.strip raw)) of
+        Just n | n >= lo && n <= hi -> Right n
+        _ ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                key
+                kind
+                ("integer in " <> T.pack (show lo) <> ".." <> T.pack (show hi))
+                ("Invalid value for " <> key <> ": " <> T.pack (show (T.strip raw)))
+                False
+            )
+
+decodeBoundedInt :: Text -> Int -> Int -> Int -> EnvReader Int
+decodeBoundedInt key lo hi fallback = EnvReader $ \src ->
+  case src.lookupConfigKey key of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case parseIntField key kind raw of
+        Left errs -> Left errs
+        Right n
+          | n >= lo && n <= hi -> Right n
+          | otherwise ->
+              Left
+                ( mkErr
+                    InvalidEnvValue
+                    key
+                    kind
+                    ("integer in " <> T.pack (show lo) <> ".." <> T.pack (show hi))
+                    (key <> " out of range: " <> T.pack (show n))
+                    False
+                )
+
+decodeMinutesField :: Text -> Int -> Int -> Int -> EnvReader NominalDiffTime
+decodeMinutesField key lo hi fallbackMins =
+  (\m -> fromIntegral (m * 60)) <$> decodeBoundedInt key lo hi fallbackMins
+
+decodeHoursField :: Text -> Int -> Int -> Int -> EnvReader NominalDiffTime
+decodeHoursField key lo hi fallbackHours =
+  (\h -> fromIntegral (h * 3600)) <$> decodeBoundedInt key lo hi fallbackHours
+
+decodeMinSeconds :: Text -> NominalDiffTime -> NominalDiffTime -> EnvReader NominalDiffTime
+decodeMinSeconds key minSecs fallback = EnvReader $ \src ->
+  case src.lookupConfigKey key of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case parsePositiveSeconds key kind raw of
+        Left errs -> Left errs
+        Right secs
+          | secs >= minSecs -> Right secs
+          | otherwise ->
+              Left
+                ( mkErr
+                    InvalidEnvValue
+                    key
+                    kind
+                    ("seconds >= " <> T.pack (show minSecs))
+                    (key <> " must be >= " <> T.pack (show minSecs))
+                    False
+                )
+
 loadCoreConfig :: Maybe FilePath -> IO (Either [ConfigError] CoreConfig)
 loadCoreConfig mEnvPath = do
   srcResult <- loadConfigSource mEnvPath
@@ -1053,6 +1339,7 @@ computeConfigFingerprint cfg =
           , BS8.pack (show cfg.pool.maxConnections)
           , BS8.pack (show cfg.pool.idleSeconds)
           , BS8.pack (show cfg.pool.stripeCount)
+          , BS8.pack (show cfg.auth)
           ]
    in ConfigFingerprint (convertToBase Base16 (hashWith SHA256 raw))
 
@@ -1104,5 +1391,6 @@ renderRedactedSummary cfg =
     , "  databaseUrl:     " <> redactDatabaseUrl (exposeDatabaseUrl cfg.databaseUrl)
     , "  sessionSecret:   <REDACTED>"
     , "  dbPoolMax:       " <> T.pack (show cfg.pool.maxConnections)
+    , "  sessionDriver:   " <> T.pack (show cfg.auth.sessionDriver)
     , "  logLevel:        " <> T.pack (show cfg.logLevel)
     ]

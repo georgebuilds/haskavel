@@ -1,22 +1,44 @@
 module Factories.Publishing (
   accountFactory,
+  accountFactoryWithHash,
+  unverifiedAccountFactory,
   draftPostFactory,
   publishedPostFactory,
 ) where
 
 import Data.Text qualified as T
 import Data.Time (UTCTime)
+import Laravel.Auth.Password (PasswordHash, emptyPasswordHash)
 import Laravel.Test (Factory, mkFactory)
 import Models.Accounts (AccountRecord (..), AccountRecordId)
 import Models.Publishing (PostRecord (..))
 
 accountFactory :: UTCTime -> Factory AccountRecord
-accountFactory now =
+accountFactory = accountFactoryWithHash emptyPasswordHash
+
+accountFactoryWithHash :: PasswordHash -> UTCTime -> Factory AccountRecord
+accountFactoryWithHash pwdHash now =
   mkFactory $ \n ->
     AccountRecord
       { accountRecordEmail = "user-" <> T.pack (show n) <> "@example.test"
       , accountRecordDisplayName = "User " <> T.pack (show n)
       , accountRecordRoleTag = "author"
+      , accountRecordPasswordHash = pwdHash
+      , accountRecordEmailVerifiedAt = Just now
+      , accountRecordUpdatedAt = now
+      , accountRecordCreatedAt = now
+      }
+
+unverifiedAccountFactory :: PasswordHash -> UTCTime -> Factory AccountRecord
+unverifiedAccountFactory pwdHash now =
+  mkFactory $ \n ->
+    AccountRecord
+      { accountRecordEmail = "unverified-" <> T.pack (show n) <> "@example.test"
+      , accountRecordDisplayName = "Unverified User " <> T.pack (show n)
+      , accountRecordRoleTag = "author"
+      , accountRecordPasswordHash = pwdHash
+      , accountRecordEmailVerifiedAt = Nothing
+      , accountRecordUpdatedAt = now
       , accountRecordCreatedAt = now
       }
 

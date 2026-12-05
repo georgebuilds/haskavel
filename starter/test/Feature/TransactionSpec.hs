@@ -13,6 +13,7 @@ import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
 import Domain.Posts (DomainPost (..), PostId (..), PostStatus (..), PublishError (..), UserId (..))
 import Factories.Publishing (accountFactory, draftPostFactory)
+import Laravel.Auth.Password (emptyPasswordHash)
 import Laravel.Core.App (runAppM)
 import Laravel.Data (
   DbConstraintError (..),
@@ -253,6 +254,9 @@ spec = do
                 { accountRecordEmail = "outer@example.test"
                 , accountRecordDisplayName = "Outer Row"
                 , accountRecordRoleTag = "author"
+                , accountRecordPasswordHash = emptyPasswordHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
                 , accountRecordCreatedAt = now
                 }
           spRes <- withSavepoint "optional_child" $ do
@@ -262,6 +266,9 @@ spec = do
                   { accountRecordEmail = "inner-rolled-back@example.test"
                   , accountRecordDisplayName = "Inner Row"
                   , accountRecordRoleTag = "author"
+                  , accountRecordPasswordHash = emptyPasswordHash
+                  , accountRecordEmailVerifiedAt = Just now
+                  , accountRecordUpdatedAt = now
                   , accountRecordCreatedAt = now
                   }
             pure (Left ("skip" :: Text) :: Either Text ())
@@ -271,6 +278,9 @@ spec = do
                 { accountRecordEmail = "outer-after@example.test"
                 , accountRecordDisplayName = "Outer After Savepoint"
                 , accountRecordRoleTag = "author"
+                , accountRecordPasswordHash = emptyPasswordHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
                 , accountRecordCreatedAt = now
                 }
           pure (Right @Text spRes)
@@ -289,6 +299,9 @@ spec = do
                 { accountRecordEmail = "editor@example.test"
                 , accountRecordDisplayName = "Duplicate"
                 , accountRecordRoleTag = "author"
+                , accountRecordPasswordHash = emptyPasswordHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
                 , accountRecordCreatedAt = now
                 }
           fkRes <-
@@ -313,6 +326,9 @@ spec = do
                 { accountRecordEmail = "after-savepoints@example.test"
                 , accountRecordDisplayName = "Survived Savepoints"
                 , accountRecordRoleTag = "author"
+                , accountRecordPasswordHash = emptyPasswordHash
+                , accountRecordEmailVerifiedAt = Just now
+                , accountRecordUpdatedAt = now
                 , accountRecordCreatedAt = now
                 }
           pure (Right @Text (dupRes, fkRes))

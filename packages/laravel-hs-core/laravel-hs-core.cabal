@@ -36,6 +36,9 @@ library
   hs-source-dirs:  src
   exposed-modules:
     Laravel.Auth
+    Laravel.Auth.Password
+    Laravel.Auth.Throttle
+    Laravel.Auth.Tokens
     Laravel.Config
     Laravel.Config.Secret
     Laravel.Contract
@@ -108,6 +111,9 @@ test-suite laravel-hs-core-test
   hs-source-dirs: test
   main-is:        Main.hs
   other-modules:
+    Laravel.AuthPasswordSpec
+    Laravel.AuthThrottleSpec
+    Laravel.AuthTokensSpec
     Laravel.ConfigSpec
     Laravel.Core.DevSpec
     Laravel.DataHelpersSpec
@@ -132,6 +138,7 @@ test-suite laravel-hs-core-test
     , http-types      >= 0.12 && < 0.13
     , laravel-hs-core
     , network         >= 3.1  && < 3.3
+    , persistent      >= 2.14 && < 2.19
     , postgresql-simple >= 0.7 && < 0.8
     , stm             >= 2.5  && < 2.6
     , temporary       >= 1.3  && < 1.4

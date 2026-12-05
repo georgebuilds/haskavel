@@ -10,6 +10,7 @@ import Data.Proxy (Proxy (..))
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Domain.Posts (PostId (..))
+import Http.Requests.Auth (authExtraDecls)
 import Http.Requests.StorePost (PostEditProps, PostsIndexProps, starterExtraDecls)
 import Laravel.Contract.TypeScript (GeneratedFiles (..), generateAllContractFiles)
 import Laravel.Extension (Extension (..), emptyExtension)
@@ -173,9 +174,28 @@ spec = describe "Feature.RoutingAndMountSpec (S1.3-02, S1.3-03, S1.3-04, S1.3-06
     case starterPageRegistry of
       Left err -> expectationFailure ("Unexpected starterPageRegistry failure: " <> show err)
       Right reg -> do
-        pageRegistryComponentNames reg `shouldBe` Set.fromList ["Posts/Index", "Posts/Create", "Posts/Edit"]
+        pageRegistryComponentNames reg
+          `shouldBe` Set.fromList
+            [ "Auth/ForgotPassword"
+            , "Auth/Login"
+            , "Auth/Register"
+            , "Auth/ResetPassword"
+            , "Auth/VerifyEmail"
+            , "Posts/Create"
+            , "Posts/Edit"
+            , "Posts/Index"
+            ]
         pageRegistryPropsNames reg
-          `shouldBe` Set.fromList ["PostsIndexProps", "PostCreateProps", "PostEditProps"]
+          `shouldBe` Set.fromList
+            [ "ForgotPasswordProps"
+            , "LoginProps"
+            , "PostCreateProps"
+            , "PostEditProps"
+            , "PostsIndexProps"
+            , "RegisterProps"
+            , "ResetPasswordProps"
+            , "VerifyEmailProps"
+            ]
 
     case registerPage (Proxy @(Page "Posts/Edit" PostEditProps)) emptyPageRegistry
       >>= registerPage (Proxy @(Page "Posts/Edit" PostsIndexProps)) of
@@ -188,7 +208,7 @@ spec = describe "Feature.RoutingAndMountSpec (S1.3-02, S1.3-03, S1.3-04, S1.3-06
       Left err -> expectationFailure ("Unexpected starterPageRegistry error: " <> show err)
       Right reg -> do
         let pages = [(e.pageComponent, e.pagePropsContractName) | e <- Map.elems reg.unPageRegistry]
-            allDecls = pageRegistryDecls reg <> starterExtraDecls
+            allDecls = pageRegistryDecls reg <> starterExtraDecls <> authExtraDecls
             allRoutes = webRouteInventory <> apiRouteInventory
         case ( generateAllContractFiles pages allDecls allRoutes
              , generateAllContractFiles pages allDecls allRoutes

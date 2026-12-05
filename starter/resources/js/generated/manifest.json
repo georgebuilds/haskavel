@@ -28,10 +28,46 @@
       "name": "CreatePostInput"
     },
     {
+      "fieldCount": 5,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "CurrentUserDto"
+    },
+    {
+      "fieldCount": 0,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "EmptyBody"
+    },
+    {
+      "fieldCount": 1,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "ForgotPasswordInput"
+    },
+    {
+      "fieldCount": 2,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "ForgotPasswordProps"
+    },
+    {
       "fieldCount": 2,
       "kind": "interface",
       "manualOverride": false,
       "name": "InertiaErrorProps"
+    },
+    {
+      "fieldCount": 2,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "LoginInput"
+    },
+    {
+      "fieldCount": 3,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "LoginProps"
     },
     {
       "fieldCount": 6,
@@ -82,10 +118,40 @@
       "name": "PostsIndexProps"
     },
     {
+      "fieldCount": 4,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "RegisterInput"
+    },
+    {
+      "fieldCount": 2,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "RegisterProps"
+    },
+    {
+      "fieldCount": 3,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "ResetPasswordInput"
+    },
+    {
+      "fieldCount": 3,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "ResetPasswordProps"
+    },
+    {
       "fieldCount": 6,
       "kind": "interface",
       "manualOverride": false,
       "name": "UpdatePostInput"
+    },
+    {
+      "fieldCount": 4,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "VerifyEmailProps"
     },
     {
       "fixturePath": "test/Fixtures/Contracts/ExternalPermalink.json",
@@ -102,6 +168,26 @@
     }
   ],
   "pages": [
+    {
+      "component": "Auth/ForgotPassword",
+      "propsContract": "ForgotPasswordProps"
+    },
+    {
+      "component": "Auth/Login",
+      "propsContract": "LoginProps"
+    },
+    {
+      "component": "Auth/Register",
+      "propsContract": "RegisterProps"
+    },
+    {
+      "component": "Auth/ResetPassword",
+      "propsContract": "ResetPasswordProps"
+    },
+    {
+      "component": "Auth/VerifyEmail",
+      "propsContract": "VerifyEmailProps"
+    },
     {
       "component": "Posts/Create",
       "propsContract": "PostCreateProps"

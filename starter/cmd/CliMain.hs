@@ -11,6 +11,7 @@ import Control.Exception (throwIO)
 import Data.Foldable (foldlM)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
+import Http.Requests.Auth (authExtraDecls)
 import Http.Requests.StorePost (starterExtraDecls, starterManualContracts)
 import Laravel.Cli.Command (
   ContractGenConfig (..),
@@ -82,7 +83,7 @@ main = do
           , cgDefaultOutDir = starterRoot </> "resources" </> "js" </> "generated"
           , cgRoutes = allRoutes
           , cgPageRegistry = starterPageRegistry
-          , cgExtraDecls = starterExtraDecls
+          , cgExtraDecls = starterExtraDecls <> authExtraDecls
           , cgManualContracts = starterManualContracts
           }
       migrationsDir = normalise (starterRoot </> "database" </> "migrations")

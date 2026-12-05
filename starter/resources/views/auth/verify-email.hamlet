@@ -1,0 +1,20 @@
+<section #auth-verify-card .lh-card>
+  <div .lh-header-row>
+    <h1>Verify your email address
+    $if viewModel.emailVerified
+      <span .lh-status-badge>Verified
+    $else
+      <span .lh-status-badge>Pending verification
+  <p .lh-muted>Signed in as #{viewModel.displayNameText} (#{viewModel.emailText}).
+  $if viewModel.emailVerified
+    <p>Your email address has been verified.
+    <a .lh-btn .lh-btn-primary href=@{RouteHtmlPostsIndex}>Continue to posts
+  $else
+    <p>Check your inbox for a single-use verification link before creating new posts.
+    <div .lh-actions>
+      <form .lh-inline-form method="post" action=@{RouteHtmlVerifyResend}>
+        #{csrfHiddenInput viewModel.csrfToken}
+        <button type="submit" .lh-btn .lh-btn-primary>Resend verification email
+      <form .lh-inline-form method="post" action=@{RouteHtmlLogout}>
+        #{csrfHiddenInput viewModel.csrfToken}
+        <button type="submit" .lh-btn .lh-btn-secondary>Sign out

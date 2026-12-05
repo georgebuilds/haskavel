@@ -16,6 +16,7 @@ module Laravel.Inertia (
   BrowserPut,
   BrowserPatch,
   BrowserDelete,
+  BrowserGetRedirect,
   BrowserAction (..),
   redirectSeeOther,
   InertiaRuntime (..),
@@ -43,6 +44,8 @@ import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy.Char8 qualified as LBS8
+import Data.Char (isSpace)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Proxy (Proxy (..))
@@ -65,11 +68,13 @@ import Laravel.Contract (
 import Laravel.Inertia.Protocol
 import Laravel.Routing (HasRouteInventory (..), RouteMeta (..))
 import Laravel.Web.Session (
+  ActiveSessionState (..),
   FlashBag (..),
   SessionHandle (..),
   checkRequestCsrf,
+  currentSessionState,
   popFlashBag,
-  sessionSetCookieHeaders,
+  sessionSetCookieHeadersFromHandle,
  )
 import Network.HTTP.Types (
   Header,
@@ -124,6 +129,7 @@ page = Page
 data InertiaGet (pageId :: Symbol) props
 data BrowserForm (method :: StdMethod) req
 data BrowserDelete
+data BrowserGetRedirect
 
 type BrowserPost req = BrowserForm 'POST req
 type BrowserPut req = BrowserForm 'PUT req
@@ -157,6 +163,10 @@ instance HasLink (BrowserForm method req) where
 
 instance HasLink BrowserDelete where
   type MkLink BrowserDelete a = a
+  toLink toA _ = toA
+
+instance HasLink BrowserGetRedirect where
+  type MkLink BrowserGetRedirect a = a
   toLink toA _ = toA
 
 -- | Non-orphan HasRouteInventory instances for Inertia browser combinators.
@@ -202,17 +212,27 @@ instance HasRouteInventory BrowserDelete where
         }
     ]
 
+instance HasRouteInventory BrowserGetRedirect where
+  routeInventory _ =
+    [ RouteMeta
+        { routeMethod = "GET"
+        , routeSegments = []
+        , routeQueryParams = []
+        , routeNameParts = []
+        , routeSurface = "web:redirect"
+        , inertiaComponent = Nothing
+        , requestContract = Nothing
+        , responseContract = Just "303"
+        }
+    ]
+
 methodGate :: [ByteString] -> Wai.Request -> DelayedIO ()
 methodGate allowed req =
   if Wai.requestMethod req `elem` allowed then pure () else delayedFail err405
 
-rtCookies :: InertiaRuntime -> [Header]
-rtCookies rt =
-  sessionSetCookieHeaders
-    rt.secureCookies
-    rt.sessionHandle.secret
-    rt.sessionHandle.sessionId
-    rt.csrfToken
+rtCookiesIO :: InertiaRuntime -> IO [Header]
+rtCookiesIO rt =
+  sessionSetCookieHeadersFromHandle rt.secureCookies rt.sessionHandle
 
 {- | Renders a structured Inertia error page ("Errors/Status") with the exact HTTP status code
 (404, 403, 419, 500) as either HTML root document or X-Inertia JSON, preserving Vary: X-Inertia, Accept.
@@ -225,16 +245,17 @@ renderInertiaError ::
   IO Wai.Response
 renderInertiaError rt req st headline = do
   extraObj <- rt.extraSharedProps req
+  activeState <- currentSessionState rt.sessionHandle
+  cookieHdrs <- rtCookiesIO rt
   let hdrs = Wai.requestHeaders req
       isInertia = isInertiaRequest hdrs
       rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
-      cookieHdrs = rtCookies rt
       shared =
         SharedProps
           { auth = sharedAuthFromPrincipal rt.principal
           , flash = SharedFlash {success = Nothing, notice = Nothing, error = Nothing}
           , errors = KM.empty
-          , csrfToken = rt.csrfToken
+          , csrfToken = activeState.activeCsrfToken
           , extra = extraObj
           }
       errProps =
@@ -286,12 +307,19 @@ catchInertiaServerError ::
   Handler Wai.Response
 catchInertiaServerError rt req action =
   action `catchError` \se ->
-    if se.errHTTPCode `elem` [401, 403, 404, 419]
-      then
-        let st = mkStatus se.errHTTPCode (BS8.pack se.errReasonPhrase)
-            msg = extractServerErrorMessage se
-         in liftIO (renderInertiaError rt req st msg)
-      else throwError se
+    if se.errHTTPCode == 303
+      then case lookup hLocation se.errHeaders of
+        Just loc -> do
+          cookieHdrs <- liftIO (rtCookiesIO rt)
+          pure (Wai.responseLBS status303 ((hLocation, loc) : cookieHdrs) "")
+        Nothing -> throwError se
+      else
+        if se.errHTTPCode `elem` [401, 403, 404, 419]
+          then
+            let st = mkStatus se.errHTTPCode (BS8.pack se.errReasonPhrase)
+                msg = extractServerErrorMessage se
+             in liftIO (renderInertiaError rt req st msg)
+          else throwError se
 
 -- | Non-orphan HasServer instances for InertiaGet, BrowserForm, and BrowserDelete.
 instance
@@ -321,14 +349,15 @@ serveInertiaGet compName rt req handlerAction = do
   let hdrs = Wai.requestHeaders req
       isInertia = isInertiaRequest hdrs
       rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
-      cookieHdrs = rtCookies rt
-  case checkAssetVersionConflict rt.assetVersion req cookieHdrs of
+  initialCookies <- liftIO (rtCookiesIO rt)
+  case checkAssetVersionConflict rt.assetVersion req initialCookies of
     Just conflictResp -> pure conflictResp
     Nothing ->
       catchInertiaServerError rt req $ do
         Page propsVal <- handlerAction
         (bag, csrf) <- liftIO (popFlashBag rt.sessionHandle)
         extraObj <- liftIO (rt.extraSharedProps req)
+        cookieHdrs <- liftIO (rtCookiesIO rt)
         let baseObj =
               case contractToValue propsVal of
                 Object o -> o
@@ -396,7 +425,11 @@ serveBrowserForm rt req handlerFn =
   serveBrowserMutation rt req $
     catchInertiaServerError rt req $ do
       rawBody <- liftIO (Wai.strictRequestBody req)
-      case decodeContract @req rawBody of
+      let effectiveBody =
+            if LBS8.null (LBS8.dropWhile isSpace rawBody)
+              then "{}"
+              else rawBody
+      case decodeContract @req effectiveBody of
         Left err ->
           pure $
             Wai.responseLBS
@@ -405,7 +438,8 @@ serveBrowserForm rt req handlerFn =
               (Aeson.encode (object ["error" .= T.pack err]))
         Right decoded -> do
           RedirectSeeOther loc <- handlerFn decoded
-          pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : rtCookies rt) ""
+          cookieHdrs <- liftIO (rtCookiesIO rt)
+          pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
 
 instance HasContextEntry ctx InertiaRuntime => HasServer BrowserDelete ctx where
   type ServerT BrowserDelete m = m BrowserAction
@@ -424,7 +458,27 @@ serveBrowserDelete rt req handlerAction =
   serveBrowserMutation rt req $
     catchInertiaServerError rt req $ do
       RedirectSeeOther loc <- handlerAction
-      pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : rtCookies rt) ""
+      cookieHdrs <- liftIO (rtCookiesIO rt)
+      pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
+
+instance HasContextEntry ctx InertiaRuntime => HasServer BrowserGetRedirect ctx where
+  type ServerT BrowserGetRedirect m = m BrowserAction
+  hoistServerWithContext _ _ nt action = nt action
+  route Proxy ctx delayed = leafRouter $ \env req respond ->
+    let rt = getContextEntry ctx
+        checked = addMethodCheck delayed (methodGate [methodGet, methodHead] req)
+     in runAction (fmap (serveBrowserGetRedirect rt req) checked) env req respond Route
+
+serveBrowserGetRedirect ::
+  InertiaRuntime ->
+  Wai.Request ->
+  Handler BrowserAction ->
+  Handler Wai.Response
+serveBrowserGetRedirect rt req handlerAction =
+  catchInertiaServerError rt req $ do
+    RedirectSeeOther loc <- handlerAction
+    cookieHdrs <- liftIO (rtCookiesIO rt)
+    pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
 
 serveBrowserMutation ::
   InertiaRuntime ->
@@ -518,6 +572,9 @@ instance CollectPages (BrowserForm method req) where
   collectPages _ = []
 
 instance CollectPages BrowserDelete where
+  collectPages _ = []
+
+instance CollectPages BrowserGetRedirect where
   collectPages _ = []
 
 instance CollectPages (Verb method status ct a) where

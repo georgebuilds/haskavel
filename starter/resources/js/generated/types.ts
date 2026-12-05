@@ -21,9 +21,46 @@ export interface CreatePostInput {
   readonly wordBudget: DecimalIntString;
 }
 
+export interface CurrentUserDto {
+  readonly id: string;
+  readonly email: string | null;
+  readonly displayName: string | null;
+  readonly roles: readonly string[];
+  readonly emailVerified: boolean;
+}
+
+export interface EmptyBody {
+}
+
+export interface ForgotPasswordInput {
+  readonly email: string;
+}
+
+export interface ForgotPasswordProps {
+  readonly submitUrl: string;
+  readonly loginUrl: string;
+  readonly errors: Readonly<Record<string, string>>;
+  readonly flash: { readonly success: string | null; readonly notice: string | null; readonly error: string | null; readonly oldInput: Readonly<Record<string, string>> };
+  readonly csrfToken: string;
+}
+
 export interface InertiaErrorProps {
   readonly status: number;
   readonly message: string;
+}
+
+export interface LoginInput {
+  readonly email: string;
+  readonly password: string;
+}
+
+export interface LoginProps {
+  readonly submitUrl: string;
+  readonly registerUrl: string;
+  readonly forgotPasswordUrl: string;
+  readonly errors: Readonly<Record<string, string>>;
+  readonly flash: { readonly success: string | null; readonly notice: string | null; readonly error: string | null; readonly oldInput: Readonly<Record<string, string>> };
+  readonly csrfToken: string;
 }
 
 export interface PaginationMetaDto {
@@ -92,6 +129,36 @@ export interface PostsIndexProps {
   readonly csrfToken: string;
 }
 
+export interface RegisterInput {
+  readonly email: string;
+  readonly displayName: string;
+  readonly password: string;
+  readonly passwordConfirmation: string;
+}
+
+export interface RegisterProps {
+  readonly submitUrl: string;
+  readonly loginUrl: string;
+  readonly errors: Readonly<Record<string, string>>;
+  readonly flash: { readonly success: string | null; readonly notice: string | null; readonly error: string | null; readonly oldInput: Readonly<Record<string, string>> };
+  readonly csrfToken: string;
+}
+
+export interface ResetPasswordInput {
+  readonly token: string;
+  readonly password: string;
+  readonly passwordConfirmation: string;
+}
+
+export interface ResetPasswordProps {
+  readonly token: string;
+  readonly submitUrl: string;
+  readonly loginUrl: string;
+  readonly errors: Readonly<Record<string, string>>;
+  readonly flash: { readonly success: string | null; readonly notice: string | null; readonly error: string | null; readonly oldInput: Readonly<Record<string, string>> };
+  readonly csrfToken: string;
+}
+
 export interface UpdatePostInput {
   readonly title: string;
   readonly subtitle?: string | null;
@@ -99,6 +166,16 @@ export interface UpdatePostInput {
   readonly status: PostStatus;
   readonly wordBudget: DecimalIntString;
   readonly body?: string | null;
+}
+
+export interface VerifyEmailProps {
+  readonly email: string;
+  readonly verified: boolean;
+  readonly resendUrl: string;
+  readonly logoutUrl: string;
+  readonly errors: Readonly<Record<string, string>>;
+  readonly flash: { readonly success: string | null; readonly notice: string | null; readonly error: string | null; readonly oldInput: Readonly<Record<string, string>> };
+  readonly csrfToken: string;
 }
 
 // MANUAL CONTRACT OVERRIDE (verified by golden fixture: test/Fixtures/Contracts/ExternalPermalink.json)

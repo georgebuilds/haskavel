@@ -15,6 +15,7 @@ import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
 import Database.Seeders.Starter (SeedSummary (..), runStarterSeeders)
 import Factories.Publishing (accountFactory, draftPostFactory, publishedPostFactory)
+import Laravel.Auth.Password (emptyPasswordHash)
 import Laravel.Config (CoreConfig (..))
 import Laravel.Config.Secret (exposeDatabaseUrl)
 import Laravel.Core.App (AppEnv (..), AppHttpError (..), hoistAppMToHandler, runAppM)
@@ -121,7 +122,7 @@ spec = describe "Postgres: Feature.DataLayerSpec (D1.4-01..D1.4-10)" $ do
       res <- runAppM tenv.appEnv . transaction $ do
         r23505 <-
           tryConstraint . runSql . insert $
-            AccountRecord "dup@example.test" "Dup" "author" baseTime
+            AccountRecord "dup@example.test" "Dup" "author" emptyPasswordHash Nothing baseTime baseTime
         r23503 <-
           tryConstraint . runSql . insert $
             buildOne 1 (draftPostFactory (toSqlKey 999999) baseTime)

@@ -38,6 +38,17 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 | `DB_POOL_IDLE_SECONDS` | `pool.idleSeconds` | `30` | Defaults to `60`; seconds `>= 1`. |
 | `DB_POOL_STRIPES` | `pool.stripeCount` | `Nothing` | Optional integer in `1..64`. |
 | `LOG_LEVEL` | `logLevel` | `debug` (dev) / `warn` (test) | Defaults to `info`; `debug \| info \| warn \| error`. |
+| `SESSION_DRIVER` | `auth.sessionDriver` | `postgres` (dev) / `memory` (test) | Must be `postgres`; setting `memory` fails with `UnsafeProductionDefault`. |
+| `SESSION_IDLE_MINUTES` | `auth.sessionIdleTimeout` | `120` | Positive integer minutes (`>= 1`). |
+| `SESSION_ABSOLUTE_HOURS` | `auth.sessionAbsoluteLifetime` | `168` | Positive integer hours (`>= 1`); must be `>= SESSION_IDLE_MINUTES`. |
+| `AUTH_ARGON2_MEMORY_KIB` | `auth.argon2MemoryKiB` | `19456` (dev) / `1024` (test) | Must be `>= 19456` KiB in `production`; lower values fail with `UnsafeProductionDefault`. |
+| `AUTH_ARGON2_ITERATIONS` | `auth.argon2Iterations` | `2` (dev) / `1` (test) | Must be `>= 2` in `production`; lower values fail with `UnsafeProductionDefault`. |
+| `AUTH_ARGON2_PARALLELISM` | `auth.argon2Parallelism` | `1` | Integer in `1..4`. |
+| `AUTH_HASH_CONCURRENCY` | `auth.hashConcurrency` | `2` | Integer in `1..16`; caps concurrent Argon2id calls via `BoundedRunner`. |
+| `AUTH_LOGIN_MAX_ATTEMPTS` | `auth.loginMaxAttempts` | `5` | Integer in `1..100`; failed attempts per email+IP window. |
+| `AUTH_LOGIN_WINDOW_SECONDS` | `auth.loginWindowSeconds` | `900` | Seconds `>= 10`. |
+| `AUTH_VERIFY_TOKEN_TTL_MINUTES` | `auth.verifyTokenTtl` | `60` | Integer in `5..1440`. |
+| `AUTH_RESET_TOKEN_TTL_MINUTES` | `auth.resetTokenTtl` | `60` | Integer in `5..1440`. |
 
 `computeConfigFingerprint` hashes all resource-affecting fields (including pool settings, database URL, and session secret) with SHA-256 Base16 via `crypton`, while `renderRedactedSummary` prints a safe startup banner with credentials masked.
 
@@ -61,11 +72,12 @@ Business actions run in `AppM` (`ReaderT AppEnv IO`) and HTTP handlers run in `W
 
 ## Signed cookie sessions, CSRF, and one-hop flash
 
-`Laravel.Web.Session` signs `lh_session` cookies with HMAC-SHA256 using `Secret ByteString` and emits a matching `XSRF-TOKEN` cookie (`SameSite=Lax`, `Path=/`, with `HttpOnly` on `lh_session`):
+`Laravel.Web.Session` backs sessions with a replaceable `SessionStore` capability (`postgresSessionStore` over `auth_session` in development and production, or `newInMemorySessionStore` in unit tests). It signs `lh_session` cookies with HMAC-SHA256 using `Secret ByteString` and emits a matching `XSRF-TOKEN` cookie (`SameSite=Lax`, `Path=/`, `HttpOnly` on `lh_session`, and `Secure` in `Production`):
 
-- `resolveOrInitSession` verifies cookie signatures in constant time and mints a fresh session on missing, invalid, or tampered cookies.
-- `checkRequestCsrf` validates `X-XSRF-TOKEN` or `X-CSRF-Token` headers via `verifyCsrfConstantTime`.
-- `FlashBag` carries `flashSuccess`, `flashNotice`, `flashError`, `pendingErrors`, and secret-stripped `oldInput` (filtering keys matching `password`, `secret`, `token`, `csrf`, `cvv`, `api_key`, and related patterns). `popFlashBag` and `popFlashAndErrors` consume and clear flash state atomically on a single read.
+- `resolveOrInitSession` verifies cookie signatures in constant time, enforces idle and absolute expiry via `Clock`, and mints a fresh guest session on missing, expired, revoked, or tampered cookies.
+- `rotateHandleSession` and `revokeHandleSession` update the active `IORef ActiveSessionState` so outgoing `Set-Cookie` headers emit freshly rotated cookies or `Max-Age=0` cleared cookies automatically.
+- `checkRequestCsrf` validates `X-XSRF-TOKEN`, `X-CSRF-Token`, or form `_token` values via `verifyCsrfConstantTime`.
+- `FlashBag` carries `flashSuccess`, `flashNotice`, `flashError`, `pendingErrors`, sanitized `intendedUrl`, and secret-stripped `oldInput` (filtering keys matching `password`, `secret`, `token`, `csrf`, `cvv`, `api_key`, and related patterns). `popFlashBag` consumes one-shot flashes while preserving `intendedUrl` until login completes. See [Authentication and sessions](/guide/authentication-and-sessions) for the full auth lifecycle.
 
 ## Scoped lifecycle, timeouts, bounded concurrency, and graceful shutdown
 

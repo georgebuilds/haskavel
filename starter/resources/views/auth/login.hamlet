@@ -1,0 +1,15 @@
+<form #auth-login-form .lh-form
+  method="post"
+  action=@{RouteHtmlLoginSubmit}
+  hx-post=@{RouteHtmlLoginSubmit}
+  hx-target="#auth-login-form"
+  hx-swap="outerHTML">
+  #{csrfHiddenInput viewModel.csrfToken}
+  <div .lh-form-header>
+    <h1>Sign in
+    <a .lh-nav-link href=@{RouteHtmlRegister}>Create account
+  ^{fieldInputHamlet emailField}
+  ^{fieldInputHamlet passwordField}
+  <div .lh-form-footer>
+    <a .lh-nav-link href=@{RouteHtmlForgotPassword}>Forgot your password?
+    <button type="submit" .lh-btn .lh-btn-primary>Sign in
