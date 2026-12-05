@@ -41,6 +41,7 @@ library
     Laravel.Test.Database
     Laravel.Test.Factory
     Laravel.Test.Inertia
+    Laravel.Test.Jobs
     Laravel.Test.Mail
     Laravel.Test.Security
   other-modules:

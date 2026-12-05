@@ -310,6 +310,7 @@ withIsolatedDbTest cfg specBody =
                 , logLevel = baseEnv.config.logLevel
                 , auth = baseEnv.config.auth {sessionDriver = SessionDriverPostgres}
                 , mail = baseEnv.config.mail
+                , queue = baseEnv.config.queue
                 }
             pgSessions = postgresSessionStore pool baseEnv.clock (sessionConfigFromCore updatedCoreCfg)
             pgThrottle = postgresLoginThrottle pool baseEnv.clock (throttleConfigFromCore updatedCoreCfg)
@@ -500,6 +501,7 @@ withSqliteTestDb cfg specBody =
                 , logLevel = baseEnv.config.logLevel
                 , auth = baseEnv.config.auth {sessionDriver = SessionDriverPostgres}
                 , mail = baseEnv.config.mail
+                , queue = baseEnv.config.queue
                 }
             sqlSessions = postgresSessionStore pool baseEnv.clock (sessionConfigFromCore updatedCoreCfg)
             sqlThrottle = postgresLoginThrottle pool baseEnv.clock (throttleConfigFromCore updatedCoreCfg)

@@ -132,6 +132,9 @@ defaultProjectCommandNames =
   , "migrate:check-drift"
   , "migrate:draft"
   , "migrate:status"
+  , "queue:failed"
+  , "queue:retry"
+  , "queue:work"
   , "route:list"
   ]
 

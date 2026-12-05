@@ -37,6 +37,16 @@ Every error is reported together, with the key, the source (`process env`, `.env
 | `DB_SQLITE_BUSY_TIMEOUT_MS` | milliseconds | `5000` | same | same | `100` to `60000`; applied via `PRAGMA busy_timeout` on SQLite connections |
 | `ALLOW_SQLITE_PRODUCTION` | boolean | `false` | same | `false` | Must be `true` to permit single-node SQLite in `APP_ENV=production` |
 | `QUEUE_WORKERS_ENABLED` | boolean | `false` | same | `false` | Refused with `UnsafeProductionDefault` when `true` on SQLite (requires PostgreSQL 16) |
+| `QUEUE_NAMES` | CSV list | `default,mail` | same | same | Comma-separated queue names matching `^[a-z0-9_.:-]+$` (max 64 chars each); must list at least one queue |
+| `QUEUE_WORKER_CONCURRENCY` | integer | `4` | same | same | `1` to `64`; `BoundedRunner` concurrent job slot cap |
+| `QUEUE_POLL_INTERVAL_MS` | milliseconds | `500` | same | same | `50` to `60000`; idle poll sleep (interrupted immediately on shutdown) |
+| `QUEUE_LEASE_SECONDS` | seconds | `60` | same | same | At least `5`; must be strictly greater than `QUEUE_HEARTBEAT_SECONDS` |
+| `QUEUE_HEARTBEAT_SECONDS` | seconds | `20` | same | same | At least `1`; must be strictly less than `QUEUE_LEASE_SECONDS` (`InvalidEnvValue` otherwise) |
+| `QUEUE_DEFAULT_MAX_ATTEMPTS` | integer | `5` | same | same | `1` to `50` |
+| `QUEUE_DEFAULT_TIMEOUT_SECONDS` | seconds | `60` | same | same | At least `1`; default per-job deadline enforced via `raceWithDeadline` |
+| `QUEUE_BACKOFF_BASE_SECONDS` | seconds | `2` | same | same | At least `1` |
+| `QUEUE_BACKOFF_MAX_SECONDS` | seconds | `300` | same | same | At least `QUEUE_BACKOFF_BASE_SECONDS` (`InvalidEnvValue` when smaller than base) |
+| `QUEUE_DRAIN_TIMEOUT_SECONDS` | seconds | `25` | same | same | At least `1`; graceful drain budget after `SIGTERM`/`SIGINT` |
 | `SCHEDULER_DISTRIBUTED_LOCKS` | boolean | `false` | same | `false` | Refused with `UnsafeProductionDefault` when `true` on SQLite (requires PostgreSQL 16) |
 | `SESSION_SECRET` | secret bytes | built-in development key | same | **required** | At least 32 UTF-8 bytes. Production rejects known placeholder values |
 | `SESSION_DRIVER` | driver | `postgres` | `memory` | `postgres` | `postgres` (SQL-backed for PostgreSQL and SQLite) or `memory`; `memory` is refused in production |
@@ -104,7 +114,7 @@ The process prints every error to `stderr` and exits `2` before opening a socket
 
 | Included in the fingerprint | Not included |
 | --- | --- |
-| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_CIDRS`, `DB_CONNECTION` (`dbDialect`), `DATABASE_URL` / `DB_DATABASE`, `DB_SQLITE_BUSY_TIMEOUT_MS`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES`, `SESSION_*` and `AUTH_*` (`auth`), `MAIL_DRIVER`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `MAIL_CAPTURE_DIR` | `APP_NAME`, `LOG_LEVEL`, and application keys such as `POSTS_PER_PAGE` |
+| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_CIDRS`, `DB_CONNECTION` (`dbDialect`), `DATABASE_URL` / `DB_DATABASE`, `DB_SQLITE_BUSY_TIMEOUT_MS`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES`, `SESSION_*` and `AUTH_*` (`auth`), `MAIL_DRIVER`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `MAIL_CAPTURE_DIR`, all `QUEUE_*` (`queue`) | `APP_NAME`, `LOG_LEVEL`, and application keys such as `POSTS_PER_PAGE` |
 
 Changing a key in the right-hand column takes effect on the next compatible reload without rebuilding the pool.
 

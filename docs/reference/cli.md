@@ -29,6 +29,9 @@ The `-v0` flag silences Cabal's own build messages, which matters when you pipe 
 | `route:list [--json]` | project | Shipped | Print declared Servant routes and mounted WAI applications |
 | `contract:generate [--check] [--json] [--out DIR]` | project | Shipped | Generate TypeScript contracts and route helpers, or check for drift |
 | `migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft` | project | Shipped | Apply SQL migrations, inspect history, check schema drift, and draft SQL (see [Migrations and schema drift](/guide/migrations)) |
+| `queue:work [OPTIONS]` | project | Shipped | Process durable PostgreSQL 16 background jobs with leases, heartbeats, and `SIGTERM` drain |
+| `queue:failed [--queue NAME] [--limit N] [--json]` | project | Shipped | List quarantined failed background jobs with structured `last_error` diagnostics |
+| `queue:retry <job-id> \| --all [--json]` | project | Shipped | Re-queue one failed job by ID or all failed jobs with reset attempt counts |
 | Extension commands, such as `storage:s3-status` | extension | Shipped | Any `CliCommand` an enabled extension registers |
 
 Running `laravel-hs` with no arguments, or with `-h` or `--help`, is the same as `laravel-hs list`.
@@ -201,6 +204,25 @@ laravel-hs skills:check [--root DIR] [--json]
 
 Validates all six starter `.agents/skills/*/SKILL.md` guides (frontmatter, `<= 160` line limit, real project paths, exposed Cabal and framework modules, live CLI commands, and zero forbidden tokens). Exits `0` when `findingCount` is `0` and `1` when findings are reported.
 
+## `queue:work`, `queue:failed`, `queue:retry`
+
+```sh
+laravel-hs queue:work [--queue CSV] [--concurrency N] [--once] [--poll-ms N]
+                      [--lease-seconds N] [--drain-seconds N] [--json]
+laravel-hs queue:failed [--queue NAME] [--limit N] [--json]
+laravel-hs queue:retry <job-id> | --all [--json]
+```
+
+All three commands operate against PostgreSQL 16 and fail closed on SQLite with JSON error `"PostgresOnlyOperationInSqlite"` and exit code `1`.
+
+| Command | Canonical `--json` stdout (`schemaVersion: 1`) | Exit codes |
+| --- | --- | --- |
+| `queue:work` | `{"drainedCleanly":true,"failed":0,"processed":3,"queues":["default","mail"],"reclaimedExpired":0,"retried":0,"schemaVersion":1,"succeeded":3,"workerId":"..."}` | `0` clean exit/drain, `1` DB or SQLite-unsupported error, `2` invalid flags or config error |
+| `queue:failed` | `{"failedJobs":[{"attempts":5,"correlationId":...,"failedAt":...,"id":"42","jobType":"mail.send","lastError":{...},"maxAttempts":5,"payloadVersion":1,"queue":"mail"}],"schemaVersion":1}` | `0` ok, `1` DB or SQLite-unsupported error, `2` invalid flags or config error |
+| `queue:retry` | `{"jobIds":["42"],"retriedCount":1,"schemaVersion":1}` | `0` retried, `1` job not found in `failed` state (`JobNotFound`) or DB/SQLite error, `2` invalid flags or config error |
+
+See [Queues and background jobs](/guide/queues-and-jobs) for authoring jobs, schema evolution, lease heartbeats, and crash recovery.
+
 ## `dev`
 
 ```sh
@@ -240,3 +262,4 @@ Pure expressions do not need PostgreSQL. `Dev.runTinker :: AppM a -> IO a` and `
 - [Package a reusable extension](/cookbook/reusable-extension) shows how to add commands.
 - [Routing and contracts](/guide/routing-and-contracts) explains what `route:list` and `contract:generate` read.
 - [Migrations and schema drift](/guide/migrations) covers every `migrate*` command, flag, JSON output shape, and recovery workflow.
+- [Queues and background jobs](/guide/queues-and-jobs) covers job authoring, worker leases, poison recovery, and `Laravel.Test.Jobs`.

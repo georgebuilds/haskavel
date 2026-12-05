@@ -212,6 +212,12 @@ const SECTIONS = [
           'Mailable rendering over Hamlet HTML and plain-text templates, CRLF header rejection, storage/mail-capture, /_dev/mail preview, and post-commit handoff.',
       },
       {
+        rel: 'guide/queues-and-jobs.md',
+        title: 'Queues and background jobs',
+        description:
+          'Typed versioned JobDefinition contracts, atomic TxM enqueueJobTx with idempotency deduplication, PostgreSQL 16 SKIP LOCKED workers with heartbeat leases and SIGTERM drain, queue:work/queue:failed/queue:retry CLI, and Laravel.Test.Jobs.',
+      },
+      {
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:

@@ -21,6 +21,13 @@ module Laravel.Cli.Command (
   migrateCheckDriftCommand,
   migrateDraftCommand,
   migrationCommands,
+
+  -- * Queue command builders (re-exported from "Laravel.Cli.Queue")
+  QueueCliConfig (..),
+  queueWorkCommand,
+  queueFailedCommand,
+  queueRetryCommand,
+  queueCommands,
 ) where
 
 import Data.Aeson (FromJSON (..), ToJSON (..), withObject, (.:), (.=))
@@ -42,6 +49,13 @@ import Laravel.Cli.Migrate (
   migrateDraftCommand,
   migrateStatusCommand,
   migrationCommands,
+ )
+import Laravel.Cli.Queue (
+  QueueCliConfig (..),
+  queueCommands,
+  queueFailedCommand,
+  queueRetryCommand,
+  queueWorkCommand,
  )
 import Laravel.Contract (SomeManualContract, TsDecl)
 import Laravel.Contract.TypeScript (

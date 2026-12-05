@@ -221,6 +221,7 @@ canonicalMigrationFiles =
   , "0005_create_auth_sessions_and_tokens.sql"
   , "0006_add_post_slug_and_version.sql"
   , "0007_create_post_attachments.sql"
+  , "0008_add_job_queue_correlation_and_lease_idx.sql"
   ]
 
 copyStarterMigrations :: [FilePath] -> FilePath -> IO ()

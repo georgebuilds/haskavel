@@ -7,11 +7,13 @@ module Application (
   starterExtensionList,
   starterRegistry,
   starterExtensions,
+  starterJobRegistry,
   starterAppMounts,
   uploadAttachmentBodyOverride,
   starterBodyLimitOverrides,
   starterPrincipalLoader,
   acquireStarterAppEnv,
+  acquireStarterWorkerAppEnv,
   buildStarterAppEnv,
   buildStarterAppEnvWithStorage,
   buildWaiApplication,
@@ -59,6 +61,7 @@ import Http.Controllers.Attachments qualified as AttachmentsController
 import Http.Controllers.Auth qualified as AuthController
 import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
 import Http.Controllers.Posts qualified as PostsController
+import Jobs.NotifyPostPublished (notifyPostPublishedJob)
 import Laravel.Auth (Principal (..))
 import Laravel.Auth.Policy (
   Access,
@@ -107,6 +110,7 @@ import Laravel.Extension (
   composeExtensions,
  )
 import Laravel.Inertia (InertiaRuntime (..), hXInertia, isInertiaRequest, renderInertiaError)
+import Laravel.Jobs (JobRegistry, emptyJobRegistry, registerJob, registerMailSendJob)
 import Laravel.Mail (devMailPreviewMount, mailerFromConfig)
 import Laravel.Routing (
   RouteMeta (..),
@@ -223,6 +227,12 @@ starterExtensions :: ExtensionRegistry
 starterExtensions =
   case starterRegistry of
     Left errs -> error ("Invalid starter extension configuration: " <> show errs)
+    Right reg -> reg
+
+starterJobRegistry :: JobRegistry
+starterJobRegistry =
+  case registerMailSendJob emptyJobRegistry >>= registerJob notifyPostPublishedJob of
+    Left err -> error ("Invalid starter job registry: " <> show err)
     Right reg -> reg
 
 starterPrincipalLoader :: Maybe (Pool SqlBackend) -> PrincipalLoader
@@ -366,6 +376,15 @@ acquireStarterAppEnv scope cfg = do
   env <- buildStarterAppEnvWithStorage cfg.storage resourcesWithVersion
   logInfo env.logger Nothing (renderRedactedSummary cfg.core)
   pure env
+
+{- | Acquires AppEnv for background queue workers and CLI operations without
+requiring built Vite frontend assets on disk.
+-}
+acquireStarterWorkerAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
+acquireStarterWorkerAppEnv scope cfg = do
+  resources <- acquireCoreResources scope cfg.core
+  acquireExtensions starterExtensions cfg.core scope
+  buildStarterAppEnvWithStorage cfg.storage resources
 
 webRoutesServer ::
   PostsController.PostStore ->

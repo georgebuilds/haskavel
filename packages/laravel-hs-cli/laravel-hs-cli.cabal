@@ -42,6 +42,7 @@ library
     Laravel.Cli.Migrate
     Laravel.Cli.New
     Laravel.Cli.Project
+    Laravel.Cli.Queue
     Laravel.Cli.Skills
     Laravel.Cli.Tinker
   other-modules:
@@ -98,6 +99,7 @@ test-suite laravel-hs-cli-test
     Laravel.Cli.MigrateSpec
     Laravel.Cli.NewSpec
     Laravel.Cli.ProjectSpec
+    Laravel.Cli.QueueSpec
     Laravel.Cli.SkillsSpec
     Laravel.Cli.TinkerSpec
   build-tool-depends: laravel-hs-cli:laravel-hs
