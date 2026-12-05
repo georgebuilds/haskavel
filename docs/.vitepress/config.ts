@@ -19,6 +19,7 @@ const guide: DefaultTheme.SidebarItem = {
     { text: 'Authentication and sessions', link: '/guide/authentication-and-sessions' },
     { text: 'Policies and security', link: '/guide/policies-and-security' },
     { text: 'Uploads and local storage', link: '/guide/uploads-and-storage' },
+    { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Stage 0 spike walkthrough', link: '/guide/stage-0-walkthrough' },
@@ -75,6 +76,23 @@ export default defineConfig({
     ['meta', { property: 'og:site_name', content: 'Laravel Haskell' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { name: 'twitter:card', content: 'summary' }],
+    [
+      'script',
+      {},
+      `(function () {
+  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.protocol === 'file:') return;
+  var _paq = (window._paq = window._paq || []);
+  _paq.push(['trackPageView']);
+  _paq.push(['enableLinkTracking']);
+  var u = 'https://analytics.georgebuilds.com/';
+  _paq.push(['setTrackerUrl', u + 'matomo.php']);
+  _paq.push(['setSiteId', '8']);
+  var d = document, g = d.createElement('script'), s = d.getElementsByTagName('script')[0];
+  g.async = true;
+  g.src = u + 'matomo.js';
+  if (s && s.parentNode) s.parentNode.insertBefore(g, s);
+})();`,
+    ],
   ],
   transformHead({ pageData, title, description }) {
     if (pageData.isNotFound) {

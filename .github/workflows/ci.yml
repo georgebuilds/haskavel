@@ -68,6 +68,16 @@ jobs:
           cabal update
           cabal build all --ghc-options="-Werror"
 
+      - name: Setup Node 22 and install starter frontend dependencies for compile-fail checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Install starter frontend dependencies
+        run: npm --prefix starter ci
+
       - name: Run default non-Postgres test suites
         run: cabal test all --test-show-details=direct --test-option='--skip=Postgres'
 
@@ -104,6 +114,16 @@ jobs:
           restore-keys: |
             cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
             cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+
+      - name: Setup Node 22 for starter compile-fail checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Install starter frontend dependencies
+        run: npm --prefix starter ci
 
       - name: Build and test optional drivers graph
         run: |
@@ -172,6 +192,16 @@ jobs:
           cabal update
           cabal build all --ghc-options="-Werror"
 
+      - name: Setup Node 22 for starter compile-fail checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Install starter frontend dependencies
+        run: npm --prefix starter ci
+
       - name: Run full PostgreSQL data, migration (M-01..M-11), and schema-drift (D-01..D-05) suites
         run: |
           cabal test all --test-show-details=direct
@@ -184,8 +214,8 @@ jobs:
           CLI_BIN="$(cabal list-bin -v0 exe:starter-cli)"
           "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is True and d['writtenPath'] is None"
           test "$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")" = "0"
-          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==5"
-          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==5 and d['summary']['pendingCount']==0"
+          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==7"
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==7 and d['summary']['pendingCount']==0"
           "$CLI_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findings']==[]"
           "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is False"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE TABLE ci_drift_canary (id INT)"
@@ -356,20 +386,3 @@ jobs:
           npm install --no-audit --no-fund
           npm run typecheck
           npm run build
-
-  docs-build:
-    name: VitePress documentation build
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: docs/package-lock.json
-
-      - name: Install and build docs
-        run: |
-          npm --prefix docs ci
-          npm --prefix docs run build
