@@ -9,7 +9,7 @@ import Laravel.Test (
  )
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
-import Test.Hspec (Spec, describe, it)
+import Test.Hspec (Spec, describe, it, parallel)
 
 resolveStarterDir :: IO FilePath
 resolveStarterDir = do
@@ -29,7 +29,7 @@ starterGhcPkgArgs =
   ]
 
 spec :: Spec
-spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
+spec = parallel $ describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
   it "S1.3-09: rejects StaleHaskellLink.hs with TeamSlug and PostId mismatch diagnostics" $ do
     dir <- resolveStarterDir
     assertGhcCompileFails

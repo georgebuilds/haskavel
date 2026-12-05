@@ -7,6 +7,8 @@ dist-newstyle-*/
 dist-bench*/
 cabal.project.local
 cabal.project.local~
+cabal.project.*.local
+cabal.project.*.local~
 .ghc.environment.*
 *.tix
 .hpc/
