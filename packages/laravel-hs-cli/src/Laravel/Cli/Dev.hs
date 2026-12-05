@@ -17,6 +17,7 @@ module Laravel.Cli.Dev (
   renderReloadStatusJson,
   parseHostPortFromUrl,
   buildDevChildEnv,
+  buildProxyWireRequest,
   runDevCommand,
 ) where
 
@@ -1741,6 +1742,30 @@ fetchInnerStats innerPort = do
           }
     parseStats _ = fail "Expected object"
 
+buildProxyWireRequest ::
+  Int ->
+  ByteString ->
+  ByteString ->
+  [Header] ->
+  LazyByteString ->
+  ByteString
+buildProxyWireRequest port method targetPath reqHdrs reqBody =
+  let bodyStrict = LBS.toStrict reqBody
+      effectiveHost =
+        fromMaybe ("127.0.0.1:" <> BS8.pack (show port)) (lookup "host" reqHdrs)
+      fwdHdrs =
+        filter
+          (\(k, _) -> k /= hConnection && k /= "host" && k /= hContentLength && k /= "transfer-encoding")
+          reqHdrs
+      hdrLines =
+        [ method <> " " <> targetPath <> " HTTP/1.1"
+        , "Host: " <> effectiveHost
+        , "Connection: close"
+        , "Content-Length: " <> BS8.pack (show (BS.length bodyStrict))
+        ]
+          <> [CI.original k <> ": " <> v | (k, v) <- fwdHdrs]
+   in BS8.intercalate "\r\n" hdrLines <> "\r\n\r\n" <> bodyStrict
+
 proxyHttpLocal ::
   Int ->
   ByteString ->
@@ -1757,19 +1782,7 @@ proxyHttpLocal port method targetPath reqHdrs reqBody = do
       [] -> fail "Cannot resolve 127.0.0.1"
     bracket (openSocket addr) close $ \sock -> do
       connect sock (addrAddress addr)
-      let bodyStrict = LBS.toStrict reqBody
-          fwdHdrs =
-            filter
-              (\(k, _) -> k /= hConnection && k /= "host" && k /= hContentLength)
-              reqHdrs
-          hdrLines =
-            [ method <> " " <> targetPath <> " HTTP/1.1"
-            , "Host: 127.0.0.1:" <> BS8.pack (show port)
-            , "Connection: close"
-            , "Content-Length: " <> BS8.pack (show (BS.length bodyStrict))
-            ]
-              <> [CI.original k <> ": " <> v | (k, v) <- fwdHdrs]
-          wireReq = BS8.intercalate "\r\n" hdrLines <> "\r\n\r\n" <> bodyStrict
+      let wireReq = buildProxyWireRequest port method targetPath reqHdrs reqBody
       NBS.sendAll sock wireReq
       rawResp <- recvAll sock
       pure (parseHttpResponse rawResp)

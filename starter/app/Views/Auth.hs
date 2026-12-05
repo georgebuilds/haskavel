@@ -194,7 +194,8 @@ renderForgotPasswordPage layout vm = layoutAppHamlet layout (forgotPasswordUrl v
 
 resetPasswordUrl :: ResetPasswordViewModel -> HtmlUrl StarterRoute
 resetPasswordUrl viewModel =
-  let passwordField =
+  let tokenError = Map.lookup "token" viewModel.fieldErrors
+      passwordField =
         FieldSpec
           { fieldId = "auth-reset-password"
           , fieldName = "password"

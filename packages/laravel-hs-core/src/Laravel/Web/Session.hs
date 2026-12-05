@@ -16,6 +16,8 @@ module Laravel.Web.Session (
   newInMemorySessionStore,
   postgresSessionStore,
   resolveOrInitSession,
+  resolveSessionLazy,
+  isSessionMaterialized,
   currentSessionState,
   rotateHandleSession,
   bindHandleAccount,
@@ -32,11 +34,13 @@ module Laravel.Web.Session (
   putIntendedUrl,
   popIntendedUrl,
   stripSecretInputKeys,
+  peekFlashBag,
   popFlashBag,
   popFlashAndErrors,
   sessionSetCookieHeaders,
   sessionSetCookieHeadersWithMaxAge,
   sessionSetCookieHeadersFromHandle,
+  sessionSetCookieHeadersIfMaterialized,
 ) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, stateTVar)
@@ -218,6 +222,7 @@ data ActiveSessionState = ActiveSessionState
   , activeCsrfToken :: !Text
   , activeAccountId :: !(Maybe Int64)
   , activeRevoked :: !Bool
+  , activeMaterialized :: !Bool
   }
   deriving stock (Eq, Show)
 
@@ -871,6 +876,7 @@ resolveOrInitSession store secretKey cfg mClientIp req = do
         , activeCsrfToken = rec.csrfToken
         , activeAccountId = rec.accountId
         , activeRevoked = False
+        , activeMaterialized = True
         }
   let handle =
         SessionHandle
@@ -884,6 +890,78 @@ resolveOrInitSession store secretKey cfg mClientIp req = do
           }
   pure (handle, rec.csrfToken)
 
+{- | Resolves an existing session cookie without creating a new row in the
+session store until a handler accesses flash state, rotates the session, or
+emits session cookies.
+-}
+resolveSessionLazy ::
+  SessionStore ->
+  Secret ByteString ->
+  SessionConfig ->
+  Maybe Text ->
+  Wai.Request ->
+  IO (SessionHandle, Text)
+resolveSessionLazy store secretKey cfg mClientIp req = do
+  let hdrs = Wai.requestHeaders req
+      cookies = maybe [] parseCookies (lookup hCookie hdrs)
+      mSid = lookup sessionCookieName cookies >>= verifySessionToken secretKey
+      mBag = lookup "X-Inertia-Error-Bag" hdrs >>= sanitizeErrorBag . TE.decodeUtf8Lenient
+      mUa = fmap (T.take 512 . TE.decodeUtf8Lenient) (lookup hUserAgent hdrs)
+  existing <- case mSid of
+    Nothing -> pure Nothing
+    Just sid -> fmap (sid,) <$> store.loadSession sid
+  let initState =
+        case existing of
+          Just (activeSid, rec) ->
+            ActiveSessionState
+              { activeSessionId = activeSid
+              , activeCsrfToken = rec.csrfToken
+              , activeAccountId = rec.accountId
+              , activeRevoked = False
+              , activeMaterialized = True
+              }
+          Nothing ->
+            ActiveSessionState
+              { activeSessionId = SessionId ""
+              , activeCsrfToken = ""
+              , activeAccountId = Nothing
+              , activeRevoked = False
+              , activeMaterialized = False
+              }
+  stateRef <- newIORef initState
+  let handle =
+        SessionHandle
+          { activeStateRef = stateRef
+          , store = store
+          , secret = secretKey
+          , errorBag = mBag
+          , requestIp = mClientIp
+          , requestUserAgent = mUa
+          , sessionConfig = cfg
+          }
+  pure (handle, initState.activeCsrfToken)
+
+isSessionMaterialized :: SessionHandle -> IO Bool
+isSessionMaterialized sh = (.activeMaterialized) <$> readIORef sh.activeStateRef
+
+ensureSessionMaterialized :: SessionHandle -> IO ActiveSessionState
+ensureSessionMaterialized sh = do
+  st <- readIORef sh.activeStateRef
+  if st.activeMaterialized || st.activeRevoked
+    then pure st
+    else do
+      (sid, rec) <- sh.store.createSession Nothing sh.requestIp sh.requestUserAgent
+      let nextState =
+            ActiveSessionState
+              { activeSessionId = sid
+              , activeCsrfToken = rec.csrfToken
+              , activeAccountId = rec.accountId
+              , activeRevoked = False
+              , activeMaterialized = True
+              }
+      writeIORef sh.activeStateRef nextState
+      pure nextState
+
 currentSessionState :: SessionHandle -> IO ActiveSessionState
 currentSessionState sh = readIORef sh.activeStateRef
 
@@ -891,27 +969,31 @@ rotateHandleSession :: SessionHandle -> Maybe Int64 -> IO ActiveSessionState
 rotateHandleSession sh mAcct = do
   prev <- readIORef sh.activeStateRef
   (newSid, newRec) <-
-    sh.store.rotateSession prev.activeSessionId mAcct sh.requestIp sh.requestUserAgent
+    if prev.activeMaterialized
+      then sh.store.rotateSession prev.activeSessionId mAcct sh.requestIp sh.requestUserAgent
+      else sh.store.createSession mAcct sh.requestIp sh.requestUserAgent
   let nextState =
         ActiveSessionState
           { activeSessionId = newSid
           , activeCsrfToken = newRec.csrfToken
           , activeAccountId = newRec.accountId
           , activeRevoked = False
+          , activeMaterialized = True
           }
   writeIORef sh.activeStateRef nextState
   pure nextState
 
 bindHandleAccount :: SessionHandle -> Int64 -> IO ()
 bindHandleAccount sh acctId = do
-  st <- readIORef sh.activeStateRef
+  st <- ensureSessionMaterialized sh
   sh.store.bindAccount st.activeSessionId acctId
   writeIORef sh.activeStateRef st {activeAccountId = Just acctId}
 
 revokeHandleSession :: SessionHandle -> IO ()
 revokeHandleSession sh = do
   st <- readIORef sh.activeStateRef
-  sh.store.revokeSession st.activeSessionId
+  when st.activeMaterialized $
+    sh.store.revokeSession st.activeSessionId
   writeIORef sh.activeStateRef st {activeAccountId = Nothing, activeRevoked = True}
 
 revokeAccountSessionsFromHandle :: SessionHandle -> Int64 -> Maybe SessionId -> IO Int64
@@ -947,7 +1029,7 @@ checkRequestOrFormCsrf sh req mFormToken = do
           Just tok -> Just tok
           Nothing -> mFormToken
   st <- readIORef sh.activeStateRef
-  if st.activeRevoked
+  if st.activeRevoked || not st.activeMaterialized
     then pure False
     else do
       mRec <- sh.store.loadSession st.activeSessionId
@@ -957,7 +1039,7 @@ checkRequestOrFormCsrf sh req mFormToken = do
 
 modifyFlashBag :: SessionHandle -> (FlashBag -> FlashBag) -> IO ()
 modifyFlashBag sh f = do
-  st <- readIORef sh.activeStateRef
+  st <- ensureSessionMaterialized sh
   sh.store.saveFlash st.activeSessionId f
 
 putFlashErrors :: SessionHandle -> Map Text Text -> IO ()
@@ -1021,14 +1103,33 @@ putIntendedUrl sh rawUrl =
 popIntendedUrl :: SessionHandle -> IO (Maybe Text)
 popIntendedUrl sh = do
   st <- readIORef sh.activeStateRef
-  mRec <- sh.store.loadSession st.activeSessionId
-  let mTarget = mRec >>= (.flashBag.intendedUrl) >>= sanitizeSafeRelativeUrl
-  sh.store.saveFlash st.activeSessionId (\bag -> bag {intendedUrl = Nothing})
-  pure mTarget
+  if not st.activeMaterialized || st.activeRevoked
+    then pure Nothing
+    else do
+      mRec <- sh.store.loadSession st.activeSessionId
+      let mTarget = mRec >>= (.flashBag.intendedUrl) >>= sanitizeSafeRelativeUrl
+      sh.store.saveFlash st.activeSessionId (\bag -> bag {intendedUrl = Nothing})
+      pure mTarget
+
+{- | Non-destructive read of pending flash state and CSRF token (used for HEAD
+requests so prefetchers and probes do not clear one-shot flashes).
+-}
+peekFlashBag :: SessionHandle -> IO (FlashBag, Text)
+peekFlashBag sh = do
+  st <- readIORef sh.activeStateRef
+  if not st.activeMaterialized || st.activeRevoked
+    then pure (emptyFlashBag, st.activeCsrfToken)
+    else do
+      mRec <- sh.store.loadSession st.activeSessionId
+      case mRec of
+        Nothing -> pure (emptyFlashBag, st.activeCsrfToken)
+        Just rec ->
+          let effectiveCsrf = if T.null rec.csrfToken then st.activeCsrfToken else rec.csrfToken
+           in pure (rec.flashBag, effectiveCsrf)
 
 popFlashBag :: SessionHandle -> IO (FlashBag, Text)
 popFlashBag sh = do
-  st <- readIORef sh.activeStateRef
+  st <- ensureSessionMaterialized sh
   (bag, csrf) <- sh.store.popFlash st.activeSessionId
   let effectiveCsrf = if T.null csrf then st.activeCsrfToken else csrf
   pure (bag, effectiveCsrf)
@@ -1089,11 +1190,12 @@ clearedSessionCookieHeaders isSecure =
 
 sessionSetCookieHeadersFromHandle :: Bool -> SessionHandle -> IO [Header]
 sessionSetCookieHeadersFromHandle isSecure sh = do
-  st <- readIORef sh.activeStateRef
+  st0 <- readIORef sh.activeStateRef
   let effectiveSecure = isSecure || sh.sessionConfig.secureCookies
-  if st.activeRevoked
+  if st0.activeRevoked
     then pure (clearedSessionCookieHeaders effectiveSecure)
-    else
+    else do
+      st <- ensureSessionMaterialized sh
       pure
         ( sessionSetCookieHeadersWithMaxAge
             effectiveSecure
@@ -1102,3 +1204,22 @@ sessionSetCookieHeadersFromHandle isSecure sh = do
             st.activeSessionId
             st.activeCsrfToken
         )
+
+sessionSetCookieHeadersIfMaterialized :: Bool -> SessionHandle -> IO [Header]
+sessionSetCookieHeadersIfMaterialized isSecure sh = do
+  st <- readIORef sh.activeStateRef
+  let effectiveSecure = isSecure || sh.sessionConfig.secureCookies
+  if st.activeRevoked
+    then pure (clearedSessionCookieHeaders effectiveSecure)
+    else
+      if st.activeMaterialized
+        then
+          pure
+            ( sessionSetCookieHeadersWithMaxAge
+                effectiveSecure
+                sh.sessionConfig.absoluteLifetime
+                sh.secret
+                st.activeSessionId
+                st.activeCsrfToken
+            )
+        else pure []

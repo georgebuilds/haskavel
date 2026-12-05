@@ -25,10 +25,6 @@ starterGhcPkgArgs =
   , "-package"
   , "laravel-hs-inertia"
   , "-package"
-  , "servant"
-  , "-package"
-  , "servant-server"
-  , "-package"
   , "text"
   ]
 

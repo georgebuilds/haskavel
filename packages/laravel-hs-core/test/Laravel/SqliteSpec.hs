@@ -1,5 +1,6 @@
 module Laravel.SqliteSpec (spec) where
 
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Exception (bracket, finally, try)
 import Data.ByteString qualified as BS
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -562,3 +563,65 @@ spec = describe "Laravel.Data.Sqlite (SQ-01, SQ-04..SQ-07, SQ-09)" $ do
           writeIORef clockRef (addUTCTime 7200 t0)
           prunedAttempts <- throttle.pruneOldAttempts 3600
           prunedAttempts `shouldSatisfy` (>= 1)
+
+  it "retries non-transactional SQLite migrations through concurrent SQLITE_BUSY write locks" $ do
+    withSystemTempDirectory "lh-sq-notx-busy" $ \tmpDir -> do
+      let dbPath = tmpDir </> "busy.sqlite"
+          dbUrl = mkSqliteDatabaseUrl (T.pack dbPath)
+          migCfg =
+            (defaultMigrationConfig dbUrl)
+              { migrationSources =
+                  [ MigrationEmbedded
+                      [
+                        ( "0001_seed_table.sql"
+                        , "CREATE TABLE busy_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);"
+                        )
+                      ,
+                        ( "0002_nontx_index.sql"
+                        , "-- migrate:no-transaction\nCREATE INDEX IF NOT EXISTS idx_busy_items_name ON busy_items (name);"
+                        )
+                      ]
+                  ]
+              , lockTimeoutMs = 5000
+              }
+      -- First apply 0001 so WAL mode and schema_migrations exist
+      let initCfg :: MigrationConfig
+          initCfg =
+            (defaultMigrationConfig dbUrl)
+              { migrationSources =
+                  [ MigrationEmbedded
+                      [
+                        ( "0001_seed_table.sql"
+                        , "CREATE TABLE busy_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);"
+                        )
+                      ]
+                  ]
+              , lockTimeoutMs = 5000
+              }
+      initRes <- applyMigrations initCfg
+      either (expectationFailure . show) (const (pure ())) initRes
+
+      -- Hold a concurrent write lock for ~150 ms (> 25 ms per-statement busy_timeout) while 0002 runs
+      lockHeld <- newEmptyMVar
+      lockDone <- newEmptyMVar
+      _ <- forkIO $ do
+        withSqliteConn (T.pack dbPath) defaultSqliteBusyTimeoutMs $ \conn -> do
+          execSqlite conn "BEGIN IMMEDIATE;"
+          putMVar lockHeld ()
+          threadDelay 150_000
+          execSqlite conn "COMMIT;"
+        putMVar lockDone ()
+      takeMVar lockHeld
+      res <- applyMigrations migCfg
+      takeMVar lockDone
+      case res of
+        Left err ->
+          expectationFailure
+            ("Expected non-transactional SQLite migration to retry busy lock, got: " <> show err)
+        Right report -> report.appliedFiles `shouldBe` ["0002_nontx_index.sql"]
+      stRes <- migrationStatus migCfg "witness"
+      case stRes of
+        Left err -> expectationFailure ("Expected clean migrationStatus, got: " <> show err)
+        Right st -> do
+          st.summary.appliedCount `shouldBe` 2
+          st.summary.dirtyCount `shouldBe` 0

@@ -92,8 +92,8 @@ Those numbers depend on a few layout rules that the starter follows:
 3. **Persistent models are grouped cohesively, not one giant module.** Persistent's Template Haskell regenerates code for every entity in a `share` block. `Models.Accounts` and `Models.Publishing` are separate modules, and `Models.Publishing` references `AccountRecord` through `mkPersistWith` with the account `EntityDef`, so editing a post field does not recompile accounts. In the Stage 0 model edit, `Models.Accounts` and both route modules stayed untouched.
 4. **Pure domain modules sit low in the graph.** `Domain.Posts` does not import Persistent, Servant, or the framework runtime, so it rarely changes because of something else.
 
-::: info Locked Stage 1 budgets
-Stage 0 converted its measurements into budgets with the formula `min(ceiling, max(floor, roundUpTo50(1.35 × measured max)))`. The resulting Stage 1 budgets are `600 ms` for a controller edit, `600 ms` for a compiled template edit, and `1500 ms` for a cohesive model edit. Square 1.7a measured the shipped `laravel-hs dev` controller reload at `406.15 ms`, inside its budget. The template and model measurements for the shipped runner are scheduled with Square 1.7b.
+::: info Locked reload budgets
+Stage 0 converted its measurements into budgets with the formula `min(ceiling, max(floor, roundUpTo50(1.35 × measured max)))`. The resulting budgets are `600 ms` for a controller edit, `600 ms` for a compiled template edit, and `1500 ms` for a cohesive model edit. The shipped `laravel-hs dev` controller reload measured `406.15 ms`, inside its budget.
 :::
 
 ## Bounded memory over long sessions
@@ -112,7 +112,7 @@ Background threads are tracked as `scopedWorkers` in the `InnerShell` and cancel
 
 ## Clean shutdown
 
-<kbd>Ctrl</kbd>+<kbd>C</kbd> or `SIGTERM` moves the gate to `shutting-down`, drains in-flight requests, runs `Dev.devShutdown` and `:quit` inside GHCi, terminates the child process group if it does not exit, and exits `0`. The Square 1.7a evidence recorded zero orphan `ghc` processes and zero residual PostgreSQL sessions after both signals.
+<kbd>Ctrl</kbd>+<kbd>C</kbd> or `SIGTERM` moves the gate to `shutting-down`, drains in-flight requests, runs `Dev.devShutdown` and `:quit` inside GHCi, terminates the child process group if it does not exit, and exits `0`. Verification runs recorded zero orphan `ghc` processes and zero residual PostgreSQL sessions after both signals.
 
 ## Related pages
 

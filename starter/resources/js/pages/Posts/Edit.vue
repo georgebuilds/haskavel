@@ -45,6 +45,7 @@ const form = usePatchForm<PostRequiredFields, PostPatchFields>(
 );
 
 const processing = ref<boolean>(false);
+const clientWordBudgetError = ref<string | null>(null);
 
 const errors = computed<Record<string, string>>(() => {
   const raw = page.props.errors;
@@ -112,6 +113,13 @@ function onBodyInput(event: Event): void {
 }
 
 function submitUpdate(): void {
+  const trimmedBudget = form.required.wordBudget.trim();
+  if (!/^-?\d+$/.test(trimmedBudget)) {
+    clientWordBudgetError.value = "Word budget must be a whole number.";
+    return;
+  }
+  clientWordBudgetError.value = null;
+  form.required.wordBudget = trimmedBudget as DecimalIntString;
   const target = routes.posts.update({ post: props.post.id });
   const payload: UpdatePostInput = form.toPayload();
   router.put(target.url, payload as unknown as Parameters<typeof router.put>[1], {
@@ -247,8 +255,17 @@ function deletePost(): void {
 
     <div class="lh-field">
       <label class="lh-label" for="edit-budget">Word budget</label>
-      <input id="edit-budget" v-model="form.required.wordBudget" type="text" required />
-      <FieldError id="edit-budget-error" :message="errors.wordBudget" />
+      <input
+        id="edit-budget"
+        v-model="form.required.wordBudget"
+        type="text"
+        inputmode="numeric"
+        required
+      />
+      <FieldError
+        id="edit-budget-error"
+        :message="clientWordBudgetError ?? errors.wordBudget"
+      />
     </div>
 
     <div class="lh-field">

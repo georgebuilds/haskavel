@@ -26,11 +26,14 @@ import Laravel.Inertia (
   registerPage,
  )
 import Laravel.Routing (
+  QueryParamKind (..),
+  QueryParamMeta (..),
   RouteMeta (..),
   mountSubApp,
   mountWai,
   mountedWaiRouteMeta,
   normalizeMountPrefix,
+  renderRoutesTs,
   routeName,
   routeUri,
   validateMountedPrefixes,
@@ -218,3 +221,34 @@ spec = describe "Feature.RoutingAndMountSpec (S1.3-02, S1.3-03, S1.3-04, S1.3-06
             LBS.length g1.manifestJson `shouldSatisfy` (> 0)
             assertGeneratedFilesFresh (starterDir </> "resources" </> "js" </> "generated") g1
           other -> expectationFailure ("Unexpected contract generation failure: " <> show other)
+
+  it "renderRoutesTs passes flagKeys only for QueryBooleanFlag so QueryParam Bool preserves false" $ do
+    let sampleRoute =
+          RouteMeta
+            { routeMethod = "GET"
+            , routeSegments = [Left "items"]
+            , routeQueryParams =
+                [ QueryParamMeta
+                    { queryName = "published"
+                    , queryHaskellType = "Bool"
+                    , queryTsType = "boolean"
+                    , queryKind = QuerySingleOptional
+                    }
+                , QueryParamMeta
+                    { queryName = "drafts"
+                    , queryHaskellType = "Bool"
+                    , queryTsType = "boolean"
+                    , queryKind = QueryBooleanFlag
+                    }
+                ]
+            , routeNameParts = ["items", "index"]
+            , routeSurface = "api:json"
+            , routeAccess = "auth"
+            , inertiaComponent = Nothing
+            , requestContract = Nothing
+            , responseContract = Just "ItemsDto"
+            }
+        rendered = renderRoutesTs [sampleRoute]
+    rendered `shouldSatisfy` T.isInfixOf "if (flagKeys?.includes(key))"
+    rendered `shouldSatisfy` T.isInfixOf "sp.set(key, String(val));"
+    rendered `shouldSatisfy` T.isInfixOf "appendQuery(\"/items\", query, [\"drafts\"])"

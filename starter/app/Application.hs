@@ -41,7 +41,9 @@ import Config (
  )
 import Data.Aeson (Object, Value, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
+import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Int (Int64)
 import Data.Maybe (maybeToList)
@@ -85,7 +87,7 @@ import Laravel.Core.App (
   acquireCoreResources,
   acquireExtensions,
   hoistWebMToHandler,
-  mkRequestContext,
+  mkLazyRequestContext,
  )
 import Laravel.Core.Dev (
   DevHooks (..),
@@ -104,7 +106,7 @@ import Laravel.Extension (
   MountedWai (..),
   composeExtensions,
  )
-import Laravel.Inertia (InertiaRuntime (..), renderInertiaError)
+import Laravel.Inertia (InertiaRuntime (..), hXInertia, isInertiaRequest, renderInertiaError)
 import Laravel.Mail (devMailPreviewMount, mailerFromConfig)
 import Laravel.Routing (
   RouteMeta (..),
@@ -116,6 +118,7 @@ import Laravel.Services (localDiskStorage, logInfo, systemClock)
 import Laravel.Storage.Upload (UploadPolicy (..))
 import Laravel.Views (
   ViteConfig (..),
+  hHxRedirect,
   resolveViteRuntime,
   viteStaticAssetsMount,
  )
@@ -144,6 +147,7 @@ import Network.HTTP.Types (
   methodGet,
   methodHead,
   methodPost,
+  mkStatus,
   status200,
   status403,
   statusCode,
@@ -495,11 +499,24 @@ renderAccessPolicyError viewRt runtime reqCtx secureFlag _servReq _levelVal poli
               verifyPath = if isHtml then webLinks.htmlAuth.verifyNotice else webLinks.auth.verifyNotice
               redirectWith loc = do
                 cookieHdrs <- sessionSetCookieHeadersFromHandle secureFlag reqCtx.sessionHandle
-                pure
-                  err303
-                    { errBody = ""
-                    , errHeaders = (hLocation, TE.encodeUtf8 loc) : cookieHdrs
-                    }
+                if isHtml && reqCtx.isHtmxRequest
+                  then
+                    pure
+                      ServerError
+                        { errHTTPCode = 200
+                        , errReasonPhrase = "OK"
+                        , errBody = ""
+                        , errHeaders =
+                            (hContentType, "text/html; charset=utf-8")
+                              : (hHxRedirect, TE.encodeUtf8 loc)
+                              : cookieHdrs
+                        }
+                  else
+                    pure
+                      err303
+                        { errBody = ""
+                        , errHeaders = (hLocation, TE.encodeUtf8 loc) : cookieHdrs
+                        }
            in case policyErr of
                 PolicyUnauthenticated _ -> do
                   let m = Wai.requestMethod req
@@ -601,50 +618,80 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
       isRequestAuthenticated :: Wai.Request -> IO Bool
       isRequestAuthenticated = isRequestSessionAuthenticated env.config env.sessionStore
       baseAuditCfg = defaultSecretAuditConfig env.config
+      buildInertiaRuntime :: RequestContext -> InertiaRuntime
+      buildInertiaRuntime reqCtx =
+        let secureFlag = effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest
+            sessionCanaries =
+              [ sid
+              | Just p <- [reqCtx.principal]
+              , Just sid <- [p.principalSessionId]
+              ]
+            mSecretAudit =
+              if env.config.appEnv == Production
+                then Nothing
+                else
+                  Just
+                    ( baseAuditCfg
+                        { canarySecretValues = baseAuditCfg.canarySecretValues <> sessionCanaries
+                        }
+                    , env.logger
+                    )
+         in InertiaRuntime
+              { assetVersion = env.assetVersion
+              , sessionHandle = reqCtx.sessionHandle
+              , csrfToken = reqCtx.csrfToken
+              , principal = reqCtx.principal
+              , extraSharedProps = extraPropsFn
+              , secureCookies = secureFlag
+              , secretAudit = mSecretAudit
+              , htmlCompanionShell = const (pure Nothing)
+              , renderRootShell = renderShell
+              }
+      inertiaCsrfErrorHook :: Wai.Request -> IO (Maybe Wai.Response)
+      inertiaCsrfErrorHook req =
+        case Wai.pathInfo req of
+          ("api" : _) -> pure Nothing
+          ("html" : _) -> pure Nothing
+          _
+            | isInertiaRequest (Wai.requestHeaders req) -> do
+                reqCtx <- mkLazyRequestContext env req
+                let runtime = buildInertiaRuntime reqCtx
+                resp <-
+                  renderInertiaError
+                    runtime
+                    req
+                    (mkStatus 419 "Page Expired")
+                    "CSRF token mismatch (419 Page Expired)."
+                pure (Just resp)
+            | otherwise -> pure Nothing
       primaryServantApp :: Wai.Application
       primaryServantApp req respond
-        | Wai.requestMethod req == methodGet && Wai.pathInfo req == ["healthz"] =
-            respond $
-              Wai.responseLBS
-                status200
-                [(hContentType, "application/json; charset=utf-8")]
-                (encode (object ["status" .= ("ok" :: Text), "app" .= env.config.appName]))
-        | Wai.requestMethod req == methodGet && Wai.pathInfo req == ["api", "health"] =
-            respond $
-              Wai.responseLBS
-                status200
-                [(hContentType, "application/json; charset=utf-8")]
-                (encode (object ["status" .= ("ok" :: Text)]))
+        | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
+            && Wai.pathInfo req == ["healthz"] =
+            let body =
+                  if Wai.requestMethod req == methodHead
+                    then LBS.empty
+                    else encode (object ["status" .= ("ok" :: Text), "app" .= env.config.appName])
+             in respond $
+                  Wai.responseLBS
+                    status200
+                    [(hContentType, "application/json; charset=utf-8")]
+                    body
+        | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
+            && Wai.pathInfo req == ["api", "health"] =
+            let body =
+                  if Wai.requestMethod req == methodHead
+                    then LBS.empty
+                    else encode (object ["status" .= ("ok" :: Text)])
+             in respond $
+                  Wai.responseLBS
+                    status200
+                    [(hContentType, "application/json; charset=utf-8")]
+                    body
         | otherwise = do
-            reqCtx <- mkRequestContext env req
+            reqCtx <- mkLazyRequestContext env req
             let secureFlag = effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest
-                sessionCanaries =
-                  [ sid
-                  | Just p <- [reqCtx.principal]
-                  , Just sid <- [p.principalSessionId]
-                  ]
-                mSecretAudit =
-                  if env.config.appEnv == Production
-                    then Nothing
-                    else
-                      Just
-                        ( baseAuditCfg
-                            { canarySecretValues = baseAuditCfg.canarySecretValues <> sessionCanaries
-                            }
-                        , env.logger
-                        )
-                runtime =
-                  InertiaRuntime
-                    { assetVersion = env.assetVersion
-                    , sessionHandle = reqCtx.sessionHandle
-                    , csrfToken = reqCtx.csrfToken
-                    , principal = reqCtx.principal
-                    , extraSharedProps = extraPropsFn
-                    , secureCookies = secureFlag
-                    , secretAudit = mSecretAudit
-                    , htmlCompanionShell = const (pure Nothing)
-                    , renderRootShell = renderShell
-                    }
+                runtime = buildInertiaRuntime reqCtx
                 accessCtx =
                   AccessContext
                     { accessPrincipal = reqCtx.principal
@@ -667,7 +714,32 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
                     (hoistWebMToHandler env reqCtx)
                     (apiRoutesServer postStore)
                 rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
-            serveWithContext (Proxy @RootApi) ctx rootServer req respond
+                isBrowserFallbackPath =
+                  case Wai.pathInfo req of
+                    ("api" : _) -> False
+                    ("html" : _) -> False
+                    ["healthz"] -> False
+                    _ -> True
+                alreadyRenderedForBrowser respHdrs =
+                  lookup hXInertia respHdrs == Just "true"
+                    || maybe False ("text/html" `BS.isInfixOf`) (lookup hContentType respHdrs)
+                defaultStatusHeadline code =
+                  case code of
+                    400 -> "Bad Request"
+                    404 -> "Not Found"
+                    405 -> "Method Not Allowed"
+                    _ -> "Request Failed"
+            serveWithContext (Proxy @RootApi) ctx rootServer req $ \resp ->
+              let st = Wai.responseStatus resp
+                  code = statusCode st
+                  respHdrs = Wai.responseHeaders resp
+               in if isBrowserFallbackPath
+                    && code `elem` [400, 404, 405]
+                    && not (alreadyRenderedForBrowser respHdrs)
+                    then do
+                      inertiaResp <- renderInertiaError runtime req st (defaultStatusHeadline code)
+                      respond inertiaResp
+                    else respond resp
       secCfg =
         ( defaultBrowserSecurityConfig
             env.config
@@ -677,6 +749,7 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
             isRequestAuthenticated
         )
           { bodyLimitOverrides = starterBodyLimitOverrides viewRt.uploadPolicy.maxRequestEnvelope
+          , csrfErrorResponseHook = Just inertiaCsrfErrorHook
           }
   pure
     $ withBrowserSecurityDefaults secCfg

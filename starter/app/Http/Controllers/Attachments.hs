@@ -62,7 +62,6 @@ import Laravel.Views (
  )
 import Laravel.Web.Security (effectiveSecureCookies)
 import Laravel.Web.Session (
-  checkRequestCsrf,
   checkRequestOrFormCsrf,
   sessionSetCookieHeadersFromHandle,
  )
@@ -180,7 +179,7 @@ store policy pid = do
         pid
         policy
         webLinks.posts.attachmentsDownload
-        (\_ -> checkRequestCsrf reqCtx.sessionHandle rawReq)
+        (\mpParams -> checkRequestOrFormCsrf reqCtx.sessionHandle rawReq (Map.lookup "_token" mpParams))
         rawReq
   case res of
     Right _ -> do
@@ -194,7 +193,7 @@ store policy pid = do
       authorizePolicyWeb (Left polErr)
       redirectSeeOther (webLinks.posts.edit pid)
     Left AttachmentCsrfInvalid ->
-      liftIO (throwIO (ForbiddenError "CSRF token mismatch (419 Page Expired)."))
+      liftIO (throwIO (PageExpiredError "CSRF token mismatch (419 Page Expired)."))
     Left (AttachmentUploadRejected uploadErr) -> do
       flashErrors (Map.singleton "attachment" (uploadErrorToMessage uploadErr))
       redirectSeeOther (webLinks.posts.edit pid)

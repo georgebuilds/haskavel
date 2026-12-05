@@ -24,6 +24,8 @@ import Servant.API (
   Capture,
   DeleteNoContent,
   Get,
+  Header,
+  Headers,
   JSON,
   NamedRoutes,
   Patch,
@@ -47,7 +49,14 @@ data AuthApiRoutes mode = AuthApiRoutes
         :- Access 'PublicAccess
           :> "login"
           :> ReqBody '[JSON] (ViaContract LoginInput)
-          :> Post '[JSON] (ViaContract CurrentUserDto)
+          :> Post
+               '[JSON]
+               ( Headers
+                   '[ Header "Set-Cookie" Text
+                    , Header "Set-Cookie" Text
+                    ]
+                   (ViaContract CurrentUserDto)
+               )
   }
   deriving stock (Generic)
 

@@ -155,6 +155,7 @@ test-suite application-test
     Feature.MailSpec
     Feature.ManualOverrideSpec
     Feature.MigrationRunnerSpec
+    Feature.QualityRegressionSpec
     Feature.RoutingAndMountSpec
     Feature.SchemaDriftSpec
     Feature.SecurityMiddlewareSpec

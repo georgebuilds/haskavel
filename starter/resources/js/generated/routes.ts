@@ -9,7 +9,11 @@ export interface RouteTarget<M extends "get" | "post" | "put" | "patch" | "delet
 
 type QueryValue = string | number | boolean | readonly (string | number | boolean)[] | undefined;
 
-function appendQuery(base: string, query?: Readonly<Record<string, QueryValue>>): string {
+function appendQuery(
+  base: string,
+  query?: Readonly<Record<string, QueryValue>>,
+  flagKeys?: readonly string[],
+): string {
   if (!query) {
     return base;
   }
@@ -23,8 +27,12 @@ function appendQuery(base: string, query?: Readonly<Record<string, QueryValue>>)
         sp.append(key, String(item));
       }
     } else if (typeof val === "boolean") {
-      if (val) {
-        sp.set(key, "true");
+      if (flagKeys?.includes(key)) {
+        if (val) {
+          sp.set(key, "true");
+        }
+      } else {
+        sp.set(key, String(val));
       }
     } else {
       sp.set(key, String(val));

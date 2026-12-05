@@ -223,6 +223,13 @@ const SECTIONS = [
         description:
           'Using laravel-hs new, dev, tinker, make:* generators, route:list, contract:generate, migrate*, and skills:check.',
       },
+      {
+        rel: 'guide/stage-0-walkthrough.md',
+        title: 'Stage 0 spike walkthrough (archived)',
+        description:
+          'Historical walkthrough for running the archived architectural spike under spike/stage-0/ to reproduce initial architecture measurements.',
+        excludeFromFull: true,
+      },
     ],
   },
   {
@@ -298,6 +305,13 @@ const SECTIONS = [
         title: 'Troubleshooting',
         description:
           'Fixes for native libpq and pkg-config setup, GHCup pins, Fourmolu formatting, database connections, and port conflicts.',
+      },
+      {
+        rel: 'reference/stage-0-benchmarks.md',
+        title: 'Stage 0 benchmarks (archived)',
+        description:
+          'Recorded macOS and Linux cold/warm build footprints, reload latencies, and memory bounds from the archived architectural spike.',
+        excludeFromFull: true,
       },
       {
         rel: 'reference/roadmap.md',

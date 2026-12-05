@@ -936,16 +936,21 @@ withSqliteSidecarLock target timeoutMs action
           waitLock fd start
 
 executeSqliteSqlWithDiagnostics ::
+  Maybe Int ->
   Sqlite.Connection ->
   Text ->
   Int ->
   ByteString ->
   IO ()
-executeSqliteSqlWithDiagnostics conn filename baseIdx sqlBytes = do
+executeSqliteSqlWithDiagnostics mBusyTimeoutMs conn filename baseIdx sqlBytes = do
   let stmts = zip [baseIdx ..] (splitSqliteStatements (TE.decodeUtf8Lenient sqlBytes))
   void $
     forM stmts $ \(stmtIdx, stmtTxt) -> do
-      res <- try @Sqlite.SqliteException (execSqlite conn stmtTxt)
+      let runStmt =
+            case mBusyTimeoutMs of
+              Nothing -> execSqlite conn stmtTxt
+              Just timeoutMs -> void (retrySqliteOnBusy timeoutMs (execSqlite conn stmtTxt))
+      res <- try @Sqlite.SqliteException runStmt
       case res of
         Right () -> pure ()
         Left sqErr ->
@@ -1021,7 +1026,7 @@ applySingleSqliteMigration conn target cfg file = do
     then do
       _ <- retrySqliteOnBusy cfg.lockTimeoutMs (execSqlite conn "BEGIN IMMEDIATE;")
       res <- try @SomeException $ do
-        executeSqliteSqlWithDiagnostics conn file.filename 1 file.sql
+        executeSqliteSqlWithDiagnostics Nothing conn file.filename 1 file.sql
         ms <- duration
         now <- getCurrentTime
         execSqliteParams
@@ -1043,32 +1048,37 @@ applySingleSqliteMigration conn target cfg file = do
     else do
       _ <-
         withSqliteSidecarLock target cfg.lockTimeoutMs $ do
-          execSqliteParams
-            conn
-            "INSERT INTO schema_migrations (version, filename, origin, checksum_sha256, transactional, state) \
-            \VALUES (?, ?, ?, ?, 0, 'failed_dirty')"
-            [ PersistText file.version
-            , PersistText file.filename
-            , PersistText (renderMigrationOrigin file.origin)
-            , PersistText file.checksum
-            ]
+          _ <-
+            retrySqliteOnBusy cfg.lockTimeoutMs $
+              execSqliteParams
+                conn
+                "INSERT INTO schema_migrations (version, filename, origin, checksum_sha256, transactional, state) \
+                \VALUES (?, ?, ?, ?, 0, 'failed_dirty')"
+                [ PersistText file.version
+                , PersistText file.filename
+                , PersistText (renderMigrationOrigin file.origin)
+                , PersistText file.checksum
+                ]
           let blocks = zip [1 :: Int ..] (splitStatementBlocks file.sql)
           result <-
             try @MigrationError $
               forM blocks $ \(idx, (_, chunk)) ->
-                executeSqliteSqlWithDiagnostics conn file.filename idx chunk
+                executeSqliteSqlWithDiagnostics (Just cfg.lockTimeoutMs) conn file.filename idx chunk
           case result of
             Left err -> sqliteDirtyError file.version file.filename (Just err) >>= throwIO
             Right _ -> do
               ms <- duration
               now <- getCurrentTime
-              execSqliteParams
-                conn
-                "UPDATE schema_migrations SET state = 'applied', applied_at = ?, execution_ms = ? WHERE version = ?"
-                [ PersistText (T.pack (iso8601Show now))
-                , PersistInt64 ms
-                , PersistText file.version
-                ]
+              _ <-
+                retrySqliteOnBusy cfg.lockTimeoutMs $
+                  execSqliteParams
+                    conn
+                    "UPDATE schema_migrations SET state = 'applied', applied_at = ?, execution_ms = ? WHERE version = ?"
+                    [ PersistText (T.pack (iso8601Show now))
+                    , PersistInt64 ms
+                    , PersistText file.version
+                    ]
+              pure ()
       pure ()
 
 -- ---------------------------------------------------------------------------

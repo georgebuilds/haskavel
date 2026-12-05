@@ -31,8 +31,27 @@ Every error is reported together, with the key, the source (`process env`, `.env
 | `SHUTDOWN_TIMEOUT_SECONDS` | seconds | `15` | same | same | Greater than `0` |
 | `TRUST_PROXY_HEADERS` | boolean | `false` | same | same | When true, trusted peers may supply `X-Forwarded-For` and `X-Forwarded-Proto`. Production requires non-empty `TRUSTED_PROXY_CIDRS` |
 | `TRUSTED_PROXY_CIDRS` | CIDR list | empty | same | empty (required if `TRUST_PROXY_HEADERS=true`) | Comma-separated IPv4 (`a.b.c.d/0..32`) and IPv6 (`addr/0..128`) CIDRs; malformed entries fail with `InvalidEnvValue` |
-| `DATABASE_URL` | secret URL | local `laravel_hs_dev` URL | same | **required** | PostgreSQL URI or libpq string. Production rejects the development placeholder |
+| `DB_CONNECTION` | dialect | `sqlite` (or inferred from `DATABASE_URL`) | same | `postgres` (or explicit `sqlite` with opt-in) | `sqlite` or `postgres`; inferred from `DATABASE_URL` when unset |
+| `DB_DATABASE` | path | `database/database.sqlite` | `:memory:` | **required** (when `DB_CONNECTION=sqlite`) | SQLite file path (or `:memory:` outside production) used when `DATABASE_URL` is unset |
+| `DATABASE_URL` | secret URL | local `sqlite:` or `laravel_hs_dev` URL | same | **required** | PostgreSQL URI/libpq string or `sqlite:<path>` URL. Production rejects the development placeholder and `:memory:` |
+| `DB_SQLITE_BUSY_TIMEOUT_MS` | milliseconds | `5000` | same | same | `100` to `60000`; applied via `PRAGMA busy_timeout` on SQLite connections |
+| `ALLOW_SQLITE_PRODUCTION` | boolean | `false` | same | `false` | Must be `true` to permit single-node SQLite in `APP_ENV=production` |
+| `QUEUE_WORKERS_ENABLED` | boolean | `false` | same | `false` | Refused with `UnsafeProductionDefault` when `true` on SQLite (requires PostgreSQL 16) |
+| `SCHEDULER_DISTRIBUTED_LOCKS` | boolean | `false` | same | `false` | Refused with `UnsafeProductionDefault` when `true` on SQLite (requires PostgreSQL 16) |
 | `SESSION_SECRET` | secret bytes | built-in development key | same | **required** | At least 32 UTF-8 bytes. Production rejects known placeholder values |
+| `SESSION_DRIVER` | driver | `postgres` | `memory` | `postgres` | `postgres` (SQL-backed for PostgreSQL and SQLite) or `memory`; `memory` is refused in production |
+| `SESSION_IDLE_MINUTES` | minutes | `120` | same | same | `1` to `525600` |
+| `SESSION_ABSOLUTE_HOURS` | hours | `168` | same | same | `1` to `8760`; must be `>= SESSION_IDLE_MINUTES` |
+| `SESSION_TOUCH_INTERVAL_SECONDS` | seconds | `60` | same | same | Greater than `0`; minimum interval between `last_activity_at` updates |
+| `AUTH_ARGON2_MEMORY_KIB` | KiB | `19456` | `1024` | `19456` | Production requires `>= 19456` |
+| `AUTH_ARGON2_ITERATIONS` | integer | `2` | `1` | `2` | Production requires `>= 2` |
+| `AUTH_ARGON2_PARALLELISM` | integer | `1` | same | same | `1` to `4` |
+| `AUTH_HASH_CONCURRENCY` | integer | `2` | same | same | `1` to `16`; `BoundedRunner` concurrency cap for Argon2id work |
+| `AUTH_LOGIN_MAX_ATTEMPTS` | integer | `5` | same | same | `1` to `100`; failed logins per email and client IP before HTTP `429` |
+| `AUTH_LOGIN_IP_MAX_ATTEMPTS` | integer | `25` | same | same | `1` to `500`; failed logins per client IP across all emails |
+| `AUTH_LOGIN_WINDOW_SECONDS` | seconds | `900` | same | same | At least `10`; sliding throttle window |
+| `AUTH_VERIFY_TOKEN_TTL_MINUTES` | minutes | `60` | same | same | `5` to `1440`; email verification token lifetime |
+| `AUTH_RESET_TOKEN_TTL_MINUTES` | minutes | `60` | same | same | `5` to `1440`; password reset token lifetime |
 | `ASSET_VERSION` | text | `dev` | same | `v1` | Non-blank; sent as the Inertia asset version |
 | `DB_POOL_MAX_CONNECTIONS` (alias `DB_POOL_MAX`) | integer | `4` | `2` | `10` | `1` to `200` |
 | `DB_POOL_IDLE_SECONDS` | seconds | `30` | `30` | `60` | At least `1` |
@@ -56,8 +75,12 @@ When `APP_ENV=production`, `decodeCoreConfig` refuses to boot with values that a
 | Key | Refused when |
 | --- | --- |
 | `APP_BASE_URL` | Missing, or not `https://` while `APP_ALLOW_INSECURE_BASE_URL` is not `true` |
-| `DATABASE_URL` | Missing, or equal to the development placeholder `postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_dev` |
+| `DATABASE_URL` / `DB_DATABASE` | Missing, equal to the development placeholder `postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_dev`, or `:memory:` SQLite |
+| `ALLOW_SQLITE_PRODUCTION` | Not `true` when booting `APP_ENV=production` on SQLite |
+| `QUEUE_WORKERS_ENABLED` / `SCHEDULER_DISTRIBUTED_LOCKS` | Set to `true` while using SQLite (requires PostgreSQL 16) |
 | `SESSION_SECRET` | Missing, or equal to a known placeholder such as the built-in development key, the starter's example value, `changeme`, or `secret` |
+| `SESSION_DRIVER` | Set to `memory` in production |
+| `AUTH_ARGON2_MEMORY_KIB` / `AUTH_ARGON2_ITERATIONS` | Below production floor (`19456` KiB / `2` iterations) |
 | `TRUSTED_PROXY_CIDRS` | Empty when `TRUST_PROXY_HEADERS=true` |
 | `MAIL_DRIVER` | Set to `capture` in production |
 | `MAIL_FROM_ADDRESS` | Missing, or equal to the placeholder `noreply@example.test` |
@@ -81,7 +104,7 @@ The process prints every error to `stderr` and exits `2` before opening a socket
 
 | Included in the fingerprint | Not included |
 | --- | --- |
-| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUSTED_PROXY_CIDRS`, `DATABASE_URL`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES`, `MAIL_DRIVER`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `MAIL_CAPTURE_DIR` | `APP_NAME`, `LOG_LEVEL`, `TRUST_PROXY_HEADERS`, and application keys such as `POSTS_PER_PAGE` |
+| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_CIDRS`, `DB_CONNECTION` (`dbDialect`), `DATABASE_URL` / `DB_DATABASE`, `DB_SQLITE_BUSY_TIMEOUT_MS`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES`, `SESSION_*` and `AUTH_*` (`auth`), `MAIL_DRIVER`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `MAIL_CAPTURE_DIR` | `APP_NAME`, `LOG_LEVEL`, and application keys such as `POSTS_PER_PAGE` |
 
 Changing a key in the right-hand column takes effect on the next compatible reload without rebuilding the pool.
 
@@ -96,6 +119,8 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 | `STORAGE_LOCAL_ROOT` | path | `storage/app` | Non-blank filesystem path without NUL bytes |
 | `UPLOAD_MAX_FILE_BYTES` | bytes | `5242880` (`5 MiB`) | Positive 64-bit integer (`> 0`) |
 | `UPLOAD_MAX_REQUEST_BYTES` | bytes | `10485760` (`10 MiB`) | Positive 64-bit integer `>= UPLOAD_MAX_FILE_BYTES` |
+| `VITE_MANIFEST_PATH` | path | `public/build/manifest.json` | Non-blank path to the Vite production manifest |
+| `VITE_BUILD_DIR` | path | `public/build` | Non-blank directory served by `viteStaticAssetsMount` at `/build` |
 
 ## Dev server keys
 
@@ -105,7 +130,7 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 | --- | --- | --- | --- |
 | `PORT` | `--port` | `3000` | Outer HTTP gate port |
 | `DEV_ON_COMPILE_ERROR` | `--on-error` | `pause` | `pause` returns `503` with a diagnostic, `serve-stale` keeps serving the last good generation with a banner |
-| `VITE_DEV_SERVER_URL` | `--vite-url` | `http://127.0.0.1:5173` | Vite origin; supervision of the Vite child process is planned for Square 1.7b |
+| `VITE_DEV_SERVER_URL` | `--vite-url` | `http://127.0.0.1:5173` | Vite 6 HMR origin supervised by `laravel-hs dev` in its own POSIX process group (use `--no-vite` to disable) |
 | `DEV_RUNTIME_TEMPLATES` | | off | `1` lets Hamlet edits advance the generation without recompiling, in development only |
 
 ## CLI and test keys

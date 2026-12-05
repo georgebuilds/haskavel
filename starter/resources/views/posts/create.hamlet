@@ -8,6 +8,8 @@
   <div .lh-form-header>
     <h1>Create post
     <a .lh-back-link href=@{RouteHtmlPostsIndex}>Back to all posts
+  $maybe errMsg <- errBanner
+    <div .lh-flash .lh-flash-err role="alert">#{errMsg}
   ^{fieldInputHamlet titleField}
   ^{fieldInputHamlet subtitleField}
   ^{fieldInputHamlet embargoField}

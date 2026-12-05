@@ -14,7 +14,7 @@ Complete [Chapter 6: Typed mail and dev capture](/tutorial/06-typed-mail-and-cap
 
 - `packages/laravel-hs-test/src/Laravel/Test/Database.hs` (`withRollbackTxTest`, `withIsolatedDbTest`, `assertMaxQueries`, `assertQueryCount`)
 - `packages/laravel-hs-test/src/Laravel/Test/Mail.hs` and `packages/laravel-hs-test/src/Laravel/Test.hs` (`mkTestAppEnv`, `InMemoryStorage`, `FakeClock`, `CapturingLogger`)
-- `starter/test/Spec.hs` and `starter/test/Fixtures/CompileFail/*`
+- `starter/test/Main.hs` and `starter/test/Fixtures/CompileFail/*`
 - `starter/package.json` (`npm run typecheck`, `npm run build`)
 
 ## Step-by-step implementation
@@ -27,7 +27,7 @@ Laravel Haskell separates fast single-connection tests from multi-connection tes
 | --- | --- | --- | --- |
 | **Pure unit & property** | Hspec + QuickCheck | None | Smart constructors (`PostTitle`, `PostSlug`, `EmailAddress`), `Policies.Post`, `Mailable` rendering, `HasContract` round-trips |
 | **In-memory fakes** | `mkTestAppEnv`, `withScopedMailFake`, `InMemoryStorage` | None | `AppM` services, mail capture assertions, upload fault injection, `FakeClock` expiry checks |
-| **Zero-Docker SQLite** | `withIsolatedSqliteDbTest` / default `cabal test` | None (in-process SQLite) | Fast local persistence, auth, `Patch`, optimistic `version`, attachment, and migration checks |
+| **Zero-Docker SQLite** | `withSqliteTestDb` / `withMigratedSqliteSchema` / `withSqliteRollbackTest` | None (in-process SQLite) | Fast local persistence, auth, `Patch`, optimistic `version`, attachment, and migration checks |
 | **Rollback-scoped PostgreSQL** | `withRollbackTxTest` (`RollbackTestEnv`) | PostgreSQL 16 | Fast `TxM` query, scope, pagination, and savepoint tests; `RollbackTestEnv` omits `Pool SqlBackend` so opening a second connection fails compilation |
 | **Multi-connection isolated PostgreSQL** | `withIsolatedDbTest` (`TestDbEnv`) | PostgreSQL 16 | Full WAI/HTTP tests, concurrent `version` conflicts, migration runner (`M-01..M-11`), and catalog drift (`D-01..D-05`) |
 
@@ -37,7 +37,7 @@ Wrap list queries and batch loaders in `assertMaxQueries` from `Laravel.Test.Dat
 
 ```haskell
 assertMaxQueries env.queryCounter 2 $ do
-  posts <- loadPostsWithAuthorsTx
+  posts <- loadAuthorsForPosts postEntities
   pure posts
 ```
 
@@ -59,7 +59,7 @@ cabal run -v0 exe:laravel-hs -- contract:generate --check --json
 
 # 4. SQL migration history matches Persistent models with zero drift
 export DB_CONNECTION=sqlite
-export DB_DATABASE=starter/database/database.sqlite
+export DB_DATABASE="$PWD/starter/database/database.sqlite"
 cabal run -v0 exe:laravel-hs -- migrate
 cabal run -v0 exe:laravel-hs -- migrate:check-drift --json
 

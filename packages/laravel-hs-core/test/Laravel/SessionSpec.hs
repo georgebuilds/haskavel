@@ -26,7 +26,9 @@ import Laravel.Web.Session (
   currentSessionState,
   defaultSessionConfig,
   emptyFlashBag,
+  isSessionMaterialized,
   newInMemorySessionStore,
+  peekFlashBag,
   popFlashAndErrors,
   popFlashBag,
   popIntendedUrl,
@@ -37,11 +39,13 @@ import Laravel.Web.Session (
   putFlashSuccess,
   putIntendedUrl,
   resolveOrInitSession,
+  resolveSessionLazy,
   revokeHandleSession,
   rotateHandleSession,
   sessionCookieName,
   sessionSetCookieHeaders,
   sessionSetCookieHeadersFromHandle,
+  sessionSetCookieHeadersIfMaterialized,
   stripSecretInputKeys,
   verifyCsrfConstantTime,
   xsrfCookieName,
@@ -286,3 +290,31 @@ spec = describe "Laravel.Web.Session (A-04, AU-08, AU-09)" $ do
           [ ("email", "ada@example.test")
           , ("title", "Safe Post Title")
           ]
+
+  it "peekFlashBag reads pending flash state without clearing one-shot messages" $ do
+    store <- newInMemorySessionStore systemClock defaultSessionConfig
+    (sh, _) <- resolveOrInitSession store testSecret defaultSessionConfig Nothing Wai.defaultRequest
+    putFlashSuccess sh "Saved once"
+    putFlashErrors sh (Map.singleton "title" "Required")
+    (peeked1, _) <- peekFlashBag sh
+    peeked1.flashSuccess `shouldBe` Just "Saved once"
+    KM.lookup "title" peeked1.pendingErrors `shouldBe` Just (String "Required")
+    -- Subsequent popFlashBag still observes the unconsumed flash state
+    (popped, _) <- popFlashBag sh
+    popped.flashSuccess `shouldBe` Just "Saved once"
+    KM.lookup "title" popped.pendingErrors `shouldBe` Just (String "Required")
+    (afterPop, _) <- popFlashBag sh
+    afterPop.flashSuccess `shouldBe` Nothing
+
+  it "resolveSessionLazy avoids creating store rows until materialized on demand" $ do
+    store <- newInMemorySessionStore systemClock defaultSessionConfig
+    (sh, csrf0) <- resolveSessionLazy store testSecret defaultSessionConfig Nothing Wai.defaultRequest
+    csrf0 `shouldBe` ""
+    isSessionMaterialized sh >>= (`shouldBe` False)
+    sessionSetCookieHeadersIfMaterialized False sh >>= (`shouldBe` [])
+    isSessionMaterialized sh >>= (`shouldBe` False)
+    -- Writing flash materializes the session once
+    putFlashNotice sh "Materialized"
+    isSessionMaterialized sh >>= (`shouldBe` True)
+    hdrs <- sessionSetCookieHeadersIfMaterialized False sh
+    length hdrs `shouldBe` 2

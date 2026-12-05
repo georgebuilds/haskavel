@@ -12,8 +12,8 @@ description: Use when writing handlers, services, transactions, or startup lifec
 - Register long-lived runtime handles and background workers in `ResourceScope` (`Laravel.Core.Lifecycle`) inside `app/Application.hs` and `app/Config.hs`.
 
 ## Transactions (`Laravel.Data.Tx`)
-- Run database writes inside `runTx` (or `transaction` in `Laravel.Data`) and read-only queries inside `runTxReadOnly`.
-- `TxM` does not implement `MonadIO` and cannot nest another `runTx`; keep HTTP calls, email sends, and file writes outside `TxM` and execute them strictly after commit.
+- Run database queries and writes inside `transaction` / `transaction_` from `Laravel.Data` (or `runTxPool` when supplying an explicit pool).
+- `TxM` does not implement `MonadIO` and cannot nest another `transaction`; keep HTTP calls, email sends, and file writes outside `TxM` and execute them strictly after commit.
 - Keep capability wiring in `Laravel.Services` and `app/Application.hs` so tests can substitute fake clocks, loggers, and mailers.
 
 ## Verification

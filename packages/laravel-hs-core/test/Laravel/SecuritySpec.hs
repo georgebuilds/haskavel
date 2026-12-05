@@ -14,6 +14,7 @@ import Laravel.Config.Secret (mkDatabaseUrl, mkSecret)
 import Laravel.Services (LogEntry (..), LogLevel (..), Logger (..), systemClock)
 import Laravel.Web.Security (
   BodyLimitOverride (..),
+  BrowserSecurityConfig (..),
   CsrfRejectionReason (..),
   IpAddr (..),
   ParsedCidr (..),
@@ -528,3 +529,103 @@ spec = describe "Laravel.Web.Security (S-02..S-08, R-01)" $ do
           rendered `shouldSatisfy` (not . T.isInfixOf rawSec)
           rendered `shouldSatisfy` (not . T.isInfixOf rawDbPw)
           rendered `shouldSatisfy` (not . T.isInfixOf "$argon2id$v=19$canary-hash")
+
+  it
+    "withSecurityHeaders skips isAuthed on non-HTML/non-Inertia responses and calls it on HTML/Inertia"
+    $ do
+      callCountRef <- newIORef (0 :: Int)
+      let countingIsAuthed _ = do
+            n <- readIORef callCountRef
+            writeIORef callCountRef (n + 1)
+            pure True
+          innerApp req respond =
+            case Wai.pathInfo req of
+              ["asset"] ->
+                respond (Wai.responseLBS status200 [(hContentType, "application/javascript")] "console.log(1)")
+              ["api"] ->
+                respond (Wai.responseLBS status200 [(hContentType, "application/json")] "{}")
+              ["html"] ->
+                respond (Wai.responseLBS status200 [(hContentType, "text/html; charset=utf-8")] "<p>ok</p>")
+              _ ->
+                respond (Wai.responseLBS status200 [("X-Inertia", "true"), (hContentType, "application/json")] "{}")
+          app = withSecurityHeaders defaultSecurityHeadersConfig countingIsAuthed innerApp
+          sendPath p =
+            runSession
+              (srequest SRequest {simpleRequest = setPath defaultRequest p, simpleRequestBody = ""})
+              app
+
+      _ <- sendPath "/asset"
+      _ <- sendPath "/api"
+      readIORef callCountRef >>= (`shouldBe` 0)
+
+      rHtml <- sendPath "/html"
+      lookup "Cache-Control" (simpleHeaders rHtml) `shouldBe` Just "no-store, private"
+      readIORef callCountRef >>= (`shouldBe` 1)
+
+      rInertia <- sendPath "/inertia"
+      lookup "Cache-Control" (simpleHeaders rInertia) `shouldBe` Just "no-store, private"
+      readIORef callCountRef >>= (`shouldBe` 2)
+
+  it
+    "verifyBrowserCsrfMiddleware invokes csrfErrorResponseHook and forwards verified _token header downstream"
+    $ do
+      store <- newInMemorySessionStore systemClock defaultSessionConfig
+      let secKey = mkSecret "csrf-hook-spec-secret-key-at-least-32-bytes-long!"
+          cfg = defaultCoreConfig {sessionSecret = secKey}
+          noopLog = Logger {minLogLevel = LogError, writeLog = \_ -> pure ()}
+      (sid, rec) <- store.createSession Nothing Nothing Nothing
+      let cookieHdr = sessionCookieName <> "=" <> signSessionToken secKey sid
+          customHook _ =
+            pure
+              ( Just
+                  ( Wai.responseLBS
+                      (Wai.responseStatus (Wai.responseLBS (toEnum 419) [] ""))
+                      [("X-Custom-419", "yes")]
+                      "custom"
+                  )
+              )
+          secCfg =
+            (defaultBrowserSecurityConfig cfg [] store noopLog (const (pure False)))
+              { csrfErrorResponseHook = Just customHook
+              }
+          echoCsrfHdrApp req respond =
+            let tok = maybe "" id (lookup "X-CSRF-Token" (Wai.requestHeaders req))
+             in respond (Wai.responseLBS status200 [] (LBS.fromStrict tok))
+          app = verifyBrowserCsrfMiddleware secCfg echoCsrfHdrApp
+
+      -- Invalid token triggers custom 419 hook
+      rBad <-
+        runSession
+          ( srequest
+              SRequest
+                { simpleRequest =
+                    (setPath defaultRequest "/posts")
+                      { Wai.requestMethod = methodPost
+                      , Wai.requestHeaders = [(hCookie, cookieHdr), (hOrigin, "http://127.0.0.1:3000")]
+                      }
+                , simpleRequestBody = ""
+                }
+          )
+          app
+      lookup "X-Custom-419" (simpleHeaders rBad) `shouldBe` Just "yes"
+
+      -- Valid URL-encoded _token propagates X-CSRF-Token downstream for Inertia/form handlers
+      rGood <-
+        runSession
+          ( srequest
+              SRequest
+                { simpleRequest =
+                    (setPath defaultRequest "/posts")
+                      { Wai.requestMethod = methodPost
+                      , Wai.requestHeaders =
+                          [ (hCookie, cookieHdr)
+                          , (hOrigin, "http://127.0.0.1:3000")
+                          , (hContentType, "application/x-www-form-urlencoded")
+                          ]
+                      }
+                , simpleRequestBody = LBS.fromStrict ("_token=" <> TE.encodeUtf8 rec.csrfToken)
+                }
+          )
+          app
+      simpleStatus rGood `shouldBe` status200
+      simpleBody rGood `shouldBe` LBS.fromStrict (TE.encodeUtf8 rec.csrfToken)

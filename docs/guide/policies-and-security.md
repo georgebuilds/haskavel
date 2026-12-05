@@ -56,29 +56,34 @@ data PostsApiRoutes mode = PostsApiRoutes
 Route-level `Access` answers coarse authentication, verification, and role questions. Resource ownership and lifecycle rules live in pure modules such as `Policies.Post` and `Policies.Attachment`:
 
 ```haskell
-canEditPost :: Principal -> PostPolicySubject -> Either PolicyError ()
-canEditPost principal post
-  | not (isAuthenticated principal) = Left UnauthenticatedPolicyError
-  | not principal.principalEmailVerified = Left EmailVerificationRequiredError
-  | hasRole "admin" principal = Right ()
-  | post.postSubjectAuthorId == Just principal.principalId = Right ()
-  | otherwise = Left (ForbiddenPolicyError "You do not have permission to edit this post.")
+canEditPost :: Principal -> DomainPost -> Either PolicyError ()
+canEditPost p post
+  | not (isAuthenticated p) = Left (PolicyUnauthenticated "posts.edit")
+  | not p.principalEmailVerified =
+      Left (PolicyForbidden "posts.edit" "Verify your email address before editing posts.")
+  | isPostAuthor p post || isEditorOrAdmin p = Right ()
+  | otherwise =
+      Left
+        ( PolicyForbidden
+            "posts.edit"
+            "Only the post author, an editor, or an admin may edit this post."
+        )
 ```
 
 Because policies do not perform IO or SQL queries, you can test the full authorization matrix (anonymous, unverified, author, other author, editor, admin across draft and published states) in milliseconds without a database.
 
-Inside HTTP handlers, lift policy checks with `authorizePolicy` (JSON / API) or `authorizePolicyWeb` (browser):
+Inside HTTP handlers, lift policy checks with `authorizePolicy` (`AppM`) or `authorizePolicyWeb` (`WebM`):
 
-- `authorizePolicy (canViewPost principal subject)` throws `UnauthorizedError` (`401`) or `ForbiddenError` (`403`).
-- `authorizePolicyWeb` maps `UnauthenticatedPolicyError`, `EmailVerificationRequiredError`, and `GuestOnlyPolicyError` to redirects or `ForbiddenError` according to the active surface.
+- `authorizePolicy (canViewPost principal post)` maps `PolicyUnauthenticated` to `UnauthorizedError` (`401`) and `PolicyForbidden` to `ForbiddenError` (`403`).
+- `authorizePolicyWeb` is `liftApp . authorizePolicy`: it throws the same `UnauthorizedError` (`401`) or `ForbiddenError` (`403`) `AppHttpError` inside `WebM` (which Inertia handlers render as `Errors/Status`), while route-level `Access` guards handle browser login and verification redirects before handlers run.
 
 ## Action-layer permission rechecks (`Actions.*`)
 
 Domain mutations (`Actions.Posts.createPostAction`, `updatePostAction`, `publishPostAction`, `deletePostAction`) accept an explicit `Principal` inside `AppM` and recheck `Policies.Post.*` before opening or committing `TxM` writes:
 
 - Controllers delegate mutations to `Actions.Posts` instead of duplicating write logic.
-- Console commands, tinker sessions, and background job workers call the same `Actions.Posts` entry points and receive `ActionPolicyDenied PolicyError` whenever the acting `Principal` lacks permission.
-- Distinct error types are preserved end to end: `ActionPolicyDenied` maps to `401`/`403`, `ActionValidationFailed` maps to `422` (or `303` with flash errors on HTML forms), `ActionConflict` maps to `409`, and `ActionNotFound` maps to `404`.
+- Console commands, tinker sessions, and background job workers call the same `Actions.Posts` entry points and receive `ActionPolicyError PolicyError` whenever the acting `Principal` lacks permission.
+- Distinct error types are preserved end to end: `ActionPolicyError` maps to `401`/`403`, `ActionValidationError` and `ActionFieldErrors` map to `422` (or `303` with flash errors on browser forms), `ActionStaleVersion` and `ActionConflict` map to `409`, `ActionDomainError` maps to `409`/`422`, and `ActionNotFound` maps to `404`.
 
 ## Trusted proxies and `TRUSTED_PROXY_CIDRS`
 

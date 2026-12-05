@@ -17,6 +17,7 @@ module Laravel.Web.Security (
   verifySameOriginHeaders,
   extractUrlEncodedCsrfToken,
   extractMultipartCsrfToken,
+  extractRequestCsrfTokenWithReplay,
   verifyBrowserCsrfMiddleware,
 
   -- * Security response headers
@@ -54,7 +55,7 @@ import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Int (Int64)
 import Data.List (intercalate)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -537,6 +538,48 @@ isMutatingMethod :: Method -> Bool
 isMutatingMethod m =
   m == methodPost || m == methodPut || m == methodPatch || m == methodDelete
 
+extractRequestCsrfTokenWithReplay :: Wai.Request -> IO (Maybe Text, Wai.Request)
+extractRequestCsrfTokenWithReplay r =
+  case extractHeaderToken of
+    Just tok -> pure (Just tok, r)
+    Nothing ->
+      case lookup hContentType reqHdrs of
+        Just ct | isUrlEncoded ct -> do
+          chunks <- readAllChunks (Wai.getRequestBodyChunk r)
+          chunksRef <- newIORef chunks
+          let replayChunk =
+                atomicModifyIORef' chunksRef $ \xs ->
+                  case xs of
+                    [] -> ([], BS.empty)
+                    (c : cs) -> (cs, c)
+              tok = extractUrlEncodedCsrfToken (BS.concat chunks)
+          pure (tok, Wai.setRequestBodyChunks replayChunk r)
+        Just ct | Just boundary <- extractMultipartBoundary ct -> do
+          let origChunk = Wai.getRequestBodyChunk r
+          (peeked, hitEof) <- readMultipartPrefix multipartCsrfPeekLimit origChunk
+          peekedRef <- newIORef peeked
+          let replayStream = do
+                mChunk <- atomicModifyIORef' peekedRef $ \xs ->
+                  case xs of
+                    [] -> ([], Nothing)
+                    (c : cs) -> (cs, Just c)
+                case mChunk of
+                  Just c -> pure c
+                  Nothing -> if hitEof then pure BS.empty else origChunk
+              tok = extractMultipartCsrfToken boundary (BS.concat peeked)
+          pure (tok, Wai.setRequestBodyChunks replayStream r)
+        _ -> pure (Nothing, r)
+  where
+    reqHdrs = Wai.requestHeaders r
+
+    extractHeaderToken =
+      case lookup "X-XSRF-TOKEN" reqHdrs of
+        Just raw -> Just (TE.decodeUtf8Lenient (urlDecode False raw))
+        Nothing -> TE.decodeUtf8Lenient <$> lookup "X-CSRF-Token" reqHdrs
+
+    isUrlEncoded ct =
+      "application/x-www-form-urlencoded" `T.isPrefixOf` T.toLower (T.strip (TE.decodeUtf8Lenient ct))
+
 verifyBrowserCsrfMiddleware :: BrowserSecurityConfig -> Wai.Middleware
 verifyBrowserCsrfMiddleware cfg app req respond
   | not (isMutatingMethod (Wai.requestMethod req)) || cfg.csrfExemptMatcher req =
@@ -554,11 +597,21 @@ verifyBrowserCsrfMiddleware cfg app req respond
           case mExpected of
             Nothing -> rejectCsrf MissingOrInvalidCsrfToken
             Just expectedToken -> do
-              (mProvided, replayReq) <- extractRequestCsrfToken req
+              (mProvided, replayReq) <- extractRequestCsrfTokenWithReplay req
               case mProvided of
                 Just provided
                   | verifyCsrfConstantTime expectedToken provided ->
-                      app replayReq respond
+                      let hasCsrfHeader =
+                            isJust (lookup "X-XSRF-TOKEN" hdrs) || isJust (lookup "X-CSRF-Token" hdrs)
+                          forwardedReq =
+                            if hasCsrfHeader
+                              then replayReq
+                              else
+                                replayReq
+                                  { Wai.requestHeaders =
+                                      ("X-CSRF-Token", TE.encodeUtf8 provided) : Wai.requestHeaders replayReq
+                                  }
+                       in app forwardedReq respond
                 _ -> rejectCsrf MissingOrInvalidCsrfToken
   where
     hdrs = Wai.requestHeaders req
@@ -570,47 +623,6 @@ verifyBrowserCsrfMiddleware cfg app req respond
       case mSid of
         Nothing -> pure Nothing
         Just sid -> fmap (.csrfToken) <$> cfg.sessionStore.loadSession sid
-
-    extractHeaderToken :: Maybe Text
-    extractHeaderToken =
-      case lookup "X-XSRF-TOKEN" hdrs of
-        Just raw -> Just (TE.decodeUtf8Lenient (urlDecode False raw))
-        Nothing -> TE.decodeUtf8Lenient <$> lookup "X-CSRF-Token" hdrs
-
-    extractRequestCsrfToken :: Wai.Request -> IO (Maybe Text, Wai.Request)
-    extractRequestCsrfToken r =
-      case extractHeaderToken of
-        Just tok -> pure (Just tok, r)
-        Nothing ->
-          case lookup hContentType hdrs of
-            Just ct | isUrlEncoded ct -> do
-              chunks <- readAllChunks (Wai.getRequestBodyChunk r)
-              chunksRef <- newIORef chunks
-              let replayChunk =
-                    atomicModifyIORef' chunksRef $ \xs ->
-                      case xs of
-                        [] -> ([], BS.empty)
-                        (c : cs) -> (cs, c)
-                  tok = extractUrlEncodedCsrfToken (BS.concat chunks)
-              pure (tok, Wai.setRequestBodyChunks replayChunk r)
-            Just ct | Just boundary <- extractMultipartBoundary ct -> do
-              let origChunk = Wai.getRequestBodyChunk r
-              (peeked, hitEof) <- readMultipartPrefix multipartCsrfPeekLimit origChunk
-              peekedRef <- newIORef peeked
-              let replayStream = do
-                    mChunk <- atomicModifyIORef' peekedRef $ \xs ->
-                      case xs of
-                        [] -> ([], Nothing)
-                        (c : cs) -> (cs, Just c)
-                    case mChunk of
-                      Just c -> pure c
-                      Nothing -> if hitEof then pure BS.empty else origChunk
-                  tok = extractMultipartCsrfToken boundary (BS.concat peeked)
-              pure (tok, Wai.setRequestBodyChunks replayStream r)
-            _ -> pure (Nothing, r)
-
-    isUrlEncoded ct =
-      "application/x-www-form-urlencoded" `T.isPrefixOf` T.toLower (T.strip (TE.decodeUtf8Lenient ct))
 
     rejectCsrf :: CsrfRejectionReason -> IO Wai.ResponseReceived
     rejectCsrf reason = do
@@ -625,7 +637,11 @@ verifyBrowserCsrfMiddleware cfg app req respond
             , ("reason", String (renderCsrfReason reason))
             ]
         )
-      respond (csrfErrorResponse req)
+      mCustom <-
+        case cfg.csrfErrorResponseHook of
+          Nothing -> pure Nothing
+          Just hook -> hook req
+      respond (fromMaybe (csrfErrorResponse req) mCustom)
 
     renderCsrfReason :: CsrfRejectionReason -> Text
     renderCsrfReason r =
@@ -693,7 +709,6 @@ withSecurityHeaders ::
   Wai.Middleware
 withSecurityHeaders secHdrs isAuthed app req respond =
   app req $ \resp -> do
-    authed <- isAuthed req
     let isHtmlOrInertia hdrs =
           lookup "X-Inertia" hdrs == Just "true"
             || maybe False ("text/html" `BS.isInfixOf`) (lookup hContentType hdrs)
@@ -703,13 +718,18 @@ withSecurityHeaders secHdrs isAuthed app req respond =
             Nothing -> (name, val) : hdrs
         setHeader name val hdrs =
           (name, val) : filter (\(k, _) -> k /= name) hdrs
-        transformHeaders hdrs =
-          let withCore =
-                addDefaultHeader hXContentTypeOptions secHdrs.contentTypeOptions
-                  . addDefaultHeader hXFrameOptions secHdrs.frameOptions
-                  . addDefaultHeader hReferrerPolicy secHdrs.referrerPolicy
-                  $ hdrs
-           in if authed && isHtmlOrInertia withCore
+        withCoreHeaders hdrs =
+          addDefaultHeader hXContentTypeOptions secHdrs.contentTypeOptions
+            . addDefaultHeader hXFrameOptions secHdrs.frameOptions
+            . addDefaultHeader hReferrerPolicy secHdrs.referrerPolicy
+            $ hdrs
+    authed <-
+      if isHtmlOrInertia (Wai.responseHeaders resp)
+        then isAuthed req
+        else pure False
+    let transformHeaders hdrs =
+          let withCore = withCoreHeaders hdrs
+           in if authed
                 then setHeader hCacheControl secHdrs.authCacheControl withCore
                 else withCore
     respond (Wai.mapResponseHeaders transformHeaders resp)
@@ -857,6 +877,7 @@ data BrowserSecurityConfig = BrowserSecurityConfig
   , bodyLimitOverrides :: ![BodyLimitOverride]
   , csrfExemptMatcher :: !(Wai.Request -> Bool)
   , isRequestAuthed :: !(Wai.Request -> IO Bool)
+  , csrfErrorResponseHook :: !(Maybe (Wai.Request -> IO (Maybe Wai.Response)))
   }
 
 defaultBrowserSecurityConfig ::
@@ -876,6 +897,7 @@ defaultBrowserSecurityConfig cfg cidrs store logger isAuthed =
     , bodyLimitOverrides = []
     , csrfExemptMatcher = const False
     , isRequestAuthed = isAuthed
+    , csrfErrorResponseHook = Nothing
     }
 
 isRequestSessionAuthenticated :: CoreConfig -> SessionStore -> Wai.Request -> IO Bool

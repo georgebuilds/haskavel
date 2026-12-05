@@ -55,6 +55,7 @@ import Network.Wai qualified as Wai
 import Servant.API (
   Capture,
   HasLink (..),
+  Headers,
   NamedRoutes,
   NoContent,
   NoContentVerb,
@@ -421,6 +422,12 @@ instance
         }
     ]
 
+instance
+  (ReflectMethod method, HasContract resp) =>
+  HasRouteInventory (Verb method status ct (Headers hdrs (ViaContract resp)))
+  where
+  routeInventory _ = routeInventory (Proxy @(Verb method status ct (ViaContract resp)))
+
 instance ReflectMethod method => HasRouteInventory (Verb method status ct NoContent) where
   routeInventory _ =
     [ RouteMeta
@@ -608,7 +615,11 @@ renderRoutesTs rawRoutes =
           then
             [ "type QueryValue = string | number | boolean | readonly (string | number | boolean)[] | undefined;"
             , ""
-            , "function appendQuery(base: string, query?: Readonly<Record<string, QueryValue>>): string {"
+            , "function appendQuery("
+            , "  base: string,"
+            , "  query?: Readonly<Record<string, QueryValue>>,"
+            , "  flagKeys?: readonly string[],"
+            , "): string {"
             , "  if (!query) {"
             , "    return base;"
             , "  }"
@@ -622,8 +633,12 @@ renderRoutesTs rawRoutes =
             , "        sp.append(key, String(item));"
             , "      }"
             , "    } else if (typeof val === \"boolean\") {"
-            , "      if (val) {"
-            , "        sp.set(key, \"true\");"
+            , "      if (flagKeys?.includes(key)) {"
+            , "        if (val) {"
+            , "          sp.set(key, \"true\");"
+            , "        }"
+            , "      } else {"
+            , "        sp.set(key, String(val));"
             , "      }"
             , "    } else {"
             , "      sp.set(key, String(val));"
@@ -688,10 +703,19 @@ renderRoutesTs rawRoutes =
                           r.routeSegments
                       )
                     <> "`"
+            flagNames = [q.queryName | q <- qs, q.queryKind == QueryBooleanFlag]
             urlExpr =
               if null qs
                 then baseUrlExpr
-                else "appendQuery(" <> baseUrlExpr <> ", query)"
+                else
+                  if null flagNames
+                    then "appendQuery(" <> baseUrlExpr <> ", query)"
+                    else
+                      "appendQuery("
+                        <> baseUrlExpr
+                        <> ", query, ["
+                        <> T.intercalate ", " ["\"" <> n <> "\"" | n <- flagNames]
+                        <> "])"
          in paramSig
               <> ": RouteTarget<\""
               <> mLower
