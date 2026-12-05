@@ -1,5 +1,9 @@
 # Laravel Haskell
 
+[![CI](https://github.com/georgebuilds/laravel-haskell/actions/workflows/ci.yml/badge.svg)](https://github.com/georgebuilds/laravel-haskell/actions/workflows/ci.yml)
+[![Docs](https://github.com/georgebuilds/laravel-haskell/actions/workflows/docs.yml/badge.svg)](https://georgebuilds.github.io/laravel-haskell/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 An MIT-licensed, Laravel-inspired web framework for Haskell.
 
 Laravel Haskell pairs familiar full-stack web ergonomics with static guarantees from GHC: cycle-free Servant named routes, one contract definition driving both Aeson JSON codecs and generated TypeScript declarations, single-connection database transactions, dual SQLite and PostgreSQL 16 support, and a supervised GHCi + Vite development server.
