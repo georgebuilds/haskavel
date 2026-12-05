@@ -874,6 +874,11 @@ spec = do
                   [ ("APP_ENV", "test")
                   , ("DATABASE_URL", "sqlite://:memory:")
                   , ("SESSION_SECRET", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+                  , ("S3_ENDPOINT", "http://127.0.0.1:9000")
+                  , ("S3_REGION", "us-east-1")
+                  , ("S3_BUCKET", "laravel-hs-test")
+                  , ("S3_ACCESS_KEY_ID", "test-access-key")
+                  , ("S3_SECRET_ACCESS_KEY", "test-secret-key")
                   ]
               merged = Map.union (Map.fromList overrides) base
            in ConfigSource
