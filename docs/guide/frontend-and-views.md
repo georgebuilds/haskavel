@@ -31,12 +31,12 @@ Laravel Haskell publishes an explicit protocol matrix for the Stage 1 baseline i
 | Partial reloads | Shipped | Applies `X-Inertia-Partial-Data` and `X-Inertia-Partial-Except` only when `X-Inertia-Partial-Component` matches, while preserving shared `auth`, `flash`, `errors`, and `csrfToken` keys. |
 | Shared props, PRG redirects, and error bags | Shipped | Merges `SharedProps` (`auth`, `flash`, `errors`, `csrfToken`), responds to mutations with `303 See Other`, scopes errors under `X-Inertia-Error-Bag` when present, and clears flash and error bags after one hop. |
 | CSRF enforcement and error pages | Shipped | Validates `X-XSRF-TOKEN` in constant time (`419 Page Expired` on mismatch) and renders `Errors/Status` on `404`, `403`, and `419` responses. |
-| Multipart file uploads | Deferred to Stage 2.4 | Planned alongside streamed upload limits and storage authorization. |
+| Multipart file uploads | Shipped | `BrowserMultipartPost` streams multipart uploads through `Laravel.Storage.Upload`, magic-byte verification, and CSRF validation (see [File uploads and local storage](/guide/uploads-and-storage)). |
 | Deferred props, merge props, history encryption, and JS SSR | Deferred to Stages 4.3 and 5.3 | The envelope emits `clearHistory: false` and `encryptHistory: false` today. |
 
 ## Vue 3 starter and typed contracts
 
-The starter frontend lives under `starter/resources/js/` and consumes only the generated contract files in `starter/resources/js/generated/` (`scalars.ts`, `types.ts`, `routes.ts`, and `manifest.json`):
+The starter frontend lives under `starter/resources/js/` and consumes only the generated contract files in `starter/resources/js/generated/` (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json`):
 
 - `resources/js/app.ts` boots Inertia v3 and Vue 3, imports `../css/app.css`, resolves pages eagerly under `./pages/**/*.vue`, and attaches `layouts/AppLayout.vue` by default.
 - `resources/js/pages/Posts/Index.vue`, `Create.vue`, `Edit.vue`, and `Errors/Status.vue` call generated `routes.posts.*` helpers exclusively and do not embed hand-coded `"/posts"` URL strings.

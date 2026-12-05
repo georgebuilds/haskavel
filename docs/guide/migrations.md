@@ -15,9 +15,9 @@ The HTTP server, `laravel-hs dev`, and `Laravel.Core.App` do not run migrations,
 | Piece | Package | Responsibility |
 | --- | --- | --- |
 | `Laravel.Data.Migrations` | `laravel-hs-core` | Discovers files from every source, verifies SHA-256 history, takes the advisory lock, runs SQL with precise error locations, records dirty markers, and computes the schema fingerprint. |
-| `Laravel.Data.SchemaCheck` | `laravel-hs-core` | Reads the live PostgreSQL catalog, compares it with your Persistent `EntityDef` list, and renders draft SQL without executing it. |
+| `Laravel.Data.SchemaCheck` | `laravel-hs-core` | Reads the live PostgreSQL or SQLite catalog, compares it with your Persistent `EntityDef` list, and renders draft SQL without executing it. |
 | `Laravel.Cli.Migrate` | `laravel-hs-cli` | Builds the `migrate`, `migrate:status`, `migrate:check-drift`, and `migrate:draft` commands with flags, JSON output, and exit codes. |
-| `starter/database/migrations/` | `starter` | The application's reviewed SQL files (`0001` through `0004` in the starter). |
+| `starter/database/migrations/` | `starter` | The application's reviewed SQL files (`0001` through `0007`, with SQLite companions under `sqlite/`). |
 | `starter/cmd/CliMain.hs` | `starter` | Binds the starter configuration, extension registry, and `allStarterEntityDefs` to the commands. |
 
 Neither `laravel-hs-core` nor `laravel-hs-cli` depends on `starter/`. Your own application wires the same builders in the same way (see [Wiring the commands into your application](#wiring-the-commands-into-your-application)).
@@ -30,7 +30,7 @@ Every migration is a `.sql` file whose name starts with a version and continues 
 
 | Style | Pattern | Example |
 | --- | --- | --- |
-| Sequential | `^[0-9]{4}_[a-z0-9_]+\.sql$` | `0005_add_post_tags.sql` |
+| Sequential | `^[0-9]{4}_[a-z0-9_]+\.sql$` | `0008_add_post_tags.sql` |
 | UTC timestamp | `^[0-9]{14}_[a-z0-9_]+\.sql$` | `20261204130000_add_audit_log.sql` |
 
 The runner sorts every discovered file by `(version, filename)` across all sources and applies pending files in that order. A filename that does not match either pattern stops the run with `InvalidMigrationFilename` (exit `1`) before any SQL executes. Two files that share a version, whether they live in the same directory or come from different sources, stop the run with `DuplicateMigrationVersion` (exit `1`), also before any SQL executes.
@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 `origin` records where each file came from, such as `directory:database/migrations` or `embedded:source-2`. History tables created by the Stage 0 spike do not have this column; `migrate` adds it with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` under the lock before it reads history, and the read-only `migrate:status` reports the default origin until then.
 
-`schema_migrations`, `job_queue`, and `job_outbox` are framework-owned tables. Drift checks ignore them (see `frameworkOwnedTables`).
+`schema_migrations`, `job_queue`, `job_outbox`, `auth_session`, `auth_token`, and `login_attempt` are framework-owned tables. Drift checks ignore them (see `frameworkOwnedTables`).
 
 ## Running the commands
 
@@ -158,12 +158,15 @@ With `--json`, stdout receives exactly one JSON document followed by a newline, 
 
 ```json [migrate]
 {
-  "appliedCount": 4,
+  "appliedCount": 7,
   "appliedFiles": [
     "0001_create_accounts_and_posts.sql",
     "0002_create_job_queue.sql",
     "0003_add_post_subtitle_and_editor_fk.sql",
-    "0004_posts_published_idx_concurrent.sql"
+    "0004_posts_published_idx_concurrent.sql",
+    "0005_create_auth_sessions_and_tokens.sql",
+    "0006_add_post_slug_and_version.sql",
+    "0007_create_post_attachments.sql"
   ],
   "databaseSchema": "public",
   "lockWaitMs": 1,
@@ -193,7 +196,7 @@ With `--json`, stdout receives exactly one JSON document followed by a newline, 
   "schemaFingerprint": "sha256:17bdb2b15e0b9ebb039e3c29c99f7493e2e09aeaffe425d0fc0cc18c12a0e177",
   "schemaVersion": 1,
   "summary": {
-    "appliedCount": 4,
+    "appliedCount": 7,
     "checksumMismatchCount": 0,
     "dirtyCount": 0,
     "pendingCount": 0
@@ -367,7 +370,7 @@ All sources share one version space. The runner sorts files from every directory
 | `MissingForeignKeyConstraint` | A reference field or `Foreign` declaration does not have a matching foreign key. |
 | `ForeignKeyDeleteRuleMismatch` | The foreign key exists but its `ON DELETE` rule differs from the model's `OnDeleteCascade`, `OnDeleteSetNull`, and so on. |
 
-Tables listed in `frameworkOwnedTables` (`schema_migrations`, `job_queue`, `job_outbox`) are ignored. An application can ignore more tables through `extraFrameworkTables` in `MigrateCliConfig`.
+Tables listed in `frameworkOwnedTables` (`schema_migrations`, `job_queue`, `job_outbox`, `auth_session`, `auth_token`, and `login_attempt`) are ignored. An application can ignore more tables through `extraFrameworkTables` in `MigrateCliConfig`.
 
 ## Drafting SQL from your models
 
@@ -396,7 +399,7 @@ Persistent's metadata covers less than PostgreSQL's DDL, so the draft follows fi
 
 With `--write`, the command saves the draft as a new file in the migrations directory and reports the path in `writtenPath`:
 
-- If the directory does not contain 14-digit timestamp files and `--timestamp` is not set, the file gets the next sequential number (`0005_add_post_subtitle.sql` after `0004`).
+- If the directory does not contain 14-digit timestamp files and `--timestamp` is not set, the file gets the next sequential number (`0008_add_post_tags.sql` after `0007`).
 - Otherwise the file gets the current UTC time as `YYYYMMDDHHMMSS_<slug>.sql`, moved past the newest existing timestamp if necessary so it always sorts last.
 - The command refuses to overwrite an existing file, and it also refuses when a migration with the same slug already exists in the directory. Both cases exit `1` with `MigrationFileExists`.
 - When the schema already matches the models, nothing is written and `writtenPath` is `null`.
@@ -409,7 +412,7 @@ A typical loop looks like this:
 # 1. Change a Persistent model, then draft SQL against your development database.
 cabal run -v0 exe:laravel-hs -- migrate:draft --write --name add_post_tags
 
-# 2. Review and edit starter/database/migrations/0005_add_post_tags.sql.
+# 2. Review and edit starter/database/migrations/0008_add_post_tags.sql.
 
 # 3. Apply it and confirm that the catalog matches the models.
 cabal run -v0 exe:laravel-hs -- migrate
@@ -467,4 +470,4 @@ cabal test application-test --test-show-details=direct --test-option='--match=Po
 
 Every PostgreSQL-dependent group has `Postgres` in its name, so `--test-option='--skip=Postgres'` runs the remaining suites without a database.
 
-In CI, the `postgres-integration` job runs `cabal test all` against a `postgres:16` service container and then checks the CLI on a fresh database: `migrate:draft` proposes changes without creating tables, `migrate` applies four files, `migrate:status` reports four applied and zero pending, `migrate:check-drift` reports zero findings, `migrate:draft` reports `hasChanges: false`, and an unmapped canary table makes `migrate:check-drift` exit `4`. Add the same `migrate:check-drift --json` step to your own pipeline to block pull requests whose models and migrations disagree.
+In CI, the `postgres-integration` job runs `cabal test all` against a `postgres:16` service container and then checks the CLI on a fresh database: `migrate:draft` proposes changes without creating tables, `migrate` applies seven files (`0001..0007`), `migrate:status` reports seven applied and zero pending, `migrate:check-drift` reports zero findings, `migrate:draft` reports `hasChanges: false`, and an unmapped canary table makes `migrate:check-drift` exit `4`. Add the same `migrate:check-drift --json` step to your own pipeline to block pull requests whose models and migrations disagree.

@@ -50,7 +50,7 @@ In Laravel Haskell, the function's type says what it can do. A function in `AppM
 | `php artisan route:list` | `laravel-hs route:list [--json]` | Shipped |
 | Controllers | Plain functions in `Http.Controllers.*` returning `WebM` or `AppM` values | Shipped |
 | Form requests | A `HasContract` request type plus a pure validation function | Shipped |
-| `$request->validate()` | `validateUpdatePost :: UpdatePostInput -> Either (Map Text Text) ValidatedPostPatch` | Shipped (pattern) |
+| `$request->validate()` | `validateUpdatePost :: UpdatePostInput -> Validation FieldErrors ValidatedPostPatch` | Shipped |
 | API resources | A response DTO with a `HasContract` instance, such as `PostDto` | Shipped |
 | `redirect()->back()->withErrors($e)` | `flashErrors errs` then `redirectSeeOther url` | Shipped |
 | `session()->flash('success', ...)` | `flashSuccess "..."` | Shipped |
@@ -66,10 +66,10 @@ In Laravel Haskell, the function's type says what it can do. A function in `AppM
 Laravel's `validate()` throws a `ValidationException` that the framework turns into a redirect or a `422`. Laravel Haskell separates the two steps. The contract decodes the shape. A pure function checks the rules and returns every error at once:
 
 ```haskell
-validateUpdatePost :: UpdatePostInput -> Either (Map Text Text) ValidatedPostPatch
+validateUpdatePost :: UpdatePostInput -> Validation FieldErrors ValidatedPostPatch
 ```
 
-The browser handler turns `Left errors` into a flash error bag and a `303` redirect. The API handler turns it into `ValidationError errors`, which becomes a `422` JSON response. Both share the same validation function, and you can test it in GHCi without a request.
+The browser handler turns `VFailure fieldErrors` into a flash error bag (`flashFieldErrors`) and a `303` redirect. The API handler turns it into `FieldValidationError fieldErrors`, which becomes a `422` JSON response. Both share the same validation function, and you can test it in GHCi without a request.
 
 ## Data
 

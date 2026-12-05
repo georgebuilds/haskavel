@@ -38,7 +38,7 @@ newtype WebM a = WebM {unWebM :: ReaderT RequestContext AppM a}
 
 The reasons are practical:
 
-- **Signatures stay readable.** `apiShow :: PostStore -> PostId -> AppM (ViaContract PostDto)` tells a newcomer everything. There is no constraint list to decode.
+- **Signatures stay readable.** `apiShow :: PostStore -> PostId -> WebM (ViaContract PostDto)` tells a newcomer everything. There is no constraint list to decode.
 - **Error messages stay short.** GHC reports a mismatch between two named types instead of an unsolved constraint deep in a polymorphic stack.
 - **It integrates with everything.** Any library that works in `IO` works in `AppM` through `liftIO`, and `MonadUnliftIO` lets `AppM` cooperate with `bracket`, `async`, and resource pools.
 - **It is replaceable at the boundary.** Handlers meet Servant through `hoistAppMToHandler` and `hoistWebMToHandler`. A team that prefers an effect library can run it inside `IO` at that seam.
@@ -56,6 +56,9 @@ data AppEnv = AppEnv
   , mailer :: !Mailer
   , storage :: !Storage
   , sessionStore :: !SessionStore
+  , passwordHasher :: !PasswordHasher
+  , loginThrottle :: !LoginThrottle
+  , principalLoader :: !PrincipalLoader
   , shutdown :: !ShutdownHandle
   , assetVersion :: !Text
   }
@@ -68,7 +71,7 @@ Each capability is a small record of functions defined in `Laravel.Services`:
 | `Clock` | `nowUtc`, `monotonicNsec` | `systemClock` | `FakeClock` via `fakeClockCapability` |
 | `Logger` | `minLogLevel`, `writeLog` | `stderrJsonLogger`, `noopLogger` | `CapturingLogger` via `capturingLoggerCapability` |
 | `Mailer` | `sendMail` | `logCaptureMailer` | `CapturingMailer` via `capturingMailerCapability` |
-| `Storage` | `storagePut`, `storageGet`, `storageDelete`, `storageExists` | `localDiskStorage` | `InMemoryStorage` via `inMemoryStorageCapability` |
+| `Storage` | `storagePut`, `storageGet`, `storagePutStream`, `storageGetStream`, `storageDelete`, `storageExists` | `localDiskStorage` | `InMemoryStorage` via `inMemoryStorageCapability` |
 
 Because a capability is a value, swapping an implementation is an ordinary record update. There is no global registry to mutate, no string key to misspell, and no `unsafePerformIO`. `mkTestAppEnv` from `laravel-hs-test` builds an `AppEnv` whose clock, logger, mailer, and storage are deterministic fakes, and returns `TestHandles` so the test can advance the clock or read captured mail.
 
@@ -89,19 +92,35 @@ Because a capability is a value, swapping an implementation is an ordinary recor
 | `clientIp` | The socket address, or the first `X-Forwarded-For` entry when `TRUST_PROXY_HEADERS=true` |
 | `isInertiaRequest`, `isHtmxRequest` | `X-Inertia: true` and `HX-Request: true` headers |
 
-Browser routes run in `WebM` because they need the session for flash messages, validation error bags, and CSRF. JSON API routes run in `AppM` because they are stateless. The starter's `update` handler shows the typical shape:
+Browser routes and session-authenticated JSON API routes (`Routes.Web` and `Routes.Api`) run in `WebM` because they need the session for authentication, flash messages, validation error bags, and CSRF. Stateless handlers that do not inspect `RequestContext` can run directly in `AppM`. The starter's `update` handler shows the typical `WebM` shape:
 
 ```haskell
 update :: PostStore -> PostId -> UpdatePostInput -> WebM BrowserAction
-update store pid rawInput =
+update postStore pid rawInput = do
+  principal <- requireVerifiedBrowser webLinks.auth.loginPage webLinks.auth.verifyNotice
+  let oldInputMap = updateInputToOldInput rawInput
   case validateUpdatePost rawInput of
-    Left fieldErrors -> do
-      flashErrors fieldErrors
+    VFailure fe -> do
+      flashFieldErrors fe
+      flashOldInput oldInputMap
       redirectSeeOther (webLinks.posts.edit pid)
-    Right vp -> do
-      _ <- liftApp (savePostPatch store pid vp)
-      flashSuccess "Post changes saved."
-      redirectSeeOther (webLinks.posts.edit pid)
+    VSuccess vp -> do
+      res <- liftApp (savePostPatchService postStore principal pid vp)
+      case res of
+        Right _ -> do
+          flashSuccess "Post changes saved."
+          redirectSeeOther (webLinks.posts.edit pid)
+        Left (ActionFieldErrors fe) -> do
+          flashFieldErrors fe
+          flashOldInput oldInputMap
+          redirectSeeOther (webLinks.posts.edit pid)
+        Left (ActionStaleVersion curVer) -> do
+          flashError (staleVersionBannerText curVer)
+          flashErrors (Map.singleton "version" (staleVersionFieldErrorText curVer))
+          flashOldInput oldInputMap
+          redirectSeeOther (webLinks.posts.edit pid)
+        Left otherErr ->
+          liftIO (throwIO (actionErrorToAppHttpError otherErr))
 ```
 
 `liftApp :: AppM a -> WebM a` runs an application service from a handler. The reverse direction does not exist, so application services cannot reach into request state by accident.
@@ -120,7 +139,7 @@ A shared pool is not the same thing as a shared transaction. If two queries each
 -- packages/laravel-hs-core/src/Laravel/Data/Tx/Internal.hs
 data TxEnv = TxEnv
   { sqlBackend :: !SqlBackend
-  , pgConn :: !PG.Connection
+  , backendHandle :: !TxBackendHandle
   , savepointSeq :: !(IORef Word)
   }
 
@@ -143,7 +162,7 @@ The public module `Laravel.Data.Tx` exports `TxM` abstractly, without its constr
 
 ### What does not compile
 
-The starter's test suite keeps three negative fixtures under `starter/test/Fixtures/CompileFail/` and asserts that GHC rejects each one:
+The starter's test suite keeps 15 Haskell negative fixtures (plus 3 TypeScript/Vue negative fixtures) under `starter/test/Fixtures/CompileFail/` and asserts that GHC and `tsc`/`vue-tsc` reject each one. Three core `TxM` fixtures illustrate the boundary:
 
 ```haskell
 -- NestedTxFail.hs: a transaction cannot start inside a transaction

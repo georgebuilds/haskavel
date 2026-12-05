@@ -57,27 +57,37 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 
 | Module | Responsibility | Learn more |
 | --- | --- | --- |
+| `Laravel.Auth` | `Principal`, `anonymousPrincipal`, `isAuthenticated`, and role inspection helpers | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Laravel.Auth.Password` | Argon2id password hashing over `crypton`, `BoundedRunner` concurrency gating, and timing-safe verification | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Laravel.Auth.Policy` | Type-level `Access` route combinator, `PolicyError`, and `RequireDeclaredAccess` compile-time checks | [Policies and browser security defaults](/guide/policies-and-security) |
+| `Laravel.Auth.Throttle` | Sliding-window SQL and in-memory login throttling with `Retry-After` enforcement | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Laravel.Auth.Tokens` | Redacted `OpaqueToken`, SHA-256 `TokenHash`, and constant-time verification helpers | [Authentication and sessions](/guide/authentication-and-sessions) |
 | `Laravel.Config` | `EnvReader` validators, `.env` parsing, `CoreConfig`, `ConfigFingerprint`, redacted summaries | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
 | `Laravel.Config.Secret` | `Secret` and `DatabaseUrl` with hidden constructors, constant-time comparison, URL redaction | [Environment variables](/reference/configuration) |
+| `Laravel.Contract` | `HasContract`, `ViaContract`, `Patch`, field and scalar combinators, manual overrides | [Type-safe contracts](/concepts/type-safe-contracts) |
+| `Laravel.Contract.TypeScript` | Declaration normalization, `scalars.ts`, `patch.ts`, `types.ts`, `manifest.json`, drift checks, fixture verification | [Type-safe contracts](/concepts/type-safe-contracts) |
 | `Laravel.Core.App` | `AppEnv`, `AppM`, `WebM`, `RequestContext`, `AppHttpError`, hoisting into Servant, flash helpers | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
-| `Laravel.Core.Lifecycle` | `ResourceScope`, timeouts, body limits, `BoundedRunner`, graceful shutdown | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
 | `Laravel.Core.Dev` | `DevHooks`, reload decisions, `withDevApp`, `runTinker`, `runTinkerTx` | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
 | `Laravel.Core.Dev.BootStore` | The versioned `InnerShell` kept in `Foreign.Store` across GHCi reloads | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
-| `Laravel.Contract` | `HasContract`, `ViaContract`, `Patch`, field and scalar combinators, manual overrides | [Type-safe contracts](/concepts/type-safe-contracts) |
-| `Laravel.Contract.TypeScript` | Declaration normalization, `types.ts`, `scalars.ts`, `manifest.json`, drift checks, fixture verification | [Type-safe contracts](/concepts/type-safe-contracts) |
-| `Laravel.Routing` | Route inventory, `RouteMeta`, typed links, `MountedWai`, `routes.ts` rendering | [Routing and contracts](/guide/routing-and-contracts) |
+| `Laravel.Core.Lifecycle` | `ResourceScope`, timeouts, body limits, `BoundedRunner`, graceful shutdown | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
 | `Laravel.Data` | `transaction`, not-found helpers, cursor and offset pagination, `QueryScope`, batch loaders | [Data layer and PostgreSQL testing](/guide/data-and-testing) |
+| `Laravel.Data.Migrations` | Dual-dialect SQL migration discovery, application, status, and schema fingerprints | [Migrations and schema drift](/guide/migrations) |
+| `Laravel.Data.SchemaCheck` | Live PostgreSQL and SQLite catalog comparison against Persistent entity definitions | [Migrations and schema drift](/guide/migrations) |
+| `Laravel.Data.Sqlite` | SQLite URL handling, mandatory pragmas, WAL mode, busy timeouts, and pool initialization | [Database backends](/guide/database-backends) |
 | `Laravel.Data.Tx` | The opaque `TxM`, `runSql`, `withSavepoint`, `tryConstraint` | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
 | `Laravel.Data.Tx.Internal` | Test-only hooks; not re-exported by `Laravel.Data` or `Laravel.Prelude` | [Choose a testing strategy](/cookbook/testing-strategies) |
-| `Laravel.Data.Migrations` | SQL migration discovery, application, status, and schema fingerprints | [Migrations and schema drift](/guide/migrations) |
-| `Laravel.Data.SchemaCheck` | Live catalog comparison against Persistent entity definitions | [Migrations and schema drift](/guide/migrations) |
 | `Laravel.Extension` | `Extension`, `MountedWai`, `CliCommand`, `MigrationSource`, composition and acquisition | [Package a reusable extension](/cookbook/reusable-extension) |
-| `Laravel.Services` | `Clock`, `Logger`, `Mailer`, `Storage`, `ObjectKey` and their default implementations | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
-| `Laravel.Web.Session` | Signed cookie sessions, CSRF verification, flash bags, secret-stripped old input | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
-| `Laravel.Auth` | The `Principal` type and `anonymousPrincipal` seam | Roadmap: Stage 2 |
-| `Laravel.Jobs` | The `JobId` seam | Roadmap: Stage 3 |
-| `Laravel.Views` | The `HtmlView` seam over `blaze-html` | Roadmap: Square 1.6 |
+| `Laravel.Jobs` | The `JobId` seam for durable queue integration | [Roadmap and status](/reference/roadmap) |
+| `Laravel.Mail` | `Mailable` rendering, CRLF header rejection, local capture sink, `/_dev/mail`, and post-commit handoff | [Typed mail and local capture](/guide/mail-and-capture) |
 | `Laravel.Prelude` | Optional safe prelude with common types and `AppM`, `WebM`, `TxM`, `Patch` | [Packages and extensions](/guide/packages-and-extensions) |
+| `Laravel.Routing` | Route inventory, `RouteMeta`, typed links, `MountedWai`, `routes.ts` rendering | [Routing and contracts](/guide/routing-and-contracts) |
+| `Laravel.Services` | `Clock`, `Logger`, `Mailer`, `Storage`, `ObjectKey` and their default implementations | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
+| `Laravel.Storage.Upload` | Streaming multipart parsing, magic-byte MIME verification, filename sanitization, and `UploadPolicy` | [File uploads and local storage](/guide/uploads-and-storage) |
+| `Laravel.Validation` | Applicative `Validation`, `FieldErrors`, and constraint-to-field error mapping | [Validation, smart constructors, and Patch](/guide/validation-and-patches) |
+| `Laravel.Views` | `HtmlResponse`, `FlashBanner`, `FieldSpec`, Hamlet/HTMX helpers, and custom Servant `HTML` server instance | [Frontend, Inertia, and views](/guide/frontend-and-views) |
+| `Laravel.Views.Vite` | Vite 6 dev-server tags, production manifest loading, and safe `/build` static asset mounting | [Frontend, Inertia, and views](/guide/frontend-and-views) |
+| `Laravel.Web.Security` | CIDR trusted-proxy resolution, CSRF/Origin middleware, default security headers, route body limits, and secret audits | [Policies and browser security defaults](/guide/policies-and-security) |
+| `Laravel.Web.Session` | Server-backed SQL and in-memory sessions, signed cookies, rotation, revocation, CSRF verification, and flash bags | [Authentication and sessions](/guide/authentication-and-sessions) |
 
 ### `laravel-hs-inertia`
 
@@ -116,7 +126,7 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Config` | `StarterConfig`, which adds `SUPPORT_EMAIL` and `POSTS_PER_PAGE` to `CoreConfig` |
 | `Dev` | Re-exports the starter's dev hooks and tinker helpers |
 | `Routes.Web`, `Routes.Api` | Route declarations, typed links, route inventories, the page registry |
-| `Http.Controllers.Posts` | Browser and API handlers over an in-memory post store |
+| `Http.Controllers.Posts` | Inertia, HTML/HTMX, and JSON API post handlers backed by SQL (`Actions.Posts`) with in-memory test fallback |
 | `Http.Requests.StorePost` | Request and response contracts, validation, TypeScript extra declarations |
 | `Domain.Posts` | IDs, `PostTitle`, `PostStatus`, `publishPost`, and the `ExternalPermalink` manual contract |
 | `Models.Accounts`, `Models.Publishing` | Persistent entities, scopes, pagination wrappers, batch loading |
@@ -157,7 +167,7 @@ The audit fails when the default plan contains:
 
 `--allow-cloud` admits cloud SDKs and driver packages, and `--allow-mpl` admits MPL-2.0. Both flags exist for the drivers overlay only. `--json-out FILE` writes a structured report.
 
-The Square 1.7a evidence recorded a default plan of 210 packages (177 configured, 33 boot) with zero cloud SDK hits, zero driver hits, and zero license failures. A separate parity check keeps shared versions identical between the two freeze files:
+The verified baseline recorded a default plan of 210 packages (177 configured, 33 boot) with zero cloud SDK hits, zero driver hits, and zero license failures. A separate parity check keeps shared versions identical between the two freeze files:
 
 ```sh
 python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze

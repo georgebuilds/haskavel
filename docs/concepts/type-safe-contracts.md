@@ -164,11 +164,12 @@ Records used as Inertia page props, such as `PostEditProps`, are discovered from
 
 ## Deterministic generation and drift checks
 
-`contract:generate` writes four files into `starter/resources/js/generated/`:
+`contract:generate` writes five files into `starter/resources/js/generated/`:
 
 | File | Contents |
 | --- | --- |
 | `scalars.ts` | `IsoDate`, `Rfc3339Utc`, `DecimalIntString`, the parse helpers, and the `WireShape<T>` helper for checking raw JSON fixtures |
+| `patch.ts` | Tri-state `Patch` helpers (`PatchFieldState`, `diffNullableField`, `applyPatchField`) for partial-update forms |
 | `types.ts` | One declaration per contract, sorted, with a `DO NOT EDIT MANUALLY` banner |
 | `routes.ts` | A typed `routes` object generated from `Routes.Web` and `Routes.Api` |
 | `manifest.json` | Sorted-key metadata: each contract's kind, field or variant count, and `manualOverride` flag |

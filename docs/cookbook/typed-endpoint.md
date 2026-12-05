@@ -10,7 +10,7 @@ This recipe adds `GET /api/posts/:post/summary` to the starter. It returns a com
 The code on this page is a worked example that you add yourself. It is not in the repository. Every type, function, and command it uses is real, and you can follow along in a clean checkout.
 :::
 
-**You will change four Haskell modules**, regenerate four TypeScript files, and add two tests:
+**You will change four Haskell modules**, regenerate five TypeScript/metadata files, and add two tests:
 
 | Step | File |
 | --- | --- |
@@ -48,14 +48,14 @@ instance HasContract PostSummaryDto where
         <*> reqField "hasSubtitle" (.hasSubtitle) boolContract
         <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
 
-toPostSummaryDto :: DomainPost -> Int64 -> PostSummaryDto
-toPostSummaryDto p budget =
+toPostSummaryDto :: DomainPost -> PostSummaryDto
+toPostSummaryDto p =
   PostSummaryDto
     { id = p.postId
     , title = unPostTitle p.title
     , status = p.status
-    , hasSubtitle = maybe False (not . T.null) p.subtitle
-    , wordBudget = budget
+    , hasSubtitle = maybe False (not . T.null . unPostSubtitle) p.subtitle
+    , wordBudget = unWordBudget p.wordBudget
     }
 ```
 
@@ -74,13 +74,34 @@ Add a field to `PostsApiRoutes`. Route modules import types only, never controll
 ```haskell
 -- starter/app/Routes/Api.hs
 data PostsApiRoutes mode = PostsApiRoutes
-  { show :: mode :- Capture "post" PostId :> Get '[JSON] (ViaContract PostDto)
-  , summary :: mode :- Capture "post" PostId :> "summary" :> Get '[JSON] (ViaContract PostSummaryDto)
+  { show ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> Capture "post" PostId
+          :> Get '[JSON] (ViaContract PostDto)
+  , summary ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> Capture "post" PostId
+          :> "summary"
+          :> Get '[JSON] (ViaContract PostSummaryDto)
   , patch ::
       mode
-        :- Capture "post" PostId
+        :- Access 'VerifiedAccess
+          :> Capture "post" PostId
           :> ReqBody '[JSON] (ViaContract UpdatePostInput)
           :> Patch '[JSON] (ViaContract PostDto)
+  , publish ::
+      mode
+        :- Access ('RoleAccess "editor")
+          :> Capture "post" PostId
+          :> "publish"
+          :> Post '[JSON] (ViaContract PostDto)
+  , destroy ::
+      mode
+        :- Access 'VerifiedAccess
+          :> Capture "post" PostId
+          :> DeleteNoContent
   }
   deriving stock (Generic)
 ```
@@ -89,22 +110,25 @@ Import `PostSummaryDto` from `Http.Requests.StorePost`. Because `apiLinks = allF
 
 ## 3. Write the handler
 
-API handlers run in `AppM` because they are stateless. Signal a missing post with `NotFoundError`, which the hoisting layer turns into a `404` JSON response:
+API handlers in the starter run in `WebM` so they can enforce session authentication and resource policies via `requireAuthenticatedApi` and `authorizePolicyWeb`. Signal a missing post with `NotFoundError`, which the hoisting layer turns into a `404` JSON response:
 
 ```haskell
 -- starter/app/Http/Controllers/Posts.hs
-apiSummary :: PostStore -> PostId -> AppM (ViaContract PostSummaryDto)
-apiSummary store pid = do
-  mSp <- liftIO (lookupStoredPost store pid)
-  case mSp of
+apiSummary :: PostStore -> PostId -> WebM (ViaContract PostSummaryDto)
+apiSummary postStore pid = do
+  principal <- requireAuthenticatedApi
+  mDom <- liftApp (loadDomainPostService postStore pid)
+  domPost <- case mDom of
     Nothing -> liftIO (throwIO (NotFoundError "Post not found"))
-    Just sp -> pure (ViaContract (toPostSummaryDto sp.domainPost sp.wordBudget))
+    Just dp -> pure dp
+  authorizePolicyWeb (canViewPost principal domPost)
+  pure (ViaContract (toPostSummaryDto domPost))
 ```
 
 Export `apiSummary` from the module.
 
-::: info The starter store is in memory
-The starter's controllers use a `TVar`-backed `PostStore` today. When you back a handler with PostgreSQL instead, wrap the query in `transaction` and use `requireFoundOrThrow` or `getOrNotFound`. See [AppM, WebM, and TxM](/concepts/appm-webm-txm).
+::: info Database and in-memory fallback
+`loadDomainPostService` queries the configured SQLite or PostgreSQL pool inside `transaction` whenever `dbPool` is present, and falls back to the in-memory `PostStore` in unit tests without a database. See [AppM, WebM, and TxM](/concepts/appm-webm-txm).
 :::
 
 ## 4. Wire the handler in the composition root
@@ -113,14 +137,21 @@ The starter's controllers use a `TVar`-backed `PostStore` today. When you back a
 
 ```haskell
 -- starter/app/Application.hs
-apiRoutesServer :: PostsController.PostStore -> ApiRoutes (AsServerT AppM)
+apiRoutesServer :: PostsController.PostStore -> ApiRoutes (AsServerT WebM)
 apiRoutesServer postStore =
   ApiRoutes
-    { posts =
+    { auth =
+        AuthApiRoutes
+          { me = AuthController.apiMe
+          , login = AuthController.apiLogin
+          }
+    , posts =
         PostsApiRoutes
           { show = PostsController.apiShow postStore
           , summary = PostsController.apiSummary postStore
           , patch = PostsController.apiPatch postStore
+          , publish = PostsController.apiPublish postStore
+          , destroy = PostsController.apiDestroy postStore
           }
     }
 ```
@@ -162,7 +193,7 @@ cabal run -v0 exe:laravel-hs -- route:list
 The table now includes the new row:
 
 ```text
-GET     /api/posts/:post/summary   api.posts.summary   api:json   -> PostSummaryDto
+GET     /api/posts/:post/summary   api.posts.summary   api:json   auth   -> PostSummaryDto
 ```
 
 Regenerate the TypeScript and confirm that CI will pass:
@@ -226,14 +257,18 @@ it "round-trips PostSummaryDto" $
     forAll genPostSummaryDto assertContractRoundTrip
 ```
 
-Add an HTTP smoke test against the real WAI application, in the same style as the existing `Starter HTTP smoke` block in `starter/test/Main.hs`:
+Add an authenticated HTTP smoke test against the real WAI application, using `actingAsPrincipal` from `Laravel.Test`:
 
 ```haskell
-with (mkTestAppEnv >>= mkStarterWaiApp . fst) $ describe "Post summary API" $ do
-  it "returns 200 for the seeded post" $
-    get "/api/posts/9007199254740993/summary" `shouldRespondWith` 200
-  it "returns 404 for an unknown post" $
-    get "/api/posts/1/summary" `shouldRespondWith` 404
+describe "Post summary API" $ do
+  it "returns 200 for the seeded post when authenticated and 404 for an unknown post" $ do
+    (baseEnv, _) <- mkTestAppEnv
+    (authedEnv, authCookie, _) <- actingAsPrincipal testAuthorPrincipal baseEnv
+    app <- mkStarterWaiApp authedEnv
+    rOk <- sendReq app methodGet "/api/posts/9007199254740993/summary" [(hCookie, authCookie)] ""
+    simpleStatus rOk `shouldBe` status200
+    rMissing <- sendReq app methodGet "/api/posts/1/summary" [(hCookie, authCookie)] ""
+    simpleStatus rMissing `shouldBe` status404
 ```
 
 Run the non-PostgreSQL suite:

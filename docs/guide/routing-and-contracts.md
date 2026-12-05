@@ -15,7 +15,7 @@ Route declarations live in `starter/app/Routes/Web.hs` and `starter/app/Routes/A
 - Both modules expose `webLinks` and `apiLinks` built via `Servant.Links.allFieldLinks' renderRelativeLink`. Controllers import `webLinks` and `apiLinks` directly without creating module cycles.
 - `starter/app/Application.hs` is the sole composition root, binding controllers, `Extension.extRoutes`, application `MountedWai` sub-applications, `InertiaRuntime`, and WAI timeout/body-limit middleware.
 
-`Laravel.Routing` provides non-orphan `HasRouteInventory` instances for core Servant combinators (`:>`, `Capture`, `QueryParam'`, `QueryParams`, `QueryFlag`, `ReqBody`, `Verb`, `NamedRoutes`, `Raw`, and `:<|>`), while `Laravel.Inertia` owns the `HasLink`, `HasServer`, and `HasRouteInventory` instances for `InertiaGet`, `BrowserForm`, and `BrowserDelete`.
+`Laravel.Routing` provides non-orphan `HasRouteInventory` instances for core Servant combinators (`:>`, `Capture`, `QueryParam'`, `QueryParams`, `QueryFlag`, `ReqBody`, `Verb`, `NamedRoutes`, `Raw`, and `:<|>`), while `Laravel.Inertia` owns the `HasLink`, `HasServer`, and `HasRouteInventory` instances for `InertiaGet`, `BrowserForm`, `BrowserMultipartPost`, `BrowserDelete`, and `BrowserGetRedirect`.
 
 ## Mounting WAI sub-applications
 
@@ -35,7 +35,7 @@ The starter mounts a `/internal/ping` WAI sub-application alongside any `Extensi
 - **`Page (pageId :: Symbol) props`**: An `InertiaGet "Posts/Edit" PostEditProps` route constrains its `WebM` handler to return `Page "Posts/Edit" PostEditProps`. Returning the wrong component symbol or prop record fails GHC compilation at the exact record field in `Application.hs`.
 - **Actionable `HasContract` errors**: Using a prop or request record that lacks a `HasContract` instance triggers a custom GHC `TypeError` pointing directly to `instance HasContract`, `objectContract`, and `ViaContract`.
 - **`PageRegistry`**: `pageRegistryFromApi (Proxy @(NamedRoutes WebRoutes))` discovers every `InertiaGet` page automatically from the route tree and rejects empty or duplicate conflicting component registrations with `DuplicatePageComponent`.
-- **Protocol primitives (`Laravel.Inertia.Protocol`)**: Handles `X-Inertia: true`, `Vary: X-Inertia`, HTTP `409 Conflict` + `X-Inertia-Location` on stale `X-Inertia-Version`, partial reloads (`X-Inertia-Partial-Component`, `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, always retaining `errors`, `flash`, and `csrfToken`), script-tag JSON escaping (`\u003c`, `\u003e`, `\u0026`), and signed-session CSRF validation (`419 Page Expired`) via `Laravel.Web.Session`.
+- **Protocol primitives (`Laravel.Inertia.Protocol`)**: Handles `X-Inertia: true`, `Vary: X-Inertia, Accept`, HTTP `409 Conflict` + `X-Inertia-Location` on stale `X-Inertia-Version`, partial reloads (`X-Inertia-Partial-Component`, `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, always retaining `errors`, `flash`, and `csrfToken`), script-tag JSON escaping (`\u003c`, `\u003e`, `\u0026`), and signed-session CSRF validation (`419 Page Expired`) via `Laravel.Web.Session`.
 
 ## Single-source `HasContract` codecs and TypeScript generation
 

@@ -131,7 +131,7 @@ laravel-hs route:list
 laravel-hs route:list --json
 ```
 
-The table has the columns `METHOD`, `URI`, `NAME`, `SURFACE`, and `CONTRACT`. Surfaces are:
+The table has the columns `METHOD`, `URI`, `NAME`, `SURFACE`, `ACCESS`, and `CONTRACT`. Surfaces are:
 
 | Surface | Meaning | Contract column |
 | --- | --- | --- |
@@ -148,6 +148,7 @@ The JSON form writes `{"routes": [...], "schemaVersion": 1}` to `stdout` with so
 | `uri` | `"/posts/:post/edit"` |
 | `name` | `"posts.edit"` |
 | `surface` | `"inertia:page"` |
+| `access` | `"auth"` |
 | `params` | `[{"haskellType": "PostId", "name": "post", "tsType": "PostId"}]` |
 | `queryParams` | `[{"haskellType": "Text", "kind": "optional", "name": "search", "tsType": "string"}]` |
 | `inertiaComponent` | `"Posts/Edit"` or `null` |
@@ -171,15 +172,15 @@ laravel-hs contract:generate --out some/dir        # override the output directo
 | `--check` (human) | `0` up to date, `2` validation or fixture error, `3` drift, `1` bad flag | Empty | The result, or the list of missing and out-of-date files |
 | `--json` | Same exit codes (`0`, `1`, `2`, `3`) | Single canonical `schemaVersion: 1` JSON object (`checkOnly`, `driftedFiles`, `files`, `upToDate`) or error envelope | Empty |
 
-The starter's default output directory is `starter/resources/js/generated/`, containing `scalars.ts`, `types.ts`, `routes.ts`, and `manifest.json`. Run `--check` in CI after every Haskell change that touches routes or contracts.
+The starter's default output directory is `starter/resources/js/generated/`, containing `scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json`. Run `--check` in CI after every Haskell change that touches routes or contracts.
 
 ## `new`
 
 ```sh
-laravel-hs new <target-dir> [--name PKG] [--framework-path REPO] [--force] [--json]
+laravel-hs new <target-dir> [--name PKG] [--db sqlite|postgres] [--framework-path REPO] [--force] [--json]
 ```
 
-Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names or existing non-empty directories without `--force`), writes the full Stage 1 starter layout plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "packageName", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
+Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names or existing non-empty directories without `--force`), writes the full starter layout configured for SQLite (default) or PostgreSQL (`--db postgres`) plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "database", "packageName", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
 
 ## `make:controller`, `make:request`, `make:model`, `make:job`
 

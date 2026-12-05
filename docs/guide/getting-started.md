@@ -164,7 +164,7 @@ To boot the monorepo's complete reference `starter/` application (including acco
 
 ```sh
 export DB_CONNECTION=sqlite
-export DB_DATABASE=starter/database/database.sqlite
+export DB_DATABASE="$PWD/starter/database/database.sqlite"
 cabal run -v0 exe:laravel-hs -- migrate
 cabal run -v0 exe:laravel-hs -- migrate:check-drift --json
 npm --prefix starter ci

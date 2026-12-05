@@ -34,7 +34,7 @@ Apply migrations and confirm `migrate:check-drift` recognizes the framework-owne
 
 ```sh
 export DB_CONNECTION=sqlite
-export DB_DATABASE=starter/database/database.sqlite
+export DB_DATABASE="$PWD/starter/database/database.sqlite"
 cabal run -v0 exe:laravel-hs -- migrate
 cabal run -v0 exe:laravel-hs -- migrate:check-drift --json
 ```
