@@ -266,6 +266,91 @@ jobs:
         run: |
           find packages starter -name '*.hs' -print0 | xargs -0 fourmolu --mode check
 
+  cli-and-skills-check:
+    name: CLI, Scaffold, Generators, and Starter Skills
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native C dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
+
+      - uses: haskell-actions/setup@v2
+        id: setup-haskell
+        with:
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+
+      - name: Cache Cabal store
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.setup-haskell.outputs.cabal-store }}
+            dist-newstyle/cache
+          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
+          restore-keys: |
+            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Fourmolu 0.17.0.0
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/fourmolu \
+            "https://github.com/fourmolu/fourmolu/releases/download/v0.17.0.0/fourmolu-0.17.0.0-linux-x86_64"
+          sudo chmod +x /usr/local/bin/fourmolu
+
+      - name: Build CLI and run laravel-hs-cli-test
+        run: |
+          cabal update
+          cabal build all --ghc-options="-Werror"
+          cabal test laravel-hs-cli-test --test-show-details=direct
+
+      - name: Verify starter CLI JSON hygiene and skills
+        run: |
+          CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+          "$CLI_BIN" list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['projectDetected']"
+          "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and len(d['routes'])>0"
+          "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['upToDate'] is True"
+          "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findingCount']==0 and d['checkedSkills']==6"
+
+      - name: Smoke-test laravel-hs new + all four make:* generators + -Werror + fourmolu + vue-tsc
+        run: |
+          CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+          REPO_ROOT="$PWD"
+          TMP_APP="$(mktemp -d)/smoke-blog"
+          "$CLI_BIN" new "$TMP_APP" --framework-path "$REPO_ROOT" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['packageName']=='smoke-blog'"
+          cd "$TMP_APP"
+          "$CLI_BIN" make:controller Comments --resource --html --json > /dev/null
+          "$CLI_BIN" make:request StoreComment --json > /dev/null
+          "$CLI_BIN" make:model Comment --group Publishing --migration --json > /dev/null
+          "$CLI_BIN" make:job SendCommentDigest --json > /dev/null
+          set +e
+          "$CLI_BIN" make:controller Comments --json > /dev/null
+          RC=$?
+          set -e
+          test "$RC" -eq 2
+          find app cmd test -name '*.hs' ! -name '*.draft.hs' -print0 | xargs -0 fourmolu --mode check
+          python3 -c '
+          import pathlib
+          p = pathlib.Path("smoke-blog.cabal")
+          txt = p.read_text()
+          txt = txt.replace("    Views.Posts\n", "    Http.Controllers.Comments\n    Http.Requests.StoreComment\n    Jobs.SendCommentDigest\n    Views.Posts\n", 1)
+          p.write_text(txt)
+          '
+          cabal build all --ghc-options="-Werror"
+          cabal test smoke-blog-test --test-show-details=direct
+          "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1"
+          "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['upToDate'] is True"
+          "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['findingCount']==0"
+          npm install --no-audit --no-fund
+          npm run typecheck
+          npm run build
+
   docs-build:
     name: VitePress documentation build
     runs-on: ubuntu-24.04

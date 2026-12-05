@@ -7,7 +7,7 @@ description: Honest Stage 0 through Stage 5 roadmap for Laravel Haskell, clearly
 Laravel Haskell is planned across **six stages** and **32 work squares**, moving from empirical architectural proofs (Stage 0) to a reusable multi-package skeleton (Stage 1), a private product alpha (Stage 2), an operable production-ready stack (Stage 3), a public beta (Stage 4), and demand-led expansion (Stage 5).
 
 ::: warning Pre-1.0 development status
-Laravel Haskell is in active **Stage 1** development. Authentication, mail delivery, file uploads, Vite child supervision inside `laravel-hs dev`, durable background workers in the reusable packages, and production cloud drivers are **not shipped yet**. Read the tables below before building anything you plan to ship.
+Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped) and is preparing to begin **Stage 2** (private product alpha). Authentication, mail delivery, file uploads, durable background workers in the reusable packages, and production cloud drivers are **not shipped yet**. Read the tables below before building anything you plan to ship.
 :::
 
 ## Status at a glance
@@ -15,7 +15,7 @@ Laravel Haskell is in active **Stage 1** development. Authentication, mail deliv
 | Stage | Goal | Squares | Current status |
 | --- | --- | ---: | --- |
 | **Stage 0** | Prove the architecture | 6 | **Complete (`6 / 6` gates passed)**, preserved in `spike/stage-0/` |
-| **Stage 1** | Application skeleton | 7 | **In active delivery**: core packages, config/lifecycle, routing/contracts, data/testing, migrations, Inertia/Vue 3 + Hamlet/HTMX starter (`1.6`), and `dev`/`tinker` CLI (`1.7a`) shipped; `new`/`make:*`/Vite supervision/skills (`1.7b`) upcoming |
+| **Stage 1** | Application skeleton | 7 | **Complete (`7 / 7` squares shipped)**: core packages, config/lifecycle, routing/contracts, data/testing, migrations, Inertia/Vue 3 + Hamlet/HTMX starter (`1.6`), and unified `laravel-hs` CLI with dual GHCi + Vite 6 `dev`, `new`, `make:*`, `tinker`, and `skills:check` (`1.7`) |
 | **Stage 2** | Private product alpha | 6 | **Specified and reconciled** (`92` gates defined across `2.1` through `2.6`); not yet implemented |
 | **Stage 3** | Operable application | 5 | **Outlined** (durable queue workers, scheduler, cache, production drivers, observability, container image) |
 | **Stage 4** | Public beta | 4 | **Outlined** (supported toolchain matrix, PVP releases, unified Haddock, feature matrix, external pilots) |
@@ -34,7 +34,7 @@ Every major architectural question was settled empirically inside `spike/stage-0
 | `0.5` | Gate 3 | **Passed** | Hamlet (`shakespeare`) + `blaze-html` retained over `ihp-hsx-1.5.0` (`4.10` vs `3.70`) across form/HTMX, Inertia root shell, and HTML/plain-text mail without Yesod. |
 | `0.6` | Gate 6 | **Passed** | Owned SQL migration runner with SHA-256 history, polling advisory locks, nontransactional concurrent index support, and live catalog drift checks. |
 
-## Stage 1: Application skeleton (In active delivery)
+## Stage 1: Application skeleton (Complete: 7 / 7)
 
 Stage 1 extracts the Stage 0 proof into MIT-licensed reusable Cabal packages (`laravel-hs-core`, `laravel-hs-inertia`, `laravel-hs-test`, `laravel-hs-cli`, `laravel-hs-driver-s3`) and the reference `starter/` application.
 
@@ -44,17 +44,11 @@ Stage 1 extracts the Stage 0 proof into MIT-licensed reusable Cabal packages (`l
 | --- | --- | --- |
 | `1.1` | Multi-package repo and core runtime | Six MIT Cabal packages, optional `cabal.project.drivers` overlay, `Laravel.Extension`, `Laravel.Prelude`, thin `laravel-hs` CLI spine, and macOS/Linux CI matrix with `audit-plan.py`. |
 | `1.2` | Config, startup, and `AppM`/`WebM` | Applicative `EnvReader` validation, redacted `Secret` and `DatabaseUrl`, `AppEnv` capability record, signed `lh_session` + CSRF `419`, `ResourceScope` LIFO cleanup, request timeouts (`504`), body limits (`413`), and graceful `SIGTERM` drain (`503`). |
-| `1.3` | Routing, links, and TS contracts | Cycle-free `Routes.Web`/`Routes.Api`, `MountedWai`, `PageRegistry`, `HasContract`/`ViaContract` codecs, `Patch`, `laravel-hs route:list`, deterministic `contract:generate [--check]`, and compile-fail fixtures. |
+| `1.3` | Routing, links, and TS contracts | Cycle-free `Routes.Web`/`Routes.Api`, `MountedWai`, `PageRegistry`, `HasContract`/`ViaContract` codecs, `Patch`, `laravel-hs route:list`, deterministic `contract:generate [--check] [--json]`, and compile-fail fixtures. |
 | `1.4` | Data layer and PostgreSQL testing | Hardened `TxM`, `withSavepoint`, `tryConstraint`, signed cursor and bounded offset pagination, composable Esqueleto `QueryScope`, `O(1)` batch loaders, rollback-scoped and isolated PostgreSQL test fixtures, `assertMaxQueries`, factories, and idempotent seeders. |
 | `1.5` | Migration subsystem and drift checks | `Laravel.Data.Migrations`, `Laravel.Data.SchemaCheck`, `Laravel.Cli.Migrate` (`migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft`), SQL line/column diagnostics, dirty recovery SQL, extension `MigrationSource` support, and CI `postgres-integration`. |
 | `1.6` | Inertia/Vue 3 starter and HTML companion | Baseline Inertia v3 protocol (`IN-01..IN-10`), `Laravel.Views` + `Laravel.Views.Vite` dev/production manifest loader and safe `/build/assets/` serving (`VT-01..VT-06`), `Laravel.Test.Inertia`, typed Vue 3 starter CRUD (`Posts/Index`, `Posts/Create`, `Posts/Edit`, `Errors/Status`), Gate 3 Hamlet + HTMX companion pages (`HT-01..HT-06`, `XSS-01..XSS-06`), cross-path parity (`CP-01..CP-07`), and CI `frontend-check`. |
-| `1.7a` | `laravel-hs dev` and `tinker` | Supervised GHCi reload server (`--no-vite`), `X-Laravel-Hs-Reload` headers, `pause` and `serve-stale` compile-error modes, fingerprinted `DrainedRebuild`, `/__dev/reload-status`, `/__dev/gc`, clean `SIGINT`/`SIGTERM` teardown, and offline/scoped `laravel-hs tinker`. |
-
-### Upcoming in Stage 1
-
-| Square | Area | Planned deliverables |
-| --- | --- | --- |
-| `1.7b` | Scaffolding, generators, Vite supervision, and skills | `laravel-hs new`, `make:*` code generators with safety checks, Vite 6 child process supervision inside `laravel-hs dev`, full three-edit and 20-reload Vite leak benchmarks, starter `.agents/skills/` guidance, and `skills:check`. |
+| `1.7` | Unified `laravel-hs` CLI, dual `dev`, generators, and skills | Deterministic `laravel-hs new`, dual GHCi + Vite 6 `laravel-hs dev` supervisor (`pause`/`serve-stale`, fingerprinted `DrainedRebuild`, `DEV_RUNTIME_TEMPLATES` dev/prod guards, 20-reload leak bounds, dual `SIGINT`/`SIGTERM` process-group teardown), offline/DB-scoped `tinker`, all four `make:*` generators with non-overwrite protection and non-destructive `.draft.hs` model snippets, six starter `.agents/skills/` guides, `skills:check`, and CI `cli-and-skills-check`. |
 
 ## Stage 2: Private product alpha (Specified, not yet implemented)
 

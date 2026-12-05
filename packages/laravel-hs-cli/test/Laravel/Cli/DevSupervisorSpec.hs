@@ -10,12 +10,14 @@ import Laravel.Cli.Dev (
   CompileErrorPolicy (..),
   DevOptions (..),
   SupervisorState (..),
+  buildDevChildEnv,
   classifyWatchedPath,
   defaultDevOptions,
   initialSupervisorState,
   injectStaleBanner,
   parseDevOptions,
   parseGhcDiagnostic,
+  parseHostPortFromUrl,
   parseRecompiledModules,
   reloadHeaderValue,
   renderPausedErrorJson,
@@ -197,6 +199,26 @@ spec = describe "Laravel.Cli.Dev (Supervisor)" $ do
       parseDevOptions ["--port", "99999"] `shouldSatisfy` isLeftVal
       parseDevOptions ["--on-error", "ignore"] `shouldSatisfy` isLeftVal
       parseDevOptions ["--unknown-flag"] `shouldSatisfy` isLeftVal
+
+  describe "Vite URL parsing and child env helpers" $ do
+    it "parses host and port from Vite URLs cleanly" $ do
+      parseHostPortFromUrl "http://127.0.0.1:5173" `shouldBe` ("127.0.0.1", 5173)
+      parseHostPortFromUrl "http://localhost:5179/" `shouldBe` ("localhost", 5179)
+      parseHostPortFromUrl "https://dev.local" `shouldBe` ("dev.local", 443)
+      parseHostPortFromUrl "http://[::1]:5174" `shouldBe` ("::1", 5174)
+
+    it "injects VITE_DEV_SERVER_URL and APP_BASE_URL without duplicating keys" $ do
+      let env =
+            buildDevChildEnv
+              [("PATH", "/usr/bin"), ("VITE_DEV_SERVER_URL", "http://old:1"), ("APP_BASE_URL", "http://old:2")]
+              "http://127.0.0.1:5179"
+              "127.0.0.1"
+              3197
+      lookup "VITE_DEV_SERVER_URL" env `shouldBe` Just "http://127.0.0.1:5179"
+      lookup "APP_BASE_URL" env `shouldBe` Just "http://127.0.0.1:3197"
+      lookup "PATH" env `shouldBe` Just "/usr/bin"
+      length (filter ((== "VITE_DEV_SERVER_URL") . fst) env) `shouldBe` 1
+      length (filter ((== "APP_BASE_URL") . fst) env) `shouldBe` 1
   where
     isLeftVal (Left _) = True
     isLeftVal (Right _) = False

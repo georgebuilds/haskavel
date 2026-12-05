@@ -16,15 +16,20 @@ The `-v0` flag silences Cabal's own build messages, which matters when you pipe 
 
 | Command | Scope | Status | Summary |
 | --- | --- | --- | --- |
+| `new <dir> [OPTIONS]` | workspace | Shipped | Scaffold a new Laravel Haskell full-stack project |
+| `dev [OPTIONS]` | workspace | Shipped | Run supervised GHCi reload server and Vite 6 HMR |
+| `tinker [OPTIONS]` | workspace | Shipped | Open `cabal repl` over the project library, or evaluate one expression |
+| `make:controller <Name> [--resource] [--html]` | workspace | Shipped | Generate a typed controller module under `app/Http/Controllers/` |
+| `make:request <Name>` | workspace | Shipped | Generate a `ViaContract` request DTO and validation stub under `app/Http/Requests/` |
+| `make:model <Name> [--group G] [--migration]` | workspace | Shipped | Generate a cohesive Persistent model (or non-destructive group draft) and optional migration |
+| `make:job <Name>` | workspace | Shipped | Generate a versioned background job module under `app/Jobs/` |
+| `skills:check [--root DIR] [--json]` | workspace | Shipped | Validate `.agents/skills/*/SKILL.md` against real files, modules, and CLI commands |
 | `list [--json]` | workspace | Shipped | List workspace, project, and extension commands |
 | `version [--json]` | workspace | Shipped | Print the CLI version |
-| `dev [OPTIONS]` | workspace | Shipped (`--no-vite`) | Run the supervised GHCi reload server |
-| `tinker [OPTIONS]` | workspace | Shipped | Open `cabal repl` over the project library, or evaluate one expression |
 | `route:list [--json]` | project | Shipped | Print declared Servant routes and mounted WAI applications |
-| `contract:generate [--check] [--out DIR]` | project | Shipped | Generate TypeScript contracts and route helpers, or check for drift |
-| Extension commands, such as `storage:s3-status` | extension | Shipped | Any `CliCommand` an enabled extension registers |
-| `new`, `make:*`, `skills:check` | | Planned (Square 1.7b) | Scaffolding, generators, and guidance checks |
+| `contract:generate [--check] [--json] [--out DIR]` | project | Shipped | Generate TypeScript contracts and route helpers, or check for drift |
 | `migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft` | project | Shipped | Apply SQL migrations, inspect history, check schema drift, and draft SQL (see [Migrations and schema drift](/guide/migrations)) |
+| Extension commands, such as `storage:s3-status` | extension | Shipped | Any `CliCommand` an enabled extension registers |
 
 Running `laravel-hs` with no arguments, or with `-h` or `--help`, is the same as `laravel-hs list`.
 
@@ -67,15 +72,19 @@ JSON documents are encoded canonically by `Laravel.Cli.Json`: object keys are so
 | `error` value | When |
 | --- | --- |
 | `UnknownCommand` | The command is not a workspace command and no project could be discovered |
-| `InvalidUsage` | Unsupported arguments for `list`, `version`, `dev`, or `tinker` |
+| `InvalidUsage` | Unsupported or missing CLI flags |
+| `InvalidIdentifier` | Invalid Cabal package name or Haskell identifier in `new` or `make:*` |
+| `TargetAlreadyExists` | Target file or non-empty directory already exists without `--force` |
+| `InvalidFrameworkPath` | `--framework-path` is missing required framework packages |
+| `ProjectNotFound` | Project discovery failed for a project-scoped workspace command |
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | Runtime failure, project discovery failure, build failure before delegation, or an invalid flag for a project command |
-| `2` | Unknown command, invalid usage, configuration validation failure, or a contract validation or fixture error |
+| `1` | Runtime failure, project discovery failure, build failure before delegation, Vite crash in `dev`, failed `skills:check`, or an invalid flag for a project command |
+| `2` | Unknown command, invalid usage, invalid identifier, existing target without `--force`, configuration validation failure, or a contract validation or fixture error |
 | `3` | Forwarded from project commands, for example contract drift from `contract:generate --check` |
 | `4` | Forwarded from project commands, for example live schema drift |
 
@@ -150,17 +159,46 @@ Query parameter kinds are `optional`, `required`, `multi`, and `flag`. Neither f
 ## `contract:generate`
 
 ```sh
-laravel-hs contract:generate                   # write files
-laravel-hs contract:generate --check           # compare only; write nothing
-laravel-hs contract:generate --out some/dir    # override the output directory
+laravel-hs contract:generate                       # write files
+laravel-hs contract:generate --check               # compare only; write nothing
+laravel-hs contract:generate --check --json        # emit schemaVersion: 1 drift report
+laravel-hs contract:generate --out some/dir        # override the output directory
 ```
 
 | Mode | Exit codes | `stdout` | `stderr` |
 | --- | --- | --- | --- |
-| Generate | `0` success, `2` validation or fixture error, `1` bad flag | Empty | The list of written files, or the error |
-| `--check` | `0` up to date, `2` validation or fixture error, `3` drift, `1` bad flag | Empty | The result, or the list of missing and out-of-date files |
+| Generate (human) | `0` success, `2` validation or fixture error, `1` bad flag | Empty | The list of written files, or the error |
+| `--check` (human) | `0` up to date, `2` validation or fixture error, `3` drift, `1` bad flag | Empty | The result, or the list of missing and out-of-date files |
+| `--json` | Same exit codes (`0`, `1`, `2`, `3`) | Single canonical `schemaVersion: 1` JSON object (`checkOnly`, `driftedFiles`, `files`, `upToDate`) or error envelope | Empty |
 
 The starter's default output directory is `starter/resources/js/generated/`, containing `scalars.ts`, `types.ts`, `routes.ts`, and `manifest.json`. Run `--check` in CI after every Haskell change that touches routes or contracts.
+
+## `new`
+
+```sh
+laravel-hs new <target-dir> [--name PKG] [--framework-path REPO] [--force] [--json]
+```
+
+Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names or existing non-empty directories without `--force`), writes the full Stage 1 starter layout plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "packageName", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
+
+## `make:controller`, `make:request`, `make:model`, `make:job`
+
+```sh
+laravel-hs make:controller <Name> [--resource] [--html] [--force] [--json]
+laravel-hs make:request <Name> [--force] [--json]
+laravel-hs make:model <Name> [--group <Group>] [--migration] [--timestamp] [--force] [--json]
+laravel-hs make:job <Name> [--force] [--json]
+```
+
+Every generator validates `<Name>` and `<Group>` against `^[A-Z][A-Za-z0-9_']*$`, refuses to overwrite existing files without `--force` (exit `2`), writes Fourmolu-clean and `-Werror`-clean Haskell, and returns exact registration snippets. When `make:model --group <Group>` targets an existing `app/Models/<Group>.hs`, it writes a non-destructive `app/Models/<Group>.<Name>.draft.hs` snippet instead.
+
+## `skills:check`
+
+```sh
+laravel-hs skills:check [--root DIR] [--json]
+```
+
+Validates all six starter `.agents/skills/*/SKILL.md` guides (frontmatter, `<= 160` line limit, real project paths, exposed Cabal and framework modules, live CLI commands, and zero forbidden tokens). Exits `0` when `findingCount` is `0` and `1` when findings are reported.
 
 ## `dev`
 
@@ -173,7 +211,7 @@ laravel-hs dev [--host ADDR] [--port PORT] [--vite-url URL] [--on-error pause|se
 | --- | --- | --- |
 | `--host ADDR` | `127.0.0.1` | Outer HTTP gate bind address |
 | `--port PORT` | `PORT` or `3000` | Outer HTTP gate port |
-| `--vite-url URL` | `VITE_DEV_SERVER_URL` or `http://127.0.0.1:5173` | Vite origin (child supervision planned for Square 1.7b) |
+| `--vite-url URL` | `VITE_DEV_SERVER_URL` or `http://127.0.0.1:5173` | Vite 6 HMR origin supervised in its own POSIX process group |
 | `--on-error POLICY` | `DEV_ON_COMPILE_ERROR` or `pause` | Behavior while the last reload has a compile error |
 | `--no-vite` | off | Run only the GHCi reload supervisor |
 | `--drain-timeout-ms MS` | `5000` | In-flight request drain budget during rebuilds and shutdown |

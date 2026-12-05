@@ -99,11 +99,15 @@ spec = describe "Laravel.Cli.Command" $ do
       cCmd.cmdRun ["--out", T.pack outDir] >>= (`shouldBe` ExitSuccess)
       -- Clean check -> exit 0
       cCmd.cmdRun ["--check", "--out", T.pack outDir] >>= (`shouldBe` ExitSuccess)
+      -- Clean check with --json -> exit 0
+      cCmd.cmdRun ["--check", "--json", "--out", T.pack outDir] >>= (`shouldBe` ExitSuccess)
       -- Mutate one file -> drift exit 3
       appendFile (outDir </> "types.ts") "\n// drift\n"
       cCmd.cmdRun ["--check", "--out", T.pack outDir] >>= (`shouldBe` ExitFailure 3)
+      cCmd.cmdRun ["--check", "--json", "--out", T.pack outDir] >>= (`shouldBe` ExitFailure 3)
       -- Validation error (duplicate page component) -> exit 2
       let badCmd =
             contractGenerateCommand
               baseCfg {cgPageRegistry = Left (DuplicatePageComponent "Posts/Edit" "A" "B")}
       badCmd.cmdRun ["--check"] >>= (`shouldBe` ExitFailure 2)
+      badCmd.cmdRun ["--check", "--json"] >>= (`shouldBe` ExitFailure 2)

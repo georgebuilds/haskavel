@@ -27,7 +27,7 @@ import Data.Aeson (FromJSON (..), ToJSON (..), withObject, (.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (for_)
-import Data.List (sortOn)
+import Data.List (sort, sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -68,6 +68,7 @@ import Laravel.Routing (
   renderRouteTable,
  )
 import System.Exit (ExitCode (..))
+import System.FilePath (normalise, (</>))
 import System.IO (hFlush, stderr, stdout)
 
 newtype CommandRegistry = CommandRegistry
@@ -260,14 +261,16 @@ data ContractGenConfig = ContractGenConfig
 
 data ContractGenOpts = ContractGenOpts
   { optCheck :: !Bool
+  , optJson :: !Bool
   , optOutDir :: !(Maybe FilePath)
   }
 
 parseContractGenArgs :: [Text] -> Either Text ContractGenOpts
-parseContractGenArgs = go (ContractGenOpts False Nothing)
+parseContractGenArgs = go (ContractGenOpts False False Nothing)
   where
     go opts [] = Right opts
     go opts ("--check" : rest) = go opts {optCheck = True} rest
+    go opts ("--json" : rest) = go opts {optJson = True} rest
     go opts ("--out" : dir : rest)
       | T.null (T.strip dir) = Left "Missing directory argument for --out"
       | otherwise = go opts {optOutDir = Just (T.unpack dir)} rest
@@ -279,7 +282,7 @@ parseContractGenArgs = go (ContractGenOpts False Nothing)
             else go opts {optOutDir = Just (T.unpack dir)} rest
       | otherwise = Left ("Unknown flag or argument for contract:generate: " <> arg)
 
--- | Reusable contract:generate [--check] [--out DIR] command builder.
+-- | Reusable contract:generate [--check] [--json] [--out DIR] command builder.
 contractGenerateCommand :: ContractGenConfig -> CliCommand
 contractGenerateCommand cfg =
   CliCommand
@@ -290,63 +293,123 @@ contractGenerateCommand cfg =
   where
     runContractGen :: [Text] -> IO ExitCode
     runContractGen cliArgs =
-      case parseContractGenArgs cliArgs of
-        Left usageErr -> do
-          TIO.hPutStrLn stderr usageErr
-          TIO.hPutStrLn stderr "Usage: contract:generate [--check] [--out DIR]"
-          hFlush stderr
-          pure (ExitFailure 1)
-        Right opts -> do
-          let outDir = fromMaybe cfg.cgDefaultOutDir opts.optOutDir
-          case cfg.cgPageRegistry of
-            Left regErr -> do
-              TIO.hPutStrLn stderr ("PageRegistry validation failed: " <> renderPageRegistryError regErr)
-              hFlush stderr
-              pure (ExitFailure 2)
-            Right reg -> do
-              let allDecls = pageRegistryDecls reg <> cfg.cgExtraDecls
-                  pages = [(e.pageComponent, e.pagePropsContractName) | e <- Map.elems reg.unPageRegistry]
-              case normalizeDecls allDecls of
-                Left emitErr -> do
-                  TIO.hPutStrLn stderr ("Contract declaration conflict: " <> renderEmitError emitErr)
+      let wantsJsonOnErr = "--json" `elem` cliArgs
+       in case parseContractGenArgs cliArgs of
+            Left usageErr -> do
+              if wantsJsonOnErr
+                then
+                  writeCliJsonError
+                    "InvalidUsage"
+                    (Aeson.object ["message" .= usageErr])
+                else do
+                  TIO.hPutStrLn stderr usageErr
+                  TIO.hPutStrLn stderr "Usage: contract:generate [--check] [--json] [--out DIR]"
                   hFlush stderr
-                  pure (ExitFailure 2)
-                Right normDecls -> do
-                  manualRes <- verifyManualFixtures cfg.cgProjectRoot normDecls cfg.cgManualContracts
-                  case manualRes of
-                    Left manualErrs -> do
-                      TIO.hPutStrLn stderr "Manual contract override verification failed:"
-                      for_ manualErrs (TIO.hPutStrLn stderr . ("  - " <>) . renderManualFixtureError)
+              pure (ExitFailure 1)
+            Right opts -> do
+              let outDir = fromMaybe cfg.cgDefaultOutDir opts.optOutDir
+                  expectedFiles =
+                    sort $
+                      map
+                        (\name -> T.pack (normalise (outDir </> name)))
+                        ["manifest.json", "routes.ts", "scalars.ts", "types.ts"]
+              case cfg.cgPageRegistry of
+                Left regErr -> do
+                  let msg = "PageRegistry validation failed: " <> renderPageRegistryError regErr
+                  if opts.optJson
+                    then writeCliJsonError "PageRegistryError" (Aeson.object ["message" .= msg])
+                    else do
+                      TIO.hPutStrLn stderr msg
                       hFlush stderr
-                      pure (ExitFailure 2)
-                    Right () ->
-                      case generateAllContractFiles pages normDecls cfg.cgRoutes of
-                        Left emitErr -> do
-                          TIO.hPutStrLn stderr ("Contract generation failed: " <> renderEmitError emitErr)
+                  pure (ExitFailure 2)
+                Right reg -> do
+                  let allDecls = pageRegistryDecls reg <> cfg.cgExtraDecls
+                      pages = [(e.pageComponent, e.pagePropsContractName) | e <- Map.elems reg.unPageRegistry]
+                  case normalizeDecls allDecls of
+                    Left emitErr -> do
+                      let msg = "Contract declaration conflict: " <> renderEmitError emitErr
+                      if opts.optJson
+                        then writeCliJsonError "ContractEmitError" (Aeson.object ["message" .= msg])
+                        else do
+                          TIO.hPutStrLn stderr msg
                           hFlush stderr
-                          pure (ExitFailure 2)
-                        Right genFiles ->
-                          if opts.optCheck
-                            then do
-                              drifts <- checkGeneratedFiles outDir genFiles
-                              case drifts of
-                                [] -> do
-                                  TIO.hPutStrLn stderr ("Generated contracts in " <> T.pack outDir <> " are up to date.")
-                                  hFlush stderr
-                                  pure ExitSuccess
-                                _ -> do
-                                  TIO.hPutStrLn stderr "Generated contract drift detected:"
-                                  for_ drifts $ \d ->
-                                    TIO.hPutStrLn stderr ("  - " <> T.pack d.driftFile <> " (" <> d.driftReason <> ")")
-                                  TIO.hPutStrLn stderr "Run `laravel-hs contract:generate` to regenerate."
-                                  hFlush stderr
-                                  pure (ExitFailure 3)
+                      pure (ExitFailure 2)
+                    Right normDecls -> do
+                      manualRes <- verifyManualFixtures cfg.cgProjectRoot normDecls cfg.cgManualContracts
+                      case manualRes of
+                        Left manualErrs -> do
+                          if opts.optJson
+                            then
+                              writeCliJsonError
+                                "ManualFixtureError"
+                                ( Aeson.object
+                                    [ "errors" .= map renderManualFixtureError manualErrs
+                                    , "message" .= ("Manual contract override verification failed" :: Text)
+                                    ]
+                                )
                             else do
-                              written <- writeGeneratedFiles outDir genFiles
-                              TIO.hPutStrLn stderr ("Generated " <> T.pack (show (length written)) <> " contract files:")
-                              for_ written (TIO.hPutStrLn stderr . ("  - " <>) . T.pack)
+                              TIO.hPutStrLn stderr "Manual contract override verification failed:"
+                              for_ manualErrs (TIO.hPutStrLn stderr . ("  - " <>) . renderManualFixtureError)
                               hFlush stderr
-                              pure ExitSuccess
+                          pure (ExitFailure 2)
+                        Right () ->
+                          case generateAllContractFiles pages normDecls cfg.cgRoutes of
+                            Left emitErr -> do
+                              let msg = "Contract generation failed: " <> renderEmitError emitErr
+                              if opts.optJson
+                                then writeCliJsonError "ContractEmitError" (Aeson.object ["message" .= msg])
+                                else do
+                                  TIO.hPutStrLn stderr msg
+                                  hFlush stderr
+                              pure (ExitFailure 2)
+                            Right genFiles ->
+                              if opts.optCheck
+                                then do
+                                  drifts <- checkGeneratedFiles outDir genFiles
+                                  let driftedPaths = sort [T.pack (normalise d.driftFile) | d <- drifts]
+                                  if opts.optJson
+                                    then do
+                                      writeCanonicalJson
+                                        ( Aeson.object
+                                            [ "checkOnly" .= True
+                                            , "driftedFiles" .= driftedPaths
+                                            , "files" .= expectedFiles
+                                            , "schemaVersion" .= schemaVersion
+                                            , "upToDate" .= null drifts
+                                            ]
+                                        )
+                                      pure (if null drifts then ExitSuccess else ExitFailure 3)
+                                    else case drifts of
+                                      [] -> do
+                                        TIO.hPutStrLn stderr ("Generated contracts in " <> T.pack outDir <> " are up to date.")
+                                        hFlush stderr
+                                        pure ExitSuccess
+                                      _ -> do
+                                        TIO.hPutStrLn stderr "Generated contract drift detected:"
+                                        for_ drifts $ \d ->
+                                          TIO.hPutStrLn stderr ("  - " <> T.pack d.driftFile <> " (" <> d.driftReason <> ")")
+                                        TIO.hPutStrLn stderr "Run `laravel-hs contract:generate` to regenerate."
+                                        hFlush stderr
+                                        pure (ExitFailure 3)
+                                else do
+                                  written <- writeGeneratedFiles outDir genFiles
+                                  let writtenSorted = sort (map (T.pack . normalise) written)
+                                  if opts.optJson
+                                    then
+                                      writeCanonicalJson
+                                        ( Aeson.object
+                                            [ "checkOnly" .= False
+                                            , "driftedFiles" .= ([] :: [Text])
+                                            , "files" .= writtenSorted
+                                            , "schemaVersion" .= schemaVersion
+                                            , "upToDate" .= True
+                                            ]
+                                        )
+                                    else do
+                                      TIO.hPutStrLn stderr ("Generated " <> T.pack (show (length written)) <> " contract files:")
+                                      for_ written (TIO.hPutStrLn stderr . ("  - " <>) . T.pack)
+                                      hFlush stderr
+                                  pure ExitSuccess
 
 renderPageRegistryError :: PageRegistryError -> Text
 renderPageRegistryError err =

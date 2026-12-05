@@ -15,13 +15,16 @@ module Laravel.Cli.Dev (
   renderPausedErrorPage,
   renderPausedErrorJson,
   renderReloadStatusJson,
+  parseHostPortFromUrl,
+  buildDevChildEnv,
   runDevCommand,
 ) where
 
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (async, cancel, race_)
+import Control.Concurrent.Async (Async, async, cancel, race_)
 import Control.Concurrent.MVar (newMVar, withMVar)
 import Control.Concurrent.STM (
+  TMVar,
   TVar,
   atomically,
   check,
@@ -94,7 +97,7 @@ import Network.Socket.ByteString qualified as NBS
 import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp qualified as Warp
 import System.Directory (doesDirectoryExist, doesFileExist)
-import System.Environment (lookupEnv)
+import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (ExitCode (..))
 import System.FSNotify (Event (..), eventPath, watchDir, watchTree, withManager)
 import System.FilePath (splitDirectories, takeDirectory, takeExtension, takeFileName, (</>))
@@ -120,7 +123,7 @@ import System.Posix.Signals (
 import System.Process (
   CreateProcess (..),
   ProcessHandle,
-  StdStream (CreatePipe, Inherit),
+  StdStream (CreatePipe, Inherit, NoStream),
   createProcess,
   getPid,
   getProcessExitCode,
@@ -261,6 +264,15 @@ data GhciChild = GhciChild
   , childProc :: !ProcessHandle
   , childPid :: !Int
   , childGhcPid :: !Int
+  }
+
+data ViteChild = ViteChild
+  { viteProc :: !ProcessHandle
+  , vitePid :: !Int
+  , viteOut :: !Handle
+  , viteErr :: !Handle
+  , viteOutReader :: !(Async ())
+  , viteErrReader :: !(Async ())
   }
 
 data SupervisorState = SupervisorState
@@ -694,11 +706,49 @@ loadProjectDotEnv ctx = do
         Right src -> pure (Just src)
         Left _ -> pure Nothing
 
+parseHostPortFromUrl :: Text -> (String, Int)
+parseHostPortFromUrl rawUrl =
+  let trimmed = T.strip rawUrl
+      (isHttps, withoutScheme) =
+        case T.stripPrefix "https://" trimmed of
+          Just rest -> (True, rest)
+          Nothing ->
+            case T.stripPrefix "http://" trimmed of
+              Just rest -> (False, rest)
+              Nothing -> (False, trimmed)
+      authority = T.takeWhile (\c -> c /= '/' && c /= '?' && c /= '#') withoutScheme
+      defaultPort = if isHttps then 443 else 80
+   in if T.null authority
+        then ("127.0.0.1", 5173)
+        else case T.stripPrefix "[" authority of
+          Just rest ->
+            case T.breakOn "]" rest of
+              (hostPart, afterBracket) ->
+                let portPart = T.dropWhile (== ':') (T.drop 1 afterBracket)
+                    portNum = fromMaybe defaultPort (readMaybe @Int (T.unpack portPart))
+                 in (if T.null hostPart then "::1" else T.unpack hostPart, portNum)
+          Nothing ->
+            case T.breakOnEnd ":" authority of
+              ("", hostOnly) ->
+                (T.unpack hostOnly, defaultPort)
+              (hostWithColon, portTxt) ->
+                let hostPart = T.dropEnd 1 hostWithColon
+                    portNum = fromMaybe defaultPort (readMaybe @Int (T.unpack portTxt))
+                 in (if T.null hostPart then "127.0.0.1" else T.unpack hostPart, portNum)
+
+buildDevChildEnv :: [(String, String)] -> Text -> Text -> Int -> [(String, String)]
+buildDevChildEnv baseEnv viteUrl host port =
+  let appOrigin = "http://" <> T.unpack host <> ":" <> show port
+      filtered = filter (\(k, _) -> k /= "VITE_DEV_SERVER_URL" && k /= "APP_BASE_URL") baseEnv
+   in ("VITE_DEV_SERVER_URL", T.unpack viteUrl)
+        : ("APP_BASE_URL", appOrigin)
+        : filtered
+
 runDevCommand :: ProjectContext -> DevOptions -> IO ExitCode
 runDevCommand ctx opts = do
   hSetBuffering stderr LineBuffering
   rtCfg <- resolveRuntimeConfig ctx opts
-  let viteReady = False
+  let shouldRunVite = not opts.devNoVite && ctx.projHasVite
   if opts.devNoVite
     then logInfo "Vite child disabled (--no-vite); running GHCi reload supervisor only."
     else
@@ -711,14 +761,18 @@ runDevCommand ctx opts = do
             )
         else
           logInfo
-            ( "Vite supervision is deferred to Square 1.7b (target "
+            ( "Starting Vite 6 HMR child process (target "
                 <> rtCfg.rtViteUrl
-                <> "); running GHCi reload supervisor only."
+                <> ") in "
+                <> T.pack ctx.projRoot
             )
 
   stateVar <- newTVarIO initialSupervisorState
   outerInFlightVar <- newTVarIO (0 :: Int)
   childVar <- newTVarIO (Nothing :: Maybe GhciChild)
+  viteChildVar <- newTVarIO (Nothing :: Maybe ViteChild)
+  viteReadyVar <- newTVarIO False
+  exitCodeVar <- newTVarIO ExitSuccess
   reloadLock <- newMVar ()
   pendingChangesVar <- newTVarIO (Nothing :: Maybe (Word64, Set ChangeKind))
   shutdownSignal <- newEmptyTMVarIO
@@ -727,79 +781,112 @@ runDevCommand ctx opts = do
   _ <- installHandler sigINT (Catch triggerShutdown) Nothing
   _ <- installHandler sigTERM (Catch triggerShutdown) Nothing
 
-  logInfo
-    ( "Starting laravel-hs dev outer HTTP gate on http://"
-        <> rtCfg.rtHost
-        <> ":"
-        <> T.pack (show rtCfg.rtPort)
-        <> " (target "
-        <> ctx.projLibTarget
-        <> ")"
-    )
+  mViteStartErr <-
+    if shouldRunVite
+      then do
+        spawnRes <- try @SomeException (spawnViteChild ctx rtCfg)
+        case spawnRes of
+          Left ex -> do
+            logInfo ("Failed to start Vite child process: " <> T.pack (show ex))
+            pure (Just (ExitFailure 1))
+          Right vc -> do
+            atomically (writeTVar viteChildVar (Just vc))
+            pure Nothing
+      else pure Nothing
 
-  let warpSettings =
-        Warp.setPort rtCfg.rtPort $
-          Warp.setHost (fromString (T.unpack rtCfg.rtHost)) Warp.defaultSettings
+  case mViteStartErr of
+    Just failCode -> pure failCode
+    Nothing -> do
+      logInfo
+        ( "Starting laravel-hs dev outer HTTP gate on http://"
+            <> rtCfg.rtHost
+            <> ":"
+            <> T.pack (show rtCfg.rtPort)
+            <> " (target "
+            <> ctx.projLibTarget
+            <> ")"
+        )
 
-      shutdownAll = do
-        atomically $
-          modifyTVar' stateVar (\s -> s {reloadStatus = ShuttingDown})
-        drainOuterInFlight (min 3_000_000 rtCfg.rtDrainTimeoutUs) outerInFlightVar
-        withMVar reloadLock $ \_ -> do
-          mChild <- readTVarIO childVar
-          case mChild of
-            Nothing -> pure ()
-            Just ch -> do
-              stopGhciChild ch
-              atomically (writeTVar childVar Nothing)
+      let warpSettings =
+            Warp.setPort rtCfg.rtPort $
+              Warp.setHost (fromString (T.unpack rtCfg.rtHost)) Warp.defaultSettings
 
-  withManager $ \fsMgr -> do
-    let appDir = ctx.projRoot </> "app"
-        viewsDir = ctx.projRoot </> "resources" </> "views"
+          shutdownAll = do
+            atomically $
+              modifyTVar' stateVar (\s -> s {reloadStatus = ShuttingDown})
+            drainOuterInFlight (min 3_000_000 rtCfg.rtDrainTimeoutUs) outerInFlightVar
+            mVite <- readTVarIO viteChildVar
+            case mVite of
+              Nothing -> pure ()
+              Just vc -> do
+                stopViteChild vc
+                atomically $ do
+                  writeTVar viteChildVar Nothing
+                  writeTVar viteReadyVar False
+            withMVar reloadLock $ \_ -> do
+              mChild <- readTVarIO childVar
+              case mChild of
+                Nothing -> pure ()
+                Just ch -> do
+                  stopGhciChild ch
+                  atomically (writeTVar childVar Nothing)
 
-        recordEvent :: Event -> IO ()
-        recordEvent ev =
-          case classifyWatchedPath ctx.projRoot (eventPath ev) of
-            Nothing -> pure ()
-            Just kind -> do
-              nowNs <- getMonotonicTimeNSec
-              atomically $
-                modifyTVar' pendingChangesVar $ \mCur ->
-                  case mCur of
-                    Nothing -> Just (nowNs, Set.singleton kind)
-                    Just (firstNs, ks) -> Just (firstNs, Set.insert kind ks)
+      withManager $ \fsMgr -> do
+        let appDir = ctx.projRoot </> "app"
+            viewsDir = ctx.projRoot </> "resources" </> "views"
 
-    hasApp <- doesDirectoryExist appDir
-    when hasApp (void (watchTree fsMgr appDir (const True) recordEvent))
-    hasViews <- doesDirectoryExist viewsDir
-    when hasViews (void (watchTree fsMgr viewsDir (const True) recordEvent))
-    void (watchDir fsMgr ctx.projRoot (const True) recordEvent)
+            recordEvent :: Event -> IO ()
+            recordEvent ev =
+              case classifyWatchedPath ctx.projRoot (eventPath ev) of
+                Nothing -> pure ()
+                Just kind -> do
+                  nowNs <- getMonotonicTimeNSec
+                  atomically $
+                    modifyTVar' pendingChangesVar $ \mCur ->
+                      case mCur of
+                        Nothing -> Just (nowNs, Set.singleton kind)
+                        Just (firstNs, ks) -> Just (firstNs, Set.insert kind ks)
 
-    bootAsync <- async $
-      withMVar reloadLock $ \_ ->
-        spawnAndBootChild ctx rtCfg stateVar childVar
+        hasApp <- doesDirectoryExist appDir
+        when hasApp (void (watchTree fsMgr appDir (const True) recordEvent))
+        hasViews <- doesDirectoryExist viewsDir
+        when hasViews (void (watchTree fsMgr viewsDir (const True) recordEvent))
+        void (watchDir fsMgr ctx.projRoot (const True) recordEvent)
 
-    watcherAsync <- async $
-      debounceLoop pendingChangesVar $ \firstEventNs kinds ->
-        withMVar reloadLock $ \_ -> do
-          latestRtCfg <- resolveRuntimeConfig ctx opts
-          handleChangeBatch ctx latestRtCfg stateVar childVar firstEventNs kinds
+        viteMonitorAsync <-
+          async $ do
+            mVite <- readTVarIO viteChildVar
+            case mVite of
+              Nothing -> pure ()
+              Just vc ->
+                monitorViteChild vc rtCfg viteReadyVar stateVar exitCodeVar shutdownSignal
 
-    let cleanup = do
-          cancel watcherAsync
-          cancel bootAsync
-          shutdownAll
-          logInfo "Development server stopped cleanly."
+        bootAsync <- async $
+          withMVar reloadLock $ \_ ->
+            spawnAndBootChild ctx rtCfg stateVar childVar
 
-        runHttpServer =
-          Warp.runSettings
-            warpSettings
-            (outerGateApp stateVar outerInFlightVar rtCfg.rtDrainTimeoutUs viteReady)
+        watcherAsync <- async $
+          debounceLoop pendingChangesVar $ \firstEventNs kinds ->
+            withMVar reloadLock $ \_ -> do
+              latestRtCfg <- resolveRuntimeConfig ctx opts
+              handleChangeBatch ctx latestRtCfg stateVar childVar firstEventNs kinds
 
-    finally
-      (race_ runHttpServer (atomically (takeTMVar shutdownSignal)))
-      cleanup
-  pure ExitSuccess
+        let cleanup = do
+              cancel viteMonitorAsync
+              cancel watcherAsync
+              cancel bootAsync
+              shutdownAll
+              logInfo "Development server stopped cleanly."
+
+            runHttpServer =
+              Warp.runSettings
+                warpSettings
+                (outerGateApp stateVar outerInFlightVar rtCfg.rtDrainTimeoutUs viteReadyVar)
+
+        finally
+          (race_ runHttpServer (atomically (takeTMVar shutdownSignal)))
+          cleanup
+      readTVarIO exitCodeVar
 
 debounceLoop ::
   TVar (Maybe (Word64, Set ChangeKind)) -> (Word64 -> Set ChangeKind -> IO ()) -> IO ()
@@ -817,18 +904,171 @@ debounceLoop pendingVar onBatch = forever $ do
       onBatch firstNs kinds `catch` \(ex :: SomeException) ->
         logInfo ("Reload worker caught exception: " <> T.pack (show ex))
 
-spawnGhciChild :: ProjectContext -> IO GhciChild
-spawnGhciChild ctx = do
-  let cp =
-        ( proc
-            "sh"
-            [ "-c"
-            , "exec cabal repl \"$1\" --repl-options=-v1 --repl-options=+RTS --repl-options=-T --repl-options=-RTS 2>&1"
-            , "--"
-            , T.unpack ctx.projLibTarget
-            ]
+spawnViteChild :: ProjectContext -> RuntimeDevConfig -> IO ViteChild
+spawnViteChild ctx rtCfg = do
+  baseEnv <- getEnvironment
+  let (vHost, vPort) = parseHostPortFromUrl rtCfg.rtViteUrl
+      childEnv = buildDevChildEnv baseEnv rtCfg.rtViteUrl rtCfg.rtHost rtCfg.rtPort
+      cp =
+        (proc "npm" ["run", "dev", "--", "--host", vHost, "--port", show vPort, "--strictPort"])
+          { cwd = Just ctx.projRoot
+          , env = Just childEnv
+          , std_in = NoStream
+          , std_out = CreatePipe
+          , std_err = CreatePipe
+          , create_group = True
+          }
+  (_, mOut, mErr, ph) <- createProcess cp
+  hOut <- maybe (fail "Missing Vite stdout handle") pure mOut
+  hErr <- maybe (fail "Missing Vite stderr handle") pure mErr
+  hSetBuffering hOut LineBuffering
+  hSetBuffering hErr LineBuffering
+  mPid <- getPid ph
+  let vPid = maybe 0 fromIntegral mPid
+  outReader <- async (pumpViteHandle hOut)
+  errReader <- async (pumpViteHandle hErr)
+  pure
+    ViteChild
+      { viteProc = ph
+      , vitePid = vPid
+      , viteOut = hOut
+      , viteErr = hErr
+      , viteOutReader = outReader
+      , viteErrReader = errReader
+      }
+
+pumpViteHandle :: Handle -> IO ()
+pumpViteHandle h = loop `catch` \(_ :: SomeException) -> pure ()
+  where
+    loop = do
+      eof <- hIsEOF h
+      unless eof $ do
+        line <- T.pack <$> hGetLine h
+        logVite line
+        loop
+
+monitorViteChild ::
+  ViteChild ->
+  RuntimeDevConfig ->
+  TVar Bool ->
+  TVar SupervisorState ->
+  TVar ExitCode ->
+  TMVar () ->
+  IO ()
+monitorViteChild vc rtCfg viteReadyVar stateVar exitCodeVar shutdownSignal = do
+  let (vHost, vPort) = parseHostPortFromUrl rtCfg.rtViteUrl
+      pollReadiness :: Int -> IO Bool
+      pollReadiness attemptsLeft
+        | attemptsLeft <= 0 = do
+            failVite
+              ( "Vite 6 child failed to bind "
+                  <> rtCfg.rtViteUrl
+                  <> " within 15.0s; shutting down dev server."
+              )
+            pure False
+        | otherwise = do
+            mExit <- getProcessExitCode vc.viteProc
+            case mExit of
+              Just rc -> do
+                st <- readTVarIO stateVar
+                unless (st.reloadStatus == ShuttingDown) $
+                  failVite
+                    ( "Vite 6 child exited prematurely with "
+                        <> renderExitCode rc
+                        <> " before becoming ready on "
+                        <> rtCfg.rtViteUrl
+                        <> " (check whether the port is already in use under strictPort: true); shutting down dev server."
+                    )
+                pure False
+              Nothing -> do
+                ready <- checkTcpReady vHost vPort
+                if ready
+                  then do
+                    atomically (writeTVar viteReadyVar True)
+                    logInfo ("Vite 6 HMR ready on " <> rtCfg.rtViteUrl)
+                    pure True
+                  else do
+                    threadDelay 100_000
+                    pollReadiness (attemptsLeft - 1)
+  isReady <- pollReadiness (150 :: Int)
+  when isReady $ do
+    rc <- waitForProcess vc.viteProc
+    st <- readTVarIO stateVar
+    atomically (writeTVar viteReadyVar False)
+    unless (st.reloadStatus == ShuttingDown) $
+      failVite
+        ( "Vite 6 child exited unexpectedly with "
+            <> renderExitCode rc
+            <> "; shutting down dev server."
         )
-          { cwd = Just ctx.projCabalProjectRoot
+  where
+    failVite msg = do
+      logInfo msg
+      atomically $ do
+        writeTVar viteReadyVar False
+        writeTVar exitCodeVar (ExitFailure 1)
+        void (tryPutTMVar shutdownSignal ())
+
+    renderExitCode ExitSuccess = "exit code 0"
+    renderExitCode (ExitFailure n) = "exit code " <> T.pack (show n)
+
+checkTcpReady :: String -> Int -> IO Bool
+checkTcpReady host port = do
+  res <- try @SomeException $ do
+    let hints = defaultHints {addrSocketType = Stream}
+    addrs <- getAddrInfo (Just hints) (Just host) (Just (show port))
+    case addrs of
+      [] -> pure False
+      (addr : _) ->
+        bracket (openSocket addr) close $ \sock -> do
+          connect sock (addrAddress addr)
+          pure True
+  case res of
+    Right True -> pure True
+    _ -> pure False
+
+stopViteChild :: ViteChild -> IO ()
+stopViteChild vc = do
+  mExit <- getProcessExitCode vc.viteProc
+  case mExit of
+    Just _ -> pure ()
+    Nothing -> do
+      when (vc.vitePid > 0) $
+        void (try @SomeException (signalProcessGroup sigTERM (fromIntegral vc.vitePid)))
+      exitedTerm <- waitForExitWithTimeout vc.viteProc 2_000_000
+      unless exitedTerm $ do
+        when (vc.vitePid > 0) $
+          void (try @SomeException (signalProcessGroup sigKILL (fromIntegral vc.vitePid)))
+        void (try @SomeException (terminateProcess vc.viteProc))
+      void (try @SomeException (waitForProcess vc.viteProc))
+  void (try @SomeException (hClose vc.viteOut))
+  void (try @SomeException (hClose vc.viteErr))
+  void (try @SomeException (cancel vc.viteOutReader))
+  void (try @SomeException (cancel vc.viteErrReader))
+
+spawnGhciChild :: ProjectContext -> RuntimeDevConfig -> IO GhciChild
+spawnGhciChild ctx rtCfg = do
+  baseEnv <- getEnvironment
+  hasProjFile <- doesFileExist (ctx.projCabalProjectRoot </> "cabal.project")
+  let childEnv = buildDevChildEnv baseEnv rtCfg.rtViteUrl rtCfg.rtHost rtCfg.rtPort
+      (shellCmd, shellArgs) =
+        if hasProjFile
+          then
+            ( "exec cabal repl --project-file=\"$2\" --builddir=\"$3\" \"$1\" --repl-options=-v1 --repl-options=+RTS --repl-options=-T --repl-options=-RTS 2>&1"
+            ,
+              [ T.unpack ctx.projLibTarget
+              , ctx.projCabalProjectRoot </> "cabal.project"
+              , ctx.projCabalProjectRoot </> "dist-newstyle"
+              ]
+            )
+          else
+            ( "exec cabal repl \"$1\" --repl-options=-v1 --repl-options=+RTS --repl-options=-T --repl-options=-RTS 2>&1"
+            , [T.unpack ctx.projLibTarget]
+            )
+      cp =
+        (proc "sh" (["-c", shellCmd, "--"] <> shellArgs))
+          { cwd = Just ctx.projRoot
+          , env = Just childEnv
           , std_in = CreatePipe
           , std_out = CreatePipe
           , std_err = Inherit
@@ -904,7 +1144,8 @@ spawnAndBootChild ::
 spawnAndBootChild ctx rtCfg stateVar childVar = do
   tStart <- getMonotonicTimeNSec
   atomically $ modifyTVar' stateVar (\s -> s {reloadStatus = Booting})
-  ch0 <- spawnGhciChild ctx
+  ch0 <- spawnGhciChild ctx rtCfg
+  atomically (writeTVar childVar (Just ch0))
   bootLines <- sendGhciAndRead ch0 (":set prompt \"" <> promptSentinel <> "\\n\"")
   _ <- sendGhciAndRead ch0 ":set prompt-cont \"\""
   ghcPidFound <- findLeafGhcPid ch0.childPid
@@ -1303,12 +1544,13 @@ parseReloadOutcome ls =
           }
     parseObj _ = fail "Expected JSON object from devReloadJson"
 
-outerGateApp :: TVar SupervisorState -> TVar Int -> Int -> Bool -> Wai.Application
-outerGateApp stateVar outerInFlightVar drainTimeoutUs viteReady req respond =
+outerGateApp :: TVar SupervisorState -> TVar Int -> Int -> TVar Bool -> Wai.Application
+outerGateApp stateVar outerInFlightVar drainTimeoutUs viteReadyVar req respond =
   case (Wai.requestMethod req, Wai.pathInfo req) of
     (m, ["__dev", "reload-status"])
       | m == methodGet -> do
           st <- readTVarIO stateVar
+          viteReady <- readTVarIO viteReadyVar
           mStats <-
             if st.innerPort > 0
               then fetchInnerStats st.innerPort
@@ -1619,4 +1861,9 @@ formatMs = T.pack . printf "%.1f"
 logInfo :: Text -> IO ()
 logInfo msg = do
   BS8.hPutStrLn stderr (TE.encodeUtf8 ("[dev] " <> msg))
+  hFlush stderr
+
+logVite :: Text -> IO ()
+logVite msg = do
+  BS8.hPutStrLn stderr (TE.encodeUtf8 ("[vite] " <> msg))
   hFlush stderr

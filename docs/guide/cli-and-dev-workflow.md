@@ -1,33 +1,54 @@
 ---
-description: Use the laravel-hs CLI to list commands, run the supervised GHCi reload server, handle compile errors, and evaluate expressions in tinker.
+description: Use the laravel-hs CLI to scaffold projects, run dual GHCi and Vite 6 supervision, generate modules, evaluate expressions in tinker, and verify starter skills.
 ---
 
 # CLI and dev workflow
 
-`exe:laravel-hs` (packaged in `packages/laravel-hs-cli`) provides the daily command-line surface for Stage 1 workspaces without depending on `starter/` or requiring external file-watching binaries such as `ghcid`, `entr`, or `watchexec`.
+`exe:laravel-hs` (packaged in `packages/laravel-hs-cli`) provides the complete Stage 1 daily command-line surface without depending on `starter/` or requiring external file-watching binaries such as `ghcid`, `entr`, or `watchexec`.
 
 ## Shipped commands
 
-Run `cabal run exe:laravel-hs -- list` (or `laravel-hs list --json`) from the repository root or from inside `starter/`:
+Run `cabal run -v0 exe:laravel-hs -- list` (or `laravel-hs list --json`) from the repository root or from inside `starter/`:
 
 | Command | Scope | Description |
 | --- | --- | --- |
+| `laravel-hs new <dir> [OPTIONS]` | Workspace | Scaffolds a complete MIT-licensed full-stack project with Haskell, Vue 3 + Vite 6, Hamlet views, SQL migrations, tests, and `.agents/skills/`. |
+| `laravel-hs dev [OPTIONS]` | Workspace | Supervises the GHCi reload server and Vite 6 HMR together behind one persistent outer HTTP gate. |
+| `laravel-hs tinker [OPTIONS]` | Workspace | Opens an interactive `cabal repl` session over the project library or evaluates a single expression with `--eval`. |
+| `laravel-hs make:controller <Name> [--resource] [--html]` | Workspace | Generates a typed `WebM`/`AppM` controller under `app/Http/Controllers/`. |
+| `laravel-hs make:request <Name>` | Workspace | Generates a `HasContract`/`ViaContract` request DTO (with `Patch Text`) under `app/Http/Requests/`. |
+| `laravel-hs make:model <Name> [--group <Group>] [--migration]` | Workspace | Generates a cohesive Persistent model group (or a non-destructive `.draft.hs` snippet for an existing group) and optional SQL migration. |
+| `laravel-hs make:job <Name>` | Workspace | Generates a versioned ID-based background job module under `app/Jobs/`. |
+| `laravel-hs skills:check [--root DIR] [--json]` | Workspace | Validates `.agents/skills/*/SKILL.md` against real paths, exposed Cabal modules, live CLI commands, and forbidden-token rules. |
 | `laravel-hs list [--json]` | Workspace + Project | Lists available workspace, project, and extension commands with `schemaVersion: 1` canonical JSON output. |
 | `laravel-hs version [--json]` | Workspace | Prints the `laravel-hs` CLI version. |
-| `laravel-hs dev [OPTIONS]` | Workspace | Runs the supervised GHCi reload server behind a persistent outer HTTP gate. |
-| `laravel-hs tinker [OPTIONS]` | Workspace | Opens an interactive `cabal repl` session over the project library or evaluates a single expression with `--eval`. |
 | `laravel-hs route:list [--json]` | Project | Prints declared Servant routes and mounted WAI sub-applications. |
-| `laravel-hs contract:generate [--check] [--out DIR]` | Project | Generates TypeScript contracts and route helpers or checks for drift (exit code `3`). |
+| `laravel-hs contract:generate [--check] [--json] [--out DIR]` | Project | Generates TypeScript contracts and route helpers or checks for drift (exit code `3`). |
+| `laravel-hs migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft` | Project | Applies SQL migrations, inspects history, checks live PostgreSQL schema drift (exit code `4`), and drafts review SQL. |
 
 All workspace commands accept `--project <dir>` (or `LARAVEL_HS_PROJECT_DIR`) to target a specific application directory explicitly.
 
-## Supervised GHCi reload server (`laravel-hs dev`)
+## Project scaffolding (`laravel-hs new`)
 
-`laravel-hs dev` pairs the reusable `Laravel.Core.Dev` and `Laravel.Core.Dev.BootStore` runtime in `packages/laravel-hs-core` with an outer Warp HTTP gate, an `fsnotify` watcher, and a piped GHCi supervisor in its own POSIX process group.
+`laravel-hs new` emits a deterministic UTF-8 LF-only application layout mirroring `starter/` without cloning remote templates or requiring network access:
+
+```sh
+# Scaffold a standalone project pinned to the release source-repository-package
+cabal run -v0 exe:laravel-hs -- new ./my-blog --json
+
+# Scaffold a local workspace project pinned to this checkout and its freeze constraints
+cabal run -v0 exe:laravel-hs -- new /tmp/smoke-blog --framework-path "$PWD" --json
+```
+
+`laravel-hs new` validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`, rejecting `--`, trailing hyphens, uppercase characters, underscores, and reserved package names) and refuses to overwrite existing regular files or non-empty directories without `--force`, exiting with code `2` before writing any files.
+
+## Dual GHCi + Vite 6 supervisor (`laravel-hs dev`)
+
+`laravel-hs dev` pairs the reusable `Laravel.Core.Dev` and `Laravel.Core.Dev.BootStore` runtime in `packages/laravel-hs-core` with an outer Warp HTTP gate, an `fsnotify` watcher, a piped GHCi supervisor, and a Vite 6 child process (`npm run dev`), each running in its own POSIX process group.
 
 ```sh
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
-cabal run exe:laravel-hs -- dev --no-vite --port 3000
+cabal run -v0 exe:laravel-hs -- dev --port 3000 --vite-url http://127.0.0.1:5173
 ```
 
 ### Supported flags
@@ -36,21 +57,23 @@ cabal run exe:laravel-hs -- dev --no-vite --port 3000
 | --- | --- | --- |
 | `--host <addr>` | `127.0.0.1` | Outer HTTP gate bind address. |
 | `--port <port>` | `PORT` or `3000` | Outer HTTP gate TCP port. |
-| `--vite-url <url>` | `VITE_DEV_SERVER_URL` or `http://127.0.0.1:5173` | Target Vite HMR origin (full Vite child supervision arrives in Square 1.7b). |
+| `--vite-url <url>` | `VITE_DEV_SERVER_URL` or `http://127.0.0.1:5173` | Vite 6 HMR origin passed to both Vite and the Haskell server. |
 | `--on-error <pause\|serve-stale>` | `DEV_ON_COMPILE_ERROR` or `pause` | Controls HTTP behavior when a reload fails to compile. |
 | `--no-vite` | `false` | Skips Vite child supervision and runs the GHCi reload supervisor alone. |
 | `--drain-timeout-ms <ms>` | `5000` | In-flight request drain budget during rebuilds and shutdown. |
 | `--project <dir>` | Auto-discovered | Explicit project directory override. |
 
-When `--no-vite` is passed or the project directory does not contain `package.json` and `vite.config.ts`, `laravel-hs dev` logs a `[dev]` notice on `stderr`, sets `viteReady: false` in `/__dev/reload-status`, and runs the GHCi reload loop cleanly.
+When Vite is enabled, `laravel-hs dev` streams Vite stdout and stderr prefixed with `[vite] ` to parent `stderr`, polls TCP readiness on the configured Vite host and port for up to `15 s`, and sets `viteReady: true` in `GET /__dev/reload-status`. If Vite exits non-zero (for example, when port `5173` is already occupied under `strictPort: true`) or fails to bind within `15 s`, the supervisor logs the exact failure to `stderr`, shuts down the GHCi process group cleanly, and exits with code `1`.
+
+When `--no-vite` is passed or the project directory does not contain `package.json` and `vite.config.ts`, `laravel-hs dev` logs a `[dev]` notice on `stderr`, sets `viteReady: false`, and runs the GHCi reload loop alone.
 
 ### File classification and reload modes
 
 - **`app/**/*.hs`**: triggers `:reload` followed by `Dev.devReloadJson`. Compatible controller or domain edits swap the inner `IORef Wai.Application` while keeping the PostgreSQL connection pool alive (`poolRevision` does not change). Changes to Persistent `EntityDef` declarations flip the schema fingerprint and trigger a `DrainedRebuild` that drains in-flight requests, releases the prior `ResourceScope`, rebuilds the pool, and increments `poolRevision`.
-- **`resources/views/**/*.hamlet`**: triggers `:reload` by default. When `DEV_RUNTIME_TEMPLATES=1` is set in `Development`, Hamlet edits advance generation directly without recompiling Haskell modules.
+- **`resources/views/**/*.hamlet`**: triggers `:reload` by default so GHC recompiles only the affected `Views.*` module. When `DEV_RUNTIME_TEMPLATES=1` is set in `Development`, Hamlet edits advance generation directly without recompiling Haskell modules (`0` modules recompiled). Startup in `Production` rejects `DEV_RUNTIME_TEMPLATES=1` with `UnsafeProductionDefault`.
 - **`.env`**: invokes `Dev.devReloadJson` without recompiling Haskell modules. When `ConfigFingerprint` changes (for example, changing `DB_POOL_MAX`), the runtime performs a `DrainedRebuild` and increments `poolRevision`.
 - **`*.cabal` or `BootStore` recompilation**: shuts down the child GHCi session cleanly (`Dev.devShutdown` and `:quit`) and starts a fresh GHCi child so `Foreign.Store` layouts do not drift.
-- **`resources/js/**`, `resources/css/**`, `dist-newstyle/**`, `.git/**`, and editor swap files (`.swp`, `~`, `.tmp`, `.bak`)**: ignored by the GHCi watcher.
+- **`resources/js/**`, `resources/css/**`, `dist-newstyle/**`, `.git/**`, and editor swap files (`.swp`, `~`, `.tmp`, `.bak`)**: ignored by the GHCi watcher; Vite 6 handles frontend HMR directly.
 
 ### Inspection endpoints and `X-Laravel-Hs-Reload` headers
 
@@ -76,7 +99,20 @@ Every proxied or error response carries an explicit `X-Laravel-Hs-Reload` header
 
 ### Clean signal teardown
 
-Sending `SIGINT` (<kbd>Ctrl</kbd>+<kbd>C</kbd>) or `SIGTERM` marks the gate `ShuttingDown`, drains in-flight requests, calls `Dev.devShutdown` and `:quit` inside GHCi, terminates the child POSIX process group if needed, and exits with code `0`, leaving zero orphan `ghc` processes and zero residual PostgreSQL sessions.
+Sending `SIGINT` (<kbd>Ctrl</kbd>+<kbd>C</kbd>) or `SIGTERM` marks the gate `ShuttingDown`, drains in-flight requests, terminates the Vite POSIX process group, calls `Dev.devShutdown` and `:quit` inside GHCi with process-group fallback cleanup, and exits with code `0`. Zero orphan `ghc` processes, zero orphan `node`/`vite` processes, and zero residual PostgreSQL sessions remain.
+
+## Code generators (`make:*`)
+
+All four generators validate PascalCase Haskell identifiers (`^[A-Z][A-Za-z0-9_']*$`), refuse to overwrite existing files without `--force` (exiting with code `2`), emit Fourmolu-clean and `-Werror`-clean Haskell, and print exact `.cabal`, route, and application registration snippets (or structured JSON on `--json`):
+
+```sh
+cabal run -v0 exe:laravel-hs -- make:controller Comments --resource --html
+cabal run -v0 exe:laravel-hs -- make:request StoreComment
+cabal run -v0 exe:laravel-hs -- make:model Comment --group Publishing --migration
+cabal run -v0 exe:laravel-hs -- make:job SendCommentDigest
+```
+
+When `make:model --group <Group>` targets an existing cohesive model module such as `app/Models/Publishing.hs`, the generator writes a non-destructive `app/Models/<Group>.<Name>.draft.hs` review snippet instead of overwriting hand-edited model code. With `--migration`, it shares `Laravel.Cli.Migrate.nextMigrationFilename` to create a sequential or timestamped draft SQL file.
 
 ## Interactive and scripted REPL (`laravel-hs tinker`)
 
@@ -84,15 +120,15 @@ Sending `SIGINT` (<kbd>Ctrl</kbd>+<kbd>C</kbd>) or `SIGTERM` marks the gate `Shu
 
 ```sh
 # Start an interactive REPL session
-cabal run exe:laravel-hs -- tinker
+cabal run -v0 exe:laravel-hs -- tinker
 
 # Evaluate a pure domain expression offline (PostgreSQL stopped or unreachable)
 DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:1/unreachable" \
-  cabal run exe:laravel-hs -- tinker --eval 'Domain.Posts.mkPostTitle "Shipping Stage 1"'
+  cabal run -v0 exe:laravel-hs -- tinker --eval 'Domain.Posts.mkPostTitle "Shipping Stage 1"'
 
 # Run a bracket-scoped PostgreSQL query that releases all connections on exit
 DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test" \
-  cabal run exe:laravel-hs -- tinker --eval 'Dev.runTinkerTx (pure (42 :: Int))'
+  cabal run -v0 exe:laravel-hs -- tinker --eval 'Dev.runTinkerTx (pure (42 :: Int))'
 ```
 
 Inside `starter/app/Dev.hs` (re-exported by `Application`), three bracket-scoped helpers wrap `Laravel.Core.Lifecycle.withResourceScope` with a two-connection development pool:
@@ -102,3 +138,13 @@ Inside `starter/app/Dev.hs` (re-exported by `Application`), three bracket-scoped
 - `Dev.runTinkerTx :: TxM a -> IO a`
 
 Because cleanup runs inside `withResourceScope`, normal returns, synchronous exceptions, and asynchronous cancellations (`Async.cancel`) all close every pooled connection and leave zero residual rows in `pg_stat_activity`.
+
+## Starter `.agents/skills/` and `skills:check`
+
+Both `starter/.agents/skills/` and every project created by `laravel-hs new` include six concise skill guides (`appm-and-txm`, `models-and-queries`, `routes-and-pages`, `contracts-and-ts`, `migrations-and-schema`, and `testing-and-cli`). Verify them mechanically in local workflows and CI:
+
+```sh
+cabal run -v0 exe:laravel-hs -- skills:check --json
+```
+
+`skills:check` validates frontmatter, line limits (`<= 160` lines), relative file paths, exposed Haskell modules, live `laravel-hs` subcommands, and zero stale or forbidden tokens, exiting `0` when `findingCount` is `0` and `1` otherwise.

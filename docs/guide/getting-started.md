@@ -11,7 +11,7 @@ import { data } from '../.vitepress/workspace.data'
 Laravel Haskell is an MIT-licensed, Laravel-inspired web framework for Haskell. It is organized as a multi-package Cabal workspace at the repository root, with a reference application under `starter/`. This page takes you from a fresh checkout to a running server, a regenerated TypeScript contract, a live reload loop, and a REPL session.
 
 ::: info Project status
-Laravel Haskell is in **Stage 1** of its roadmap. Stage 0 passed all six architecture gates. Stage 1 has shipped the core packages, typed configuration and lifecycle, routing and contracts, the data layer and PostgreSQL test fixtures, SQL migrations with live catalog drift checks, the Inertia v3 plus Vue 3 starter and Hamlet/HTMX companion views, and the `dev` and `tinker` commands. Authentication, mail, uploads, Vite child supervision, and production drivers are planned for upcoming squares and stages. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
+Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped and verified). Stage 0 passed all six architecture gates, and Stage 1 ships the core packages, typed configuration and lifecycle, routing and contracts, the data layer and PostgreSQL test fixtures, SQL migrations with live catalog drift checks, the Inertia v3 plus Vue 3 starter and Hamlet/HTMX companion views, and the full `laravel-hs` CLI (`new`, dual GHCi + Vite 6 `dev`, `tinker`, `make:*`, `skills:check`, `route:list`, `contract:generate`, and `migrate*`). Authentication, mail delivery, file uploads, durable queue workers, and production drivers are planned for Stage 2 and Stage 3. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
 :::
 
 ## What you will build
@@ -100,7 +100,7 @@ export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_
 cabal test all --test-show-details=direct
 ```
 
-The Stage 1 evidence for Square 1.7a recorded 147 passing examples across the four default test suites with PostgreSQL running, and 127 examples with the PostgreSQL group skipped.
+The Stage 1 evidence for Square 1.7 recorded all default test suites passing with PostgreSQL running and with `--skip=Postgres`.
 
 ## Run the starter server
 
@@ -148,7 +148,7 @@ npm --prefix starter run typecheck
 npm --prefix starter run build
 ```
 
-For local Vite HMR during development (matching `VITE_DEV_SERVER_URL=http://127.0.0.1:5173` in `starter/.env.example`), run the Vite dev server in a separate terminal:
+For local development with both Haskell hot reload and Vite 6 HMR together, `laravel-hs dev` supervises GHCi and Vite 6 from one terminal (see [Start the reload loop](#start-the-reload-loop) below). You can also run Vite standalone in a separate terminal when running `exe:application` directly:
 
 ```sh
 npm --prefix starter run dev
@@ -165,7 +165,8 @@ The `laravel-hs` CLI ships in `packages/laravel-hs-cli`. Project commands are de
 ```sh
 cabal run -v0 exe:laravel-hs -- list
 cabal run -v0 exe:laravel-hs -- route:list
-cabal run -v0 exe:laravel-hs -- contract:generate --check
+cabal run -v0 exe:laravel-hs -- contract:generate --check --json
+cabal run -v0 exe:laravel-hs -- skills:check --json
 ```
 
 `route:list` prints every Servant route and mounted WAI sub-application with its surface (`inertia:page`, `web:redirect`, `api:json`, or `wai:mount`) and contract. `contract:generate --check` compares `starter/resources/js/generated/` against the Haskell source of truth and exits `3` if anything is stale. Type-check the generated files with the starter's TypeScript configuration:
@@ -179,11 +180,11 @@ npm --prefix starter run typecheck
 
 ## Start the reload loop
 
-Stop the starter server first so port `3000` is free, then run the supervised GHCi reload server:
+Stop the starter server first so port `3000` is free, then run the dual GHCi + Vite 6 supervisor (or add `--no-vite` for backend-only work):
 
 ```sh
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
-cabal run exe:laravel-hs -- dev --no-vite --port 3000
+cabal run -v0 exe:laravel-hs -- dev --port 3000 --vite-url http://127.0.0.1:5173
 ```
 
 Open `starter/app/Http/Controllers/Posts.hs`, change the success flash message in `update`, and save. The outer HTTP gate keeps port `3000` bound while GHCi recompiles the single changed module and swaps the inner application. Every response carries an `X-Laravel-Hs-Reload` header that names the generation it was served from:
@@ -205,6 +206,18 @@ cabal run exe:laravel-hs -- tinker --eval 'Domain.Posts.mkPostTitle "Shipping St
 ```
 
 For database work, `Dev.runTinker` and `Dev.runTinkerTx` run an `AppM` or `TxM` action against a scoped two-connection pool and close it before returning to the prompt.
+
+## Scaffold a fresh project or module
+
+Use `laravel-hs new` to create a standalone full-stack application, and use `make:controller`, `make:request`, `make:model`, and `make:job` to add modules without overwriting hand-edited files:
+
+```sh
+cabal run -v0 exe:laravel-hs -- new /tmp/my-blog --framework-path "$PWD"
+cabal run -v0 exe:laravel-hs -- --project /tmp/my-blog make:controller Comments --resource --html
+cabal run -v0 exe:laravel-hs -- --project /tmp/my-blog make:model Comment --group Publishing --migration
+```
+
+See [CLI and dev workflow](/guide/cli-and-dev-workflow) for all generator flags, JSON contracts, and `.agents/skills/` validation.
 
 ## Where to go next
 

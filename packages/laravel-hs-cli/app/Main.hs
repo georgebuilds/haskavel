@@ -4,6 +4,8 @@ import Data.Aeson (FromJSON (..), Value (..), withObject, (.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
@@ -19,12 +21,33 @@ import Laravel.Cli.Dev (
   runDevCommand,
  )
 import Laravel.Cli.Json (schemaVersion, writeCanonicalJson, writeCliJsonError)
+import Laravel.Cli.Make (
+  parseMakeControllerOptions,
+  parseMakeJobOptions,
+  parseMakeModelOptions,
+  parseMakeRequestOptions,
+  runMakeController,
+  runMakeJob,
+  runMakeModel,
+  runMakeRequest,
+ )
+import Laravel.Cli.New (
+  NewOptions (..),
+  newUsageText,
+  parseNewOptions,
+  runNewCommand,
+ )
 import Laravel.Cli.Project (
   ProjectContext (..),
   ProjectDiscoveryError (..),
   delegateToProjectCli,
   discoverProject,
   runProjectCliCaptureJson,
+ )
+import Laravel.Cli.Skills (
+  SkillsCheckOptions (..),
+  parseSkillsCheckOptions,
+  runSkillsCheckCommand,
  )
 import Laravel.Cli.Tinker (
   TinkerOptions (..),
@@ -60,6 +83,37 @@ workspaceEntries =
       , entrySummary = "List available workspace, project, and extension commands"
       }
   , CommandListEntry
+      { entryName = "make:controller"
+      , entryScope = ScopeWorkspace
+      , entrySummary = "Generate a typed controller module under app/Http/Controllers/"
+      }
+  , CommandListEntry
+      { entryName = "make:job"
+      , entryScope = ScopeWorkspace
+      , entrySummary = "Generate a versioned background job module under app/Jobs/"
+      }
+  , CommandListEntry
+      { entryName = "make:model"
+      , entryScope = ScopeWorkspace
+      , entrySummary =
+          "Generate a cohesive Persistent model (or non-destructive group draft) and optional migration"
+      }
+  , CommandListEntry
+      { entryName = "make:request"
+      , entryScope = ScopeWorkspace
+      , entrySummary = "Generate a ViaContract request DTO and validation stub under app/Http/Requests/"
+      }
+  , CommandListEntry
+      { entryName = "new"
+      , entryScope = ScopeWorkspace
+      , entrySummary = "Scaffold a new Laravel Haskell full-stack project"
+      }
+  , CommandListEntry
+      { entryName = "skills:check"
+      , entryScope = ScopeWorkspace
+      , entrySummary = "Validate .agents/skills/*/SKILL.md against real files, modules, and CLI commands"
+      }
+  , CommandListEntry
       { entryName = "tinker"
       , entryScope = ScopeWorkspace
       , entrySummary = "Start cabal repl over the project library with scoped DB helpers"
@@ -69,6 +123,16 @@ workspaceEntries =
       , entryScope = ScopeWorkspace
       , entrySummary = "Print the laravel-hs CLI version"
       }
+  ]
+
+defaultProjectCommandNames :: [Text]
+defaultProjectCommandNames =
+  [ "contract:generate"
+  , "migrate"
+  , "migrate:check-drift"
+  , "migrate:draft"
+  , "migrate:status"
+  , "route:list"
   ]
 
 main :: IO ()
@@ -100,6 +164,28 @@ runCli mProjectDir args =
         [] -> runList mProjectDir False
         ["--json"] -> runList mProjectDir True
         _ -> reportInvalidUsage ("Unsupported arguments for list: " <> T.unwords rest) ("--json" `elem` rest)
+    ("new" : rest) ->
+      case parseNewOptions rest of
+        Left errMsg ->
+          reportInvalidUsage errMsg ("--json" `elem` rest)
+        Right opts
+          | opts.newHelp -> do
+              TIO.putStr newUsageText
+              pure ExitSuccess
+          | otherwise -> runNewCommand opts
+    ("make:controller" : rest) ->
+      withParsedMake mProjectDir rest parseMakeControllerOptions runMakeController
+    ("make:request" : rest) ->
+      withParsedMake mProjectDir rest parseMakeRequestOptions runMakeRequest
+    ("make:model" : rest) ->
+      withParsedMake mProjectDir rest parseMakeModelOptions runMakeModel
+    ("make:job" : rest) ->
+      withParsedMake mProjectDir rest parseMakeJobOptions runMakeJob
+    ("skills:check" : rest) ->
+      case parseSkillsCheckOptions rest of
+        Left errMsg ->
+          reportInvalidUsage errMsg ("--json" `elem` rest)
+        Right opts -> runSkillsCheck mProjectDir opts
     ("dev" : rest) ->
       case parseDevOptions rest of
         Left errMsg ->
@@ -167,6 +253,57 @@ runCli mProjectDir args =
               TIO.hPutStrLn stderr ("Project discovery: " <> renderDiscoveryError discErr)
               pure (ExitFailure 2)
 
+withParsedMake ::
+  Maybe FilePath ->
+  [Text] ->
+  ([Text] -> Either Text opts) ->
+  (ProjectContext -> opts -> IO ExitCode) ->
+  IO ExitCode
+withParsedMake mProjectDir rest parser runner =
+  let wantsJson = "--json" `elem` rest
+   in case parser rest of
+        Left errMsg -> reportInvalidUsage errMsg wantsJson
+        Right opts -> do
+          discovered <- discoverProject mProjectDir
+          case discovered of
+            Right ctx -> runner ctx opts
+            Left discErr -> reportDiscoveryFailure wantsJson discErr
+
+runSkillsCheck :: Maybe FilePath -> SkillsCheckOptions -> IO ExitCode
+runSkillsCheck mProjectDir opts = do
+  let discoveryHint = maybe mProjectDir Just opts.scRoot
+  discovered <- discoverProject discoveryHint
+  case (opts.scRoot, discovered) of
+    (Just explicitRoot, Right ctx) -> do
+      knownCmds <- resolveKnownCommands (Just ctx)
+      runSkillsCheckCommand explicitRoot knownCmds opts
+    (Just explicitRoot, Left _) -> do
+      knownCmds <- resolveKnownCommands Nothing
+      runSkillsCheckCommand explicitRoot knownCmds opts
+    (Nothing, Right ctx) -> do
+      knownCmds <- resolveKnownCommands (Just ctx)
+      runSkillsCheckCommand ctx.projRoot knownCmds opts
+    (Nothing, Left discErr) ->
+      reportDiscoveryFailure opts.scJson discErr
+
+resolveKnownCommands :: Maybe ProjectContext -> IO (Set Text)
+resolveKnownCommands mCtx = do
+  let baseNames = Set.fromList (map (.entryName) workspaceEntries)
+  case mCtx of
+    Nothing ->
+      pure (Set.union baseNames (Set.fromList defaultProjectCommandNames))
+    Just ctx -> do
+      captured <- runProjectCliCaptureJson ctx ["list", "--json"]
+      case captured of
+        Right rawJson ->
+          case Aeson.eitherDecode @ProjectListPayload rawJson of
+            Right payload ->
+              pure (Set.union baseNames (Set.fromList (map (.entryName) payload.projectCommands)))
+            Left _ ->
+              pure (Set.union baseNames (Set.fromList defaultProjectCommandNames))
+        Left _ ->
+          pure (Set.union baseNames (Set.fromList defaultProjectCommandNames))
+
 runList :: Maybe FilePath -> Bool -> IO ExitCode
 runList mProjectDir asJson = do
   discovered <- discoverProject mProjectDir
@@ -228,6 +365,18 @@ reportInvalidUsage msg asJson =
     else do
       TIO.hPutStrLn stderr msg
       pure (ExitFailure 2)
+
+reportDiscoveryFailure :: Bool -> ProjectDiscoveryError -> IO ExitCode
+reportDiscoveryFailure asJson discErr =
+  if asJson
+    then do
+      writeCliJsonError
+        "ProjectNotFound"
+        (Aeson.object ["message" .= renderDiscoveryError discErr])
+      pure (ExitFailure 1)
+    else do
+      TIO.hPutStrLn stderr ("Project discovery failed: " <> renderDiscoveryError discErr)
+      pure (ExitFailure 1)
 
 renderDiscoveryError :: ProjectDiscoveryError -> Text
 renderDiscoveryError err =

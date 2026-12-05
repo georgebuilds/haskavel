@@ -383,7 +383,11 @@ starterDevHooks =
         acquireExtensions starterExtensions coreCfg scope
         pure resources
     , devBuildAppEnv = buildStarterAppEnv
-    , devBuildWaiApp = mkStarterWaiApp
+    , devBuildWaiApp = \env -> do
+        res <- loadStarterConfig starterExtensions
+        case res of
+          Right starterCfg -> mkStarterWaiAppFromConfig env starterCfg
+          Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
     , devDrainTimeoutUs = 5_000_000
     }
 
