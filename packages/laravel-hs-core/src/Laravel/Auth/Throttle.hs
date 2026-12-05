@@ -11,6 +11,7 @@ module Laravel.Auth.Throttle (
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO, stateTVar)
 import Control.Monad (void)
+import Control.Monad.Reader (runReaderT)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -18,9 +19,18 @@ import Data.Pool (Pool, withResource)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime)
-import Database.Persist.Sql (SqlBackend)
+import Database.Persist.Sql (
+  Single (..),
+  SqlBackend,
+  rawExecute,
+  rawExecuteCount,
+  rawSql,
+  toPersistValue,
+ )
 import Database.PostgreSQL.Simple qualified as PG
 import Laravel.Auth.Tokens (TokenHash (..), hashTokenSha256)
+import Laravel.Config.Secret (DbDialect (..))
+import Laravel.Data.Sqlite (sqlBackendDialect)
 import Laravel.Data.Tx (extractSimpleConn)
 import Laravel.Services (Clock (..))
 
@@ -86,17 +96,72 @@ postgresLoginThrottle pool clock cfg =
         let windowStart = addUTCTime (negate cfg.windowSeconds) now
             ek = emailIpThrottleKey email mIp
             ik = ipThrottleKey mIp
-        withConn $ \conn -> do
-          emailDecision <- checkBucket conn ek cfg.maxEmailIpAttempts windowStart now
-          ipDecision <- checkBucket conn ik cfg.maxIpAttempts windowStart now
-          pure (combineDecisions emailDecision ipDecision)
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              emailDecision <- checkBucketPg conn ek cfg.maxEmailIpAttempts windowStart now
+              ipDecision <- checkBucketPg conn ik cfg.maxIpAttempts windowStart now
+              pure (combineDecisions emailDecision ipDecision)
+            DbSqlite -> do
+              emailDecision <- checkBucketSqlite backend ek cfg.maxEmailIpAttempts windowStart now
+              ipDecision <- checkBucketSqlite backend ik cfg.maxIpAttempts windowStart now
+              pure (combineDecisions emailDecision ipDecision)
     , recordLoginAttempt = \email mIp succeeded -> do
         now <- clock.nowUtc
         let ek = emailIpThrottleKey email mIp
             ik = ipThrottleKey mIp
-        withConn $ \conn ->
-          if succeeded
-            then do
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              if succeeded
+                then do
+                  void $
+                    PG.execute
+                      conn
+                      "DELETE FROM login_attempt WHERE throttle_key = ? AND succeeded = FALSE"
+                      (PG.Only ek)
+                  void $
+                    PG.execute
+                      conn
+                      "INSERT INTO login_attempt (throttle_key, attempted_at, succeeded) VALUES (?, ?, TRUE)"
+                      (ek, now)
+                else do
+                  void $
+                    PG.execute
+                      conn
+                      "INSERT INTO login_attempt (throttle_key, attempted_at, succeeded) VALUES (?, ?, FALSE), (?, ?, FALSE)"
+                      (ek, now, ik, now)
+            DbSqlite ->
+              if succeeded
+                then do
+                  runReaderT
+                    ( rawExecute
+                        "DELETE FROM login_attempt WHERE throttle_key = ? AND succeeded = 0"
+                        [toPersistValue ek]
+                    )
+                    backend
+                  runReaderT
+                    ( rawExecute
+                        "INSERT INTO login_attempt (throttle_key, attempted_at, succeeded) VALUES (?, ?, 1)"
+                        [toPersistValue ek, toPersistValue now]
+                    )
+                    backend
+                else
+                  runReaderT
+                    ( rawExecute
+                        "INSERT INTO login_attempt (throttle_key, attempted_at, succeeded) VALUES (?, ?, 0), (?, ?, 0)"
+                        [toPersistValue ek, toPersistValue now, toPersistValue ik, toPersistValue now]
+                    )
+                    backend
+    , clearLoginFailures = \email mIp -> do
+        now <- clock.nowUtc
+        let ek = emailIpThrottleKey email mIp
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
               void $
                 PG.execute
                   conn
@@ -107,38 +172,41 @@ postgresLoginThrottle pool clock cfg =
                   conn
                   "INSERT INTO login_attempt (throttle_key, attempted_at, succeeded) VALUES (?, ?, TRUE)"
                   (ek, now)
-            else do
-              void $
-                PG.execute
-                  conn
-                  "INSERT INTO login_attempt (throttle_key, attempted_at, succeeded) VALUES (?, ?, FALSE), (?, ?, FALSE)"
-                  (ek, now, ik, now)
-    , clearLoginFailures = \email mIp -> do
-        now <- clock.nowUtc
-        let ek = emailIpThrottleKey email mIp
-        withConn $ \conn -> do
-          void $
-            PG.execute
-              conn
-              "DELETE FROM login_attempt WHERE throttle_key = ? AND succeeded = FALSE"
-              (PG.Only ek)
-          void $
-            PG.execute
-              conn
-              "INSERT INTO login_attempt (throttle_key, attempted_at, succeeded) VALUES (?, ?, TRUE)"
-              (ek, now)
+            DbSqlite -> do
+              runReaderT
+                ( rawExecute
+                    "DELETE FROM login_attempt WHERE throttle_key = ? AND succeeded = 0"
+                    [toPersistValue ek]
+                )
+                backend
+              runReaderT
+                ( rawExecute
+                    "INSERT INTO login_attempt (throttle_key, attempted_at, succeeded) VALUES (?, ?, 1)"
+                    [toPersistValue ek, toPersistValue now]
+                )
+                backend
     , pruneOldAttempts = \retention -> do
         now <- clock.nowUtc
         let cutoff = addUTCTime (negate retention) now
-        withConn $ \conn ->
-          PG.execute conn "DELETE FROM login_attempt WHERE attempted_at < ?" (PG.Only cutoff)
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              PG.execute conn "DELETE FROM login_attempt WHERE attempted_at < ?" (PG.Only cutoff)
+            DbSqlite ->
+              runReaderT
+                ( rawExecuteCount
+                    "DELETE FROM login_attempt WHERE attempted_at < ?"
+                    [toPersistValue cutoff]
+                )
+                backend
     }
   where
-    withConn :: (PG.Connection -> IO a) -> IO a
-    withConn action = withResource pool (\backend -> extractSimpleConn backend >>= action)
+    withBackend :: (SqlBackend -> IO a) -> IO a
+    withBackend = withResource pool
 
-    checkBucket :: PG.Connection -> Text -> Int -> UTCTime -> UTCTime -> IO ThrottleDecision
-    checkBucket conn key maxAllowed windowStart now = do
+    checkBucketPg :: PG.Connection -> Text -> Int -> UTCTime -> UTCTime -> IO ThrottleDecision
+    checkBucketPg conn key maxAllowed windowStart now = do
       rows <-
         PG.query
           conn
@@ -147,6 +215,21 @@ postgresLoginThrottle pool clock cfg =
           IO [(Int, Maybe UTCTime)]
       case rows of
         [(cnt, mOldest)] -> pure (computeBucketDecision maxAllowed cfg.windowSeconds now cnt mOldest)
+        _ -> pure ThrottleAllowed
+
+    checkBucketSqlite :: SqlBackend -> Text -> Int -> UTCTime -> UTCTime -> IO ThrottleDecision
+    checkBucketSqlite backend key maxAllowed windowStart now = do
+      rows <-
+        runReaderT
+          ( rawSql
+              "SELECT count(*), min(attempted_at) FROM login_attempt WHERE throttle_key = ? AND succeeded = 0 AND attempted_at >= ?"
+              [toPersistValue key, toPersistValue windowStart]
+          )
+          backend ::
+          IO [(Single Int, Single (Maybe UTCTime))]
+      case rows of
+        [(Single cnt, Single mOldest)] ->
+          pure (computeBucketDecision maxAllowed cfg.windowSeconds now cnt mOldest)
         _ -> pure ThrottleAllowed
 
 inMemoryLoginThrottle :: Clock -> ThrottleConfig -> IO LoginThrottle

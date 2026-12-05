@@ -3,6 +3,7 @@ module Laravel.Cli.NewSpec (spec) where
 import Data.Aeson (Value (..), eitherDecode)
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString.Lazy.Char8 qualified as BL8
+import Data.Char (isHexDigit)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Laravel.Cli.New (
@@ -12,6 +13,7 @@ import Laravel.Cli.New (
   parseNewOptions,
   runNewCommand,
  )
+import Laravel.Config.Secret (DbDialect (..))
 import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
@@ -53,11 +55,26 @@ spec = describe "Laravel.Cli.New" $ do
           NewOptions
             { newTargetDir = "./my-blog"
             , newPackageName = Just "custom-blog"
+            , newDbDialect = DbSqlite
             , newFrameworkPath = Just "/repo"
             , newForce = True
             , newJson = True
             , newHelp = False
             }
+      parseNewOptions ["./pg-blog", "--db", "postgres"]
+        `shouldBe` Right
+          NewOptions
+            { newTargetDir = "./pg-blog"
+            , newPackageName = Nothing
+            , newDbDialect = DbPostgres
+            , newFrameworkPath = Nothing
+            , newForce = False
+            , newJson = False
+            , newHelp = False
+            }
+      case parseNewOptions ["./bad-blog", "--db", "mysql"] of
+        Left err -> err `shouldSatisfy` T.isInfixOf "Invalid --db"
+        Right other -> expectationFailure ("Expected invalid --db rejection, got: " <> show other)
 
   describe "runNewCommand safety and manifest emission" $ do
     it "rejects invalid package names and existing non-empty directories without --force (exit 2)" $ do
@@ -68,6 +85,7 @@ spec = describe "Laravel.Cli.New" $ do
             NewOptions
               { newTargetDir = badDir
               , newPackageName = Just "Invalid_Name"
+              , newDbDialect = DbSqlite
               , newFrameworkPath = Nothing
               , newForce = False
               , newJson = False
@@ -85,6 +103,7 @@ spec = describe "Laravel.Cli.New" $ do
             NewOptions
               { newTargetDir = existingDir
               , newPackageName = Just "existing-app"
+              , newDbDialect = DbSqlite
               , newFrameworkPath = Nothing
               , newForce = False
               , newJson = False
@@ -100,6 +119,7 @@ spec = describe "Laravel.Cli.New" $ do
             NewOptions
               { newTargetDir = regularFile
               , newPackageName = Just "file-app"
+              , newDbDialect = DbSqlite
               , newFrameworkPath = Nothing
               , newForce = True
               , newJson = False
@@ -115,6 +135,7 @@ spec = describe "Laravel.Cli.New" $ do
             NewOptions
               { newTargetDir = targetDir
               , newPackageName = Just "my-blog"
+              , newDbDialect = DbSqlite
               , newFrameworkPath = Just tmpDir
               , newForce = False
               , newJson = False
@@ -140,9 +161,17 @@ spec = describe "Laravel.Cli.New" $ do
                 Right (Object obj) -> do
                   KM.lookup "schemaVersion" obj `shouldBe` Just (Number 1)
                   KM.lookup "packageName" obj `shouldBe` Just (String "smoke-blog")
+                  KM.lookup "database" obj `shouldBe` Just (String "sqlite")
                 Right other -> expectationFailure ("Expected JSON object, got: " <> show other)
               doesFileExist (targetDir </> "smoke-blog.cabal") >>= (`shouldBe` True)
               doesFileExist (targetDir </> "cabal.project") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> ".env") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> ".env.example") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/.gitkeep") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/migrations/sqlite/0001_create_accounts_and_posts.sql")
+                >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/migrations/sqlite/0005_create_auth_sessions.sql")
+                >>= (`shouldBe` True)
               doesFileExist (targetDir </> "hie.yaml") >>= (`shouldBe` True)
               doesFileExist (targetDir </> "fourmolu.yaml") >>= (`shouldBe` True)
               doesFileExist (targetDir </> "app/Application.hs") >>= (`shouldBe` True)
@@ -156,3 +185,46 @@ spec = describe "Laravel.Cli.New" $ do
               cabalProj <- TIO.readFile (targetDir </> "cabal.project")
               cabalProj `shouldSatisfy` T.isInfixOf "source-repository-package"
               cabalProj `shouldSatisfy` T.isInfixOf "with-compiler: ghc-9.10.3"
+              cabalFile <- TIO.readFile (targetDir </> "smoke-blog.cabal")
+              cabalFile `shouldSatisfy` T.isInfixOf "database/migrations/sqlite/*.sql"
+              gitignore <- TIO.readFile (targetDir </> ".gitignore")
+              gitignore `shouldSatisfy` T.isInfixOf "database/*.sqlite-wal"
+              gitignore `shouldSatisfy` T.isInfixOf "database/*.migrate.lock"
+              dotEnv <- TIO.readFile (targetDir </> ".env")
+              dotEnv `shouldSatisfy` T.isInfixOf "DB_CONNECTION=sqlite"
+              dotEnv `shouldSatisfy` T.isInfixOf "DB_DATABASE=database/database.sqlite"
+              let secretLines = [T.drop 15 l | l <- T.lines dotEnv, "SESSION_SECRET=" `T.isPrefixOf` l]
+              case secretLines of
+                [sec] -> do
+                  T.length sec `shouldBe` 64
+                  sec `shouldSatisfy` T.all isHexDigit
+                  sec `shouldSatisfy` (/= "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+                other -> expectationFailure ("Expected single SESSION_SECRET line, got: " <> show other)
+
+    it "SQ-10: supports --db postgres and rejects invalid --db values with exit 2" $ do
+      mExe <- findExecutable "laravel-hs"
+      case mExe of
+        Nothing -> expectationFailure "Expected laravel-hs executable on PATH"
+        Just cliBin ->
+          withSystemTempDirectory "lh-new-sq10" $ \tmpDir -> do
+            let pgDir = tmpDir </> "pg-blog"
+            (rcPg, outPg, errPg) <-
+              readProcessWithExitCode cliBin ["new", pgDir, "--db", "postgres", "--json"] ""
+            rcPg `shouldBe` ExitSuccess
+            errPg `shouldBe` ""
+            case eitherDecode @Value (BL8.pack outPg) of
+              Left err -> expectationFailure ("Invalid --db postgres JSON: " <> err)
+              Right (Object obj) ->
+                KM.lookup "database" obj `shouldBe` Just (String "postgres")
+              Right other -> expectationFailure ("Expected JSON object, got: " <> show other)
+            pgEnv <- TIO.readFile (pgDir </> ".env")
+            pgEnv `shouldSatisfy` T.isInfixOf "DB_CONNECTION=postgres"
+            pgEnv
+              `shouldSatisfy` T.isInfixOf "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/pg_blog_dev"
+            doesFileExist (pgDir </> "database/migrations/sqlite/0001_create_accounts_and_posts.sql")
+              >>= (`shouldBe` True)
+
+            let badDir = tmpDir </> "mysql-blog"
+            (rcBad, _, _) <-
+              readProcessWithExitCode cliBin ["new", badDir, "--db", "mysql"] ""
+            rcBad `shouldBe` ExitFailure 2

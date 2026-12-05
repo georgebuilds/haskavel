@@ -43,6 +43,7 @@ module Laravel.Cli.Migrate (
 ) where
 
 import Control.Exception (SomeException, fromException, throwIO, try)
+import Control.Monad (when)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Char (isDigit)
 import Data.List (sort)
@@ -56,6 +57,12 @@ import Data.Time.Format (defaultTimeLocale, formatTime)
 import Database.Persist (EntityDef)
 import Database.PostgreSQL.Simple qualified as PG
 import Laravel.Cli.Json (schemaVersion, writeCanonicalJson, writeCliJsonError)
+import Laravel.Config.Secret (
+  DbDialect (..),
+  detectDatabaseDialect,
+  isMemorySqliteTarget,
+  sqliteFilePathFromUrl,
+ )
 import Laravel.Data.Migrations (
   MigrationConfig (..),
   MigrationError (..),
@@ -79,6 +86,7 @@ import Laravel.Data.SchemaCheck (
   generateDraftSqlWith,
   modelWitness,
  )
+import Laravel.Data.Sqlite (classifySqliteQueryError)
 import Laravel.Extension (CliCommand (..))
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory)
 import System.Exit (ExitCode (..))
@@ -276,6 +284,14 @@ guarded asJson body = do
               <> TE.decodeUtf8Lenient sqlErr.sqlState
               <> "): "
               <> TE.decodeUtf8Lenient sqlErr.sqlErrorMsg
+      | Just (sqCode, sqMsg) <- classifySqliteQueryError ex -> do
+          let details =
+                object
+                  [ "message" .= sqMsg
+                  , "sqlState" .= sqCode
+                  ]
+          reportError asJson "DatabaseQueryError" details (ExitFailure 3) $
+            "SQLite query failed (" <> sqCode <> "): " <> sqMsg
       | otherwise -> do
           let msg = T.pack (show ex)
           reportError asJson "UnexpectedError" (object ["message" .= msg]) (ExitFailure 1) msg
@@ -304,6 +320,8 @@ migrationErrorExitCode err = case err of
   InvalidMigrationConfig {} -> ExitFailure 1
   InvalidMigrationFilename {} -> ExitFailure 1
   DuplicateMigrationVersion {} -> ExitFailure 1
+  MissingSqliteMigrationCompanion {} -> ExitFailure 1
+  OrphanSqliteMigration {} -> ExitFailure 1
   MissingAppliedMigrationFile {} -> ExitFailure 2
   MigrationChecksumMismatch {} -> ExitFailure 2
   MigrationOutOfOrder {} -> ExitFailure 2
@@ -318,6 +336,8 @@ migrationErrorCode err = case err of
   InvalidMigrationConfig {} -> "InvalidMigrationConfig"
   InvalidMigrationFilename {} -> "InvalidMigrationFilename"
   DuplicateMigrationVersion {} -> "DuplicateMigrationVersion"
+  MissingSqliteMigrationCompanion {} -> "MissingSqliteMigrationCompanion"
+  OrphanSqliteMigration {} -> "OrphanSqliteMigration"
   MissingAppliedMigrationFile {} -> "MissingAppliedMigrationFile"
   MigrationChecksumMismatch {} -> "MigrationChecksumMismatch"
   MigrationOutOfOrder {} -> "MigrationOutOfOrder"
@@ -364,6 +384,16 @@ migrationErrorDetails err = case err of
       , "invalidIndexes" .= invalid
       , "recoverySql" .= recovery
       , "cause" .= fmap causeValue cause
+      ]
+  MissingSqliteMigrationCompanion fname expectedPath ->
+    object
+      [ "filename" .= fname
+      , "expectedCompanionPath" .= expectedPath
+      ]
+  OrphanSqliteMigration ver fname ->
+    object
+      [ "version" .= ver
+      , "filename" .= fname
       ]
   where
     causeValue c = object ["error" .= migrationErrorCode c, "details" .= migrationErrorDetails c]
@@ -437,6 +467,18 @@ renderMigrationError err = case err of
         <> ["Invalid indexes: " <> T.intercalate ", " invalid | not (null invalid)]
         <> ["Review and run the recovery SQL before migrating again:"]
         <> map ("  " <>) recovery
+  MissingSqliteMigrationCompanion fname expectedPath ->
+    "Missing SQLite companion migration for "
+      <> fname
+      <> ". Author "
+      <> expectedPath
+      <> " (or add '-- migrate:dialect=portable' to the first two lines if the SQL is ANSI-portable, or run 'laravel-hs migrate:draft --write' on SQLite)."
+  OrphanSqliteMigration ver fname ->
+    "Orphan SQLite companion migration "
+      <> fname
+      <> " (version "
+      <> ver
+      <> ") does not match any canonical PostgreSQL migration file."
   where
     indent = T.intercalate "\n" . map ("  | " <>) . T.lines
 
@@ -481,10 +523,27 @@ migrateCommand cli =
       }
     $ \opts -> do
       cfg <- resolveConfig cli opts
+      mSqliteTarget <-
+        case detectDatabaseDialect cfg.databaseUrl of
+          DbSqlite ->
+            case sqliteFilePathFromUrl cfg.databaseUrl of
+              Just target | not (isMemorySqliteTarget target) -> do
+                existed <- doesFileExist (T.unpack target)
+                pure (if existed then Nothing else Just target)
+              _ -> pure Nothing
+          DbPostgres -> pure Nothing
       result <- applyMigrations cfg
       case result of
         Left err -> reportMigrationError opts.optJson err
         Right report -> do
+          when (not opts.optJson) $
+            case mSqliteTarget of
+              Just createdPath -> do
+                nowExists <- doesFileExist (T.unpack createdPath)
+                when nowExists $ do
+                  TIO.hPutStrLn stderr ("Created SQLite database file: " <> createdPath)
+                  hFlush stderr
+              Nothing -> pure ()
           if opts.optJson
             then writeCanonicalJson report
             else do
@@ -553,7 +612,7 @@ migrateCheckDriftCommand cli =
   buildCommand
     CommandSpec
       { specName = "migrate:check-drift"
-      , specSummary = "Verify the live PostgreSQL catalog against Persistent models"
+      , specSummary = "Verify the live database catalog against Persistent models"
       , specUsage = "migrate:check-drift [--schema NAME] [--json]"
       , specFlags = [FlagSchema, FlagJson]
       }
@@ -614,7 +673,11 @@ migrateDraftCommand cli =
       cfg <- resolveConfig cli opts
       report <-
         generateDraftSqlWith cfg cli.appEntityDefs (frameworkOwnedTables <> cli.extraFrameworkTables)
-      let targetDir = fromMaybe cli.defaultMigrationsDir opts.optMigrationsDir
+      let defaultWriteDir =
+            case detectDatabaseDialect cfg.databaseUrl of
+              DbPostgres -> cli.defaultMigrationsDir
+              DbSqlite -> cli.defaultMigrationsDir </> "sqlite"
+          targetDir = fromMaybe defaultWriteDir opts.optMigrationsDir
           slug = fromMaybe report.suggestedSlug opts.optName
       writeResult <-
         if opts.optWrite && report.hasChanges

@@ -1,6 +1,10 @@
 module Laravel.Config (
   AppEnvMode (..),
   AppMode,
+  DbDialect (..),
+  detectDatabaseDialect,
+  mkSqliteDatabaseUrl,
+  sqliteFilePathFromUrl,
   ConfigSourceKind (..),
   ConfigSource (..),
   emptyConfigSource,
@@ -59,12 +63,17 @@ import Data.Time (NominalDiffTime)
 import Data.Word (Word32)
 import Laravel.Config.Secret (
   DatabaseUrl,
+  DbDialect (..),
   Secret,
+  detectDatabaseDialect,
   exposeDatabaseUrl,
   exposeSecret,
+  isMemorySqliteTarget,
   mkDatabaseUrl,
   mkSecret,
+  mkSqliteDatabaseUrl,
   redactDatabaseUrl,
+  sqliteFilePathFromUrl,
  )
 import Laravel.Services (LogLevel (..))
 import System.Directory (doesFileExist)
@@ -409,6 +418,9 @@ isPlausiblePostgresConn txt =
     || "postgres://" `T.isPrefixOf` txt
     || "=" `T.isInfixOf` txt
 
+isSqliteScheme :: Text -> Bool
+isSqliteScheme txt = "sqlite:" `T.isPrefixOf` T.toLower (T.strip txt)
+
 {- | Load live process environment merged over an optional .env file.
 Live process variables always take precedence over .env values (including
 explicit empty strings in the live environment).
@@ -658,7 +670,10 @@ data CoreConfig = CoreConfig
   , appName :: !Text
   , appBaseUrl :: !Text
   , server :: !ServerConfig
+  , dbDialect :: !DbDialect
   , databaseUrl :: !DatabaseUrl
+  , dbBusyTimeoutMs :: !Int
+  , allowSqliteInProduction :: !Bool
   , sessionSecret :: !(Secret ByteString)
   , assetVersion :: !Text
   , pool :: !PoolConfig
@@ -700,7 +715,10 @@ defaultCoreConfig =
           , gracefulShutdownTimeout = 15
           , trustProxyHeaders = False
           }
+    , dbDialect = DbPostgres
     , databaseUrl = mkDatabaseUrl defaultDevDatabaseUrl
+    , dbBusyTimeoutMs = 5000
+    , allowSqliteInProduction = False
     , sessionSecret = mkSecret defaultDevSessionSecret
     , assetVersion = "dev"
     , pool =
@@ -745,17 +763,51 @@ decodeAppEnv src =
             )
 
 decodeCoreFields :: AppEnvMode -> EnvReader CoreConfig
-decodeCoreFields mode =
-  CoreConfig mode
-    <$> defText "APP_NAME" "Laravel Haskell"
-    <*> decodeAppBaseUrl mode
-    <*> decodeServerConfig mode
-    <*> decodeDatabaseUrl mode
-    <*> decodeSessionSecret mode
-    <*> defText "ASSET_VERSION" (if mode == Production then "v1" else "dev")
-    <*> decodePoolConfig mode
-    <*> decodeLogLevel mode
-    <*> decodeAuthConfig mode
+decodeCoreFields mode = EnvReader $ \src ->
+  let effectiveDialect = inferDialectForDefaults src
+      buildCore name baseUrl srv (dialect, dbUrl, busyMs, allowSqliteProd) sessSec assetVer poolCfg lvl authCfg =
+        CoreConfig
+          { appEnv = mode
+          , appName = name
+          , appBaseUrl = baseUrl
+          , server = srv
+          , dbDialect = dialect
+          , databaseUrl = dbUrl
+          , dbBusyTimeoutMs = busyMs
+          , allowSqliteInProduction = allowSqliteProd
+          , sessionSecret = sessSec
+          , assetVersion = assetVer
+          , pool = poolCfg
+          , logLevel = lvl
+          , auth = authCfg
+          }
+   in runEnvReader src $
+        buildCore
+          <$> defText "APP_NAME" "Laravel Haskell"
+          <*> decodeAppBaseUrl mode
+          <*> decodeServerConfig mode
+          <*> decodeDatabaseSettings mode
+          <*> decodeSessionSecret mode
+          <*> defText "ASSET_VERSION" (if mode == Production then "v1" else "dev")
+          <*> decodePoolConfig mode effectiveDialect
+          <*> decodeLogLevel mode
+          <*> decodeAuthConfig mode
+
+inferDialectForDefaults :: ConfigSource -> DbDialect
+inferDialectForDefaults src =
+  case src.lookupConfigKey "DB_CONNECTION" of
+    Just (_, raw)
+      | T.toLower (T.strip raw) == "sqlite" -> DbSqlite
+      | T.toLower (T.strip raw) `elem` ["postgres", "postgresql"] -> DbPostgres
+    _ ->
+      case src.lookupConfigKey "DATABASE_URL" of
+        Just (_, rawUrl)
+          | isSqliteScheme rawUrl -> DbSqlite
+          | otherwise -> DbPostgres
+        Nothing ->
+          case src.lookupConfigKey "DB_DATABASE" of
+            Just (_, rawDb) | not (T.null (T.strip rawDb)) -> DbSqlite
+            _ -> DbPostgres
 
 decodeAppBaseUrl :: AppEnvMode -> EnvReader Text
 decodeAppBaseUrl mode = EnvReader $ \src ->
@@ -889,8 +941,115 @@ decodeMaxBodyBytes = EnvReader $ \src ->
                     False
                 )
 
-decodeDatabaseUrl :: AppEnvMode -> EnvReader DatabaseUrl
-decodeDatabaseUrl mode = EnvReader $ \src ->
+decodeDbConnection :: ConfigSource -> Either [ConfigError] (Maybe (ConfigSourceKind, DbDialect))
+decodeDbConnection src =
+  case src.lookupConfigKey "DB_CONNECTION" of
+    Nothing -> Right Nothing
+    Just (kind, raw) ->
+      case T.toLower (T.strip raw) of
+        "sqlite" -> Right (Just (kind, DbSqlite))
+        "postgres" -> Right (Just (kind, DbPostgres))
+        "postgresql" -> Right (Just (kind, DbPostgres))
+        other ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "DB_CONNECTION"
+                kind
+                "sqlite | postgres | postgresql"
+                ("Unknown DB_CONNECTION value: " <> T.pack (show other))
+                False
+            )
+
+decodeDatabaseSettings :: AppEnvMode -> EnvReader (DbDialect, DatabaseUrl, Int, Bool)
+decodeDatabaseSettings mode = EnvReader $ \src ->
+  let connRes = decodeDbConnection src
+      allowProdRes = runEnvReader src (defBool "ALLOW_SQLITE_PRODUCTION" False)
+      busyRes = runEnvReader src (decodeBoundedInt "DB_SQLITE_BUSY_TIMEOUT_MS" 100 60000 5000)
+      queueWorkersRes = runEnvReader src (defBool "QUEUE_WORKERS_ENABLED" False)
+      distLocksRes = runEnvReader src (defBool "SCHEDULER_DISTRIBUTED_LOCKS" False)
+      effectiveDialect =
+        case connRes of
+          Right (Just (_, d)) -> d
+          _ -> inferDialectForDefaults src
+      urlRes =
+        case effectiveDialect of
+          DbPostgres -> decodePostgresDatabaseUrl mode src
+          DbSqlite -> decodeSqliteDatabaseUrl mode src
+      guardErrs =
+        case effectiveDialect of
+          DbPostgres -> []
+          DbSqlite ->
+            let prodOptInErr =
+                  case allowProdRes of
+                    Right False
+                      | mode == Production ->
+                          mkErr
+                            UnsafeProductionDefault
+                            "ALLOW_SQLITE_PRODUCTION"
+                            SourceDefault
+                            "ALLOW_SQLITE_PRODUCTION=true (or switch to PostgreSQL 16)"
+                            "Refusing to boot Production with SQLite unless ALLOW_SQLITE_PRODUCTION=true is explicitly set"
+                            False
+                    _ -> []
+                memErr =
+                  case urlRes of
+                    Right dbUrl
+                      | mode == Production
+                      , Just target <- sqliteFilePathFromUrl dbUrl
+                      , isMemorySqliteTarget target ->
+                          let keyName =
+                                case src.lookupConfigKey "DATABASE_URL" of
+                                  Just _ -> "DATABASE_URL"
+                                  Nothing -> "DB_DATABASE"
+                           in mkErr
+                                UnsafeProductionDefault
+                                keyName
+                                SourceProcessEnv
+                                "persistent SQLite file path"
+                                "In-memory SQLite (:memory:) is forbidden in Production"
+                                False
+                    _ -> []
+                stage3Msg =
+                  "SQLite does not support multi-worker SKIP LOCKED queues or distributed advisory locks; configure PostgreSQL 16"
+                queueErr =
+                  case queueWorkersRes of
+                    Right True ->
+                      mkErr
+                        UnsafeProductionDefault
+                        "QUEUE_WORKERS_ENABLED"
+                        SourceProcessEnv
+                        "false on SQLite (or configure PostgreSQL 16)"
+                        stage3Msg
+                        False
+                    _ -> []
+                lockErr =
+                  case distLocksRes of
+                    Right True ->
+                      mkErr
+                        UnsafeProductionDefault
+                        "SCHEDULER_DISTRIBUTED_LOCKS"
+                        SourceProcessEnv
+                        "false on SQLite (or configure PostgreSQL 16)"
+                        stage3Msg
+                        False
+                    _ -> []
+             in prodOptInErr <> memErr <> queueErr <> lockErr
+      allFieldErrs =
+        either id (const []) connRes
+          <> either id (const []) urlRes
+          <> either id (const []) allowProdRes
+          <> either id (const []) busyRes
+          <> either id (const []) queueWorkersRes
+          <> either id (const []) distLocksRes
+          <> guardErrs
+   in case (connRes, urlRes, busyRes, allowProdRes) of
+        (Right _, Right dbUrl, Right busyMs, Right allowProd)
+          | null allFieldErrs -> Right (effectiveDialect, dbUrl, busyMs, allowProd)
+        _ -> Left allFieldErrs
+
+decodePostgresDatabaseUrl :: AppEnvMode -> ConfigSource -> Either [ConfigError] DatabaseUrl
+decodePostgresDatabaseUrl mode src =
   case src.lookupConfigKey "DATABASE_URL" of
     Nothing ->
       case mode of
@@ -906,21 +1065,104 @@ decodeDatabaseUrl mode = EnvReader $ \src ->
             )
         _ -> Right (mkDatabaseUrl defaultDevDatabaseUrl)
     Just (kind, raw) ->
-      case validateDatabaseUrlValue "DATABASE_URL" kind raw of
-        Left errs -> Left errs
-        Right dbUrl ->
-          if mode == Production && exposeDatabaseUrl dbUrl == defaultDevDatabaseUrl
+      if isSqliteScheme raw
+        then
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "DB_CONNECTION"
+                kind
+                "sqlite when DATABASE_URL uses sqlite: scheme"
+                "DB_CONNECTION=postgres conflicts with sqlite: DATABASE_URL"
+                False
+            )
+        else case validateDatabaseUrlValue "DATABASE_URL" kind raw of
+          Left errs -> Left errs
+          Right dbUrl ->
+            if mode == Production && exposeDatabaseUrl dbUrl == defaultDevDatabaseUrl
+              then
+                Left
+                  ( mkErr
+                      UnsafeProductionDefault
+                      "DATABASE_URL"
+                      kind
+                      "production PostgreSQL connection string"
+                      "Refusing to boot Production with the local development DATABASE_URL placeholder"
+                      True
+                  )
+              else Right dbUrl
+
+decodeSqliteDatabaseUrl :: AppEnvMode -> ConfigSource -> Either [ConfigError] DatabaseUrl
+decodeSqliteDatabaseUrl mode src =
+  case src.lookupConfigKey "DATABASE_URL" of
+    Just (kind, raw) ->
+      let trimmed = T.strip raw
+       in if T.null trimmed
             then
               Left
                 ( mkErr
-                    UnsafeProductionDefault
+                    InvalidEnvValue
                     "DATABASE_URL"
                     kind
-                    "production PostgreSQL connection string"
-                    "Refusing to boot Production with the local development DATABASE_URL placeholder"
+                    "sqlite:<path> or sqlite::memory:"
+                    "DATABASE_URL must not be empty"
                     True
                 )
-            else Right dbUrl
+            else
+              if not (isSqliteScheme trimmed)
+                then
+                  Left
+                    ( mkErr
+                        InvalidEnvValue
+                        "DATABASE_URL"
+                        kind
+                        "sqlite:<path> URI when DB_CONNECTION=sqlite"
+                        "DB_CONNECTION=sqlite conflicts with non-sqlite DATABASE_URL (value redacted)"
+                        True
+                    )
+                else
+                  let dbUrl = mkDatabaseUrl (TE.encodeUtf8 trimmed)
+                   in case sqliteFilePathFromUrl dbUrl of
+                        Just target | not (T.null (T.strip target)) -> Right dbUrl
+                        _ ->
+                          Left
+                            ( mkErr
+                                InvalidEnvValue
+                                "DATABASE_URL"
+                                kind
+                                "sqlite:<file-path> or sqlite::memory:"
+                                "SQLite DATABASE_URL must include a file path or :memory:"
+                                False
+                            )
+    Nothing ->
+      case src.lookupConfigKey "DB_DATABASE" of
+        Just (kind, rawPath) ->
+          let trimmed = T.strip rawPath
+           in if T.null trimmed
+                then
+                  Left
+                    ( mkErr
+                        InvalidEnvValue
+                        "DB_DATABASE"
+                        kind
+                        "SQLite file path or :memory:"
+                        "DB_DATABASE must not be blank"
+                        False
+                    )
+                else Right (mkSqliteDatabaseUrl trimmed)
+        Nothing ->
+          case mode of
+            Production ->
+              Left
+                ( mkErr
+                    UnsafeProductionDefault
+                    "DB_DATABASE"
+                    SourceDefault
+                    "explicit persistent SQLite file path"
+                    "DB_DATABASE (or sqlite: DATABASE_URL) must be explicitly configured in Production"
+                    False
+                )
+            _ -> Right (mkSqliteDatabaseUrl "database/database.sqlite")
 
 decodeSessionSecret :: AppEnvMode -> EnvReader (Secret ByteString)
 decodeSessionSecret mode = EnvReader $ \src ->
@@ -965,20 +1207,23 @@ decodeSessionSecret mode = EnvReader $ \src ->
                     )
                 else Right (mkSecret bytes)
 
-decodePoolConfig :: AppEnvMode -> EnvReader PoolConfig
-decodePoolConfig mode =
+decodePoolConfig :: AppEnvMode -> DbDialect -> EnvReader PoolConfig
+decodePoolConfig mode dialect =
   PoolConfig
-    <$> decodePoolMaxConnections mode
+    <$> decodePoolMaxConnections mode dialect
     <*> decodePoolIdleSeconds mode
     <*> decodePoolStripes
 
-decodePoolMaxConnections :: AppEnvMode -> EnvReader Int
-decodePoolMaxConnections mode = EnvReader $ \src ->
+decodePoolMaxConnections :: AppEnvMode -> DbDialect -> EnvReader Int
+decodePoolMaxConnections mode dialect = EnvReader $ \src ->
   let fallback =
-        case mode of
-          Development -> 4
-          Test -> 2
-          Production -> 10
+        case (dialect, mode) of
+          (DbSqlite, Development) -> 2
+          (DbSqlite, Test) -> 1
+          (DbSqlite, Production) -> 2
+          (DbPostgres, Development) -> 4
+          (DbPostgres, Test) -> 2
+          (DbPostgres, Production) -> 10
    in case lookupWithAlias src "DB_POOL_MAX_CONNECTIONS" "DB_POOL_MAX" of
         Nothing -> Right fallback
         Just (usedKey, kind, raw) ->
@@ -1333,7 +1578,9 @@ computeConfigFingerprint cfg =
           , BS8.pack (show cfg.server.requestTimeout)
           , BS8.pack (show cfg.server.maxRequestBodyBytes)
           , BS8.pack (show cfg.server.gracefulShutdownTimeout)
+          , BS8.pack (show cfg.dbDialect)
           , exposeDatabaseUrl cfg.databaseUrl
+          , BS8.pack (show cfg.dbBusyTimeoutMs)
           , exposeSecret cfg.sessionSecret
           , TE.encodeUtf8 cfg.assetVersion
           , BS8.pack (show cfg.pool.maxConnections)
@@ -1388,6 +1635,7 @@ renderRedactedSummary cfg =
     , "  requestTimeout:  " <> T.pack (show cfg.server.requestTimeout)
     , "  maxBodyBytes:    " <> T.pack (show cfg.server.maxRequestBodyBytes)
     , "  shutdownTimeout: " <> T.pack (show cfg.server.gracefulShutdownTimeout)
+    , "  dbDialect:       " <> T.pack (show cfg.dbDialect)
     , "  databaseUrl:     " <> redactDatabaseUrl (exposeDatabaseUrl cfg.databaseUrl)
     , "  sessionSecret:   <REDACTED>"
     , "  dbPoolMax:       " <> T.pack (show cfg.pool.maxConnections)

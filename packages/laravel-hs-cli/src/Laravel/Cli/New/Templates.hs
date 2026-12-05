@@ -9,7 +9,6 @@ staticStarterFiles :: [(FilePath, Text)]
 staticStarterFiles =
   [ ("LICENSE", tpl_00)
   , ("fourmolu.yaml", tpl_01)
-  , (".env.example", tpl_02)
   , ("tsconfig.json", tpl_03)
   , ("vite.config.ts", tpl_04)
   , ("app/Config.hs", tpl_05)
@@ -30,6 +29,12 @@ staticStarterFiles =
   , ("database/migrations/0002_create_job_queue.sql", tpl_20)
   , ("database/migrations/0003_add_post_subtitle_and_editor_fk.sql", tpl_21)
   , ("database/migrations/0004_posts_published_idx_concurrent.sql", tpl_22)
+  , ("database/migrations/0005_create_auth_sessions.sql", tpl_48)
+  , ("database/migrations/sqlite/0001_create_accounts_and_posts.sql", tpl_49)
+  , ("database/migrations/sqlite/0002_create_job_queue.sql", tpl_50)
+  , ("database/migrations/sqlite/0003_add_post_subtitle_and_editor_fk.sql", tpl_51)
+  , ("database/migrations/sqlite/0004_posts_published_idx_concurrent.sql", tpl_52)
+  , ("database/migrations/sqlite/0005_create_auth_sessions.sql", tpl_53)
   , ("database/seeders/Database/Seeders/Starter.hs", tpl_23)
   , ("resources/css/app.css", tpl_24)
   , ("resources/js/app.ts", tpl_25)
@@ -101,43 +106,6 @@ tpl_01 =
     , "single-constraint-parens: never"
     , "unicode: never"
     , "respectful: true"
-    ]
-
-tpl_02 :: Text
-tpl_02 =
-  T.unlines
-    [ "# Application identity and mode (development | test | production)"
-    , "APP_ENV=development"
-    , "APP_NAME=\"Laravel Haskell\""
-    , "APP_BASE_URL=http://127.0.0.1:3000"
-    , ""
-    , "# HTTP server and resilience limits"
-    , "HTTP_HOST=127.0.0.1"
-    , "PORT=3000"
-    , "HTTP_REQUEST_TIMEOUT_SECONDS=30"
-    , "HTTP_MAX_BODY_BYTES=1048576"
-    , "SHUTDOWN_TIMEOUT_SECONDS=15"
-    , "TRUST_PROXY_HEADERS=false"
-    , ""
-    , "# Database and session secrets (required without defaults in production)"
-    , "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_dev"
-    , "SESSION_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    , "ASSET_VERSION=dev"
-    , ""
-    , "# Connection pool and logging"
-    , "DB_POOL_MAX_CONNECTIONS=4"
-    , "DB_POOL_IDLE_SECONDS=30"
-    , "LOG_LEVEL=debug"
-    , ""
-    , "# Starter application-specific settings"
-    , "SUPPORT_EMAIL=support@example.test"
-    , "POSTS_PER_PAGE=20"
-    , ""
-    , "# Vite frontend assets and development template settings"
-    , "VITE_DEV_SERVER_URL=http://127.0.0.1:5173"
-    , "VITE_MANIFEST_PATH=public/build/manifest.json"
-    , "VITE_BUILD_DIR=public/build"
-    , "DEV_RUNTIME_TEMPLATES=0"
     ]
 
 tpl_03 :: Text
@@ -4636,4 +4604,213 @@ tpl_47 :: Text
 tpl_47 =
   T.unlines
     [ "\"https://example.test/posts/starter\""
+    ]
+
+tpl_48 :: Text
+tpl_48 =
+  T.unlines
+    [ "CREATE TABLE auth_session ("
+    , "  session_hash TEXT PRIMARY KEY,"
+    , "  account_id BIGINT NULL REFERENCES account_record(id) ON DELETE CASCADE,"
+    , "  csrf_token TEXT NOT NULL,"
+    , "  flash_json JSONB NOT NULL DEFAULT '{}'::jsonb,"
+    , "  ip_address TEXT NULL,"
+    , "  user_agent TEXT NULL,"
+    , "  last_activity_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+    , "  expires_at TIMESTAMPTZ NOT NULL,"
+    , "  revoked_at TIMESTAMPTZ NULL,"
+    , "  created_at TIMESTAMPTZ NOT NULL DEFAULT now()"
+    , ");"
+    , ""
+    , "CREATE INDEX idx_auth_session_account_active"
+    , "  ON auth_session (account_id)"
+    , "  WHERE account_id IS NOT NULL AND revoked_at IS NULL;"
+    , ""
+    , "CREATE INDEX idx_auth_session_expires_at"
+    , "  ON auth_session (expires_at);"
+    , ""
+    , "CREATE TABLE auth_token ("
+    , "  id BIGSERIAL PRIMARY KEY,"
+    , "  account_id BIGINT NOT NULL REFERENCES account_record(id) ON DELETE CASCADE,"
+    , "  purpose TEXT NOT NULL CHECK (purpose IN ('email_verification', 'password_reset')),"
+    , "  token_hash TEXT NOT NULL UNIQUE,"
+    , "  expires_at TIMESTAMPTZ NOT NULL,"
+    , "  consumed_at TIMESTAMPTZ NULL,"
+    , "  created_at TIMESTAMPTZ NOT NULL DEFAULT now()"
+    , ");"
+    , ""
+    , "CREATE INDEX idx_auth_token_account_purpose"
+    , "  ON auth_token (account_id, purpose, created_at DESC);"
+    , ""
+    , "CREATE INDEX idx_auth_token_expires_at"
+    , "  ON auth_token (expires_at);"
+    , ""
+    , "CREATE TABLE login_attempt ("
+    , "  id BIGSERIAL PRIMARY KEY,"
+    , "  throttle_key TEXT NOT NULL,"
+    , "  attempted_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+    , "  succeeded BOOLEAN NOT NULL DEFAULT FALSE"
+    , ");"
+    , ""
+    , "CREATE INDEX idx_login_attempt_key_time"
+    , "  ON login_attempt (throttle_key, attempted_at DESC);"
+    , ""
+    , "CREATE INDEX idx_login_attempt_attempted_at"
+    , "  ON login_attempt (attempted_at);"
+    ]
+
+tpl_49 :: Text
+tpl_49 =
+  T.unlines
+    [ "CREATE TABLE account_record ("
+    , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    , "  email TEXT NOT NULL UNIQUE,"
+    , "  display_name TEXT NOT NULL,"
+    , "  role_tag TEXT NOT NULL DEFAULT 'author',"
+    , "  created_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+    , ");"
+    , ""
+    , "CREATE TABLE post_record ("
+    , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    , "  author_id INTEGER NOT NULL REFERENCES account_record(id) ON DELETE RESTRICT,"
+    , "  title TEXT NOT NULL,"
+    , "  body TEXT NOT NULL,"
+    , "  status_tag TEXT NOT NULL CHECK (status_tag IN ('Draft', 'Scheduled', 'Published')),"
+    , "  scheduled_for TIMESTAMP NULL,"
+    , "  published_at TIMESTAMP NULL,"
+    , "  reviewer_id INTEGER NULL REFERENCES account_record(id) ON DELETE SET NULL,"
+    , "  embargo_date DATE NULL,"
+    , "  word_budget INTEGER NOT NULL DEFAULT 1000,"
+    , "  updated_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+    , ");"
+    ]
+
+tpl_50 :: Text
+tpl_50 =
+  T.unlines
+    [ "CREATE TABLE job_queue ("
+    , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    , "  queue_name TEXT NOT NULL DEFAULT 'default',"
+    , "  job_type TEXT NOT NULL DEFAULT 'envelope',"
+    , "  payload_version INTEGER NOT NULL DEFAULT 1 CHECK (payload_version >= 1),"
+    , "  payload TEXT NOT NULL CHECK (json_valid(payload)),"
+    , "  idempotency_key TEXT NULL,"
+    , "  status TEXT NOT NULL DEFAULT 'queued'"
+    , "    CHECK (status IN ('queued', 'retry', 'locked', 'completed', 'failed')),"
+    , "  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),"
+    , "  max_attempts INTEGER NOT NULL DEFAULT 5 CHECK (max_attempts >= 1),"
+    , "  run_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),"
+    , "  locked_at TIMESTAMP NULL,"
+    , "  locked_by TEXT NULL,"
+    , "  lease_expires_at TIMESTAMP NULL,"
+    , "  last_error TEXT NULL,"
+    , "  completed_at TIMESTAMP NULL,"
+    , "  failed_at TIMESTAMP NULL,"
+    , "  created_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),"
+    , "  updated_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+    , ");"
+    , ""
+    , "CREATE UNIQUE INDEX idx_job_queue_idempotency_key"
+    , "  ON job_queue (idempotency_key)"
+    , "  WHERE idempotency_key IS NOT NULL;"
+    , ""
+    , "CREATE INDEX idx_job_queue_claimable"
+    , "  ON job_queue (queue_name, run_at ASC, id ASC)"
+    , "  WHERE status IN ('queued', 'retry', 'locked');"
+    , ""
+    , "CREATE INDEX idx_job_queue_failed"
+    , "  ON job_queue (failed_at DESC, id DESC)"
+    , "  WHERE status = 'failed';"
+    , ""
+    , "CREATE TRIGGER trg_job_queue_sync_envelope"
+    , "  AFTER INSERT ON job_queue"
+    , "  WHEN json_valid(NEW.payload)"
+    , "BEGIN"
+    , "  UPDATE job_queue"
+    , "     SET job_type = CASE"
+    , "           WHEN NEW.job_type = 'envelope' AND json_extract(NEW.payload, '$.jobType') IS NOT NULL"
+    , "             THEN CAST(json_extract(NEW.payload, '$.jobType') AS TEXT)"
+    , "           ELSE NEW.job_type"
+    , "         END,"
+    , "         payload_version = CASE"
+    , "           WHEN json_extract(NEW.payload, '$.payloadVersion') IS NOT NULL"
+    , "             THEN CAST(json_extract(NEW.payload, '$.payloadVersion') AS INTEGER)"
+    , "           ELSE NEW.payload_version"
+    , "         END,"
+    , "         idempotency_key = CASE"
+    , "           WHEN NEW.idempotency_key IS NULL AND json_extract(NEW.payload, '$.idempotencyKey') IS NOT NULL"
+    , "             THEN CAST(json_extract(NEW.payload, '$.idempotencyKey') AS TEXT)"
+    , "           ELSE NEW.idempotency_key"
+    , "         END"
+    , "   WHERE id = NEW.id;"
+    , "END;"
+    ]
+
+tpl_51 :: Text
+tpl_51 =
+  T.unlines
+    [ "ALTER TABLE post_record ADD COLUMN subtitle TEXT NULL;"
+    , "ALTER TABLE post_record ADD COLUMN editor_id INTEGER NULL REFERENCES account_record(id) ON DELETE SET NULL;"
+    ]
+
+tpl_52 :: Text
+tpl_52 =
+  T.unlines
+    [ "-- SQLite does not support CONCURRENTLY; index creation runs transactionally."
+    , "CREATE INDEX IF NOT EXISTS idx_post_record_published_at"
+    , "  ON post_record (published_at DESC)"
+    , "  WHERE status_tag = 'Published';"
+    ]
+
+tpl_53 :: Text
+tpl_53 =
+  T.unlines
+    [ "CREATE TABLE auth_session ("
+    , "  session_hash TEXT PRIMARY KEY,"
+    , "  account_id INTEGER NULL REFERENCES account_record(id) ON DELETE CASCADE,"
+    , "  csrf_token TEXT NOT NULL,"
+    , "  flash_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(flash_json)),"
+    , "  ip_address TEXT NULL,"
+    , "  user_agent TEXT NULL,"
+    , "  last_activity_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),"
+    , "  expires_at TIMESTAMP NOT NULL,"
+    , "  revoked_at TIMESTAMP NULL,"
+    , "  created_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+    , ");"
+    , ""
+    , "CREATE INDEX idx_auth_session_account_active"
+    , "  ON auth_session (account_id)"
+    , "  WHERE account_id IS NOT NULL AND revoked_at IS NULL;"
+    , ""
+    , "CREATE INDEX idx_auth_session_expires_at"
+    , "  ON auth_session (expires_at);"
+    , ""
+    , "CREATE TABLE auth_token ("
+    , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    , "  account_id INTEGER NOT NULL REFERENCES account_record(id) ON DELETE CASCADE,"
+    , "  purpose TEXT NOT NULL CHECK (purpose IN ('email_verification', 'password_reset')),"
+    , "  token_hash TEXT NOT NULL UNIQUE,"
+    , "  expires_at TIMESTAMP NOT NULL,"
+    , "  consumed_at TIMESTAMP NULL,"
+    , "  created_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+    , ");"
+    , ""
+    , "CREATE INDEX idx_auth_token_account_purpose"
+    , "  ON auth_token (account_id, purpose, created_at DESC);"
+    , ""
+    , "CREATE INDEX idx_auth_token_expires_at"
+    , "  ON auth_token (expires_at);"
+    , ""
+    , "CREATE TABLE login_attempt ("
+    , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    , "  throttle_key TEXT NOT NULL,"
+    , "  attempted_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),"
+    , "  succeeded BOOLEAN NOT NULL DEFAULT 0"
+    , ");"
+    , ""
+    , "CREATE INDEX idx_login_attempt_key_time"
+    , "  ON login_attempt (throttle_key, attempted_at DESC);"
+    , ""
+    , "CREATE INDEX idx_login_attempt_attempted_at"
+    , "  ON login_attempt (attempted_at);"
     ]

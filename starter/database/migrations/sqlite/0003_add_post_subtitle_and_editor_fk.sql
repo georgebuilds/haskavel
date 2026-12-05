@@ -1,0 +1,2 @@
+ALTER TABLE post_record ADD COLUMN subtitle TEXT NULL;
+ALTER TABLE post_record ADD COLUMN editor_id INTEGER NULL REFERENCES account_record(id) ON DELETE SET NULL;

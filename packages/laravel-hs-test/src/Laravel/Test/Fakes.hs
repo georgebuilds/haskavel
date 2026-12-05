@@ -41,6 +41,7 @@ import Laravel.Auth.Throttle (inMemoryLoginThrottle)
 import Laravel.Config (
   AppEnvMode (Test),
   CoreConfig (..),
+  DbDialect (..),
   PoolConfig (..),
   ServerConfig (..),
   defaultAuthConfig,
@@ -193,7 +194,10 @@ defaultTestCoreConfig =
           , gracefulShutdownTimeout = 2
           , trustProxyHeaders = False
           }
+    , dbDialect = DbPostgres
     , databaseUrl = mkDatabaseUrl "postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
+    , dbBusyTimeoutMs = 5000
+    , allowSqliteInProduction = False
     , sessionSecret = mkSecret "test-session-secret-with-more-than-32-bytes-entropy-012345"
     , assetVersion = "test"
     , pool =

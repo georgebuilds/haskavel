@@ -50,6 +50,7 @@ library
     Laravel.Data
     Laravel.Data.Migrations
     Laravel.Data.SchemaCheck
+    Laravel.Data.Sqlite
     Laravel.Data.Tx
     Laravel.Data.Tx.Internal
     Laravel.Extension
@@ -87,6 +88,7 @@ library
     , network-uri           >= 2.6  && < 2.7
     , persistent            >= 2.14 && < 2.19
     , persistent-postgresql >= 2.13 && < 2.19
+    , persistent-sqlite     >= 2.13 && < 2.15
     , postgresql-libpq      >= 0.11 && < 0.12
     , postgresql-simple     >= 0.7  && < 0.8
     , ram                   >= 0.20 && < 0.23
@@ -123,6 +125,7 @@ test-suite laravel-hs-core-test
     Laravel.QualifiedImportsSpec
     Laravel.ServicesSpec
     Laravel.SessionSpec
+    Laravel.SqliteSpec
     Laravel.ViewsSpec
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:
@@ -138,8 +141,10 @@ test-suite laravel-hs-core-test
     , http-types      >= 0.12 && < 0.13
     , laravel-hs-core
     , network         >= 3.1  && < 3.3
-    , persistent      >= 2.14 && < 2.19
-    , postgresql-simple >= 0.7 && < 0.8
+    , persistent        >= 2.14 && < 2.19
+    , persistent-sqlite >= 2.13 && < 2.15
+    , postgresql-simple >= 0.7  && < 0.8
+    , resource-pool     >= 0.4  && < 0.6
     , stm             >= 2.5  && < 2.6
     , temporary       >= 1.3  && < 1.4
     , text            >= 2.0  && < 2.2

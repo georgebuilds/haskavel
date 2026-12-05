@@ -36,7 +36,7 @@ import Data.Text.IO qualified as TIO
 import Laravel.Cli.Json (schemaVersion, writeCanonicalJson, writeCliJsonError)
 import Laravel.Cli.Migrate (findMigrationWithSlug, nextMigrationFilename)
 import Laravel.Cli.Project (ProjectContext (..))
-import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
 import System.Exit (ExitCode (..))
 import System.FilePath (makeRelative, normalise, takeDirectory, takeFileName, (</>))
 import System.IO (hFlush, stderr, stdout)
@@ -385,21 +385,33 @@ runMakeModel ctx opts =
                       _ -> do
                         nextPath <- nextMigrationFilename migrationsDir migSlug opts.mmTimestamp
                         let relMig = normalise (makeRelative ctx.projRoot nextPath)
-                        pure (Right (Just (relMig, nextPath)))
+                            sqliteMigDir = migrationsDir </> "sqlite"
+                        hasSqliteDir <- doesDirectoryExist sqliteMigDir
+                        let mSqlitePair =
+                              if hasSqliteDir
+                                then
+                                  let sqPath = sqliteMigDir </> takeFileName nextPath
+                                   in Just (normalise (makeRelative ctx.projRoot sqPath), sqPath)
+                                else Nothing
+                        pure (Right (Just ((relMig, nextPath), mSqlitePair)))
                   else pure (Right Nothing)
               case migTarget of
                 Left existingRel ->
                   reportTargetExists opts.mmJson (T.pack existingRel)
-                Right mMigPair -> do
-                  let targets =
-                        (modelRelPath, modelAbsPath)
-                          : maybe [] pure mMigPair
+                Right mMigBundle -> do
+                  let migTargets =
+                        case mMigBundle of
+                          Nothing -> []
+                          Just (pgPair, mSqPair) -> pgPair : maybe [] pure mSqPair
+                      targets = (modelRelPath, modelAbsPath) : migTargets
                   guardNoOverwrite opts.mmForce opts.mmJson targets $ do
                     if isDraft
                       then writeUtf8File modelAbsPath (renderModelDraftSource opts.mmName groupName tableName)
                       else writeUtf8File modelAbsPath (renderModelSource opts.mmName groupName tableName)
-                    for_ mMigPair $ \(_, migAbs) ->
+                    for_ mMigBundle $ \((_, migAbs), mSqPair) -> do
                       writeUtf8File migAbs (renderMigrationSqlSource tableName)
+                      for_ mSqPair $ \(_, sqAbs) ->
+                        writeUtf8File sqAbs (renderSqliteMigrationSqlSource tableName)
                     let cabalFileName = T.pack (takeFileName ctx.projCabalFile)
                         entityBlock = renderPersistentEntityBlock opts.mmName tableName
                         snippets =
@@ -431,9 +443,7 @@ runMakeModel ctx opts =
                                   , snippetContent = "laravel-hs migrate && laravel-hs migrate:check-drift"
                                   }
                               ]
-                        created =
-                          T.pack modelRelPath
-                            : maybe [] (\(r, _) -> [T.pack r]) mMigPair
+                        created = T.pack modelRelPath : map (T.pack . fst) migTargets
                         result =
                           MakeResult
                             { makeCommandName = "make:model"
@@ -720,6 +730,19 @@ renderMigrationSqlSource tableName =
     , "  body TEXT NOT NULL,"
     , "  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),"
     , "  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+    , ");"
+    ]
+
+renderSqliteMigrationSqlSource :: Text -> Text
+renderSqliteMigrationSqlSource tableName =
+  T.unlines
+    [ "-- DRAFT: review before running laravel-hs migrate"
+    , ""
+    , "CREATE TABLE " <> tableName <> " ("
+    , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    , "  body TEXT NOT NULL,"
+    , "  created_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),"
+    , "  updated_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
     , ");"
     ]
 

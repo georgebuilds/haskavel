@@ -318,13 +318,19 @@ jobs:
           "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['upToDate'] is True"
           "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findingCount']==0 and d['checkedSkills']==6"
 
-      - name: Smoke-test laravel-hs new + all four make:* generators + -Werror + fourmolu + vue-tsc
+      - name: Smoke-test laravel-hs new (zero-Docker SQLite migrate/drift) + all four make:* generators + -Werror + fourmolu + vue-tsc
         run: |
           CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
           REPO_ROOT="$PWD"
           TMP_APP="$(mktemp -d)/smoke-blog"
-          "$CLI_BIN" new "$TMP_APP" --framework-path "$REPO_ROOT" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['packageName']=='smoke-blog'"
+          "$CLI_BIN" new "$TMP_APP" --framework-path "$REPO_ROOT" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['packageName']=='smoke-blog' and d['database']=='sqlite'"
           cd "$TMP_APP"
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['summary']['appliedCount']==0 and d['summary']['pendingCount']==5"
+          test ! -f database/database.sqlite
+          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['appliedCount']==5"
+          test -f database/database.sqlite
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==5 and d['summary']['pendingCount']==0"
+          "$CLI_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findingCount']==0"
           "$CLI_BIN" make:controller Comments --resource --html --json > /dev/null
           "$CLI_BIN" make:request StoreComment --json > /dev/null
           "$CLI_BIN" make:model Comment --group Publishing --migration --json > /dev/null

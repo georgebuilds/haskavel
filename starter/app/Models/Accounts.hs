@@ -33,7 +33,6 @@ module Models.Accounts (
   loadPrincipalByAccountIdTx,
 ) where
 
-import Control.Monad (void)
 import Control.Monad.IO.Class (MonadIO)
 import Data.Int (Int64)
 import Data.Maybe (isJust)
@@ -52,15 +51,25 @@ import Database.Persist (
   update,
   (=.),
  )
-import Database.Persist.Sql (EntityField, Key, SqlPersistT, fromSqlKey, toSqlKey)
+import Database.Persist.Sql (
+  EntityField,
+  Key,
+  Single (..),
+  SqlPersistT,
+  fromSqlKey,
+  rawExecute,
+  rawExecuteCount,
+  rawSql,
+  toPersistValue,
+  toSqlKey,
+ )
 import Database.Persist.TH (mkPersist, persistLowerCase, share, sqlSettings)
-import Database.PostgreSQL.Simple qualified as PG
 import Domain.Accounts (DisplayName, EmailAddress, unDisplayName, unEmailAddress)
 import Domain.Posts (UserId (..))
 import Laravel.Auth (Principal (..))
 import Laravel.Auth.Password (PasswordHash)
 import Laravel.Auth.Tokens (TokenHash (..))
-import Laravel.Data.Tx (DbConstraintError (..), TxM, runSql, tryConstraint, withTxPgConn)
+import Laravel.Data.Tx (DbConstraintError (..), TxM, runSql, tryConstraint)
 
 share
   [mkPersist sqlSettings]
@@ -137,19 +146,20 @@ issueAuthTokenTx ::
   UTCTime ->
   TxM ()
 issueAuthTokenTx acctId purpose tokHash expiresAt now =
-  withTxPgConn $ \conn -> do
+  runSql $ do
     let acctInt = fromSqlKey acctId
         purposeTxt = authTokenPurposeText purpose
-    void $
-      PG.execute
-        conn
-        "UPDATE auth_token SET consumed_at = ? WHERE account_id = ? AND purpose = ? AND consumed_at IS NULL"
-        (now, acctInt, purposeTxt)
-    void $
-      PG.execute
-        conn
-        "INSERT INTO auth_token (account_id, purpose, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)"
-        (acctInt, purposeTxt, tokHash.unTokenHash, expiresAt, now)
+    rawExecute
+      "UPDATE auth_token SET consumed_at = ? WHERE account_id = ? AND purpose = ? AND consumed_at IS NULL"
+      [toPersistValue now, toPersistValue acctInt, toPersistValue purposeTxt]
+    rawExecute
+      "INSERT INTO auth_token (account_id, purpose, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)"
+      [ toPersistValue acctInt
+      , toPersistValue purposeTxt
+      , toPersistValue tokHash.unTokenHash
+      , toPersistValue expiresAt
+      , toPersistValue now
+      ]
 
 {- | Atomically consumes a matching unconsumed, unexpired token via
 UPDATE auth_token SET consumed_at = ? WHERE token_hash = ? AND purpose = ?
@@ -161,17 +171,20 @@ consumeAuthTokenTx ::
   UTCTime ->
   TxM (Maybe AccountRecordId)
 consumeAuthTokenTx purpose tokHash now =
-  withTxPgConn $ \conn -> do
+  runSql $ do
     rows <-
-      PG.query
-        conn
+      rawSql
         "UPDATE auth_token SET consumed_at = ? \
         \WHERE token_hash = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > ? \
         \RETURNING account_id"
-        (now, tokHash.unTokenHash, authTokenPurposeText purpose, now) ::
-        IO [PG.Only Int64]
+        [ toPersistValue now
+        , toPersistValue tokHash.unTokenHash
+        , toPersistValue (authTokenPurposeText purpose)
+        , toPersistValue now
+        ] ::
+        SqlPersistT IO [Single Int64]
     pure $ case rows of
-      [PG.Only acctInt] -> Just (toSqlKey acctInt)
+      [Single acctInt] -> Just (toSqlKey acctInt)
       _ -> Nothing
 
 markEmailVerifiedTx :: AccountRecordId -> UTCTime -> TxM ()
@@ -195,18 +208,16 @@ updatePasswordHashTx acctId newHash now =
 -- | Revokes active sessions for an account atomically inside the caller's TxM transaction.
 revokeAccountSessionsTx :: AccountRecordId -> Maybe TokenHash -> UTCTime -> TxM Int64
 revokeAccountSessionsTx acctId mKeepHash now =
-  withTxPgConn $ \conn ->
+  runSql $
     case mKeepHash of
       Nothing ->
-        PG.execute
-          conn
+        rawExecuteCount
           "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL"
-          (now, fromSqlKey acctId)
+          [toPersistValue now, toPersistValue (fromSqlKey acctId)]
       Just keepHash ->
-        PG.execute
-          conn
+        rawExecuteCount
           "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND session_hash <> ?"
-          (now, fromSqlKey acctId, keepHash.unTokenHash)
+          [toPersistValue now, toPersistValue (fromSqlKey acctId), toPersistValue keepHash.unTokenHash]
 
 accountRecordToPrincipal :: AccountRecordId -> AccountRecord -> Maybe Text -> Principal
 accountRecordToPrincipal acctKey rec mSessionId =

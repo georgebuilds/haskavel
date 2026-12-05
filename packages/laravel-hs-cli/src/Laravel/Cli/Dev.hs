@@ -380,12 +380,22 @@ classifyWatchedPath projRoot rawPath =
         _ -> False
 
     isTempFile name =
-      null name
-        || "." `isPrefixOf` name
-        || "~" `isSuffixOf` name
-        || ".swp" `isSuffixOf` name
-        || ".tmp" `isSuffixOf` name
-        || ".bak" `isSuffixOf` name
+      let lowerName = map toLower name
+       in null name
+            || "." `isPrefixOf` name
+            || "~" `isSuffixOf` name
+            || ".swp" `isSuffixOf` lowerName
+            || ".tmp" `isSuffixOf` lowerName
+            || ".bak" `isSuffixOf` lowerName
+            || ".sqlite" `isSuffixOf` lowerName
+            || ".sqlite-wal" `isSuffixOf` lowerName
+            || ".sqlite-shm" `isSuffixOf` lowerName
+            || ".sqlite-journal" `isSuffixOf` lowerName
+            || ".sqlite3" `isSuffixOf` lowerName
+            || ".sqlite3-wal" `isSuffixOf` lowerName
+            || ".sqlite3-shm" `isSuffixOf` lowerName
+            || ".sqlite3-journal" `isSuffixOf` lowerName
+            || ".migrate.lock" `isSuffixOf` lowerName
 
 parseRecompiledModules :: [Text] -> [Text]
 parseRecompiledModules = fst . extractRecompiledModules

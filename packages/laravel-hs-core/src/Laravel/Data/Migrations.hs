@@ -21,6 +21,7 @@ module Laravel.Data.Migrations (
   -- * Core operations
   validateMigrationFilename,
   discoverMigrations,
+  discoverMigrationsForDialect,
   applyMigrations,
   migrationStatus,
   schemaFingerprint,
@@ -50,18 +51,52 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Data.Time (UTCTime)
+import Data.Time (UTCTime, getCurrentTime)
+import Data.Time.Format.ISO8601 (iso8601ParseM, iso8601Show)
+import Database.Persist (PersistValue (..))
 import Database.PostgreSQL.LibPQ qualified as PQ
 import Database.PostgreSQL.Simple qualified as PG
 import Database.PostgreSQL.Simple.FromRow (FromRow (..), field)
 import Database.PostgreSQL.Simple.Internal qualified as PGInternal
 import Database.PostgreSQL.Simple.Transaction qualified as PGTx
 import Database.PostgreSQL.Simple.Types (Identifier (..))
+import Database.Sqlite qualified as Sqlite
 import GHC.Clock (getMonotonicTimeNSec)
-import Laravel.Config.Secret (DatabaseUrl, exposeDatabaseUrl)
+import Laravel.Config.Secret (
+  DatabaseUrl,
+  DbDialect (..),
+  detectDatabaseDialect,
+  exposeDatabaseUrl,
+  isMemorySqliteTarget,
+  sqliteFilePathFromUrl,
+ )
+import Laravel.Data.Sqlite (
+  defaultSqliteBusyTimeoutMs,
+  ensureSqliteDatabaseFile,
+  execSqlite,
+  execSqliteParams,
+  querySqliteRows,
+  splitSqliteStatements,
+  withSqliteConn,
+ )
 import Laravel.Extension (ExtensionRegistry, MigrationSource (..), registryMigrations)
-import System.Directory (listDirectory)
-import System.FilePath (takeExtension, (</>))
+import System.Directory (
+  createDirectoryIfMissing,
+  doesDirectoryExist,
+  doesFileExist,
+  listDirectory,
+ )
+import System.FilePath (takeDirectory, takeExtension, (</>))
+import System.IO (SeekMode (AbsoluteSeek))
+import System.Posix.IO (
+  LockRequest (WriteLock),
+  OpenFileFlags (..),
+  OpenMode (ReadWrite),
+  closeFd,
+  defaultFileFlags,
+  openFd,
+  setLock,
+ )
 import Text.Read (readMaybe)
 
 data MigrationConfig = MigrationConfig
@@ -74,12 +109,16 @@ data MigrationConfig = MigrationConfig
 
 defaultMigrationConfig :: DatabaseUrl -> MigrationConfig
 defaultMigrationConfig url =
-  MigrationConfig
-    { databaseUrl = url
-    , migrationSources = [MigrationDirectory "database/migrations"]
-    , targetSchema = "public"
-    , lockTimeoutMs = 30000
-    }
+  let schemaName =
+        case detectDatabaseDialect url of
+          DbPostgres -> "public"
+          DbSqlite -> "main"
+   in MigrationConfig
+        { databaseUrl = url
+        , migrationSources = [MigrationDirectory "database/migrations"]
+        , targetSchema = schemaName
+        , lockTimeoutMs = 30000
+        }
 
 withExtensionMigrations :: ExtensionRegistry -> MigrationConfig -> MigrationConfig
 withExtensionMigrations reg cfg =
@@ -99,9 +138,10 @@ renderMigrationOrigin :: MigrationOrigin -> Text
 renderMigrationOrigin (OriginDirectory dir) = "directory:" <> T.pack dir
 renderMigrationOrigin (OriginEmbedded label) = "embedded:" <> label
 
-renderMigrationSource :: Int -> MigrationSource -> Text
-renderMigrationSource _ (MigrationDirectory dir) = "directory:" <> T.pack dir
-renderMigrationSource idx (MigrationEmbedded _) = "embedded:source-" <> T.pack (show idx)
+renderMigrationSource :: DbDialect -> Int -> MigrationSource -> Text
+renderMigrationSource DbPostgres _ (MigrationDirectory dir) = "directory:" <> T.pack dir
+renderMigrationSource DbSqlite _ (MigrationDirectory dir) = "directory:" <> T.pack (dir </> "sqlite")
+renderMigrationSource _ idx (MigrationEmbedded _) = "embedded:source-" <> T.pack (show idx)
 
 data DiscoveredMigration = DiscoveredMigration
   { version :: !Text
@@ -174,6 +214,8 @@ data MigrationError
   | AdvisoryLockTimeout !Int
   | MigrationSqlError !Text !SqlErrorLocation
   | DirtyNonTransactionalMigration !Text ![Text] ![Text] !(Maybe MigrationError)
+  | MissingSqliteMigrationCompanion !Text !Text
+  | OrphanSqliteMigration !Text !Text
   deriving stock (Eq, Show)
 
 instance Exception MigrationError
@@ -289,7 +331,10 @@ validateMigrationFilename name =
     isValidSlugChar c = (c >= 'a' && c <= 'z') || isAsciiDigit c || c == '_'
 
 discoverMigrations :: [MigrationSource] -> IO [DiscoveredMigration]
-discoverMigrations sources = do
+discoverMigrations = discoverMigrationsForDialect DbPostgres
+
+discoverMigrationsForDialect :: DbDialect -> [MigrationSource] -> IO [DiscoveredMigration]
+discoverMigrationsForDialect dialect sources = do
   nested <- traverse (uncurry loadSource) (zip [1 :: Int ..] sources)
   let sorted = sortOn (\m -> (m.version, m.filename)) (concat nested)
   case [(a, b) | (a : b : _) <- groupBy (\x y -> x.version == y.version) sorted] of
@@ -298,14 +343,65 @@ discoverMigrations sources = do
     [] -> pure sorted
   where
     loadSource :: Int -> MigrationSource -> IO [DiscoveredMigration]
-    loadSource _ (MigrationDirectory dir) = do
+    loadSource _ (MigrationDirectory dir) =
+      case dialect of
+        DbPostgres -> loadDirectorySqlFiles dir
+        DbSqlite -> loadSqliteDirectorySource dir
+    loadSource idx (MigrationEmbedded pairs) = do
+      let originTag = OriginEmbedded ("source-" <> T.pack (show idx))
+      traverse (\(fname, content) -> buildDiscovered originTag fname content) pairs
+
+    loadDirectorySqlFiles :: FilePath -> IO [DiscoveredMigration]
+    loadDirectorySqlFiles dir = do
       listed <- try @IOException (listDirectory dir)
       entries <- either (throwIO . InvalidMigrationConfig . T.pack . show) pure listed
       let sqlFiles = sort (filter ((== ".sql") . takeExtension) entries)
       traverse (loadFile dir) sqlFiles
-    loadSource idx (MigrationEmbedded pairs) = do
-      let originTag = OriginEmbedded ("source-" <> T.pack (show idx))
-      traverse (\(fname, content) -> buildDiscovered originTag fname content) pairs
+
+    loadSqliteDirectorySource :: FilePath -> IO [DiscoveredMigration]
+    loadSqliteDirectorySource dir = do
+      rootMigrations <- loadDirectorySqlFiles dir
+      let sqliteDir = dir </> "sqlite"
+      hasSqliteDir <- doesDirectoryExist sqliteDir
+      sqliteMigrations <-
+        if hasSqliteDir
+          then loadDirectorySqlFiles sqliteDir
+          else pure []
+      let rootByVer = Map.fromList [(m.version, m) | m <- rootMigrations]
+          sqliteByVer = Map.fromList [(m.version, m) | m <- sqliteMigrations]
+      -- Verify no duplicate versions inside sqlite/ itself
+      case [ (a, b)
+           | (a : b : _) <-
+               groupBy (\x y -> x.version == y.version) (sortOn (\m -> (m.version, m.filename)) sqliteMigrations)
+           ] of
+        ((a, b) : _) ->
+          throwIO (DuplicateMigrationVersion a.version a.filename a.origin b.filename b.origin)
+        [] -> pure ()
+      -- Reject orphan SQLite migrations that do not correspond 1-to-1 to a canonical root migration
+      forM_ sqliteMigrations $ \sqMig ->
+        case Map.lookup sqMig.version rootByVer of
+          Just rootMig | rootMig.filename == sqMig.filename -> pure ()
+          _ -> throwIO (OrphanSqliteMigration sqMig.version sqMig.filename)
+      -- For every canonical migration, prefer sqlite/ companion or accept -- migrate:dialect=portable
+      forM rootMigrations $ \rootMig ->
+        case Map.lookup rootMig.version sqliteByVer of
+          Just sqMig -> pure sqMig
+          Nothing
+            | isPortableMigration rootMig.sql -> pure rootMig
+            | otherwise ->
+                throwIO
+                  ( MissingSqliteMigrationCompanion
+                      rootMig.filename
+                      (T.pack (sqliteDir </> T.unpack rootMig.filename))
+                  )
+
+    forM_ :: Monad m => [a] -> (a -> m b) -> m ()
+    forM_ xs f = void (forM xs f)
+
+    isPortableMigration :: ByteString -> Bool
+    isPortableMigration sqlBytes =
+      let headerLines = take 2 (map T.strip (T.lines (TE.decodeUtf8Lenient sqlBytes)))
+       in "-- migrate:dialect=portable" `elem` headerLines
 
     loadFile :: FilePath -> FilePath -> IO DiscoveredMigration
     loadFile dir name = do
@@ -330,7 +426,7 @@ discoverMigrations sources = do
           (validateMigrationFilename fname)
       let normalized = T.replace "\r\n" "\n" rawContent
           sqlBytes = TE.encodeUtf8 normalized
-          firstLine = T.strip (T.takeWhile (/= '\n') normalized)
+          headerLines = take 2 (map T.strip (T.lines normalized))
           checksumTxt = TE.decodeUtf8 (sha256Hex sqlBytes)
       pure
         DiscoveredMigration
@@ -338,11 +434,11 @@ discoverMigrations sources = do
           , filename = fname
           , origin = originTag
           , checksum = checksumTxt
-          , transactional = firstLine /= "-- migrate:no-transaction"
+          , transactional = "-- migrate:no-transaction" `notElem` headerLines
           , sql = sqlBytes
           }
 
-{- | Opens a connection pinned to 'targetSchema'. Connection failures are reported as
+{- | Opens a PostgreSQL connection pinned to 'targetSchema'. Connection failures are reported as
 'InvalidMigrationConfig' (with libpq's message, which does not include the password) so
 that callers can distinguish configuration and connectivity problems from SQL failures.
 -}
@@ -436,9 +532,18 @@ fingerprintHistory witness rows = schemaFingerprint witness [(r.version, r.check
 
 readSchemaFingerprint :: MigrationConfig -> ByteString -> IO ByteString
 readSchemaFingerprint cfg witness =
-  withMigrationConnection cfg $ \conn ->
-    PGTx.withTransactionMode (PGTx.TransactionMode PGTx.RepeatableRead PGTx.ReadOnly) conn $
-      fingerprintHistory witness <$> readHistory conn cfg.targetSchema False
+  case detectDatabaseDialect cfg.databaseUrl of
+    DbPostgres ->
+      withMigrationConnection cfg $ \conn ->
+        PGTx.withTransactionMode (PGTx.TransactionMode PGTx.RepeatableRead PGTx.ReadOnly) conn $
+          fingerprintHistory witness <$> readHistory conn cfg.targetSchema False
+    DbSqlite -> do
+      target <- requireSqliteTarget cfg
+      exists <- sqliteTargetExists target
+      if not exists
+        then pure (schemaFingerprint witness [])
+        else withSqliteConn target defaultSqliteBusyTimeoutMs $ \conn ->
+          fingerprintHistory witness <$> readSqliteHistory conn
 
 elapsedMs :: Integral a => a -> a -> Int64
 elapsedMs start end = fromIntegral ((end - start) `div` 1000000)
@@ -501,13 +606,12 @@ dirtyError conn cfg version filename cause = do
         cause
     )
 
-pendingMigrations ::
-  PG.Connection ->
-  MigrationConfig ->
+pendingMigrationsWith ::
+  (Text -> Text -> IO MigrationError) ->
   [DiscoveredMigration] ->
   [AppliedMigration] ->
   IO [DiscoveredMigration]
-pendingMigrations conn cfg disk history = do
+pendingMigrationsWith onDirty disk history = do
   let files = Map.fromList [(d.version, d) | d <- disk]
       applied = Map.fromList [(r.version, r) | r <- history]
   mapM_ (checkHistory files) history
@@ -520,7 +624,7 @@ pendingMigrations conn cfg disk history = do
   where
     checkHistory files row
       | row.state == "failed_dirty" =
-          dirtyError conn cfg row.version row.filename Nothing >>= throwIO
+          onDirty row.version row.filename >>= throwIO
       | otherwise = case Map.lookup row.version files of
           Just file
             | file.filename == row.filename ->
@@ -655,12 +759,18 @@ applyMigration conn cfg file = do
               (ms, file.version)
 
 applyMigrations :: MigrationConfig -> IO (Either MigrationError MigrationRunReport)
-applyMigrations cfg = try @MigrationError $ do
-  disk <- discoverMigrations cfg.migrationSources
+applyMigrations cfg =
+  case detectDatabaseDialect cfg.databaseUrl of
+    DbPostgres -> applyPostgresMigrations cfg
+    DbSqlite -> applySqliteMigrations cfg
+
+applyPostgresMigrations :: MigrationConfig -> IO (Either MigrationError MigrationRunReport)
+applyPostgresMigrations cfg = try @MigrationError $ do
+  disk <- discoverMigrationsForDialect DbPostgres cfg.migrationSources
   withMigrationConnection cfg $ \conn -> do
     waited <- acquireLock conn cfg
     history <- readHistory conn cfg.targetSchema True
-    pending <- pendingMigrations conn cfg disk history
+    pending <- pendingMigrationsWith (\v f -> dirtyError conn cfg v f Nothing) disk history
     unless (null pending || not (null history)) $
       void $
         PG.execute_
@@ -674,44 +784,356 @@ applyMigrations cfg = try @MigrationError $ do
         , lockWaitMs = waited
         }
 
+-- ---------------------------------------------------------------------------
+-- SQLite migration runner
+
+requireSqliteTarget :: MigrationConfig -> IO Text
+requireSqliteTarget cfg = do
+  unless (cfg.targetSchema == "main") $
+    throwIO
+      (InvalidMigrationConfig ("SQLite only supports target schema \"main\", got: " <> cfg.targetSchema))
+  case sqliteFilePathFromUrl cfg.databaseUrl of
+    Just target | not (T.null (T.strip target)) -> pure target
+    _ -> throwIO (InvalidMigrationConfig "Invalid SQLite DATABASE_URL: missing database target path")
+
+sqliteTargetExists :: Text -> IO Bool
+sqliteTargetExists target
+  | isMemorySqliteTarget target = pure True
+  | otherwise = doesFileExist (T.unpack target)
+
+sqliteHistoryTableDdl :: Text
+sqliteHistoryTableDdl =
+  "CREATE TABLE IF NOT EXISTS schema_migrations (\
+  \version TEXT PRIMARY KEY, \
+  \filename TEXT NOT NULL, \
+  \origin TEXT NOT NULL DEFAULT 'directory:database/migrations/sqlite', \
+  \checksum_sha256 TEXT NOT NULL CHECK (length(checksum_sha256) = 64 AND checksum_sha256 NOT GLOB '*[^0-9a-f]*'), \
+  \transactional INTEGER NOT NULL CHECK (transactional IN (0, 1)), \
+  \state TEXT NOT NULL CHECK (state IN ('applied', 'failed_dirty')), \
+  \applied_at TEXT NULL, \
+  \execution_ms INTEGER NULL\
+  \);"
+
+sqliteHistoryExists :: Sqlite.Connection -> IO Bool
+sqliteHistoryExists conn = do
+  rows <-
+    querySqliteRows
+      conn
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+      []
+  pure (not (null rows))
+
+readSqliteHistory :: Sqlite.Connection -> IO [AppliedMigration]
+readSqliteHistory conn = do
+  exists <- sqliteHistoryExists conn
+  if not exists
+    then pure []
+    else do
+      rows <-
+        querySqliteRows
+          conn
+          "SELECT version, filename, origin, checksum_sha256, transactional, state, applied_at, execution_ms \
+          \FROM schema_migrations ORDER BY version"
+          []
+      pure (map decodeRow rows)
+  where
+    decodeRow
+      [ PersistText v
+        , PersistText f
+        , PersistText o
+        , PersistText c
+        , PersistInt64 t
+        , PersistText st
+        , appliedVal
+        , execVal
+        ] =
+        AppliedMigration
+          { version = v
+          , filename = f
+          , origin = o
+          , checksum = c
+          , transactional = t /= 0
+          , state = st
+          , appliedAt = case appliedVal of
+              PersistText ts -> iso8601ParseM (T.unpack ts)
+              _ -> Nothing
+          , executionMs = case execVal of
+              PersistInt64 ms -> Just ms
+              _ -> Nothing
+          }
+    decodeRow other =
+      error ("Unexpected schema_migrations row shape in SQLite: " <> show other)
+
+sqliteDirtyError :: Text -> Text -> Maybe MigrationError -> IO MigrationError
+sqliteDirtyError version filename cause =
+  pure
+    ( DirtyNonTransactionalMigration
+        filename
+        []
+        [ "DELETE FROM schema_migrations WHERE version = '"
+            <> escapeSqlLiteral version
+            <> "' AND state = 'failed_dirty';"
+        ]
+        cause
+    )
+  where
+    escapeSqlLiteral = T.replace "'" "''"
+
+isSqliteBusyError :: Sqlite.SqliteException -> Bool
+isSqliteBusyError err =
+  err.seError == Sqlite.ErrorBusy || err.seError == Sqlite.ErrorLocked
+
+retrySqliteOnBusy :: Int -> IO a -> IO (a, Int64)
+retrySqliteOnBusy timeoutMs action = do
+  when (timeoutMs <= 0) $
+    throwIO (InvalidMigrationConfig "The lock timeout must be positive.")
+  start <- getMonotonicTimeNSec
+  go start
+  where
+    go start = do
+      res <- try @Sqlite.SqliteException action
+      waited <- elapsedMs start <$> getMonotonicTimeNSec
+      case res of
+        Right val -> pure (val, waited)
+        Left sqErr
+          | isSqliteBusyError sqErr -> do
+              let remaining = timeoutMs - fromIntegral waited
+              when (remaining <= 0) $ throwIO (AdvisoryLockTimeout timeoutMs)
+              threadDelay (min remaining 25 * 1000)
+              go start
+          | otherwise -> throwIO sqErr
+
+withSqliteSidecarLock :: Text -> Int -> IO a -> IO (a, Int64)
+withSqliteSidecarLock target timeoutMs action
+  | isMemorySqliteTarget target = do
+      val <- action
+      pure (val, 0)
+  | otherwise = do
+      when (timeoutMs <= 0) $
+        throwIO (InvalidMigrationConfig "The lock timeout must be positive.")
+      let lockPath = T.unpack target <> ".migrate.lock"
+          parentDir = takeDirectory lockPath
+      unless (null parentDir || parentDir == ".") $
+        createDirectoryIfMissing True parentDir
+      bracket
+        (openFd lockPath ReadWrite (defaultFileFlags {creat = Just 0o644}))
+        closeFd
+        $ \fd -> do
+          start <- getMonotonicTimeNSec
+          waited <- waitLock fd start
+          val <- action
+          pure (val, waited)
+  where
+    waitLock fd start = do
+      res <- try @IOException (setLock fd (WriteLock, AbsoluteSeek, 0, 0))
+      waited <- elapsedMs start <$> getMonotonicTimeNSec
+      case res of
+        Right () -> pure waited
+        Left _ -> do
+          let remaining = timeoutMs - fromIntegral waited
+          when (remaining <= 0) $ throwIO (AdvisoryLockTimeout timeoutMs)
+          threadDelay (min remaining 25 * 1000)
+          waitLock fd start
+
+executeSqliteSqlWithDiagnostics ::
+  Sqlite.Connection ->
+  Text ->
+  Int ->
+  ByteString ->
+  IO ()
+executeSqliteSqlWithDiagnostics conn filename baseIdx sqlBytes = do
+  let stmts = zip [baseIdx ..] (splitSqliteStatements (TE.decodeUtf8Lenient sqlBytes))
+  void $
+    forM stmts $ \(stmtIdx, stmtTxt) -> do
+      res <- try @Sqlite.SqliteException (execSqlite conn stmtTxt)
+      case res of
+        Right () -> pure ()
+        Left sqErr ->
+          let exc = T.take 240 (T.strip stmtTxt)
+              loc =
+                SqlErrorLocation
+                  { sqlState = T.pack (show sqErr.seError)
+                  , message = sqErr.seDetails
+                  , detail =
+                      if T.null sqErr.seFunctionName
+                        then Nothing
+                        else Just sqErr.seFunctionName
+                  , hint = Nothing
+                  , statementPosition = Nothing
+                  , lineNumber = Nothing
+                  , columnNumber = Nothing
+                  , statementIndex = stmtIdx
+                  , statementExcerpt = if T.null exc then Nothing else Just exc
+                  }
+           in throwIO (MigrationSqlError filename loc)
+
+applySqliteMigrations :: MigrationConfig -> IO (Either MigrationError MigrationRunReport)
+applySqliteMigrations cfg = try @MigrationError $ do
+  target <- requireSqliteTarget cfg
+  when (cfg.lockTimeoutMs <= 0) $
+    throwIO (InvalidMigrationConfig "The lock timeout must be positive.")
+  disk <- discoverMigrationsForDialect DbSqlite cfg.migrationSources
+  _ <- ensureSqliteDatabaseFile cfg.databaseUrl
+  bracket (Sqlite.open target) Sqlite.close $ \conn -> do
+    -- Short per-statement busy_timeout so our retry loop owns the exact lockTimeoutMs budget.
+    execSqlite conn "PRAGMA busy_timeout = 25;"
+    execSqlite conn "PRAGMA foreign_keys = ON;"
+    execSqlite conn "PRAGMA synchronous = NORMAL;"
+    (_, walWaitMs) <- retrySqliteOnBusy cfg.lockTimeoutMs (execSqlite conn "PRAGMA journal_mode = WAL;")
+    let remAfterWal = max 1 (cfg.lockTimeoutMs - fromIntegral walWaitMs)
+    -- Acquire exclusive write lock upfront via BEGIN IMMEDIATE to inspect history and create schema_migrations.
+    (pending, lockWaitTotal) <- do
+      (_, initWait) <- retrySqliteOnBusy remAfterWal (execSqlite conn "BEGIN IMMEDIATE;")
+      res <- try @SomeException $ do
+        history <- readSqliteHistory conn
+        pend <- pendingMigrationsWith (\v f -> sqliteDirtyError v f Nothing) disk history
+        unless (null pend || not (null history)) $
+          execSqlite conn sqliteHistoryTableDdl
+        pure pend
+      case res of
+        Left ex -> do
+          _ <- try @SomeException (execSqlite conn "ROLLBACK;")
+          throwIO ex
+        Right pend -> do
+          execSqlite conn "COMMIT;"
+          pure (pend, walWaitMs + initWait)
+    forM_ pending $ \file ->
+      applySingleSqliteMigration conn target cfg file
+    pure
+      MigrationRunReport
+        { databaseSchema = cfg.targetSchema
+        , appliedFiles = map (.filename) pending
+        , lockWaitMs = lockWaitTotal
+        }
+  where
+    forM_ xs f = void (forM xs f)
+
+applySingleSqliteMigration ::
+  Sqlite.Connection ->
+  Text ->
+  MigrationConfig ->
+  DiscoveredMigration ->
+  IO ()
+applySingleSqliteMigration conn target cfg file = do
+  start <- getMonotonicTimeNSec
+  let duration = elapsedMs start <$> getMonotonicTimeNSec
+  if file.transactional
+    then do
+      _ <- retrySqliteOnBusy cfg.lockTimeoutMs (execSqlite conn "BEGIN IMMEDIATE;")
+      res <- try @SomeException $ do
+        executeSqliteSqlWithDiagnostics conn file.filename 1 file.sql
+        ms <- duration
+        now <- getCurrentTime
+        execSqliteParams
+          conn
+          "INSERT INTO schema_migrations (version, filename, origin, checksum_sha256, transactional, state, applied_at, execution_ms) \
+          \VALUES (?, ?, ?, ?, 1, 'applied', ?, ?)"
+          [ PersistText file.version
+          , PersistText file.filename
+          , PersistText (renderMigrationOrigin file.origin)
+          , PersistText file.checksum
+          , PersistText (T.pack (iso8601Show now))
+          , PersistInt64 ms
+          ]
+      case res of
+        Left ex -> do
+          _ <- try @SomeException (execSqlite conn "ROLLBACK;")
+          throwIO ex
+        Right () -> execSqlite conn "COMMIT;"
+    else do
+      _ <-
+        withSqliteSidecarLock target cfg.lockTimeoutMs $ do
+          execSqliteParams
+            conn
+            "INSERT INTO schema_migrations (version, filename, origin, checksum_sha256, transactional, state) \
+            \VALUES (?, ?, ?, ?, 0, 'failed_dirty')"
+            [ PersistText file.version
+            , PersistText file.filename
+            , PersistText (renderMigrationOrigin file.origin)
+            , PersistText file.checksum
+            ]
+          let blocks = zip [1 :: Int ..] (splitStatementBlocks file.sql)
+          result <-
+            try @MigrationError $
+              forM blocks $ \(idx, (_, chunk)) ->
+                executeSqliteSqlWithDiagnostics conn file.filename idx chunk
+          case result of
+            Left err -> sqliteDirtyError file.version file.filename (Just err) >>= throwIO
+            Right _ -> do
+              ms <- duration
+              now <- getCurrentTime
+              execSqliteParams
+                conn
+                "UPDATE schema_migrations SET state = 'applied', applied_at = ?, execution_ms = ? WHERE version = ?"
+                [ PersistText (T.pack (iso8601Show now))
+                , PersistInt64 ms
+                , PersistText file.version
+                ]
+      pure ()
+
+-- ---------------------------------------------------------------------------
+-- migrationStatus (dual dialect)
+
 migrationStatus :: MigrationConfig -> ByteString -> IO (Either MigrationError MigrationStatusReport)
 migrationStatus cfg witness = try @MigrationError $ do
-  disk <- discoverMigrations cfg.migrationSources
-  withMigrationConnection cfg $ \conn ->
-    PGTx.withTransactionMode (PGTx.TransactionMode PGTx.RepeatableRead PGTx.ReadOnly) conn $ do
-      rows <- readHistory conn cfg.targetSchema False
-      pending <- pendingMigrations conn cfg disk rows
-      let applied = Map.fromList [(r.version, r) | r <- rows]
-          items =
-            [ let mRow = Map.lookup file.version applied
-               in MigrationStatusItem
-                    { version = file.version
-                    , filename = file.filename
-                    , origin = fromMaybe (renderMigrationOrigin file.origin) (fmap (.origin) mRow)
-                    , status = maybe "pending" (.state) mRow
-                    , transactional = maybe file.transactional (.transactional) mRow
-                    , checksumSha256 = file.checksum
-                    , expectedChecksumSha256 = fmap (.checksum) mRow
-                    , checksumMatches = fmap ((== file.checksum) . (.checksum)) mRow
-                    , executionMs = mRow >>= (.executionMs)
-                    , appliedAt = mRow >>= (.appliedAt)
-                    }
-            | file <- disk
-            ]
-          dirtyNames = [r.filename | r <- rows, r.state == "failed_dirty"]
-          mismatchCount = length [() | itm <- items, itm.checksumMatches == Just False]
-      pure
-        MigrationStatusReport
-          { databaseSchema = cfg.targetSchema
-          , migrationSources = zipWith renderMigrationSource [1 :: Int ..] cfg.migrationSources
-          , schemaFingerprint = TE.decodeUtf8 (fingerprintHistory witness rows)
-          , summary =
-              MigrationStatusSummary
-                { appliedCount = length rows
-                , pendingCount = length pending
-                , dirtyCount = length dirtyNames
-                , checksumMismatchCount = mismatchCount
+  let dialect = detectDatabaseDialect cfg.databaseUrl
+  disk <- discoverMigrationsForDialect dialect cfg.migrationSources
+  case dialect of
+    DbPostgres ->
+      withMigrationConnection cfg $ \conn ->
+        PGTx.withTransactionMode (PGTx.TransactionMode PGTx.RepeatableRead PGTx.ReadOnly) conn $ do
+          rows <- readHistory conn cfg.targetSchema False
+          pending <- pendingMigrationsWith (\v f -> dirtyError conn cfg v f Nothing) disk rows
+          pure (buildStatusReport dialect cfg witness disk rows pending)
+    DbSqlite -> do
+      target <- requireSqliteTarget cfg
+      exists <- sqliteTargetExists target
+      rows <-
+        if not exists
+          then pure []
+          else withSqliteConn target defaultSqliteBusyTimeoutMs readSqliteHistory
+      pending <- pendingMigrationsWith (\v f -> sqliteDirtyError v f Nothing) disk rows
+      pure (buildStatusReport dialect cfg witness disk rows pending)
+
+buildStatusReport ::
+  DbDialect ->
+  MigrationConfig ->
+  ByteString ->
+  [DiscoveredMigration] ->
+  [AppliedMigration] ->
+  [DiscoveredMigration] ->
+  MigrationStatusReport
+buildStatusReport dialect cfg witness disk rows pending =
+  let applied = Map.fromList [(r.version, r) | r <- rows]
+      items =
+        [ let mRow = Map.lookup file.version applied
+           in MigrationStatusItem
+                { version = file.version
+                , filename = file.filename
+                , origin = fromMaybe (renderMigrationOrigin file.origin) (fmap (.origin) mRow)
+                , status = maybe "pending" (.state) mRow
+                , transactional = maybe file.transactional (.transactional) mRow
+                , checksumSha256 = file.checksum
+                , expectedChecksumSha256 = fmap (.checksum) mRow
+                , checksumMatches = fmap ((== file.checksum) . (.checksum)) mRow
+                , executionMs = mRow >>= (.executionMs)
+                , appliedAt = mRow >>= (.appliedAt)
                 }
-          , dirtyMigrations = dirtyNames
-          , migrations = items
-          }
+        | file <- disk
+        ]
+      dirtyNames = [r.filename | r <- rows, r.state == "failed_dirty"]
+      mismatchCount = length [() | itm <- items, itm.checksumMatches == Just False]
+   in MigrationStatusReport
+        { databaseSchema = cfg.targetSchema
+        , migrationSources = zipWith (renderMigrationSource dialect) [1 :: Int ..] cfg.migrationSources
+        , schemaFingerprint = TE.decodeUtf8 (fingerprintHistory witness rows)
+        , summary =
+            MigrationStatusSummary
+              { appliedCount = length rows
+              , pendingCount = length pending
+              , dirtyCount = length dirtyNames
+              , checksumMismatchCount = mismatchCount
+              }
+        , dirtyMigrations = dirtyNames
+        , migrations = items
+        }

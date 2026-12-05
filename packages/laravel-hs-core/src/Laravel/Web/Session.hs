@@ -40,7 +40,9 @@ module Laravel.Web.Session (
 ) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, stateTVar)
+import Control.Exception (SomeException, mask, throwIO, try)
 import Control.Monad (void, when)
+import Control.Monad.Reader (runReaderT)
 import Crypto.Hash.Algorithms (SHA256)
 import Crypto.MAC.HMAC (HMAC, hmac, hmacGetDigest)
 import Crypto.Random (getRandomBytes)
@@ -75,11 +77,19 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime, secondsToDiffTime)
-import Database.Persist.Sql (SqlBackend)
+import Database.Persist.Sql (
+  Single (..),
+  SqlBackend,
+  rawExecute,
+  rawExecuteCount,
+  rawSql,
+  toPersistValue,
+ )
 import Database.PostgreSQL.Simple qualified as PG
 import Database.PostgreSQL.Simple.Transaction qualified as PGTx
 import Laravel.Auth.Tokens (TokenHash (..), hashTokenSha256)
-import Laravel.Config.Secret (Secret, exposeSecret)
+import Laravel.Config.Secret (DbDialect (..), Secret, exposeSecret)
+import Laravel.Data.Sqlite (sqlBackendDialect)
 import Laravel.Data.Tx (extractSimpleConn)
 import Laravel.Services (Clock (..))
 import Network.HTTP.Types (Header, hCookie, hUserAgent)
@@ -407,38 +417,83 @@ postgresSessionStore pool clock cfg =
         now <- clock.nowUtc
         let shash = hashTokenSha256 sid.unSessionId
             idleCutoff = addUTCTime (negate cfg.idleTimeout) now
-        withConn $ \conn -> do
-          rows <-
-            PG.query
-              conn
-              "SELECT session_hash, account_id, csrf_token, flash_json::text, ip_address, user_agent, last_activity_at, expires_at, created_at \
-              \FROM auth_session \
-              \WHERE session_hash = ? AND revoked_at IS NULL AND expires_at > ? AND last_activity_at > ?"
-              (shash.unTokenHash, now, idleCutoff) ::
-              IO [(Text, Maybe Int64, Text, Text, Maybe Text, Maybe Text, UTCTime, UTCTime, UTCTime)]
-          case rows of
-            [(h, mAcct, csrf, flashTxt, mIp, mUa, lastAct, expAt, createdAt)] -> do
-              let needsTouch = diffUTCTime now lastAct >= cfg.touchInterval
-              when needsTouch $
-                void $
-                  PG.execute
-                    conn
-                    "UPDATE auth_session SET last_activity_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
-                    (now, h)
-              pure $
-                Just
-                  SessionRecord
-                    { sessionHash = TokenHash h
-                    , accountId = mAcct
-                    , csrfToken = csrf
-                    , flashBag = decodeFlashBagText flashTxt
-                    , ipAddress = mIp
-                    , userAgent = mUa
-                    , lastActivityAt = if needsTouch then now else lastAct
-                    , expiresAt = expAt
-                    , createdAt = createdAt
-                    }
-            _ -> pure Nothing
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              rows <-
+                PG.query
+                  conn
+                  "SELECT session_hash, account_id, csrf_token, flash_json::text, ip_address, user_agent, last_activity_at, expires_at, created_at \
+                  \FROM auth_session \
+                  \WHERE session_hash = ? AND revoked_at IS NULL AND expires_at > ? AND last_activity_at > ?"
+                  (shash.unTokenHash, now, idleCutoff) ::
+                  IO [(Text, Maybe Int64, Text, Text, Maybe Text, Maybe Text, UTCTime, UTCTime, UTCTime)]
+              case rows of
+                [(h, mAcct, csrf, flashTxt, mIp, mUa, lastAct, expAt, createdAt)] -> do
+                  let needsTouch = diffUTCTime now lastAct >= cfg.touchInterval
+                  when needsTouch $
+                    void $
+                      PG.execute
+                        conn
+                        "UPDATE auth_session SET last_activity_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                        (now, h)
+                  pure $
+                    Just
+                      SessionRecord
+                        { sessionHash = TokenHash h
+                        , accountId = mAcct
+                        , csrfToken = csrf
+                        , flashBag = decodeFlashBagText flashTxt
+                        , ipAddress = mIp
+                        , userAgent = mUa
+                        , lastActivityAt = if needsTouch then now else lastAct
+                        , expiresAt = expAt
+                        , createdAt = createdAt
+                        }
+                _ -> pure Nothing
+            DbSqlite -> do
+              rows <-
+                runReaderT
+                  ( rawSql
+                      "SELECT session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at \
+                      \FROM auth_session \
+                      \WHERE session_hash = ? AND revoked_at IS NULL AND expires_at > ? AND last_activity_at > ?"
+                      [toPersistValue shash.unTokenHash, toPersistValue now, toPersistValue idleCutoff]
+                  )
+                  backend ::
+                  IO
+                    [ ( (Single Text, Single (Maybe Int64), Single Text, Single Text, Single (Maybe Text))
+                      , (Single (Maybe Text), Single UTCTime, Single UTCTime, Single UTCTime)
+                      )
+                    ]
+              case rows of
+                [ ( (Single h, Single mAcct, Single csrf, Single flashTxt, Single mIp)
+                    , (Single mUa, Single lastAct, Single expAt, Single createdAt)
+                    )
+                  ] -> do
+                    let needsTouch = diffUTCTime now lastAct >= cfg.touchInterval
+                    when needsTouch $
+                      runReaderT
+                        ( rawExecute
+                            "UPDATE auth_session SET last_activity_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                            [toPersistValue now, toPersistValue h]
+                        )
+                        backend
+                    pure $
+                      Just
+                        SessionRecord
+                          { sessionHash = TokenHash h
+                          , accountId = mAcct
+                          , csrfToken = csrf
+                          , flashBag = decodeFlashBagText flashTxt
+                          , ipAddress = mIp
+                          , userAgent = mUa
+                          , lastActivityAt = if needsTouch then now else lastAct
+                          , expiresAt = expAt
+                          , createdAt = createdAt
+                          }
+                _ -> pure Nothing
     , createSession = \mAcct mIp mUa -> do
         now <- clock.nowUtc
         freshSid <- SessionId <$> randomTokenText
@@ -447,13 +502,33 @@ postgresSessionStore pool clock cfg =
             expAt = addUTCTime cfg.absoluteLifetime now
             cleanUa = fmap (T.take 512) mUa
             flashTxt = encodeFlashBagText emptyFlashBag
-        withConn $ \conn ->
-          void $
-            PG.execute
-              conn
-              "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
-              \VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)"
-              (shash.unTokenHash, mAcct, freshCsrf, flashTxt, mIp, cleanUa, now, expAt, now)
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              void $
+                PG.execute
+                  conn
+                  "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
+                  \VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)"
+                  (shash.unTokenHash, mAcct, freshCsrf, flashTxt, mIp, cleanUa, now, expAt, now)
+            DbSqlite ->
+              runReaderT
+                ( rawExecute
+                    "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
+                    \VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    [ toPersistValue shash.unTokenHash
+                    , toPersistValue mAcct
+                    , toPersistValue freshCsrf
+                    , toPersistValue flashTxt
+                    , toPersistValue mIp
+                    , toPersistValue cleanUa
+                    , toPersistValue now
+                    , toPersistValue expAt
+                    , toPersistValue now
+                    ]
+                )
+                backend
         pure
           ( freshSid
           , SessionRecord
@@ -470,44 +545,92 @@ postgresSessionStore pool clock cfg =
           )
     , saveFlash = \sid f -> do
         let shash = hashTokenSha256 sid.unSessionId
-        withConn $ \conn ->
-          PGTx.withTransaction conn $ do
-            rows <-
-              PG.query
-                conn
-                "SELECT flash_json::text FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL FOR UPDATE"
-                (PG.Only shash.unTokenHash) ::
-                IO [PG.Only Text]
-            case rows of
-              [PG.Only flashTxt] -> do
-                let updated = f (decodeFlashBagText flashTxt)
-                void $
-                  PG.execute
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              PGTx.withTransaction conn $ do
+                rows <-
+                  PG.query
                     conn
-                    "UPDATE auth_session SET flash_json = ?::jsonb WHERE session_hash = ?"
-                    (encodeFlashBagText updated, shash.unTokenHash)
-              _ -> pure ()
+                    "SELECT flash_json::text FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL FOR UPDATE"
+                    (PG.Only shash.unTokenHash) ::
+                    IO [PG.Only Text]
+                case rows of
+                  [PG.Only flashTxt] -> do
+                    let updated = f (decodeFlashBagText flashTxt)
+                    void $
+                      PG.execute
+                        conn
+                        "UPDATE auth_session SET flash_json = ?::jsonb WHERE session_hash = ?"
+                        (encodeFlashBagText updated, shash.unTokenHash)
+                  _ -> pure ()
+            DbSqlite ->
+              withSqliteImmediateTx backend $ do
+                rows <-
+                  runReaderT
+                    ( rawSql
+                        "SELECT flash_json FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL"
+                        [toPersistValue shash.unTokenHash]
+                    )
+                    backend ::
+                    IO [Single Text]
+                case rows of
+                  [Single flashTxt] -> do
+                    let updated = f (decodeFlashBagText flashTxt)
+                    runReaderT
+                      ( rawExecute
+                          "UPDATE auth_session SET flash_json = ? WHERE session_hash = ?"
+                          [toPersistValue (encodeFlashBagText updated), toPersistValue shash.unTokenHash]
+                      )
+                      backend
+                  _ -> pure ()
     , popFlash = \sid -> do
         let shash = hashTokenSha256 sid.unSessionId
-        withConn $ \conn ->
-          PGTx.withTransaction conn $ do
-            rows <-
-              PG.query
-                conn
-                "SELECT flash_json::text, csrf_token FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL FOR UPDATE"
-                (PG.Only shash.unTokenHash) ::
-                IO [(Text, Text)]
-            case rows of
-              [(flashTxt, csrf)] -> do
-                let bag = decodeFlashBagText flashTxt
-                    cleared = clearOneShotFlashes bag
-                void $
-                  PG.execute
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              PGTx.withTransaction conn $ do
+                rows <-
+                  PG.query
                     conn
-                    "UPDATE auth_session SET flash_json = ?::jsonb WHERE session_hash = ?"
-                    (encodeFlashBagText cleared, shash.unTokenHash)
-                pure (bag, csrf)
-              _ -> pure (emptyFlashBag, "")
+                    "SELECT flash_json::text, csrf_token FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL FOR UPDATE"
+                    (PG.Only shash.unTokenHash) ::
+                    IO [(Text, Text)]
+                case rows of
+                  [(flashTxt, csrf)] -> do
+                    let bag = decodeFlashBagText flashTxt
+                        cleared = clearOneShotFlashes bag
+                    void $
+                      PG.execute
+                        conn
+                        "UPDATE auth_session SET flash_json = ?::jsonb WHERE session_hash = ?"
+                        (encodeFlashBagText cleared, shash.unTokenHash)
+                    pure (bag, csrf)
+                  _ -> pure (emptyFlashBag, "")
+            DbSqlite ->
+              withSqliteImmediateTx backend $ do
+                rows <-
+                  runReaderT
+                    ( rawSql
+                        "SELECT flash_json, csrf_token FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL"
+                        [toPersistValue shash.unTokenHash]
+                    )
+                    backend ::
+                    IO [(Single Text, Single Text)]
+                case rows of
+                  [(Single flashTxt, Single csrf)] -> do
+                    let bag = decodeFlashBagText flashTxt
+                        cleared = clearOneShotFlashes bag
+                    runReaderT
+                      ( rawExecute
+                          "UPDATE auth_session SET flash_json = ? WHERE session_hash = ?"
+                          [toPersistValue (encodeFlashBagText cleared), toPersistValue shash.unTokenHash]
+                      )
+                      backend
+                    pure (bag, csrf)
+                  _ -> pure (emptyFlashBag, "")
     , rotateSession = \oldSid mAcct mIp mUa -> do
         now <- clock.nowUtc
         freshSid <- SessionId <$> randomTokenText
@@ -516,96 +639,211 @@ postgresSessionStore pool clock cfg =
             newHash = hashTokenSha256 freshSid.unSessionId
             expAt = addUTCTime cfg.absoluteLifetime now
             cleanUa = fmap (T.take 512) mUa
-        withConn $ \conn ->
-          PGTx.withTransaction conn $ do
-            oldRows <-
-              PG.query
-                conn
-                "SELECT flash_json::text FROM auth_session WHERE session_hash = ? FOR UPDATE"
-                (PG.Only oldHash.unTokenHash) ::
-                IO [PG.Only Text]
-            let inheritedFlash =
-                  case oldRows of
-                    [PG.Only txt] -> decodeFlashBagText txt
-                    _ -> emptyFlashBag
-            void $
-              PG.execute
-                conn
-                "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
-                (now, oldHash.unTokenHash)
-            void $
-              PG.execute
-                conn
-                "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
-                \VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)"
-                ( newHash.unTokenHash
-                , mAcct
-                , freshCsrf
-                , encodeFlashBagText inheritedFlash
-                , mIp
-                , cleanUa
-                , now
-                , expAt
-                , now
-                )
-            pure
-              ( freshSid
-              , SessionRecord
-                  { sessionHash = newHash
-                  , accountId = mAcct
-                  , csrfToken = freshCsrf
-                  , flashBag = inheritedFlash
-                  , ipAddress = mIp
-                  , userAgent = cleanUa
-                  , lastActivityAt = now
-                  , expiresAt = expAt
-                  , createdAt = now
-                  }
-              )
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              PGTx.withTransaction conn $ do
+                oldRows <-
+                  PG.query
+                    conn
+                    "SELECT flash_json::text FROM auth_session WHERE session_hash = ? FOR UPDATE"
+                    (PG.Only oldHash.unTokenHash) ::
+                    IO [PG.Only Text]
+                let inheritedFlash =
+                      case oldRows of
+                        [PG.Only txt] -> decodeFlashBagText txt
+                        _ -> emptyFlashBag
+                void $
+                  PG.execute
+                    conn
+                    "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                    (now, oldHash.unTokenHash)
+                void $
+                  PG.execute
+                    conn
+                    "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
+                    \VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)"
+                    ( newHash.unTokenHash
+                    , mAcct
+                    , freshCsrf
+                    , encodeFlashBagText inheritedFlash
+                    , mIp
+                    , cleanUa
+                    , now
+                    , expAt
+                    , now
+                    )
+                pure
+                  ( freshSid
+                  , SessionRecord
+                      { sessionHash = newHash
+                      , accountId = mAcct
+                      , csrfToken = freshCsrf
+                      , flashBag = inheritedFlash
+                      , ipAddress = mIp
+                      , userAgent = cleanUa
+                      , lastActivityAt = now
+                      , expiresAt = expAt
+                      , createdAt = now
+                      }
+                  )
+            DbSqlite ->
+              withSqliteImmediateTx backend $ do
+                oldRows <-
+                  runReaderT
+                    ( rawSql
+                        "SELECT flash_json FROM auth_session WHERE session_hash = ?"
+                        [toPersistValue oldHash.unTokenHash]
+                    )
+                    backend ::
+                    IO [Single Text]
+                let inheritedFlash =
+                      case oldRows of
+                        [Single txt] -> decodeFlashBagText txt
+                        _ -> emptyFlashBag
+                runReaderT
+                  ( rawExecute
+                      "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                      [toPersistValue now, toPersistValue oldHash.unTokenHash]
+                  )
+                  backend
+                runReaderT
+                  ( rawExecute
+                      "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
+                      \VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                      [ toPersistValue newHash.unTokenHash
+                      , toPersistValue mAcct
+                      , toPersistValue freshCsrf
+                      , toPersistValue (encodeFlashBagText inheritedFlash)
+                      , toPersistValue mIp
+                      , toPersistValue cleanUa
+                      , toPersistValue now
+                      , toPersistValue expAt
+                      , toPersistValue now
+                      ]
+                  )
+                  backend
+                pure
+                  ( freshSid
+                  , SessionRecord
+                      { sessionHash = newHash
+                      , accountId = mAcct
+                      , csrfToken = freshCsrf
+                      , flashBag = inheritedFlash
+                      , ipAddress = mIp
+                      , userAgent = cleanUa
+                      , lastActivityAt = now
+                      , expiresAt = expAt
+                      , createdAt = now
+                      }
+                  )
     , bindAccount = \sid acctId -> do
         let shash = hashTokenSha256 sid.unSessionId
-        withConn $ \conn ->
-          void $
-            PG.execute
-              conn
-              "UPDATE auth_session SET account_id = ? WHERE session_hash = ? AND revoked_at IS NULL"
-              (acctId, shash.unTokenHash)
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              void $
+                PG.execute
+                  conn
+                  "UPDATE auth_session SET account_id = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                  (acctId, shash.unTokenHash)
+            DbSqlite ->
+              runReaderT
+                ( rawExecute
+                    "UPDATE auth_session SET account_id = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                    [toPersistValue acctId, toPersistValue shash.unTokenHash]
+                )
+                backend
     , revokeSession = \sid -> do
         now <- clock.nowUtc
         let shash = hashTokenSha256 sid.unSessionId
-        withConn $ \conn ->
-          void $
-            PG.execute
-              conn
-              "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
-              (now, shash.unTokenHash)
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              void $
+                PG.execute
+                  conn
+                  "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                  (now, shash.unTokenHash)
+            DbSqlite ->
+              runReaderT
+                ( rawExecute
+                    "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                    [toPersistValue now, toPersistValue shash.unTokenHash]
+                )
+                backend
     , revokeAccountSessions = \acctId mKeepSid -> do
         now <- clock.nowUtc
-        withConn $ \conn ->
-          case mKeepSid of
-            Nothing ->
-              PG.execute
-                conn
-                "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL"
-                (now, acctId)
-            Just keepSid ->
-              let keepHash = (hashTokenSha256 keepSid.unSessionId).unTokenHash
-               in PG.execute
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              case mKeepSid of
+                Nothing ->
+                  PG.execute
                     conn
-                    "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND session_hash <> ?"
-                    (now, acctId, keepHash)
+                    "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL"
+                    (now, acctId)
+                Just keepSid ->
+                  let keepHash = (hashTokenSha256 keepSid.unSessionId).unTokenHash
+                   in PG.execute
+                        conn
+                        "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND session_hash <> ?"
+                        (now, acctId, keepHash)
+            DbSqlite ->
+              case mKeepSid of
+                Nothing ->
+                  runReaderT
+                    ( rawExecuteCount
+                        "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL"
+                        [toPersistValue now, toPersistValue acctId]
+                    )
+                    backend
+                Just keepSid ->
+                  let keepHash = (hashTokenSha256 keepSid.unSessionId).unTokenHash
+                   in runReaderT
+                        ( rawExecuteCount
+                            "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND session_hash <> ?"
+                            [toPersistValue now, toPersistValue acctId, toPersistValue keepHash]
+                        )
+                        backend
     , pruneExpiredSessions = do
         now <- clock.nowUtc
         let idleCutoff = addUTCTime (negate cfg.idleTimeout) now
-        withConn $ \conn ->
-          PG.execute
-            conn
-            "DELETE FROM auth_session WHERE expires_at <= ? OR last_activity_at <= ? OR revoked_at IS NOT NULL"
-            (now, idleCutoff)
+        withBackend $ \backend ->
+          case sqlBackendDialect backend of
+            DbPostgres -> do
+              conn <- extractSimpleConn backend
+              PG.execute
+                conn
+                "DELETE FROM auth_session WHERE expires_at <= ? OR last_activity_at <= ? OR revoked_at IS NOT NULL"
+                (now, idleCutoff)
+            DbSqlite ->
+              runReaderT
+                ( rawExecuteCount
+                    "DELETE FROM auth_session WHERE expires_at <= ? OR last_activity_at <= ? OR revoked_at IS NOT NULL"
+                    [toPersistValue now, toPersistValue idleCutoff]
+                )
+                backend
     }
   where
-    withConn :: (PG.Connection -> IO a) -> IO a
-    withConn action = withResource pool (\backend -> extractSimpleConn backend >>= action)
+    withBackend :: (SqlBackend -> IO a) -> IO a
+    withBackend = withResource pool
+
+    withSqliteImmediateTx :: SqlBackend -> IO a -> IO a
+    withSqliteImmediateTx backend action = mask $ \restore -> do
+      runReaderT (rawExecute "BEGIN IMMEDIATE" []) backend
+      res <- try @SomeException (restore action)
+      case res of
+        Left ex -> do
+          _ <- try @SomeException (runReaderT (rawExecute "ROLLBACK" []) backend)
+          throwIO ex
+        Right val -> do
+          runReaderT (rawExecute "COMMIT" []) backend
+          pure val
 
 resolveOrInitSession ::
   SessionStore ->

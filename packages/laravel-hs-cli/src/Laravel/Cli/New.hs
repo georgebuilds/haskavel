@@ -23,6 +23,7 @@ import Data.Text.IO qualified as TIO
 import Laravel.Cli.Json (schemaVersion, writeCanonicalJson, writeCliJsonError)
 import Laravel.Cli.New.Templates (staticStarterFiles)
 import Laravel.Cli.Skills (starterSkillFiles)
+import Laravel.Config.Secret (DbDialect (..), generateRandomHexSecret)
 import System.Directory (
   canonicalizePath,
   createDirectoryIfMissing,
@@ -37,6 +38,7 @@ import System.IO (hFlush, stderr)
 data NewOptions = NewOptions
   { newTargetDir :: !FilePath
   , newPackageName :: !(Maybe Text)
+  , newDbDialect :: !DbDialect
   , newFrameworkPath :: !(Maybe FilePath)
   , newForce :: !Bool
   , newJson :: !Bool
@@ -47,15 +49,21 @@ data NewOptions = NewOptions
 data NewProjectResult = NewProjectResult
   { resTargetDir :: !FilePath
   , resPackageName :: !Text
+  , resDbDialect :: !DbDialect
   , resCreatedFiles :: ![Text]
   }
   deriving stock (Eq, Show)
+
+dialectJsonText :: DbDialect -> Text
+dialectJsonText DbSqlite = "sqlite"
+dialectJsonText DbPostgres = "postgres"
 
 instance ToJSON NewProjectResult where
   toJSON r =
     object
       [ "createdCount" .= length r.resCreatedFiles
       , "createdFiles" .= r.resCreatedFiles
+      , "database" .= dialectJsonText r.resDbDialect
       , "packageName" .= r.resPackageName
       , "schemaVersion" .= schemaVersion
       , "targetDir" .= T.pack r.resTargetDir
@@ -68,6 +76,7 @@ newUsageText =
     , ""
     , "Options:"
     , "  --name <cabal-pkg-name>         Cabal package name (default: hyphenated basename)"
+    , "  --db <sqlite|postgres>          Database backend profile (default: sqlite)"
     , "  --framework-path <repo-root>    Pin local packages/laravel-hs-* and copy freeze constraints"
     , "  --force                         Allow writing into an existing non-empty directory"
     , "  --json                          Emit schemaVersion: 1 manifest of created files to stdout"
@@ -115,42 +124,59 @@ derivePackageNameFromPath rawPath =
           base
    in T.pack mapped
 
+parseDbDialectArg :: Text -> Either Text DbDialect
+parseDbDialectArg raw =
+  case T.toLower (T.strip raw) of
+    "sqlite" -> Right DbSqlite
+    "postgres" -> Right DbPostgres
+    "postgresql" -> Right DbPostgres
+    other ->
+      Left ("Invalid --db value '" <> other <> "' (expected sqlite or postgres)")
+
 parseNewOptions :: [Text] -> Either Text NewOptions
-parseNewOptions = go Nothing Nothing Nothing False False False
+parseNewOptions = go Nothing Nothing DbSqlite Nothing False False False
   where
-    go mTarget mName mFw force asJson help []
-      | help = Right (NewOptions "" mName mFw force asJson True)
+    go mTarget mName dbDialect mFw force asJson help []
+      | help = Right (NewOptions "" mName dbDialect mFw force asJson True)
       | otherwise =
           case mTarget of
             Nothing ->
               Left
-                "Usage: laravel-hs new <target-dir> [--name <cabal-pkg-name>] [--framework-path <repo-root>] [--force] [--json]"
-            Just t -> Right (NewOptions t mName mFw force asJson False)
-    go mTarget mName mFw force asJson _ ("--help" : rest) =
-      go mTarget mName mFw force asJson True rest
-    go mTarget mName mFw force asJson _ ("-h" : rest) =
-      go mTarget mName mFw force asJson True rest
-    go mTarget _ mFw force asJson help ("--name" : val : rest) =
-      go mTarget (Just val) mFw force asJson help rest
-    go _ _ _ _ _ _ ["--name"] =
+                "Usage: laravel-hs new <target-dir> [--name <cabal-pkg-name>] [--db <sqlite|postgres>] [--framework-path <repo-root>] [--force] [--json]"
+            Just t -> Right (NewOptions t mName dbDialect mFw force asJson False)
+    go mTarget mName dbDialect mFw force asJson _ ("--help" : rest) =
+      go mTarget mName dbDialect mFw force asJson True rest
+    go mTarget mName dbDialect mFw force asJson _ ("-h" : rest) =
+      go mTarget mName dbDialect mFw force asJson True rest
+    go mTarget _ dbDialect mFw force asJson help ("--name" : val : rest) =
+      go mTarget (Just val) dbDialect mFw force asJson help rest
+    go _ _ _ _ _ _ _ ["--name"] =
       Left "--name requires a Cabal package name"
-    go mTarget mName _ force asJson help ("--framework-path" : val : rest) =
-      go mTarget mName (Just (T.unpack val)) force asJson help rest
-    go _ _ _ _ _ _ ["--framework-path"] =
+    go mTarget mName _ mFw force asJson help ("--db" : val : rest) = do
+      parsed <- parseDbDialectArg val
+      go mTarget mName parsed mFw force asJson help rest
+    go _ _ _ _ _ _ _ ["--db"] =
+      Left "--db requires sqlite or postgres"
+    go mTarget mName dbDialect _ force asJson help ("--framework-path" : val : rest) =
+      go mTarget mName dbDialect (Just (T.unpack val)) force asJson help rest
+    go _ _ _ _ _ _ _ ["--framework-path"] =
       Left "--framework-path requires a repository path"
-    go mTarget mName mFw _ asJson help ("--force" : rest) =
-      go mTarget mName mFw True asJson help rest
-    go mTarget mName mFw force _ help ("--json" : rest) =
-      go mTarget mName mFw force True help rest
-    go mTarget mName mFw force asJson help (arg : rest)
+    go mTarget mName dbDialect mFw _ asJson help ("--force" : rest) =
+      go mTarget mName dbDialect mFw True asJson help rest
+    go mTarget mName dbDialect mFw force _ help ("--json" : rest) =
+      go mTarget mName dbDialect mFw force True help rest
+    go mTarget mName dbDialect mFw force asJson help (arg : rest)
       | Just val <- T.stripPrefix "--name=" arg =
-          go mTarget (Just val) mFw force asJson help rest
+          go mTarget (Just val) dbDialect mFw force asJson help rest
+      | Just val <- T.stripPrefix "--db=" arg = do
+          parsed <- parseDbDialectArg val
+          go mTarget mName parsed mFw force asJson help rest
       | Just val <- T.stripPrefix "--framework-path=" arg =
-          go mTarget mName (Just (T.unpack val)) force asJson help rest
+          go mTarget mName dbDialect (Just (T.unpack val)) force asJson help rest
       | "-" `T.isPrefixOf` arg =
           Left ("Unknown option for new: " <> arg)
       | Nothing <- mTarget =
-          go (Just (T.unpack arg)) mName mFw force asJson help rest
+          go (Just (T.unpack arg)) mName dbDialect mFw force asJson help rest
       | otherwise =
           Left ("Unexpected extra argument for new: " <> arg)
 
@@ -214,18 +240,24 @@ runNewCommand opts = do
                     Right mFwInfo -> do
                       createDirectoryIfMissing True rawTarget
                       absTarget <- canonicalizePath rawTarget
+                      freshSecret <- generateRandomHexSecret 32
                       let (cabalProjContent, mFreezeContent) =
                             case mFwInfo of
                               Nothing -> (renderCabalProjectStandalone pkgName, Nothing)
                               Just (absFwRoot, mFreeze) ->
                                 (renderCabalProjectWithFramework pkgName absFwRoot, mFreeze)
                           cabalRelPath = T.unpack pkgName <> ".cabal"
+                          placeholderSecret =
+                            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                           dynamicFiles :: [(FilePath, Text)]
                           dynamicFiles =
                             [ ("cabal.project", cabalProjContent)
                             , (cabalRelPath, renderCabalFile pkgName)
                             , ("hie.yaml", renderHieYaml pkgName)
                             , (".gitignore", renderGitignore)
+                            , (".env", renderDotEnv opts.newDbDialect pkgName freshSecret)
+                            , (".env.example", renderDotEnv opts.newDbDialect pkgName placeholderSecret)
+                            , ("database/.gitkeep", "")
                             , ("package.json", renderPackageJson pkgName)
                             , ("app/Application.hs", renderApplicationHs)
                             , ("app/Jobs/.gitkeep", "")
@@ -247,6 +279,7 @@ runNewCommand opts = do
                             NewProjectResult
                               { resTargetDir = absTarget
                               , resPackageName = pkgName
+                              , resDbDialect = opts.newDbDialect
                               , resCreatedFiles = createdSorted
                               }
                       if opts.newJson
@@ -256,7 +289,9 @@ runNewCommand opts = do
                             stderr
                             ( "Created Laravel Haskell project '"
                                 <> pkgName
-                                <> "' in "
+                                <> "' ("
+                                <> dialectJsonText opts.newDbDialect
+                                <> ") in "
                                 <> T.pack absTarget
                                 <> " ("
                                 <> T.pack (show (length createdSorted))
@@ -264,10 +299,17 @@ runNewCommand opts = do
                             )
                           TIO.hPutStrLn stderr "Next steps:"
                           TIO.hPutStrLn stderr ("  cd " <> T.pack absTarget)
-                          TIO.hPutStrLn stderr "  cp .env.example .env"
-                          TIO.hPutStrLn stderr "  npm install"
-                          TIO.hPutStrLn stderr "  laravel-hs migrate"
-                          TIO.hPutStrLn stderr "  laravel-hs dev"
+                          case opts.newDbDialect of
+                            DbSqlite -> do
+                              TIO.hPutStrLn stderr "  laravel-hs migrate"
+                              TIO.hPutStrLn stderr "  laravel-hs dev"
+                              TIO.hPutStrLn
+                                stderr
+                                "  # Run 'npm install' for Vite 6 HMR, or pass 'laravel-hs dev --no-vite' for backend-only dev."
+                            DbPostgres -> do
+                              TIO.hPutStrLn stderr "  # Ensure PostgreSQL 16 is running and matches DATABASE_URL in .env"
+                              TIO.hPutStrLn stderr "  laravel-hs migrate"
+                              TIO.hPutStrLn stderr "  laravel-hs dev"
                           hFlush stderr
                       pure ExitSuccess
 
@@ -399,6 +441,7 @@ renderCabalFile pkgName =
     , "extra-source-files:"
     , "  .env.example"
     , "  database/migrations/*.sql"
+    , "  database/migrations/sqlite/*.sql"
     , "  resources/views/layouts/*.hamlet"
     , "  resources/views/partials/*.hamlet"
     , "  resources/views/posts/*.hamlet"
@@ -539,10 +582,80 @@ renderGitignore =
     , "public/build/"
     , "storage/"
     , ".env"
+    , "database/*.sqlite"
+    , "database/*.sqlite-wal"
+    , "database/*.sqlite-shm"
+    , "database/*.sqlite-journal"
+    , "database/*.migrate.lock"
     , "*.swp"
     , "*~"
     , ".DS_Store"
     ]
+
+renderDotEnv :: DbDialect -> Text -> Text -> Text
+renderDotEnv dialect pkgName secretHex =
+  let dbSlug = T.replace "-" "_" pkgName
+      pgUrl = "postgresql://postgres:postgres@127.0.0.1:5432/" <> dbSlug <> "_dev"
+      dbSection =
+        case dialect of
+          DbSqlite ->
+            [ "# Database backend (sqlite for zero-config local dev; postgres for staging/production)"
+            , "DB_CONNECTION=sqlite"
+            , "DB_DATABASE=database/database.sqlite"
+            , "DB_SQLITE_BUSY_TIMEOUT_MS=5000"
+            , "# Switch to PostgreSQL 16 by uncommenting below and setting DB_CONNECTION=postgres:"
+            , "# DB_CONNECTION=postgres"
+            , "# DATABASE_URL=" <> pgUrl
+            ]
+          DbPostgres ->
+            [ "# Database backend (postgres for staging/production; sqlite for zero-config local dev)"
+            , "DB_CONNECTION=postgres"
+            , "DATABASE_URL=" <> pgUrl
+            , "# Switch to local SQLite by uncommenting below:"
+            , "# DB_CONNECTION=sqlite"
+            , "# DB_DATABASE=database/database.sqlite"
+            , "# DB_SQLITE_BUSY_TIMEOUT_MS=5000"
+            ]
+      poolMaxLine =
+        case dialect of
+          DbSqlite -> "DB_POOL_MAX_CONNECTIONS=2"
+          DbPostgres -> "DB_POOL_MAX_CONNECTIONS=4"
+   in T.unlines $
+        [ "# Application identity and mode (development | test | production)"
+        , "APP_ENV=development"
+        , "APP_NAME=\"Laravel Haskell\""
+        , "APP_BASE_URL=http://127.0.0.1:3000"
+        , ""
+        , "# HTTP server and resilience limits"
+        , "HTTP_HOST=127.0.0.1"
+        , "PORT=3000"
+        , "HTTP_REQUEST_TIMEOUT_SECONDS=30"
+        , "HTTP_MAX_BODY_BYTES=1048576"
+        , "SHUTDOWN_TIMEOUT_SECONDS=15"
+        , "TRUST_PROXY_HEADERS=false"
+        , ""
+        ]
+          <> dbSection
+          <> [ ""
+             , "# Session secret (generated via CSPRNG in .env; replace in production)"
+             , "SESSION_SECRET=" <> secretHex
+             , "ASSET_VERSION=dev"
+             , ""
+             , "# Connection pool and logging"
+             , poolMaxLine
+             , "DB_POOL_IDLE_SECONDS=30"
+             , "LOG_LEVEL=debug"
+             , ""
+             , "# Starter application-specific settings"
+             , "SUPPORT_EMAIL=support@example.test"
+             , "POSTS_PER_PAGE=20"
+             , ""
+             , "# Vite frontend assets and development template settings"
+             , "VITE_DEV_SERVER_URL=http://127.0.0.1:5173"
+             , "VITE_MANIFEST_PATH=public/build/manifest.json"
+             , "VITE_BUILD_DIR=public/build"
+             , "DEV_RUNTIME_TEMPLATES=0"
+             ]
 
 renderPackageJson :: Text -> Text
 renderPackageJson pkgName =
@@ -667,7 +780,7 @@ renderApplicationHs =
     , " )"
     , "import Models.Accounts qualified as Accounts"
     , "import Models.Publishing qualified as Publishing"
-    , "import Network.HTTP.Types (hContentType, status200)"
+    , "import Network.HTTP.Types (hContentType, methodGet, status200)"
     , "import Network.Wai qualified as Wai"
     , "import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiRouteInventory)"
     , "import Routes.Web ("
@@ -859,37 +972,50 @@ renderApplicationHs =
     , "            , companionHtml = mComp"
     , "            }"
     , "      primaryServantApp :: Wai.Application"
-    , "      primaryServantApp req respond = do"
-    , "        reqCtx <- mkRequestContext env req"
-    , "        let runtime ="
-    , "              InertiaRuntime"
-    , "                { assetVersion = env.assetVersion"
-    , "                , sessionHandle = reqCtx.sessionHandle"
-    , "                , csrfToken = reqCtx.csrfToken"
-    , "                , principal = reqCtx.principal"
-    , "                , extraSharedProps = const (pure KM.empty)"
-    , "                , secureCookies = env.config.appEnv == Production"
-    , "                , htmlCompanionShell = const (pure Nothing)"
-    , "                , renderRootShell = renderShell"
-    , "                }"
-    , "            ctx = runtime :. EmptyContext"
-    , "            ctxProxy = Proxy :: Proxy '[InertiaRuntime]"
-    , "            webServer :: ServerT (NamedRoutes WebRoutes) Handler"
-    , "            webServer ="
-    , "              hoistServerWithContext"
-    , "                (Proxy @(NamedRoutes WebRoutes))"
-    , "                ctxProxy"
-    , "                (hoistWebMToHandler env reqCtx)"
-    , "                (webRoutesServer postStore viewRt)"
-    , "            apiServer :: ServerT (NamedRoutes ApiRoutes) Handler"
-    , "            apiServer ="
-    , "              hoistServerWithContext"
-    , "                (Proxy @(NamedRoutes ApiRoutes))"
-    , "                ctxProxy"
-    , "                (hoistAppMToHandler env)"
-    , "                (apiRoutesServer postStore)"
-    , "            rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer"
-    , "        serveWithContext (Proxy @RootApi) ctx rootServer req respond"
+    , "      primaryServantApp req respond"
+    , "        | Wai.requestMethod req == methodGet && Wai.pathInfo req == [\"healthz\"] ="
+    , "            respond $"
+    , "              Wai.responseLBS"
+    , "                status200"
+    , "                [(hContentType, \"application/json; charset=utf-8\")]"
+    , "                (encode (object [\"status\" .= (\"ok\" :: Text), \"app\" .= env.config.appName]))"
+    , "        | Wai.requestMethod req == methodGet && Wai.pathInfo req == [\"api\", \"health\"] ="
+    , "            respond $"
+    , "              Wai.responseLBS"
+    , "                status200"
+    , "                [(hContentType, \"application/json; charset=utf-8\")]"
+    , "                (encode (object [\"status\" .= (\"ok\" :: Text)]))"
+    , "        | otherwise = do"
+    , "            reqCtx <- mkRequestContext env req"
+    , "            let runtime ="
+    , "                  InertiaRuntime"
+    , "                    { assetVersion = env.assetVersion"
+    , "                    , sessionHandle = reqCtx.sessionHandle"
+    , "                    , csrfToken = reqCtx.csrfToken"
+    , "                    , principal = reqCtx.principal"
+    , "                    , extraSharedProps = const (pure KM.empty)"
+    , "                    , secureCookies = env.config.appEnv == Production"
+    , "                    , htmlCompanionShell = const (pure Nothing)"
+    , "                    , renderRootShell = renderShell"
+    , "                    }"
+    , "                ctx = runtime :. EmptyContext"
+    , "                ctxProxy = Proxy :: Proxy '[InertiaRuntime]"
+    , "                webServer :: ServerT (NamedRoutes WebRoutes) Handler"
+    , "                webServer ="
+    , "                  hoistServerWithContext"
+    , "                    (Proxy @(NamedRoutes WebRoutes))"
+    , "                    ctxProxy"
+    , "                    (hoistWebMToHandler env reqCtx)"
+    , "                    (webRoutesServer postStore viewRt)"
+    , "                apiServer :: ServerT (NamedRoutes ApiRoutes) Handler"
+    , "                apiServer ="
+    , "                  hoistServerWithContext"
+    , "                    (Proxy @(NamedRoutes ApiRoutes))"
+    , "                    ctxProxy"
+    , "                    (hoistAppMToHandler env)"
+    , "                    (apiRoutesServer postStore)"
+    , "                rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer"
+    , "            serveWithContext (Proxy @RootApi) ctx rootServer req respond"
     , "  pure"
     , "    $ withMaxRequestBody env.config.server.maxRequestBodyBytes"
     , "      . withRequestTimeout env.config.server.requestTimeout env.logger"
@@ -1086,8 +1212,17 @@ renderSmokeSpecHs =
     , ""
     , "import Application (buildWaiApplication, starterAppMounts)"
     , "import Data.Either (isRight)"
+    , "import Database.Seeders.Starter (SeedSummary (..), seedStarterData)"
     , "import Domain.Posts (mkPostTitle, unPostTitle)"
-    , "import Laravel.Test (mkTestAppEnv)"
+    , "import Laravel.Core.App (AppEnv (..))"
+    , "import Laravel.Data.Tx (runTxPool)"
+    , "import Laravel.Services (Clock (..))"
+    , "import Laravel.Test ("
+    , "  TestDbEnv (..),"
+    , "  defaultSqliteTestConfig,"
+    , "  mkTestAppEnv,"
+    , "  withSqliteTestDb,"
+    , " )"
     , "import Network.HTTP.Types (methodGet, status200)"
     , "import Network.Wai qualified as Wai"
     , "import Network.Wai.Test ("
@@ -1120,4 +1255,11 @@ renderSmokeSpecHs =
     , "        )"
     , "        app"
     , "    simpleStatus resp `shouldBe` status200"
+    , ""
+    , "  it \"migrates and seeds SQLite without Docker\" $ do"
+    , "    cfg <- defaultSqliteTestConfig"
+    , "    withSqliteTestDb cfg $ \\tenv -> do"
+    , "      now <- tenv.appEnv.clock.nowUtc"
+    , "      seedRes <- runTxPool tenv.dbPool (Right @String <$> seedStarterData now)"
+    , "      seedRes `shouldBe` Right (SeedSummary 2 0 2 0)"
     ]

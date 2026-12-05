@@ -13,16 +13,19 @@ import Laravel.Config (
   ConfigSource (..),
   ConfigSourceKind (..),
   CoreConfig (..),
+  DbDialect (..),
   PoolConfig (..),
   ServerConfig (..),
   computeConfigFingerprint,
   configSourceFromList,
   decodeCoreConfig,
   loadConfigSource,
+  mkSqliteDatabaseUrl,
   parseDotEnv,
   renderConfigErrors,
   renderRedactedSummary,
   runEnvReader,
+  sqliteFilePathFromUrl,
  )
 import Laravel.Config.Secret (
   eqSecretBytes,
@@ -274,3 +277,143 @@ spec = describe "Laravel.Config (C-01..C-06)" $ do
             combinedErrs =
               either id (const []) coreRes <> either id (const []) extRes
         map (.errKey) combinedErrs `shouldBe` ["PORT", "BILLING_API_KEY", "ANALYTICS_SITE_ID"]
+
+  it "SQ-02: resolves DbDialect precedence, SQLite URLs, PG backwards compatibility, and fingerprint" $ do
+    -- Default DB_CONNECTION=sqlite uses database/database.sqlite and pool max 2 in dev
+    case runEnvReader (configSourceFromList [("DB_CONNECTION", "sqlite")]) decodeCoreConfig of
+      Left errs -> expectationFailure ("Expected SQLite dev config, got: " <> show errs)
+      Right cfg -> do
+        cfg.dbDialect `shouldBe` DbSqlite
+        sqliteFilePathFromUrl cfg.databaseUrl `shouldBe` Just "database/database.sqlite"
+        cfg.pool.maxConnections `shouldBe` 2
+        cfg.dbBusyTimeoutMs `shouldBe` 5000
+        redactDatabaseUrl (exposeDatabaseUrl cfg.databaseUrl) `shouldBe` "sqlite:database/database.sqlite"
+
+    -- Explicit DB_DATABASE normalizes absolute paths into sqlite:///abs/path
+    let absSrc = configSourceFromList [("DB_CONNECTION", "sqlite"), ("DB_DATABASE", "/tmp/my-app.sqlite")]
+    case runEnvReader absSrc decodeCoreConfig of
+      Left errs -> expectationFailure ("Expected absolute SQLite path config, got: " <> show errs)
+      Right cfg -> do
+        cfg.dbDialect `shouldBe` DbSqlite
+        exposeDatabaseUrl cfg.databaseUrl `shouldBe` "sqlite:///tmp/my-app.sqlite"
+        sqliteFilePathFromUrl cfg.databaseUrl `shouldBe` Just "/tmp/my-app.sqlite"
+
+    -- Unset DB_CONNECTION with sqlite: DATABASE_URL infers DbSqlite
+    case runEnvReader
+      (configSourceFromList [("DATABASE_URL", "sqlite:///tmp/inferred.sqlite")])
+      decodeCoreConfig of
+      Left errs -> expectationFailure ("Expected inferred SQLite config, got: " <> show errs)
+      Right cfg -> do
+        cfg.dbDialect `shouldBe` DbSqlite
+        sqliteFilePathFromUrl cfg.databaseUrl `shouldBe` Just "/tmp/inferred.sqlite"
+
+    -- Unset DB_CONNECTION with DB_DATABASE (and no DATABASE_URL) infers DbSqlite
+    case runEnvReader (configSourceFromList [("DB_DATABASE", "database/local.sqlite")]) decodeCoreConfig of
+      Left errs -> expectationFailure ("Expected DB_DATABASE inferred SQLite config, got: " <> show errs)
+      Right cfg -> do
+        cfg.dbDialect `shouldBe` DbSqlite
+        sqliteFilePathFromUrl cfg.databaseUrl `shouldBe` Just "database/local.sqlite"
+
+    -- Unset DB_CONNECTION with postgresql:// DATABASE_URL stays DbPostgres (Stage 1 parity)
+    case runEnvReader
+      (configSourceFromList [("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/app")])
+      decodeCoreConfig of
+      Left errs -> expectationFailure ("Expected PostgreSQL dev config, got: " <> show errs)
+      Right cfg -> do
+        cfg.dbDialect `shouldBe` DbPostgres
+        cfg.pool.maxConnections `shouldBe` 4
+
+    -- Dialect mismatch errors
+    let pgWithSqliteUrl =
+          configSourceFromList
+            [ ("DB_CONNECTION", "postgres")
+            , ("DATABASE_URL", "sqlite:database/database.sqlite")
+            ]
+    case runEnvReader pgWithSqliteUrl decodeCoreConfig of
+      Right _ -> expectationFailure "Expected mismatch error for DB_CONNECTION=postgres + sqlite: URL"
+      Left errs -> map (.errKind) errs `shouldSatisfy` (InvalidEnvValue `elem`)
+
+    let sqliteWithPgUrl =
+          configSourceFromList
+            [ ("DB_CONNECTION", "sqlite")
+            , ("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/app")
+            ]
+    case runEnvReader sqliteWithPgUrl decodeCoreConfig of
+      Right _ -> expectationFailure "Expected mismatch error for DB_CONNECTION=sqlite + postgresql:// URL"
+      Left errs -> map (.errKind) errs `shouldSatisfy` (InvalidEnvValue `elem`)
+
+    -- ConfigFingerprint changes on dialect, path, and busy timeout changes
+    case runEnvReader
+      (configSourceFromList [("DB_CONNECTION", "sqlite"), ("DB_DATABASE", "database/a.sqlite")])
+      decodeCoreConfig of
+      Left errs -> expectationFailure ("Unexpected SQLite config error: " <> show errs)
+      Right cfgA -> do
+        let fpA = computeConfigFingerprint cfgA
+            fpPath = computeConfigFingerprint cfgA {databaseUrl = mkSqliteDatabaseUrl "database/b.sqlite"}
+            fpBusy = computeConfigFingerprint cfgA {dbBusyTimeoutMs = 8000}
+            fpDialect = computeConfigFingerprint cfgA {dbDialect = DbPostgres}
+        fpPath `shouldNotBe` fpA
+        fpBusy `shouldNotBe` fpA
+        fpDialect `shouldNotBe` fpA
+        redactDatabaseUrl "sqlite:database/app.sqlite?password=secret"
+          `shouldBe` "sqlite:database/app.sqlite<REDACTED_QUERY>"
+
+  it "SQ-03: enforces Production SQLite safety guards and Stage 3 queue/lock exclusions" $ do
+    let baseProdSqlite =
+          [ ("APP_ENV", "production")
+          , ("APP_BASE_URL", "https://app.example.com")
+          , ("DB_CONNECTION", "sqlite")
+          , ("DB_DATABASE", "/var/lib/app/prod.sqlite")
+          , ("SESSION_SECRET", "prod-unique-session-secret-key-with-plenty-of-entropy-1234567890")
+          ]
+    -- Rejected without ALLOW_SQLITE_PRODUCTION=true
+    case runEnvReader (configSourceFromList baseProdSqlite) decodeCoreConfig of
+      Right _ -> expectationFailure "Expected UnsafeProductionDefault for SQLite in Production"
+      Left errs -> do
+        let pairs = [(e.errKey, e.errKind) | e <- errs]
+        pairs `shouldSatisfy` (("ALLOW_SQLITE_PRODUCTION", UnsafeProductionDefault) `elem`)
+
+    -- Rejected with :memory: even when ALLOW_SQLITE_PRODUCTION=true
+    let prodMemSqlite =
+          [ ("APP_ENV", "production")
+          , ("APP_BASE_URL", "https://app.example.com")
+          , ("DB_CONNECTION", "sqlite")
+          , ("DB_DATABASE", ":memory:")
+          , ("ALLOW_SQLITE_PRODUCTION", "true")
+          , ("SESSION_SECRET", "prod-unique-session-secret-key-with-plenty-of-entropy-1234567890")
+          ]
+    case runEnvReader (configSourceFromList prodMemSqlite) decodeCoreConfig of
+      Right _ -> expectationFailure "Expected UnsafeProductionDefault for :memory: in Production"
+      Left errs -> map (.errKind) errs `shouldSatisfy` (UnsafeProductionDefault `elem`)
+
+    -- Accepted when ALLOW_SQLITE_PRODUCTION=true and persistent path is configured
+    case runEnvReader
+      (configSourceFromList (("ALLOW_SQLITE_PRODUCTION", "true") : baseProdSqlite))
+      decodeCoreConfig of
+      Left errs -> expectationFailure ("Expected single-node Production SQLite to decode, got: " <> show errs)
+      Right cfg -> do
+        cfg.appEnv `shouldBe` Production
+        cfg.dbDialect `shouldBe` DbSqlite
+        cfg.allowSqliteInProduction `shouldBe` True
+        cfg.pool.maxConnections `shouldBe` 2
+
+    -- Stage 3 multi-worker queue and distributed lock flags always reject SQLite
+    let prodQueueSqlite =
+          ("QUEUE_WORKERS_ENABLED", "true")
+            : ("ALLOW_SQLITE_PRODUCTION", "true")
+            : baseProdSqlite
+    case runEnvReader (configSourceFromList prodQueueSqlite) decodeCoreConfig of
+      Right _ -> expectationFailure "Expected UnsafeProductionDefault for QUEUE_WORKERS_ENABLED on SQLite"
+      Left errs ->
+        [(e.errKey, e.errKind) | e <- errs]
+          `shouldSatisfy` (("QUEUE_WORKERS_ENABLED", UnsafeProductionDefault) `elem`)
+
+    let prodLockSqlite =
+          ("SCHEDULER_DISTRIBUTED_LOCKS", "true")
+            : ("ALLOW_SQLITE_PRODUCTION", "true")
+            : baseProdSqlite
+    case runEnvReader (configSourceFromList prodLockSqlite) decodeCoreConfig of
+      Right _ -> expectationFailure "Expected UnsafeProductionDefault for SCHEDULER_DISTRIBUTED_LOCKS on SQLite"
+      Left errs ->
+        [(e.errKey, e.errKind) | e <- errs]
+          `shouldSatisfy` (("SCHEDULER_DISTRIBUTED_LOCKS", UnsafeProductionDefault) `elem`)

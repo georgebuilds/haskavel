@@ -7,7 +7,7 @@ description: Honest Stage 0 through Stage 5 roadmap for Laravel Haskell, clearly
 Laravel Haskell is planned across **six stages** and **33 work squares**, moving from empirical architectural proofs (Stage 0) to a reusable multi-package skeleton (Stage 1), a private product alpha (Stage 2), an operable production-ready stack (Stage 3), a public beta (Stage 4), and demand-led expansion (Stage 5).
 
 ::: warning Pre-1.0 development status
-Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped) and **Stage 2 Square 2.1** (accounts and session authentication). Shared validation DSL (`2.2`), resource policies (`2.3`), file uploads (`2.4`), full mail capture UI (`2.5`), the zero-config SQLite dev profile (`2.7`), durable background workers (`3.1`), and production cloud drivers (`3.3`) are **not shipped yet**. Read the tables below before building anything you plan to ship.
+Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped) and **Stage 2 Squares 2.1 and 2.7** (accounts and session authentication, plus the lightweight SQLite zero-config dev profile). Shared validation DSL (`2.2`), resource policies (`2.3`), file uploads (`2.4`), full mail capture UI (`2.5`), durable background workers (`3.1`), and production cloud drivers (`3.3`) are **not shipped yet**. Read the tables below before building anything you plan to ship.
 :::
 
 ## Status at a glance
@@ -16,7 +16,7 @@ Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped) and **Stage 
 | --- | --- | ---: | --- |
 | **Stage 0** | Prove the architecture | 6 | **Complete (`6 / 6` gates passed)**, preserved in `spike/stage-0/` |
 | **Stage 1** | Application skeleton | 7 | **Complete (`7 / 7` squares shipped)**: core packages, config/lifecycle, routing/contracts, data/testing, migrations, Inertia/Vue 3 + Hamlet/HTMX starter (`1.6`), and unified `laravel-hs` CLI with dual GHCi + Vite 6 `dev`, `new`, `make:*`, `tinker`, and `skills:check` (`1.7`) |
-| **Stage 2** | Private product alpha | 7 | **In progress (`1 / 7` shipped)**: Square `2.1` (accounts, Argon2id hashing, PostgreSQL sessions, login throttling, starter auth UI) shipped; Squares `2.2` through `2.7` (including the pulled-forward SQLite zero-config dev profile in `2.7`) specified |
+| **Stage 2** | Private product alpha | 7 | **In progress (`2 / 7` shipped)**: Square `2.1` (accounts, Argon2id hashing, database sessions, login throttling, starter auth UI) and Square `2.7` (vendored MIT `persistent-sqlite`, zero-Docker `--db sqlite` default, companion migrations, live SQLite catalog drift checks, and `Production` safety guards) shipped; Squares `2.2` through `2.6` specified |
 | **Stage 3** | Operable application | 5 | **Outlined** (durable queue workers, scheduler, cache, production drivers, observability, container image) |
 | **Stage 4** | Public beta | 4 | **Outlined** (supported toolchain matrix, PVP releases, unified Haddock, feature matrix, external pilots) |
 | **Stage 5** | Demand-led expansion | 4 | **Sketched** (React Inertia starter, Redis/Valkey drivers, realtime channels, durable workflows) |
@@ -50,19 +50,19 @@ Stage 1 extracts the Stage 0 proof into MIT-licensed reusable Cabal packages (`l
 | `1.6` | Inertia/Vue 3 starter and HTML companion | Baseline Inertia v3 protocol (`IN-01..IN-10`), `Laravel.Views` + `Laravel.Views.Vite` dev/production manifest loader and safe `/build/assets/` serving (`VT-01..VT-06`), `Laravel.Test.Inertia`, typed Vue 3 starter CRUD (`Posts/Index`, `Posts/Create`, `Posts/Edit`, `Errors/Status`), Gate 3 Hamlet + HTMX companion pages (`HT-01..HT-06`, `XSS-01..XSS-06`), cross-path parity (`CP-01..CP-07`), and CI `frontend-check`. |
 | `1.7` | Unified `laravel-hs` CLI, dual `dev`, generators, and skills | Deterministic `laravel-hs new`, dual GHCi + Vite 6 `laravel-hs dev` supervisor (`pause`/`serve-stale`, fingerprinted `DrainedRebuild`, `DEV_RUNTIME_TEMPLATES` dev/prod guards, 20-reload leak bounds, dual `SIGINT`/`SIGTERM` process-group teardown), offline/DB-scoped `tinker`, all four `make:*` generators with non-overwrite protection and non-destructive `.draft.hs` model snippets, six starter `.agents/skills/` guides, `skills:check`, and CI `cli-and-skills-check`. |
 
-## Stage 2: Private product alpha (In progress: 1 / 7)
+## Stage 2: Private product alpha (In progress: 2 / 7)
 
-Square `2.1` is shipped and verified (`16 / 16` gates passed). Squares `2.2` through `2.7` have completed standalone specifications and are queued next.
+Squares `2.1` (`16 / 16` gates) and `2.7` (`15 / 15` gates) are shipped and verified. Squares `2.2` through `2.6` have completed standalone specifications and are queued next.
 
 | Square | Focus | Status and capabilities |
 | --- | --- | --- |
-| `2.1` | Accounts and session authentication | **Shipped (`16 / 16` gates)**: Argon2id password hashing via frozen `crypton`, server-backed PostgreSQL sessions, session and CSRF rotation on privilege change, registration, login/logout, email verification, password reset with global session revocation, expiry, sliding-window login throttling, Vue 3 + Hamlet auth pages, and migration `0005`. |
+| `2.1` | Accounts and session authentication | **Shipped (`16 / 16` gates)**: Argon2id password hashing via frozen `crypton`, server-backed database sessions, session and CSRF rotation on privilege change, registration, login/logout, email verification, password reset with global session revocation, expiry, sliding-window login throttling, Vue 3 + Hamlet auth pages, and migration `0005`. |
 | `2.2` | Validation, smart constructors, and `Patch` | Applicative field-error accumulation from decoded DTOs into opaque domain values, PostgreSQL `23505` unique-constraint mapping to field errors, end-to-end `Patch` forms across Haskell/TS/Vue, and optimistic `version` locking (`0006` migration). |
 | `2.3` | Policies and browser security defaults | Type-level route `Access` combinator, pure resource policies (`Principal -> Resource -> Either PolicyError ()`), action-level permission rechecks for console/job callers, CIDR-aware trusted proxies, and secret-leak guards on props and JSON. |
 | `2.4` | File uploads and local storage | Streamed uploads with MIME and byte-size limits, authorized download checks, local filesystem storage driver, in-memory test fake, and starter attachments (`0007` migration). |
 | `2.5` | Typed mail and development capture | Typed `Mailable` records rendering HTML (Hamlet) and plain-text bodies, local `storage/mail-capture/` sink with a `/_dev/mail` viewer, test fakes, and post-commit handoff outside `TxM`. |
 | `2.6` | GitHub Pages docs site and alpha tutorial | Automated `.github/workflows/docs.yml` GitHub Pages deployment, a 7-chapter team publishing tutorial from clean checkout to deployment, and PR internal link verification. |
-| `2.7` | Lightweight SQLite zero-config dev profile | Pulled forward from Stage 5: vendored MIT `persistent-sqlite` with `WAL` mode and foreign keys, `--db sqlite` (`database/database.sqlite`) as the zero-Docker default for `laravel-hs new` (`--db postgres` for PostgreSQL 16), companion SQLite migrations and catalog drift checks, `BEGIN IMMEDIATE` `TxM` constraint mapping, and `Production` safety guards (`ALLOW_SQLITE_PRODUCTION=true`). |
+| `2.7` | Lightweight SQLite zero-config dev profile | **Shipped (`15 / 15` gates)**: vendored MIT `persistent-sqlite == 2.13.3.1` with mandatory pragmas (`foreign_keys = ON`, `WAL`, `synchronous = NORMAL`, `busy_timeout = 5000`), `--db sqlite` (`database/database.sqlite`) as the zero-Docker default for `laravel-hs new` (`--db postgres` for PostgreSQL 16), dual-dialect companion migrations (`database/migrations/sqlite/`), live SQLite catalog drift checks and draft SQL, `BEGIN IMMEDIATE` `TxM` and SQLite constraint mapping, SQLite test fixtures, and `Production` safety guards (`ALLOW_SQLITE_PRODUCTION=true`). |
 
 ## Stage 3: Operable application (Outlined)
 

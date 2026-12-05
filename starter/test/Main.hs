@@ -25,6 +25,7 @@ import Feature.ManualOverrideSpec qualified
 import Feature.MigrationRunnerSpec qualified
 import Feature.RoutingAndMountSpec qualified
 import Feature.SchemaDriftSpec qualified
+import Feature.SqliteParitySpec qualified
 import Feature.TransactionSpec qualified
 import Laravel.Auth (Principal (..), anonymousPrincipal)
 import Laravel.Extension (Extension (..), registryExtensions)
@@ -120,4 +121,5 @@ main = hspec $ do
   Feature.DataLayerSpec.spec
   Feature.MigrationRunnerSpec.spec
   Feature.SchemaDriftSpec.spec
+  Feature.SqliteParitySpec.spec
   Properties.ContractPropertySpec.spec

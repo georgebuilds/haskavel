@@ -1,0 +1,9 @@
+.env
+database/*.sqlite
+database/*.sqlite-wal
+database/*.sqlite-shm
+database/*.sqlite-journal
+database/*.migrate.lock
+storage/
+public/build/
+node_modules/

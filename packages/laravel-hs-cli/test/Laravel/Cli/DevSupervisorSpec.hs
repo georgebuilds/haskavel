@@ -75,6 +75,18 @@ spec = describe "Laravel.Cli.Dev (Supervisor)" $ do
       classifyWatchedPath root "/workspace/starter/app/Http/Controllers/.Posts.hs"
         `shouldBe` Nothing
 
+    it "SQ-11: ignores SQLite database files, WAL/SHM/journal sidecars, and .migrate.lock" $ do
+      classifyWatchedPath root "/workspace/starter/database/database.sqlite"
+        `shouldBe` Nothing
+      classifyWatchedPath root "/workspace/starter/database/database.sqlite-wal"
+        `shouldBe` Nothing
+      classifyWatchedPath root "/workspace/starter/database/database.sqlite-shm"
+        `shouldBe` Nothing
+      classifyWatchedPath root "/workspace/starter/database/database.sqlite-journal"
+        `shouldBe` Nothing
+      classifyWatchedPath root "/workspace/starter/database/database.sqlite.migrate.lock"
+        `shouldBe` Nothing
+
   describe "parseGhcDiagnostic" $ do
     it "extracts exact file, line, column, and multi-line message from GHC 9.10 errors" $ do
       let ghcOut =

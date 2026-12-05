@@ -12,6 +12,7 @@ build-type:    Simple
 extra-source-files:
   .env.example
   database/migrations/*.sql
+  database/migrations/sqlite/*.sql
   resources/views/auth/*.hamlet
   resources/views/layouts/*.hamlet
   resources/views/partials/*.hamlet
@@ -142,6 +143,7 @@ test-suite application-test
     Feature.MigrationRunnerSpec
     Feature.RoutingAndMountSpec
     Feature.SchemaDriftSpec
+    Feature.SqliteParitySpec
     Feature.TransactionSpec
     Properties.ContractPropertySpec
     StarterBootSpec

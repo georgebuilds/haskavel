@@ -13,6 +13,7 @@ const guide: DefaultTheme.SidebarItem = {
     { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
     { text: 'Routing and contracts', link: '/guide/routing-and-contracts' },
     { text: 'Data layer and PostgreSQL testing', link: '/guide/data-and-testing' },
+    { text: 'Database backends (SQLite & PostgreSQL)', link: '/guide/database-backends' },
     { text: 'Migrations and schema drift', link: '/guide/migrations' },
     { text: 'Authentication and sessions', link: '/guide/authentication-and-sessions' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },

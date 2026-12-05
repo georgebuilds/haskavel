@@ -20,6 +20,14 @@ module Laravel.Test.Database (
   withRollbackTxTest,
   runRollbackTxTest,
 
+  -- * Zero-Docker SQLite test fixtures
+  SqliteTestTarget (..),
+  SqliteTestConfig (..),
+  defaultSqliteTestConfig,
+  withSqliteTestDb,
+  withMigratedSqliteSchema,
+  withSqliteRollbackTest,
+
   -- * SQL query counter and N+1 assertions
   QueryRecord (..),
   QueryCounter,
@@ -47,8 +55,19 @@ import Database.PostgreSQL.Simple qualified as PG
 import Database.PostgreSQL.Simple.Types (Identifier (..))
 import GHC.Stack (HasCallStack)
 import Laravel.Auth.Throttle (postgresLoginThrottle)
-import Laravel.Config (AuthConfig (..), CoreConfig (..), PoolConfig (..), SessionDriver (..))
-import Laravel.Config.Secret (DatabaseUrl, exposeDatabaseUrl, mkDatabaseUrl)
+import Laravel.Config (
+  AuthConfig (..),
+  CoreConfig (..),
+  DbDialect (..),
+  PoolConfig (..),
+  SessionDriver (..),
+ )
+import Laravel.Config.Secret (
+  DatabaseUrl,
+  exposeDatabaseUrl,
+  mkDatabaseUrl,
+  mkSqliteDatabaseUrl,
+ )
 import Laravel.Core.App (
   AppEnv (..),
   sessionConfigFromCore,
@@ -59,12 +78,19 @@ import Laravel.Data.Migrations (
   MigrationSource (..),
   applyMigrations,
  )
+import Laravel.Data.Sqlite (
+  createConfiguredSqlitePoolWithLogger,
+  defaultSqliteBusyTimeoutMs,
+  withSqliteConn,
+ )
 import Laravel.Data.Tx (TxM)
 import Laravel.Data.Tx.Internal (runRollbackTxOnBackend)
 import Laravel.Test.Fakes (TestHandles, mkTestAppEnv)
 import Laravel.Web.Session (postgresSessionStore)
 import System.Directory (doesDirectoryExist)
 import System.Environment (lookupEnv)
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import System.Log.FastLogger (LogStr, fromLogStr)
 import Test.Hspec (expectationFailure)
 
@@ -269,7 +295,10 @@ withIsolatedDbTest cfg specBody =
                 , appName = baseEnv.config.appName
                 , appBaseUrl = baseEnv.config.appBaseUrl
                 , server = baseEnv.config.server
+                , dbDialect = DbPostgres
                 , databaseUrl = scoped
+                , dbBusyTimeoutMs = baseEnv.config.dbBusyTimeoutMs
+                , allowSqliteInProduction = False
                 , sessionSecret = baseEnv.config.sessionSecret
                 , assetVersion = baseEnv.config.assetVersion
                 , pool =
@@ -377,6 +406,153 @@ withRollbackTxTest :: TestDbConfig -> (RollbackTestEnv -> TxM a) -> IO a
 withRollbackTxTest cfg action =
   withMigratedSchema cfg (\schema -> runRollbackTxTest schema action)
 
+-- * Zero-Docker SQLite test fixtures
+
+data SqliteTestTarget
+  = SqliteTempFile
+  | SqliteInMemory
+  deriving stock (Eq, Show)
+
+data SqliteTestConfig = SqliteTestConfig
+  { sqliteMigrationSources :: ![MigrationSource]
+  , sqliteTarget :: !SqliteTestTarget
+  , sqliteMaxConnections :: !Int
+  , sqliteBusyTimeoutMs :: !Int
+  }
+  deriving stock (Show)
+
+defaultSqliteTestConfig :: IO SqliteTestConfig
+defaultSqliteTestConfig = do
+  migDir <- resolveDefaultMigrationsDir
+  pure
+    SqliteTestConfig
+      { sqliteMigrationSources = [MigrationDirectory migDir]
+      , sqliteTarget = SqliteTempFile
+      , sqliteMaxConnections = 2
+      , sqliteBusyTimeoutMs = defaultSqliteBusyTimeoutMs
+      }
+
+withSqliteTestTarget ::
+  SqliteTestConfig ->
+  (Text -> DatabaseUrl -> MigrationConfig -> IO a) ->
+  IO a
+withSqliteTestTarget cfg action =
+  case cfg.sqliteTarget of
+    SqliteTempFile ->
+      withSystemTempDirectory "laravel-hs-sqlite-test" $ \tmpDir -> do
+        let dbPath = tmpDir </> "test.sqlite"
+            dbUrl = mkSqliteDatabaseUrl (T.pack dbPath)
+            migCfg =
+              MigrationConfig
+                { databaseUrl = dbUrl
+                , migrationSources = cfg.sqliteMigrationSources
+                , targetSchema = "main"
+                , lockTimeoutMs = max 1000 cfg.sqliteBusyTimeoutMs
+                }
+        action "main" dbUrl migCfg
+    SqliteInMemory -> do
+      uniq <- hashUnique <$> newUnique
+      let memUri = "file:lh_mem_" <> T.pack (show uniq) <> "?mode=memory&cache=shared"
+          dbUrl = mkSqliteDatabaseUrl memUri
+          migCfg =
+            MigrationConfig
+              { databaseUrl = dbUrl
+              , migrationSources = cfg.sqliteMigrationSources
+              , targetSchema = "main"
+              , lockTimeoutMs = max 1000 cfg.sqliteBusyTimeoutMs
+              }
+      -- Hold an idle anchor connection so the named shared-cache in-memory DB stays alive
+      -- across applyMigrations and pool creation, and is freed cleanly on bracket exit.
+      withSqliteConn memUri cfg.sqliteBusyTimeoutMs $ \_anchor ->
+        action "main" dbUrl migCfg
+
+-- | Disposable migrated SQLite database with full TestDbEnv, AppEnv, and QueryCounter.
+withSqliteTestDb :: SqliteTestConfig -> (TestDbEnv -> IO a) -> IO a
+withSqliteTestDb cfg specBody =
+  withSqliteTestTarget cfg $ \schemaName dbUrl migCfg -> do
+    migRes <- applyMigrations migCfg
+    either throwIO (const (pure ())) migRes
+    counter <- newQueryCounter
+    let poolSize =
+          case cfg.sqliteTarget of
+            SqliteInMemory -> 1
+            SqliteTempFile -> max 1 cfg.sqliteMaxConnections
+        poolCfg = PoolConfig {maxConnections = poolSize, idleSeconds = 30, stripeCount = Nothing}
+    bracket
+      (createConfiguredSqlitePoolWithLogger dbUrl poolCfg cfg.sqliteBusyTimeoutMs (sqlLogCallback counter))
+      destroyAllResources
+      $ \pool -> do
+        (baseEnv, handles) <- mkTestAppEnv
+        let updatedCoreCfg =
+              CoreConfig
+                { appEnv = baseEnv.config.appEnv
+                , appName = baseEnv.config.appName
+                , appBaseUrl = baseEnv.config.appBaseUrl
+                , server = baseEnv.config.server
+                , dbDialect = DbSqlite
+                , databaseUrl = dbUrl
+                , dbBusyTimeoutMs = cfg.sqliteBusyTimeoutMs
+                , allowSqliteInProduction = False
+                , sessionSecret = baseEnv.config.sessionSecret
+                , assetVersion = baseEnv.config.assetVersion
+                , pool = poolCfg
+                , logLevel = baseEnv.config.logLevel
+                , auth = baseEnv.config.auth {sessionDriver = SessionDriverPostgres}
+                }
+            sqlSessions = postgresSessionStore pool baseEnv.clock (sessionConfigFromCore updatedCoreCfg)
+            sqlThrottle = postgresLoginThrottle pool baseEnv.clock (throttleConfigFromCore updatedCoreCfg)
+            env =
+              AppEnv
+                { config = updatedCoreCfg
+                , dbPool = Just pool
+                , clock = baseEnv.clock
+                , logger = baseEnv.logger
+                , mailer = baseEnv.mailer
+                , storage = baseEnv.storage
+                , sessionStore = sqlSessions
+                , passwordHasher = baseEnv.passwordHasher
+                , loginThrottle = sqlThrottle
+                , principalLoader = baseEnv.principalLoader
+                , shutdown = baseEnv.shutdown
+                , assetVersion = baseEnv.assetVersion
+                }
+        specBody
+          TestDbEnv
+            { schemaName = schemaName
+            , appName = "laravel-hs-sqlite-test"
+            , adminUrl = dbUrl
+            , scopedUrl = dbUrl
+            , migrationCfg = migCfg
+            , dbPool = pool
+            , appEnv = env
+            , testHandles = handles
+            , queryCounter = counter
+            }
+
+-- | Pre-migrated single-connection SQLite handle for fast per-example rollback tests.
+withMigratedSqliteSchema :: SqliteTestConfig -> (MigratedTestSchema -> IO a) -> IO a
+withMigratedSqliteSchema cfg specBody =
+  withSqliteTestTarget cfg $ \schemaName dbUrl migCfg -> do
+    migRes <- applyMigrations migCfg
+    either throwIO (const (pure ())) migRes
+    counter <- newQueryCounter
+    let poolCfg = PoolConfig {maxConnections = 1, idleSeconds = 30, stripeCount = Nothing}
+    bracket
+      (createConfiguredSqlitePoolWithLogger dbUrl poolCfg cfg.sqliteBusyTimeoutMs (sqlLogCallback counter))
+      destroyAllResources
+      $ \pool ->
+        specBody
+          MigratedTestSchema
+            { migratedSchemaName = schemaName
+            , migratedPool = pool
+            , migratedQueryCounter = counter
+            }
+
+-- | One-shot rollback-scoped SQLite test (wraps action in BEGIN IMMEDIATE ... ROLLBACK).
+withSqliteRollbackTest :: SqliteTestConfig -> (RollbackTestEnv -> TxM a) -> IO a
+withSqliteRollbackTest cfg action =
+  withMigratedSqliteSchema cfg (\schema -> runRollbackTxTest schema action)
+
 -- * SQL query capture and N+1 assertions
 
 data QueryRecord = QueryRecord
@@ -415,6 +591,7 @@ isTxControlSql raw =
         , "RELEASE SAVEPOINT"
         , "SET TRANSACTION"
         , "DEALLOCATE"
+        , "PRAGMA"
         ]
 
 sqlLogCallback :: QueryCounter -> Loc -> LogSource -> LogLevel -> LogStr -> IO ()

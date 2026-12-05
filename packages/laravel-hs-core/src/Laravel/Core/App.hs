@@ -56,6 +56,7 @@ import Data.Pool (Pool, destroyAllResources)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Text.IO qualified as TIO
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime)
 import Database.Persist.Postgresql (createPostgresqlPool)
 import Database.Persist.Sql (SqlBackend)
@@ -77,12 +78,13 @@ import Laravel.Config (
   AuthConfig (..),
   ConfigFingerprint,
   CoreConfig (..),
+  DbDialect (..),
   PoolConfig (..),
   ServerConfig (..),
   SessionDriver (..),
   computeConfigFingerprint,
  )
-import Laravel.Config.Secret (exposeDatabaseUrl)
+import Laravel.Config.Secret (exposeDatabaseUrl, sqliteFilePathFromUrl)
 import Laravel.Core.Lifecycle (
   ResourceScope,
   ShutdownHandle,
@@ -91,8 +93,17 @@ import Laravel.Core.Lifecycle (
   registerCleanup,
   requestShutdown,
  )
+import Laravel.Data.Sqlite (createConfiguredSqlitePool, ensureSqliteDatabaseFile)
 import Laravel.Extension (acquireExtensions, validateExtensionConfigs)
-import Laravel.Services (Clock (..), Logger, Mailer, Storage, stderrJsonLogger, systemClock)
+import Laravel.Services (
+  Clock (..),
+  Logger,
+  Mailer,
+  Storage,
+  logWarn,
+  stderrJsonLogger,
+  systemClock,
+ )
 import Laravel.Web.Session (
   ActiveSessionState (..),
   SessionConfig (..),
@@ -409,7 +420,24 @@ acquireCoreResources scope cfg = do
     acquireInScope
       scope
       "core.db-pool"
-      (runNoLoggingT (createPostgresqlPool (exposeDatabaseUrl cfg.databaseUrl) cfg.pool.maxConnections))
+      ( case cfg.dbDialect of
+          DbPostgres ->
+            runNoLoggingT (createPostgresqlPool (exposeDatabaseUrl cfg.databaseUrl) cfg.pool.maxConnections)
+          DbSqlite -> do
+            created <- ensureSqliteDatabaseFile cfg.databaseUrl
+            when created $
+              case sqliteFilePathFromUrl cfg.databaseUrl of
+                Just targetPath -> do
+                  TIO.hPutStrLn stderr ("Created SQLite database file: " <> targetPath)
+                  hFlush stderr
+                Nothing -> pure ()
+            when (cfg.appEnv == Production) $
+              logWarn
+                logger
+                Nothing
+                "Running Production with single-node SQLite (ALLOW_SQLITE_PRODUCTION=true). Multi-instance deployments, concurrent index builds, and Stage 3 multi-worker queues require PostgreSQL 16."
+            createConfiguredSqlitePool cfg.databaseUrl cfg.pool cfg.dbBusyTimeoutMs
+      )
       destroyAllResources
   sessions <-
     acquireInScope
