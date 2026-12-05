@@ -59,11 +59,13 @@ import Network.HTTP.Types (
   hCookie,
   hLocation,
   methodGet,
+  methodHead,
   methodPost,
   status200,
   status303,
   status404,
   status409,
+  status422,
  )
 import Network.Wai qualified as Wai
 import Network.Wai.Test (
@@ -75,7 +77,7 @@ import Network.Wai.Test (
   srequest,
  )
 import Servant.API (NamedRoutes, (:-), (:>))
-import Servant.Server (Context (..), Handler, ServerError (..), err404, serveWithContext)
+import Servant.Server (Context (..), Handler, ServerError (..), err404, err409, serveWithContext)
 import Servant.Server.Generic (AsServerT)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
@@ -106,6 +108,7 @@ data DemoRoutes mode = DemoRoutes
   { showDemo :: mode :- "demo" :> InertiaGet "Demo/Show" DemoProps
   , saveDemo :: mode :- "demo" :> BrowserPost DemoForm
   , missingDemo :: mode :- "missing" :> InertiaGet "Demo/Show" DemoProps
+  , conflictDemo :: mode :- "conflict" :> InertiaGet "Demo/Show" DemoProps
   }
   deriving stock (Generic)
 
@@ -175,6 +178,8 @@ mkDemoApp = do
                     redirectSeeOther "/demo"
             , missingDemo =
                 throwError err404 {errBody = "{\"error\":\"Item not found\"}"}
+            , conflictDemo =
+                throwError err409 {errBody = "{\"error\":\"Already published.\"}"}
             }
         ctx = rt :. EmptyContext
     serveWithContext (Proxy @(NamedRoutes DemoRoutes)) ctx server req respond
@@ -438,3 +443,107 @@ spec = describe "Laravel.InertiaProtocolSpec (IN-01..IN-10)" $ do
             }
     directResp <- renderInertiaError rt defaultRequest status404 "Custom missing"
     Wai.responseStatus directResp `shouldBe` status404
+
+  it "preserves one-shot flash state and returns empty bodies on HEAD InertiaGet and error responses" $ do
+    app <- mkDemoApp
+    rInit <- sendWai app methodGet "/demo" [] ""
+    let setCookies = [v | (k, v) <- simpleHeaders rInit, k == "Set-Cookie"]
+        cookieVal =
+          case setCookies of
+            (c1 : c2 : _) ->
+              fst (T.breakOn ";" (TE.decodeUtf8Lenient c1))
+                <> "; "
+                <> fst (T.breakOn ";" (TE.decodeUtf8Lenient c2))
+            _ -> ""
+        xsrfVal =
+          case [v | v <- setCookies, "XSRF-TOKEN=" `T.isPrefixOf` TE.decodeUtf8Lenient v] of
+            (c : _) -> T.drop (T.length "XSRF-TOKEN=") (fst (T.breakOn ";" (TE.decodeUtf8Lenient c)))
+            [] -> ""
+    -- Trigger a flash message
+    rSave <-
+      sendWai
+        app
+        methodPost
+        "/demo"
+        [ (hCookie, TE.encodeUtf8 cookieVal)
+        , ("X-XSRF-TOKEN", TE.encodeUtf8 xsrfVal)
+        , (hContentType, "application/json")
+        ]
+        "{\"title\":\"Valid\"}"
+    simpleStatus rSave `shouldBe` status303
+
+    -- HEAD must return empty body and must NOT consume the pending flash message
+    rHead <-
+      sendWai
+        app
+        methodHead
+        "/demo"
+        [(hCookie, TE.encodeUtf8 cookieVal), (hXInertia, "true")]
+        ""
+    simpleStatus rHead `shouldBe` status200
+    simpleBody rHead `shouldBe` LBS.empty
+
+    -- Subsequent GET still receives the flash message
+    rGet <-
+      sendWai
+        app
+        methodGet
+        "/demo"
+        [(hCookie, TE.encodeUtf8 cookieVal), (hXInertia, "true")]
+        ""
+    simpleStatus rGet `shouldBe` status200
+    objGet <- decodeObj (simpleBody rGet)
+    case KM.lookup "props" objGet of
+      Just (Object p) ->
+        case KM.lookup "flash" p of
+          Just (Object fl) -> KM.lookup "success" fl `shouldBe` Just (String "Saved!")
+          other -> expectationFailure ("Expected flash object, got: " <> show other)
+      other -> expectationFailure ("Expected props object, got: " <> show other)
+
+    -- HEAD on 404 error returns empty body with Inertia headers
+    rHead404 <- sendWai app methodHead "/missing" [(hXInertia, "true")] ""
+    simpleStatus rHead404 `shouldBe` status404
+    simpleBody rHead404 `shouldBe` LBS.empty
+    lookup hXInertia (simpleHeaders rHead404) `shouldBe` Just "true"
+
+  it "renders Inertia Errors/Status on 409 ServerError and contract-decode 422 failures" $ do
+    app <- mkDemoApp
+    rInit <- sendWai app methodGet "/demo" [] ""
+    let setCookies = [v | (k, v) <- simpleHeaders rInit, k == "Set-Cookie"]
+        cookieVal =
+          case setCookies of
+            (c1 : c2 : _) ->
+              fst (T.breakOn ";" (TE.decodeUtf8Lenient c1))
+                <> "; "
+                <> fst (T.breakOn ";" (TE.decodeUtf8Lenient c2))
+            _ -> ""
+        xsrfVal =
+          case [v | v <- setCookies, "XSRF-TOKEN=" `T.isPrefixOf` TE.decodeUtf8Lenient v] of
+            (c : _) -> T.drop (T.length "XSRF-TOKEN=") (fst (T.breakOn ";" (TE.decodeUtf8Lenient c)))
+            [] -> ""
+
+    -- 409 ServerError renders Errors/Status with X-Inertia: true and Vary
+    r409 <- sendWai app methodGet "/conflict" [(hXInertia, "true")] ""
+    simpleStatus r409 `shouldBe` status409
+    lookup hXInertia (simpleHeaders r409) `shouldBe` Just "true"
+    lookup hVary (simpleHeaders r409) `shouldBe` Just varyInertiaAcceptValue
+    obj409 <- decodeObj (simpleBody r409)
+    KM.lookup "component" obj409 `shouldBe` Just (String "Errors/Status")
+
+    -- Malformed contract JSON on X-Inertia: true BrowserPost renders Errors/Status 422
+    r422 <-
+      sendWai
+        app
+        methodPost
+        "/demo"
+        [ (hCookie, TE.encodeUtf8 cookieVal)
+        , ("X-XSRF-TOKEN", TE.encodeUtf8 xsrfVal)
+        , (hXInertia, "true")
+        , (hContentType, "application/json")
+        ]
+        "{\"title\": 12345}"
+    simpleStatus r422 `shouldBe` status422
+    lookup hXInertia (simpleHeaders r422) `shouldBe` Just "true"
+    lookup hVary (simpleHeaders r422) `shouldBe` Just varyInertiaAcceptValue
+    obj422 <- decodeObj (simpleBody r422)
+    KM.lookup "component" obj422 `shouldBe` Just (String "Errors/Status")

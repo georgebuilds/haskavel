@@ -45,6 +45,7 @@ import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy qualified as LBS
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Char (isSpace)
 import Data.Map.Strict (Map)
@@ -70,15 +71,23 @@ import Laravel.Contract (
 import Laravel.Inertia.Protocol
 import Laravel.Routing (HasRouteInventory (..), RouteMeta (..), StreamDownload)
 import Laravel.Services (LogLevel (..), Logger, logWithLevel)
-import Laravel.Web.Security (SecretAuditConfig, SecretLeakFinding (..), assertNoSecretLeak)
+import Laravel.Web.Security (
+  SecretAuditConfig,
+  SecretLeakFinding (..),
+  assertNoSecretLeak,
+  extractRequestCsrfTokenWithReplay,
+ )
 import Laravel.Web.Session (
   ActiveSessionState (..),
   FlashBag (..),
   SessionHandle (..),
   checkRequestCsrf,
+  checkRequestOrFormCsrf,
   currentSessionState,
+  peekFlashBag,
   popFlashBag,
   sessionSetCookieHeadersFromHandle,
+  sessionSetCookieHeadersIfMaterialized,
  )
 import Network.HTTP.Types (
   Header,
@@ -319,9 +328,10 @@ renderInertiaError ::
 renderInertiaError rt req st headline = do
   extraObj <- rt.extraSharedProps req
   activeState <- currentSessionState rt.sessionHandle
-  cookieHdrs <- rtCookiesIO rt
+  cookieHdrs <- sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
   let hdrs = Wai.requestHeaders req
       isInertia = isInertiaRequest hdrs
+      isHead = Wai.requestMethod req == methodHead
       rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
       shared =
         SharedProps
@@ -355,7 +365,7 @@ renderInertiaError rt req st headline = do
               ]
                 <> cookieHdrs
             )
-            (Aeson.encode pageEnvelope)
+            (if isHead then LBS.empty else Aeson.encode pageEnvelope)
       else
         pure $
           Wai.responseLBS
@@ -365,7 +375,7 @@ renderInertiaError rt req st headline = do
               ]
                 <> cookieHdrs
             )
-            (rt.renderRootShell pageEnvelope Nothing)
+            (if isHead then LBS.empty else rt.renderRootShell pageEnvelope Nothing)
 
 extractServerErrorMessage :: ServerError -> Text
 extractServerErrorMessage se =
@@ -388,11 +398,14 @@ catchInertiaServerError rt req action =
           pure (Wai.responseLBS status303 ((hLocation, loc) : cookieHdrs) "")
         Nothing -> throwError se
       else
-        if se.errHTTPCode `elem` [401, 403, 404, 419]
+        if se.errHTTPCode `elem` [401, 403, 404, 409, 419, 422, 429]
           then
             let st = mkStatus se.errHTTPCode (BS8.pack se.errReasonPhrase)
                 msg = extractServerErrorMessage se
-             in liftIO (renderInertiaError rt req st msg)
+                retryHdrs = [(k, v) | (k, v) <- se.errHeaders, k == "Retry-After"]
+             in liftIO $ do
+                  resp <- renderInertiaError rt req st msg
+                  pure (Wai.mapResponseHeaders (retryHdrs <>) resp)
           else throwError se
 
 -- | Non-orphan HasServer instances for InertiaGet, BrowserForm, and BrowserDelete.
@@ -422,16 +435,29 @@ serveInertiaGet ::
 serveInertiaGet compName rt req handlerAction = do
   let hdrs = Wai.requestHeaders req
       isInertia = isInertiaRequest hdrs
+      isHead = Wai.requestMethod req == methodHead
       rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
-  initialCookies <- liftIO (rtCookiesIO rt)
+  initialCookies <-
+    liftIO $
+      if isHead
+        then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
+        else rtCookiesIO rt
   case checkAssetVersionConflict rt.assetVersion req initialCookies of
     Just conflictResp -> pure conflictResp
     Nothing ->
       catchInertiaServerError rt req $ do
         Page propsVal <- handlerAction
-        (bag, csrf) <- liftIO (popFlashBag rt.sessionHandle)
+        (bag, csrf) <-
+          liftIO $
+            if isHead
+              then peekFlashBag rt.sessionHandle
+              else popFlashBag rt.sessionHandle
         extraObj <- liftIO (rt.extraSharedProps req)
-        cookieHdrs <- liftIO (rtCookiesIO rt)
+        cookieHdrs <-
+          liftIO $
+            if isHead
+              then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
+              else rtCookiesIO rt
         let baseObj =
               case contractToValue propsVal of
                 Object o -> o
@@ -466,9 +492,9 @@ serveInertiaGet compName rt req handlerAction = do
                     ]
                       <> cookieHdrs
                   )
-                  (Aeson.encode pageEnvelope)
+                  (if isHead then LBS.empty else Aeson.encode pageEnvelope)
             else do
-              mCompanion <- rt.htmlCompanionShell req
+              mCompanion <- if isHead then pure Nothing else rt.htmlCompanionShell req
               pure $
                 Wai.responseLBS
                   status200
@@ -477,7 +503,7 @@ serveInertiaGet compName rt req handlerAction = do
                     ]
                       <> cookieHdrs
                   )
-                  (rt.renderRootShell pageEnvelope mCompanion)
+                  (if isHead then LBS.empty else rt.renderRootShell pageEnvelope mCompanion)
 
 instance
   (ReflectMethod method, HasContract req, HasContextEntry ctx InertiaRuntime) =>
@@ -498,20 +524,23 @@ serveBrowserForm ::
   (req -> Handler BrowserAction) ->
   Handler Wai.Response
 serveBrowserForm rt req handlerFn =
-  serveBrowserMutation rt req $
-    catchInertiaServerError rt req $ do
-      rawBody <- liftIO (Wai.strictRequestBody req)
+  serveBrowserMutationWithReplay rt req $ \replayReq ->
+    catchInertiaServerError rt replayReq $ do
+      rawBody <- liftIO (Wai.strictRequestBody replayReq)
       let effectiveBody =
             if LBS8.null (LBS8.dropWhile isSpace rawBody)
               then "{}"
               else rawBody
       case decodeContract @req effectiveBody of
         Left err ->
-          pure $
-            Wai.responseLBS
-              status422
-              [(hContentType, "application/json; charset=utf-8")]
-              (Aeson.encode (object ["error" .= T.pack err]))
+          if isInertiaRequest (Wai.requestHeaders replayReq)
+            then liftIO (renderInertiaError rt replayReq status422 (T.pack err))
+            else
+              pure $
+                Wai.responseLBS
+                  status422
+                  [(hContentType, "application/json; charset=utf-8")]
+                  (Aeson.encode (object ["error" .= T.pack err]))
         Right decoded -> do
           RedirectSeeOther loc <- handlerFn decoded
           cookieHdrs <- liftIO (rtCookiesIO rt)
@@ -551,8 +580,8 @@ serveBrowserDelete ::
   Handler BrowserAction ->
   Handler Wai.Response
 serveBrowserDelete rt req handlerAction =
-  serveBrowserMutation rt req $
-    catchInertiaServerError rt req $ do
+  serveBrowserMutationWithReplay rt req $ \replayReq ->
+    catchInertiaServerError rt replayReq $ do
       RedirectSeeOther loc <- handlerAction
       cookieHdrs <- liftIO (rtCookiesIO rt)
       pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
@@ -590,6 +619,24 @@ serveBrowserMutation rt req onVerified = do
         renderInertiaError
           rt
           req
+          (mkStatus 419 "Page Expired")
+          "CSRF token mismatch (419 Page Expired)."
+
+serveBrowserMutationWithReplay ::
+  InertiaRuntime ->
+  Wai.Request ->
+  (Wai.Request -> Handler Wai.Response) ->
+  Handler Wai.Response
+serveBrowserMutationWithReplay rt req onVerified = do
+  (mProvided, replayReq) <- liftIO (extractRequestCsrfTokenWithReplay req)
+  csrfOk <- liftIO (checkRequestOrFormCsrf rt.sessionHandle replayReq mProvided)
+  if csrfOk
+    then onVerified replayReq
+    else
+      liftIO $
+        renderInertiaError
+          rt
+          replayReq
           (mkStatus 419 "Page Expired")
           "CSRF token mismatch (419 Page Expired)."
 
