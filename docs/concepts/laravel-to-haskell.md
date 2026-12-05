@@ -1,0 +1,153 @@
+---
+description: A practical translation guide for Laravel, PHP, and TypeScript developers, mapping the service container, facades, Eloquent, form requests, Artisan, Tinker, transactions, and RefreshDatabase onto their Laravel Haskell equivalents.
+---
+
+# Laravel to Haskell
+
+Laravel Haskell keeps Laravel's vocabulary wherever the idea carries over, and changes the mechanism wherever Haskell's type system can do the job better. This page is a field guide for developers who know Laravel and want to find their footing quickly.
+
+::: tip Read the status column
+Some Laravel features have a shipped equivalent today, some have a partial seam, and some are planned. The tables mark each one. Do not assume parity with Laravel's full feature list.
+:::
+
+## The big shift: explicit wiring
+
+In Laravel, a class asks for a dependency in its constructor and the container finds it at runtime. Facades go further and let any code call `Mail::send(...)` without declaring anything. That is convenient, and it means you discover a missing binding when the code runs.
+
+In Laravel Haskell, the function's type says what it can do. A function in `AppM` can reach the capabilities in `AppEnv`. A pure function cannot reach any of them. A `TxM` block can reach exactly one database connection and nothing else. If a binding is missing, the program does not compile.
+
+| You write in Laravel | You write in Laravel Haskell |
+| --- | --- |
+| `public function __construct(private Mailer $mailer)` | Read `env.mailer` from `AppEnv` inside `AppM` |
+| `Mail::to($user)->send(...)` | `liftIO (env.mailer.sendMail message)` with an explicit `MailMessage` |
+| `now()` | `liftIO env.clock.nowUtc`, which tests replace with a `FakeClock` |
+| `Log::info('...')` | `liftIO (logInfo env.logger (Just requestId) "...")` |
+| `Storage::put($path, $bytes)` | Validate the path with `mkObjectKey`, then call `env.storage.storagePut key bytes` |
+| `app()->bind(Foo::class, ...)` | Put a value in a record field when you build `AppEnv` |
+
+## Core concepts
+
+| Laravel | Laravel Haskell | Status |
+| --- | --- | --- |
+| Service container | `AppEnv`, an immutable record built once at startup | Shipped |
+| Facades | Explicit capability fields: `clock`, `logger`, `mailer`, `storage` | Shipped |
+| Service providers | `Laravel.Extension` values composed with `composeExtensions` | Shipped |
+| `config/*.php` and `env()` | `EnvReader` validators in `Laravel.Config`, decoded into `CoreConfig` | Shipped |
+| `.env` | Same file and syntax, parsed by `parseDotEnv` | Shipped |
+| `APP_KEY` | `SESSION_SECRET`, wrapped in a redacted `Secret ByteString` | Shipped |
+| Exception handler | `AppHttpError` mapped to JSON responses by `hoistAppMToHandler` | Shipped |
+| Middleware | WAI middleware such as `withRequestTimeout` and `withMaxRequestBody` | Shipped |
+| Graceful shutdown (Octane) | `runServerWithGracefulShutdown` with `SIGTERM` draining | Shipped |
+
+## HTTP
+
+| Laravel | Laravel Haskell | Status |
+| --- | --- | --- |
+| `routes/web.php` | `Routes.Web`, a Servant `NamedRoutes` record | Shipped |
+| `routes/api.php` | `Routes.Api`, a Servant `NamedRoutes` record | Shipped |
+| `route('posts.edit', $post)` | `webLinks.posts.edit pid`, checked by the compiler | Shipped |
+| Ziggy (`route()` in JavaScript) | Generated `routes.posts.edit({ post })` in `routes.ts` | Shipped |
+| `php artisan route:list` | `laravel-hs route:list [--json]` | Shipped |
+| Controllers | Plain functions in `Http.Controllers.*` returning `WebM` or `AppM` values | Shipped |
+| Form requests | A `HasContract` request type plus a pure validation function | Shipped |
+| `$request->validate()` | `validateUpdatePost :: UpdatePostInput -> Either (Map Text Text) ValidatedPostPatch` | Shipped (pattern) |
+| API resources | A response DTO with a `HasContract` instance, such as `PostDto` | Shipped |
+| `redirect()->back()->withErrors($e)` | `flashErrors errs` then `redirectSeeOther url` | Shipped |
+| `session()->flash('success', ...)` | `flashSuccess "..."` | Shipped |
+| CSRF middleware | Signed `lh_session` plus `XSRF-TOKEN`, `419` on mismatch | Shipped |
+| `Inertia::render('Posts/Edit', $props)` | `pure (page props)` in a handler typed `WebM (Page "Posts/Edit" PostEditProps)` | Shipped (server adapter) |
+| Mounting another app (`Route::mount`) | `mountWai ["internal", "ping"] "label" app` | Shipped |
+| Blade | Hamlet templates (selected by Gate 3) | Planned for the starter views (Square 1.6) |
+| Gates and policies | `Policies.Post.canPublishPost :: Principal -> Bool` | Seam only; route policies are Stage 2 |
+| Authentication (Breeze, Fortify) | Accounts and session authentication | Planned (Stage 2) |
+
+### Validation without exceptions
+
+Laravel's `validate()` throws a `ValidationException` that the framework turns into a redirect or a `422`. Laravel Haskell separates the two steps. The contract decodes the shape. A pure function checks the rules and returns every error at once:
+
+```haskell
+validateUpdatePost :: UpdatePostInput -> Either (Map Text Text) ValidatedPostPatch
+```
+
+The browser handler turns `Left errors` into a flash error bag and a `303` redirect. The API handler turns it into `ValidationError errors`, which becomes a `422` JSON response. Both share the same validation function, and you can test it in GHCi without a request.
+
+## Data
+
+| Laravel | Laravel Haskell | Status |
+| --- | --- | --- |
+| Eloquent models | Persistent entity records in `Models.*`, plus pure domain types in `Domain.*` | Shipped |
+| Query builder | Esqueleto, used directly | Shipped |
+| Local scopes (`scopePublished`) | `QueryScope PostRecord` values such as `publishedPostsScope` | Shipped |
+| `with('author')` eager loading | `batchLoadEntitiesByKey` and `batchLoadHasMany` into projection records | Shipped |
+| Lazy relationship properties | Not supported on purpose: reading a field never runs a query | By design |
+| `findOrFail` | `getOrNotFound` in `TxM`, `requireFoundOrThrow` in `AppM` | Shipped |
+| `paginate()` | `paginateOffset` | Shipped |
+| `cursorPaginate()` | `paginateCursor` with HMAC-signed tokens | Shipped |
+| `DB::transaction(fn () => ...)` | `transaction :: TxM (Either e a) -> AppM (Either e a)` | Shipped |
+| Nested `DB::transaction` (savepoints) | `withSavepoint "label" inner` | Shipped |
+| `QueryException` on unique violation | `tryConstraint` returning `UniqueConstraintViolation` | Shipped |
+| Migrations | Numbered SQL files in `database/migrations/` with `laravel-hs migrate` and `migrate:check-drift` | Shipped ([Migrations and schema drift](/guide/migrations)) |
+| Seeders | `Database.Seeders.Starter.seedStarterData` in `TxM`, idempotent by natural key | Shipped |
+| Model factories | `Factory a` from `laravel-hs-test` with `mkFactory` and `withOverride` | Shipped |
+| Casts | Contract combinators such as `isoDateContract` and `int64DecimalContract` | Shipped |
+
+### Why models are plain records
+
+An Eloquent model is an active object: `$post->author` can run a query, and `$post->save()` writes. That convenience hides N+1 queries and makes it hard to tell which code touches the database.
+
+Laravel Haskell splits the idea in two:
+
+- A **Persistent entity** (`PostRecord`) mirrors a table row. It is generated from a schema block and used inside `TxM`.
+- A **domain type** (`DomainPost`) carries validated values like an opaque `PostTitle` and a `PostStatus` sum type. Domain rules such as `publishPost` operate on it without any database access.
+
+Relationships are loaded explicitly into projection records such as `PostWithAuthor`, in a bounded number of queries. The [N+1-free queries recipe](/cookbook/n-plus-one-free-queries) shows how.
+
+## Tooling
+
+| Laravel | Laravel Haskell | Status |
+| --- | --- | --- |
+| `php artisan` | `laravel-hs` (`exe:laravel-hs` from `laravel-hs-cli`) | Shipped |
+| `php artisan list` | `laravel-hs list [--json]` | Shipped |
+| `php artisan tinker` | `laravel-hs tinker [--eval EXPR]` with `Dev.runTinker` and `Dev.runTinkerTx` | Shipped |
+| `php artisan serve` with Vite | `laravel-hs dev`, a supervised GHCi reload server | Shipped (`--no-vite`); Vite supervision planned (Square 1.7b) |
+| Custom Artisan commands | `CliCommand` values in `Extension.extCommands` | Shipped |
+| `php artisan make:*` | Generators | Planned (Square 1.7b) |
+| `laravel new` | `laravel-hs new` | Planned (Square 1.7b) |
+| Composer | Cabal with a pinned compiler, index state, and freeze file | Shipped |
+| Laravel Pint | Fourmolu `0.17.0.0` with the repository's `fourmolu.yaml` | Shipped |
+| Laravel Sail | A local PostgreSQL 16 container | Documented |
+
+## Testing
+
+| Laravel | Laravel Haskell | Status |
+| --- | --- | --- |
+| PHPUnit or Pest | Hspec with QuickCheck properties | Shipped |
+| `RefreshDatabase` (transaction mode) | `withRollbackTxTest` and `runRollbackTxTest` | Shipped |
+| `RefreshDatabase` (migrate mode), parallel testing | `withIsolatedDbTest` with a unique schema or database per test | Shipped |
+| `Mail::fake()`, `Storage::fake()` | `mkTestAppEnv` with `CapturingMailer` and `InMemoryStorage` | Shipped |
+| `$this->travel(5)->minutes()` | `advanceFakeClock handles.fakeClock 300` | Shipped |
+| `DB::enableQueryLog()` assertions | `assertMaxQueries` and `assertQueryCount` | Shipped |
+| HTTP tests (`$this->get(...)`) | `hspec-wai` against the real WAI application | Shipped |
+| Static analysis (Larastan) | GHC with `-Wall -Werror` and compile-fail fixtures | Shipped |
+
+The important difference is that the rollback runner and the isolated runner are separate types. A rollback test cannot accidentally open a second connection, because its environment does not contain a pool. See [Choose a testing strategy](/cookbook/testing-strategies).
+
+## Haskell concepts you will meet first
+
+You do not need advanced Haskell to work in the starter. These are the ideas that appear on almost every page:
+
+| Concept | Where you see it | Laravel intuition |
+| --- | --- | --- |
+| Records with dot access | `env.config.server.port` | Object properties |
+| `Maybe a` | `subtitle :: Maybe Text` | A nullable value that the compiler forces you to check |
+| `Either e a` | `mkPostTitle :: Text -> Either TitleError PostTitle` | A return value that is either an error or a result, instead of throwing |
+| Sum types | `data PostStatus = Draft \| Scheduled UTCTime \| Published UTCTime UserId` | An enum whose cases can carry data |
+| Newtypes | `newtype PostId = PostId Int64` | A value object that cannot be confused with other integers |
+| `do` notation | Handlers and transactions | Sequential statements, with effects tracked by the type |
+| Smart constructors | `mkPostTitle` is the only way to build a `PostTitle` | A constructor with validation that cannot be bypassed |
+
+## Related pages
+
+- [Getting started](/guide/getting-started) installs the toolchain and runs the starter.
+- [AppM, WebM, and TxM](/concepts/appm-webm-txm) explains the three monads in depth.
+- [Glossary](/reference/glossary) defines framework terms such as `InnerShell`, `poolRevision`, and `PageRegistry`.

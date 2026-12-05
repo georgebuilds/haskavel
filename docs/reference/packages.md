@@ -1,0 +1,169 @@
+---
+description: Every Cabal package in the Laravel Haskell workspace with its version, license, components, and exposed modules read live from the .cabal files, plus a guide to what each module does and the license and plan audit policy.
+---
+
+<script setup lang="ts">
+import { data } from '../.vitepress/workspace.data'
+</script>
+
+# Package map
+
+This page is generated in part from the repository itself. The package table below is read from `cabal.project`, `cabal.project.drivers`, and each package's `.cabal` file every time the site builds, so it always matches the code.
+
+## Packages
+
+<table>
+  <thead>
+    <tr>
+      <th>Package</th>
+      <th>Path</th>
+      <th>Version</th>
+      <th>License</th>
+      <th>Plan</th>
+      <th>Components</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr v-for="pkg in data.packages" :key="pkg.name">
+      <td><code>{{ pkg.name }}</code></td>
+      <td><code>{{ pkg.path }}</code></td>
+      <td><code>{{ pkg.version }}</code></td>
+      <td>{{ pkg.license }}</td>
+      <td>{{ pkg.defaultPlan ? 'Default' : 'Drivers overlay' }}</td>
+      <td>
+        <span v-if="pkg.modules.length">library</span>
+        <span v-for="exe in pkg.executables" :key="exe">, <code>exe:{{ exe }}</code></span>
+        <span v-for="suite in pkg.testSuites" :key="suite">, <code>test:{{ suite }}</code></span>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <code>{{ data.indexState }}</code>, and `cabal.project.freeze` holds <strong>{{ data.freezeConstraintCount }}</strong> exact version constraints.
+
+## Exposed modules by package
+
+<div v-for="pkg in data.packages" :key="pkg.name">
+  <h3 :id="'modules-' + pkg.name">{{ pkg.name }}</h3>
+  <p>{{ pkg.synopsis }}</p>
+  <ul class="lh-module-list">
+    <li v-for="mod in pkg.modules" :key="mod"><code>{{ mod }}</code></li>
+  </ul>
+</div>
+
+## Module guide
+
+### `laravel-hs-core`
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Laravel.Config` | `EnvReader` validators, `.env` parsing, `CoreConfig`, `ConfigFingerprint`, redacted summaries | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
+| `Laravel.Config.Secret` | `Secret` and `DatabaseUrl` with hidden constructors, constant-time comparison, URL redaction | [Environment variables](/reference/configuration) |
+| `Laravel.Core.App` | `AppEnv`, `AppM`, `WebM`, `RequestContext`, `AppHttpError`, hoisting into Servant, flash helpers | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
+| `Laravel.Core.Lifecycle` | `ResourceScope`, timeouts, body limits, `BoundedRunner`, graceful shutdown | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
+| `Laravel.Core.Dev` | `DevHooks`, reload decisions, `withDevApp`, `runTinker`, `runTinkerTx` | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
+| `Laravel.Core.Dev.BootStore` | The versioned `InnerShell` kept in `Foreign.Store` across GHCi reloads | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
+| `Laravel.Contract` | `HasContract`, `ViaContract`, `Patch`, field and scalar combinators, manual overrides | [Type-safe contracts](/concepts/type-safe-contracts) |
+| `Laravel.Contract.TypeScript` | Declaration normalization, `types.ts`, `scalars.ts`, `manifest.json`, drift checks, fixture verification | [Type-safe contracts](/concepts/type-safe-contracts) |
+| `Laravel.Routing` | Route inventory, `RouteMeta`, typed links, `MountedWai`, `routes.ts` rendering | [Routing and contracts](/guide/routing-and-contracts) |
+| `Laravel.Data` | `transaction`, not-found helpers, cursor and offset pagination, `QueryScope`, batch loaders | [Data layer and PostgreSQL testing](/guide/data-and-testing) |
+| `Laravel.Data.Tx` | The opaque `TxM`, `runSql`, `withSavepoint`, `tryConstraint` | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
+| `Laravel.Data.Tx.Internal` | Test-only hooks; not re-exported by `Laravel.Data` or `Laravel.Prelude` | [Choose a testing strategy](/cookbook/testing-strategies) |
+| `Laravel.Data.Migrations` | SQL migration discovery, application, status, and schema fingerprints | [Migrations and schema drift](/guide/migrations) |
+| `Laravel.Data.SchemaCheck` | Live catalog comparison against Persistent entity definitions | [Migrations and schema drift](/guide/migrations) |
+| `Laravel.Extension` | `Extension`, `MountedWai`, `CliCommand`, `MigrationSource`, composition and acquisition | [Package a reusable extension](/cookbook/reusable-extension) |
+| `Laravel.Services` | `Clock`, `Logger`, `Mailer`, `Storage`, `ObjectKey` and their default implementations | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
+| `Laravel.Web.Session` | Signed cookie sessions, CSRF verification, flash bags, secret-stripped old input | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
+| `Laravel.Auth` | The `Principal` type and `anonymousPrincipal` seam | Roadmap: Stage 2 |
+| `Laravel.Jobs` | The `JobId` seam | Roadmap: Stage 3 |
+| `Laravel.Views` | The `HtmlView` seam over `blaze-html` | Roadmap: Square 1.6 |
+| `Laravel.Prelude` | Optional safe prelude with common types and `AppM`, `WebM`, `TxM`, `Patch` | [Packages and extensions](/guide/packages-and-extensions) |
+
+### `laravel-hs-inertia`
+
+| Module | Responsibility |
+| --- | --- |
+| `Laravel.Inertia` | `Page`, `page`, `InertiaGet`, `BrowserForm` (`BrowserPost`, `BrowserPut`, `BrowserPatch`), `BrowserDelete`, `BrowserAction`, `redirectSeeOther`, `InertiaRuntime`, and `PageRegistry` |
+| `Laravel.Inertia.Protocol` | Inertia header names, version conflict checks, partial reload filtering, script-tag JSON escaping, page envelopes, and `renderInertiaDocument` |
+
+### `laravel-hs-test`
+
+| Module | Responsibility |
+| --- | --- |
+| `Laravel.Test` | Re-exports everything below, including the fakes |
+| `Laravel.Test.Database` | Rollback-scoped and isolated PostgreSQL runners, `QueryCounter`, `assertMaxQueries`, `assertQueryCount` |
+| `Laravel.Test.Factory` | `Factory`, `mkFactory`, `withOverride`, `buildOne`, `buildMany`, `createOne`, `createMany`, `createInApp`, `createManyInApp` |
+| `Laravel.Test.Contract` | `assertContractRoundTrip`, `assertManualFixturesValid`, `assertGeneratedFilesFresh`, `emitTsFixtureCheckFile` |
+| `Laravel.Test.CompileFail` | `assertGhcCompileFails` and `assertTscCompileFails` |
+| `Laravel.Test.Fakes` (internal, re-exported) | `FakeClock`, `CapturingLogger`, `CapturingMailer`, `InMemoryStorage`, `mkTestAppEnv`, `mkTestRequestContext` |
+
+### `laravel-hs-cli`
+
+| Module | Responsibility |
+| --- | --- |
+| `Laravel.Cli.Command` | `CommandRegistry`, scopes, `dispatchCli`, `routeListCommand`, `contractGenerateCommand` |
+| `Laravel.Cli.Migrate` | `MigrateCliConfig`, `migrationCommands` (`migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft`), and filename helpers |
+| `Laravel.Cli.Json` | `schemaVersion = 1`, canonical sorted-key JSON, the `CliJsonError` envelope |
+| `Laravel.Cli.Project` | Project discovery and two-phase delegation to the project CLI |
+| `Laravel.Cli.Dev` | The `laravel-hs dev` supervisor, file classification, reload headers, stale banner, status JSON |
+| `Laravel.Cli.Tinker` | The `laravel-hs tinker` REPL wrapper |
+
+### `application` (the starter)
+
+| Module | Responsibility |
+| --- | --- |
+| `Application` | Composition root: extensions, mounts, resource acquisition, Servant server, dev hooks |
+| `Config` | `StarterConfig`, which adds `SUPPORT_EMAIL` and `POSTS_PER_PAGE` to `CoreConfig` |
+| `Dev` | Re-exports the starter's dev hooks and tinker helpers |
+| `Routes.Web`, `Routes.Api` | Route declarations, typed links, route inventories, the page registry |
+| `Http.Controllers.Posts` | Browser and API handlers over an in-memory post store |
+| `Http.Requests.StorePost` | Request and response contracts, validation, TypeScript extra declarations |
+| `Domain.Posts` | IDs, `PostTitle`, `PostStatus`, `publishPost`, and the `ExternalPermalink` manual contract |
+| `Models.Accounts`, `Models.Publishing` | Persistent entities, scopes, pagination wrappers, batch loading |
+| `Policies.Post` | `canPublishPost` over `Principal` roles |
+| `Views.Posts` | Page component name constants |
+| `Database.Seeders.Starter` | Idempotent seeders run in `TxM` |
+
+## Dependency directions
+
+```text
+laravel-hs-core  ◄──  laravel-hs-inertia  ◄──  laravel-hs-test
+       ▲                     ▲                       ▲
+       │                     │                       │ (test-suite only)
+       ├──────────  laravel-hs-cli                   │
+       │                     ▲                       │
+       │                     │                       │
+       └──────────────  application  ────────────────┘
+                             ▲
+                             │ (only with +with-s3)
+                   laravel-hs-driver-s3 ──► laravel-hs-core, minio-hs
+```
+
+No framework package depends on `application`, and no package in the default plan depends on `laravel-hs-driver-s3`.
+
+## License and plan audit policy
+
+Every package declares `license: MIT` and ships a `LICENSE` file. Transitive dependencies are audited from the resolved Cabal plan, not from declared bounds:
+
+```sh
+python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
+```
+
+The audit fails when the default plan contains:
+
+- a package whose name starts with a cloud or hosted-service SDK prefix (`amazonka`, `aws`, `minio-hs`, `gogol`, `azure-`, `hedis`, `sendgrid`, `mailgun`, or `postmark`),
+- any `laravel-hs-driver-*` package,
+- a license outside the permissive allowlist (MIT, the BSD variants, ISC, Apache-2.0, 0BSD, Zlib, BSL-1.0, Unlicense, CC0-1.0, and public domain), or any GPL, LGPL, AGPL, or all-rights-reserved license.
+
+`--allow-cloud` admits cloud SDKs and driver packages, and `--allow-mpl` admits MPL-2.0. Both flags exist for the drivers overlay only. `--json-out FILE` writes a structured report.
+
+The Square 1.7a evidence recorded a default plan of 210 packages (177 configured, 33 boot) with zero cloud SDK hits, zero driver hits, and zero license failures. A separate parity check keeps shared versions identical between the two freeze files:
+
+```sh
+python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+```
+
+## Related pages
+
+- [Architecture and package layers](/concepts/architecture) explains why the packages are split this way.
+- [Packages and extensions](/guide/packages-and-extensions) covers the build, test, and audit commands.

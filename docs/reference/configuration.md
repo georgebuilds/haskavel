@@ -1,0 +1,137 @@
+---
+description: Every environment variable Laravel Haskell and the starter read, with types, defaults per mode, validation rules, redaction, production safety checks, and which keys feed the ConfigFingerprint that triggers dev rebuilds.
+---
+
+# Environment variables
+
+This page lists every environment variable read by `laravel-hs-core`, the starter application, the `laravel-hs` CLI, the test fixtures, and the optional S3 driver. For how loading and validation work, read [Configuration and lifecycle](/guide/configuration-and-lifecycle).
+
+## Precedence
+
+`Laravel.Config.loadConfigSource` merges three sources, highest first:
+
+1. **The live process environment.** A key set to an empty string is present-but-empty. It does not fall back to `.env`, and required validators reject it.
+2. **A `.env` file.** By default `.env` in the working directory, ignored if missing. Set `LARAVEL_ENV_FILE` to use another path. An explicit path that is missing, unreadable, not UTF-8, or malformed fails startup with `DotEnvParseError`.
+3. **Typed defaults.** Only for non-secret settings, and some defaults change with `APP_ENV`.
+
+Every error is reported together, with the key, the source (`process env`, `.env:PATH`, or `default`), the expected format, and a `[redacted]` marker where the value is secret.
+
+## Core keys (`CoreConfig`)
+
+| Key | Type | `development` default | `test` default | `production` default | Rule |
+| --- | --- | --- | --- | --- | --- |
+| `APP_ENV` | mode | `development` | | | `development`, `test`, or `production`, case-insensitive |
+| `APP_NAME` | text | `Laravel Haskell` | same | same | Non-blank text |
+| `APP_BASE_URL` (alias `APP_URL`) | URL | `http://127.0.0.1:3000` | same | **required** | Must start with `http://` or `https://` and must not end with `/`. Production requires `https://` |
+| `APP_ALLOW_INSECURE_BASE_URL` | boolean | `false` | same | same | Allows an `http://` base URL in production |
+| `HTTP_HOST` | text | `127.0.0.1` | same | `0.0.0.0` | Non-blank bind address |
+| `PORT` | integer | `3000` | same | same | `1` to `65535` |
+| `HTTP_REQUEST_TIMEOUT_SECONDS` | seconds | `30` | same | same | Greater than `0` |
+| `HTTP_MAX_BODY_BYTES` | bytes | `1048576` | same | same | At least `1024` |
+| `SHUTDOWN_TIMEOUT_SECONDS` | seconds | `15` | same | same | Greater than `0` |
+| `TRUST_PROXY_HEADERS` | boolean | `false` | same | same | When true, `X-Forwarded-For` sets the client IP |
+| `DATABASE_URL` | secret URL | local `laravel_hs_dev` URL | same | **required** | PostgreSQL URI or libpq string. Production rejects the development placeholder |
+| `SESSION_SECRET` | secret bytes | built-in development key | same | **required** | At least 32 UTF-8 bytes. Production rejects known placeholder values |
+| `ASSET_VERSION` | text | `dev` | same | `v1` | Non-blank; sent as the Inertia asset version |
+| `DB_POOL_MAX_CONNECTIONS` (alias `DB_POOL_MAX`) | integer | `4` | `2` | `10` | `1` to `200` |
+| `DB_POOL_IDLE_SECONDS` | seconds | `30` | `30` | `60` | At least `1` |
+| `DB_POOL_STRIPES` | integer | unset | unset | unset | Optional, `1` to `64` |
+| `LOG_LEVEL` | level | `debug` | `warn` | `info` | `debug`, `info`, `warn`, or `error` |
+
+Booleans accept `true`, `false`, `1`, `0`, `yes`, and `no`. Text keys with a default reject a present-but-blank value instead of silently using the default.
+
+::: warning The starter's .env.example is for development only
+`starter/.env.example` sets a 64-character hexadecimal `SESSION_SECRET` that is on the production placeholder list. It works in `development` and `test`, and production startup rejects it on purpose. Generate a fresh secret for every deployed environment, for example with `openssl rand -hex 32`.
+:::
+
+## Production safety rules
+
+When `APP_ENV=production`, `decodeCoreConfig` refuses to boot with values that are only safe on a laptop. Each refusal is an `UnsafeProductionDefault` error:
+
+| Key | Refused when |
+| --- | --- |
+| `APP_BASE_URL` | Missing, or not `https://` while `APP_ALLOW_INSECURE_BASE_URL` is not `true` |
+| `DATABASE_URL` | Missing, or equal to the development placeholder `postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_dev` |
+| `SESSION_SECRET` | Missing, or equal to a known placeholder such as the built-in development key, the starter's example value, `changeme`, or `secret` |
+
+The process prints every error to `stderr` and exits `2` before opening a socket or a database pool.
+
+## Redaction
+
+| Key | How it is protected |
+| --- | --- |
+| `SESSION_SECRET` | Stored as `Secret ByteString`. `Show` prints `<REDACTED>`, `ToJSON` is a compile error, comparison is constant time, and errors are marked `[redacted]` |
+| `DATABASE_URL` | Stored as `DatabaseUrl`. The startup summary shows it through `redactDatabaseUrl`, which masks the password in both URI and `password=...` forms |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Wrapped in `Secret Text` by the S3 driver |
+
+`renderRedactedSummary` prints a startup banner with the mode, name, base URL, listen address, limits, redacted database URL, `sessionSecret: <REDACTED>`, pool size, and log level.
+
+## ConfigFingerprint inputs
+
+`computeConfigFingerprint` hashes resource-affecting fields with SHA-256 and encodes the digest as Base16. During `laravel-hs dev`, a changed fingerprint triggers a drained rebuild that closes and reopens the pool.
+
+| Included in the fingerprint | Not included |
+| --- | --- |
+| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `DATABASE_URL`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES` | `APP_NAME`, `LOG_LEVEL`, `TRUST_PROXY_HEADERS`, and application keys such as `POSTS_PER_PAGE` |
+
+Changing a key in the right-hand column takes effect on the next compatible reload without rebuilding the pool.
+
+## Starter application keys
+
+`starter/app/Config.hs` decodes these alongside `CoreConfig` in the same applicative pass:
+
+| Key | Type | Default | Rule |
+| --- | --- | --- | --- |
+| `SUPPORT_EMAIL` | text | `support@example.test` | Non-blank text |
+| `POSTS_PER_PAGE` | integer | `20` | Positive integer |
+
+## Dev server keys
+
+`laravel-hs dev` reads these from the live environment first, then from the project's `.env`. Command-line flags override both.
+
+| Key | Flag | Default | Purpose |
+| --- | --- | --- | --- |
+| `PORT` | `--port` | `3000` | Outer HTTP gate port |
+| `DEV_ON_COMPILE_ERROR` | `--on-error` | `pause` | `pause` returns `503` with a diagnostic, `serve-stale` keeps serving the last good generation with a banner |
+| `VITE_DEV_SERVER_URL` | `--vite-url` | `http://127.0.0.1:5173` | Vite origin; supervision of the Vite child process is planned for Square 1.7b |
+| `DEV_RUNTIME_TEMPLATES` | | off | `1` lets Hamlet edits advance the generation without recompiling, in development only |
+
+## CLI and test keys
+
+| Key | Read by | Purpose |
+| --- | --- | --- |
+| `LARAVEL_HS_PROJECT_DIR` | `laravel-hs` | Start project discovery from this directory instead of the current one. `--project DIR` takes precedence |
+| `LARAVEL_ENV_FILE` | `Laravel.Config` | Use an explicit `.env` path |
+| `TEST_DATABASE_URL` | `defaultTestDbConfig` | Admin URL for PostgreSQL test fixtures. Falls back to `DATABASE_URL`, then `postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test` |
+
+## Optional S3 driver keys
+
+Validated by `s3Extension` only when the starter is built with `cabal.project.drivers`:
+
+| Key | Required | Notes |
+| --- | --- | --- |
+| `S3_ENDPOINT` | yes | For example `http://127.0.0.1:9000` for a local MinIO |
+| `S3_REGION` | yes | For example `us-east-1` |
+| `S3_BUCKET` | yes | Bucket name |
+| `S3_ACCESS_KEY_ID` | yes | Wrapped in `Secret Text` |
+| `S3_SECRET_ACCESS_KEY` | yes | Wrapped in `Secret Text` |
+
+## `.env` syntax
+
+`parseDotEnv` accepts:
+
+```sh
+# Full-line comments and blank lines
+APP_NAME="Laravel Haskell"          # inline comments outside quotes
+export PORT=3000                    # optional export prefix
+SESSION_SECRET='single quotes are literal'
+GREETING="double quotes support \n, \r, \t, \", and \\ escapes"
+```
+
+Any other syntax is a `DotEnvParseError` with the file path and line number.
+
+## Related pages
+
+- [Configuration and lifecycle](/guide/configuration-and-lifecycle) explains `EnvReader` and startup ordering.
+- [Package a reusable extension](/cookbook/reusable-extension) shows how extensions validate their own keys.
+- [Troubleshooting](/reference/troubleshooting) covers common configuration errors.

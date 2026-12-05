@@ -1,0 +1,110 @@
+---
+description: Honest Stage 0 through Stage 5 roadmap for Laravel Haskell, clearly distinguishing what is shipped and verified today from what is planned across upcoming stages.
+---
+
+# Roadmap and status
+
+Laravel Haskell is planned across **six stages** and **32 work squares**, moving from empirical architectural proofs (Stage 0) to a reusable multi-package skeleton (Stage 1), a private product alpha (Stage 2), an operable production-ready stack (Stage 3), a public beta (Stage 4), and demand-led expansion (Stage 5).
+
+::: warning Pre-1.0 development status
+Laravel Haskell is in active **Stage 1** development. Authentication, the Vue 3 starter pages with Vite child supervision, mail delivery, file uploads, durable background workers in the reusable packages, and production cloud drivers are **not shipped yet**. Read the tables below before building anything you plan to ship.
+:::
+
+## Status at a glance
+
+| Stage | Goal | Squares | Current status |
+| --- | --- | ---: | --- |
+| **Stage 0** | Prove the architecture | 6 | **Complete (`6 / 6` gates passed)**, preserved in `spike/stage-0/` |
+| **Stage 1** | Application skeleton | 7 | **In active delivery**: core packages, config/lifecycle, routing/contracts, data/testing, migrations, and `dev`/`tinker` CLI shipped; Vue/Hamlet starter pages (`1.6`) and `new`/`make:*`/Vite supervision/skills (`1.7b`) upcoming |
+| **Stage 2** | Private product alpha | 6 | **Specified and reconciled** (`92` gates defined across `2.1` through `2.6`); not yet implemented |
+| **Stage 3** | Operable application | 5 | **Outlined** (durable queue workers, scheduler, cache, production drivers, observability, container image) |
+| **Stage 4** | Public beta | 4 | **Outlined** (supported toolchain matrix, PVP releases, unified Haddock, feature matrix, external pilots) |
+| **Stage 5** | Demand-led expansion | 4 | **Sketched** (React Inertia starter, SQLite profile, Redis/Valkey, realtime channels, durable workflows) |
+
+## Stage 0: Prove the architecture (Complete)
+
+Every major architectural question was settled empirically inside `spike/stage-0/` before Stage 1 extraction began. Full numbers live in [Stage 0 benchmarks](/reference/stage-0-benchmarks).
+
+| Square | Gate | Status | Outcome |
+| --- | --- | --- | --- |
+| `0.1` | Gate 5 | **Passed** | Pinned GHC `9.10.3` / Cabal `3.16.1.0` / HLS `2.14.0.0`, macOS arm64 and Linux x86_64 build footprints, MIT-compatible plan audit, isolated S3 driver (`minio-hs-1.7.0`). |
+| `0.2` | Gate 4 | **Passed** | Unified `app/` library, offline pure `tinker`, `Foreign.Store` `BootStore`, `342.6 ms` controller / `366.8 ms` Hamlet / `464.7 ms` model reload p50, and 20-reload leak bounds. |
+| `0.3` | Gate 1 | **Passed** | Servant `NamedRoutes`, Inertia v3 adapter (`423` LoC browser glue), single-source `ViaContract` JSON/TS codegen, and 4-surface refactor proof. |
+| `0.4` | Gate 2 | **Passed** | Single-connection `TxM` (`TX-01..TX-08`) and budgeted custom PostgreSQL queue (`202` LoC, `Q-01..Q-06`) after disqualifying `odd-jobs` and `postgresql-simple-queue`. |
+| `0.5` | Gate 3 | **Passed** | Hamlet (`shakespeare`) + `blaze-html` retained over `ihp-hsx-1.5.0` (`4.10` vs `3.70`) across form/HTMX, Inertia root shell, and HTML/plain-text mail without Yesod. |
+| `0.6` | Gate 6 | **Passed** | Owned SQL migration runner with SHA-256 history, polling advisory locks, nontransactional concurrent index support, and live catalog drift checks. |
+
+## Stage 1: Application skeleton (In active delivery)
+
+Stage 1 extracts the Stage 0 proof into MIT-licensed reusable Cabal packages (`laravel-hs-core`, `laravel-hs-inertia`, `laravel-hs-test`, `laravel-hs-cli`, `laravel-hs-driver-s3`) and the reference `starter/` application.
+
+### Shipped in the workspace today
+
+| Square | Area | What ships today |
+| --- | --- | --- |
+| `1.1` | Multi-package repo and core runtime | Six MIT Cabal packages, optional `cabal.project.drivers` overlay, `Laravel.Extension`, `Laravel.Prelude`, thin `laravel-hs` CLI spine, and macOS/Linux CI matrix with `audit-plan.py`. |
+| `1.2` | Config, startup, and `AppM`/`WebM` | Applicative `EnvReader` validation, redacted `Secret` and `DatabaseUrl`, `AppEnv` capability record, signed `lh_session` + CSRF `419`, `ResourceScope` LIFO cleanup, request timeouts (`504`), body limits (`413`), and graceful `SIGTERM` drain (`503`). |
+| `1.3` | Routing, links, and TS contracts | Cycle-free `Routes.Web`/`Routes.Api`, `MountedWai`, `PageRegistry`, `HasContract`/`ViaContract` codecs, `Patch`, `laravel-hs route:list`, deterministic `contract:generate [--check]`, and compile-fail fixtures. |
+| `1.4` | Data layer and PostgreSQL testing | Hardened `TxM`, `withSavepoint`, `tryConstraint`, signed cursor and bounded offset pagination, composable Esqueleto `QueryScope`, `O(1)` batch loaders, rollback-scoped and isolated PostgreSQL test fixtures, `assertMaxQueries`, factories, and idempotent seeders. |
+| `1.5` | Migration subsystem and drift checks | `Laravel.Data.Migrations`, `Laravel.Data.SchemaCheck`, `Laravel.Cli.Migrate` (`migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft`), SQL line/column diagnostics, dirty recovery SQL, extension `MigrationSource` support, and CI `postgres-integration`. |
+| `1.7a` | `laravel-hs dev` and `tinker` | Supervised GHCi reload server (`--no-vite`), `X-Laravel-Hs-Reload` headers, `pause` and `serve-stale` compile-error modes, fingerprinted `DrainedRebuild`, `/__dev/reload-status`, `/__dev/gc`, clean `SIGINT`/`SIGTERM` teardown, and offline/scoped `laravel-hs tinker`. |
+
+### Upcoming in Stage 1
+
+| Square | Area | Planned deliverables |
+| --- | --- | --- |
+| `1.6` | Inertia/Vue 3 starter and HTML companion | Full Inertia v3 protocol suite (`IN-01..IN-10`), Vite 6 dev/production manifest loader and safe `/build/assets/` serving (`VT-01..VT-06`), typed Vue 3 starter pages (`Posts/Index`, `Posts/Edit`, `Errors/Status`), Gate 3 Hamlet + HTMX companion pages with automatic XSS checks, and cross-path parity. |
+| `1.7b` | Scaffolding, generators, Vite supervision, and skills | `laravel-hs new`, `make:*` code generators with safety checks, Vite 6 child process supervision inside `laravel-hs dev`, full three-edit and 20-reload Vite leak benchmarks, starter `.agents/skills/` guidance, and `skills:check`. |
+
+## Stage 2: Private product alpha (Specified, not yet implemented)
+
+All six Stage 2 squares have completed standalone specifications totaling 92 acceptance gates. Implementation begins once Stage 1 completes.
+
+| Square | Focus | Key planned capabilities |
+| --- | --- | --- |
+| `2.1` | Accounts and session authentication | Argon2id password hashing via frozen `crypton`, database-backed sessions, session rotation on privilege change, registration, login/logout, email verification, password reset, expiry/revocation, and login throttling (`0005` migration). |
+| `2.2` | Validation, smart constructors, and `Patch` | Applicative field-error accumulation from decoded DTOs into opaque domain values, PostgreSQL `23505` unique-constraint mapping to field errors, end-to-end `Patch` forms across Haskell/TS/Vue, and optimistic `version` locking (`0006` migration). |
+| `2.3` | Policies and browser security defaults | Type-level route `Access` combinator, pure resource policies (`Principal -> Resource -> Either PolicyError ()`), action-level permission rechecks for console/job callers, CIDR-aware trusted proxies, and secret-leak guards on props and JSON. |
+| `2.4` | File uploads and local storage | Streamed uploads with MIME and byte-size limits, authorized download checks, local filesystem storage driver, in-memory test fake, and starter attachments (`0007` migration). |
+| `2.5` | Typed mail and development capture | Typed `Mailable` records rendering HTML (Hamlet) and plain-text bodies, local `storage/mail-capture/` sink with a `/_dev/mail` viewer, test fakes, and post-commit handoff outside `TxM`. |
+| `2.6` | GitHub Pages docs site and alpha tutorial | Automated `.github/workflows/docs.yml` GitHub Pages deployment, a 7-chapter team publishing tutorial from clean checkout to deployment, and PR internal link verification. |
+
+## Stage 3: Operable application (Outlined)
+
+Stage 3 proves that applications survive restarts, worker crashes, concurrent deployers, and real production infrastructure.
+
+| Square | Focus | Key planned capabilities |
+| --- | --- | --- |
+| `3.1` | Durable PostgreSQL queue and workers | Reusable `laravel-hs` queue engine and `queue:work` CLI based on the Gate 2 Option C design: versioned payloads, atomic `TxM` enqueue, `FOR UPDATE SKIP LOCKED` claims, heartbeat leases, crash takeover, exponential backoff, poison quarantine, and `SIGTERM` drain. |
+| `3.2` | Scheduler, cache, and shared rate limits | Overlap-safe recurring job scheduler with PostgreSQL-backed distributed locking, explicit cache interface with TTL semantics, and shared-state throttling. |
+| `3.3` | Optional production drivers | Production S3-compatible storage (upgrading the `laravel-hs-driver-s3` isolation proof) and production SMTP/HTTP mail transport packages wired via `Extension` without growing the default starter plan. |
+| `3.4` | Observability, tracing, and health checks | Structured logs with request and job correlation IDs, tracing hooks, operator references on production error pages, and liveness/readiness probes checking pool reachability and shutdown state. |
+| `3.5` | Containerized deployment and drills | Reproducible slim runtime container bundling the compiled GHC executable, Vite production assets, native shared libraries, and migration CLI, verified with interrupted-migration and load-profiling drills. |
+
+## Stage 4: Public beta (Outlined)
+
+Stage 4 locks compatibility promises, API documentation, and public distribution details.
+
+| Square | Focus | Key planned capabilities |
+| --- | --- | --- |
+| `4.1` | Toolchain matrix, PVP, and upgrade guides | Tested GHC/Cabal/PostgreSQL/Node support matrix, Haskell Package Versioning Policy (PVP) guarantees for framework libraries, and pinned dependency upgrade notes. |
+| `4.2` | Versioned docs, unified Haddock, and doc CI | Cross-linked `cabal haddock-project` output published under `/api/` alongside tagged minor-version docs snapshots (such as `/v0.1/`) and CI compilation of Haskell and Vue code snippets. |
+| `4.3` | Feature matrix, conformance, and naming | Published Inertia v3 feature coverage matrix (supported, experimental, unavailable) backed by client-independent fixtures, plus final public framework and CLI naming before MIT release. |
+| `4.4` | External pilot applications | Two external pilot apps built end to end, validating the 30-minute authenticated CRUD onboarding target and operator failure-diagnosis workflows. |
+
+## Stage 5: Demand-led expansion (Sketched)
+
+Stage 5 tracks optional ecosystem additions to build only when real applications need them.
+
+| Square | Focus | Key sketched ideas |
+| --- | --- | --- |
+| `5.1` | React Inertia starter | React + TypeScript starter components, Vite bootstrap, and browser tests reusing the existing `laravel-hs-inertia` server adapter and generated contracts unchanged. |
+| `5.2` | SQLite profile and Redis/Valkey drivers | Documented lightweight SQLite profile (with explicit PostgreSQL feature differences) and optional Redis/Valkey packages for shared cache, sessions, and distributed rate limiting. |
+| `5.3` | Realtime, notifications, OAuth, and advanced Inertia | Authenticated broadcasting channels, multi-channel notifications, social login extensions, and advanced Inertia v3 features (deferred props, merging, history encryption, optional SSR). |
+| `5.4` | Durable workflows and Haskell-native frontends | Versioned replayable durable workflows and optional Miso or Reflex-DOM integration packages for teams sharing Haskell across server and browser. |
+
+## Related pages
+
+- [Stage 0 benchmarks](/reference/stage-0-benchmarks) documents the empirical proof behind Stage 0's six passed gates.
+- [Package map](/reference/packages) lists every package and exposed module shipped in the repository today.
+- [Getting started](/guide/getting-started) walks through building and running the current Stage 1 workspace.

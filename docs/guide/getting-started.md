@@ -1,129 +1,197 @@
 ---
-description: Set up the Stage 0 posts demo, run the GHCi reload server, apply PostgreSQL migrations, and generate TypeScript contracts and route helpers.
+description: Install the pinned Haskell toolchain, start PostgreSQL 16, build the Stage 1 workspace, run the starter application, and take a first look at routes, contracts, the dev server, and tinker.
 ---
 
 <script setup lang="ts">
-import { data } from '../.vitepress/stage-zero.data'
+import { data } from '../.vitepress/workspace.data'
 </script>
 
 # Getting started
 
-Run the posts demo from a local copy of the Laravel Haskell repository. This Stage 0 spike lets you explore a small Haskell web app with Servant named routes, Inertia v3 + Vue 3 contracts, single-connection PostgreSQL transactions (`TxM`) with a durable background worker, and a supervised GHCi reload loop.
+Laravel Haskell is an MIT-licensed, Laravel-inspired web framework for Haskell. It is organized as a multi-package Cabal workspace at the repository root, with a reference application under `starter/`. This page takes you from a fresh checkout to a running server, a regenerated TypeScript contract, a live reload loop, and a REPL session.
 
-::: tip Stage 1 workspace at the repository root
-The Stage 1 multi-package Cabal monorepo now lives at the repository root (`packages/laravel-hs-{core,inertia,test,cli}` and `starter/`), while `spike/stage-0/` remains preserved intact for the Stage 0 walkthrough below. See [Packages and extensions](/guide/packages-and-extensions) for the root workspace commands, optional `cabal.project.drivers` isolation, and `laravel-hs` CLI usage, [Configuration and lifecycle](/guide/configuration-and-lifecycle) for typed environment validation, `Secret` redaction, `AppM`/`WebM`, and graceful `SIGTERM` draining, [Routing and contracts](/guide/routing-and-contracts) for cycle-free Servant named routes, `MountedWai`, typed Inertia `Page`/`PageRegistry`, `laravel-hs route:list [--json]`, and `laravel-hs contract:generate [--check]`, [Data layer and PostgreSQL testing](/guide/data-and-testing) for `TxM`, query helpers, batch loaders, isolated PostgreSQL test fixtures (`TEST_DATABASE_URL`), N+1 assertions, factories, and idempotent seeders, and [CLI and dev workflow](/guide/cli-and-dev-workflow) for the supervised `laravel-hs dev --no-vite` GHCi reload server and `laravel-hs tinker`.
-
-From the repository root, run the Stage 1 dev server, tinker REPL, or full test suite against PostgreSQL 16 with:
-
-```sh
-export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
-export TEST_DATABASE_URL="$DATABASE_URL"
-
-cabal run exe:laravel-hs -- dev --no-vite --port 3000
-cabal run exe:laravel-hs -- tinker --eval 'Domain.Posts.mkPostTitle "Shipping Stage 1"'
-cabal test all --test-show-details=direct
-```
+::: info Project status
+Laravel Haskell is in **Stage 1** of its roadmap. Stage 0 passed all six architecture gates. Stage 1 has shipped the core packages, typed configuration and lifecycle, routing and contracts, the data layer and PostgreSQL test fixtures, SQL migrations with live catalog drift checks, and the `dev` and `tinker` commands. Authentication, the Vue starter pages, mail, uploads, and production drivers are planned for later stages. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
 :::
+
+## What you will build
+
+By the end of this page you will have:
+
+1. Built all five default workspace packages with warnings treated as errors.
+2. Run the starter's Warp server and fetched a post from its JSON API.
+3. Listed every declared route and regenerated the TypeScript contracts.
+4. Edited a controller while `laravel-hs dev` reloaded it in place.
+5. Evaluated a domain function in `laravel-hs tinker` without starting a server.
 
 ## Prerequisites
 
-- GHC and `cabal` from [GHCup](https://www.haskell.org/ghcup/) or your existing Haskell toolchain. Make sure the pinned compiler, <code>{{ data.compiler }}</code>, is on your `PATH`. Cabal reads the pin from `spike/stage-0/cabal.project`.
-- PostgreSQL client development libraries (`libpq`) for compiling the spike, plus a running local PostgreSQL database reachable via `DATABASE_URL` when running `spike-dev`, `spike-app`, `spike-worker`, or the PostgreSQL integration tests. Pure REPL sessions (`cabal repl lib:spike-app`), `contract-gen`, and `route-list` do not require PostgreSQL to be running.
-- Node.js and `npm` if you want to type-check (`vue-tsc`) and bundle (`vite build`) the Vue 3 + Inertia v3 frontend in `spike/stage-0`.
+The workspace pins its toolchain so that every machine and CI runner resolves the same package plan. These values are read directly from `cabal.project` and `.github/workflows/ci.yml` when this site builds:
 
-## Run the posts app
+| Tool | Pinned version | Where the pin lives |
+| --- | --- | --- |
+| GHC | <code>{{ data.compiler }}</code> | `with-compiler` in `cabal.project` |
+| `cabal-install` | <code>{{ data.cabalVersion }}</code> | `.github/workflows/ci.yml` |
+| Hackage index | <code>{{ data.indexState }}</code> | `index-state` in `cabal.project` |
+| Fourmolu | <code>{{ data.fourmoluVersion }}</code> | `format-check` job in CI |
+| Node.js (docs and TypeScript checks) | <code>{{ data.nodeVersion }}</code> or newer | `docs-build` job in CI |
 
-The spike uses Cabal today, and Square 1.7 plans an Artisan-style CLI for Laravel Haskell under the provisional name `laravel-hs`, with commands including `new`, `dev`, `tinker`, and `route:list`.
+You also need:
 
-Copy the sample environment file or export `DATABASE_URL` (defaults live in `spike/stage-0/.env.example`), then start the supervised GHCi reload server on port `3000`.
+- **GHCup** to install GHC, Cabal, and Haskell Language Server `2.14.0.0`.
+- **PostgreSQL client libraries** (`libpq`) and `pkg-config`, because `postgresql-libpq` links against them at build time.
+- **A PostgreSQL 16 server** for the server, the dev loop, and the integration tests. Pure REPL sessions, `route:list`, and `contract:generate` do not need a running database.
 
-```sh
-cd spike/stage-0
-cp .env.example .env
-PORT=3000 cabal run exe:spike-dev
+::: code-group
+
+```sh [macOS (Homebrew)]
+brew install pkgconf libpq zlib openssl@3
+export PATH="$(brew --prefix libpq)/bin:$PATH"
+export PKG_CONFIG_PATH="$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig"
 ```
 
-`spike-dev` binds `http://127.0.0.1:3000` once, keeps a PostgreSQL connection pool inside `BootStore` across compatible edits, watches `app/`, `resources/views/`, and `.env`, and exposes live reload state at `GET /__dev/reload-status`. Set `DEV_ON_COMPILE_ERROR=pause` (default, HTTP `503` diagnostic) or `DEV_ON_COMPILE_ERROR=serve-stale` (explicit header and warning banner) to control compile-error behavior.
-
-Keep the server running. In a second terminal, fetch the seeded post.
-
-```sh
-curl -fsS \
-  http://127.0.0.1:3000/api/posts/1
+```sh [Ubuntu 24.04]
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
 ```
 
-The JSON response contains the post with string ID `"1"`, title `Welcome to Laravel Haskell`, and tagged status `{"tag":"Draft"}`. Stop the server with <kbd>Ctrl</kbd>+<kbd>C</kbd>, which drains in-flight requests, closes the PostgreSQL pool, and shuts down the child GHCi process group cleanly.
+:::
 
-## Generate TypeScript contracts and check the Vue app
-
-From `spike/stage-0`, regenerate `resources/js/generated/{types.ts,routes.ts,manifest.json}` directly from the Haskell `Framework.Contract` and Servant `NamedRoutes` declarations, then run Vue template type-checking and the Vite production build:
+Install the Haskell toolchain with GHCup:
 
 ```sh
-cabal run exe:contract-gen
-npm install
-npm run typecheck
-npm run build
+ghcup install ghc 9.10.3 --set
+ghcup install cabal 3.16.1.0 --set
+ghcup install hls 2.14.0.0 --set
 ```
 
-`npm run typecheck` executes `vue-tsc --noEmit` with `strict: true` and `exactOptionalPropertyTypes: true` so broken Vue template props or stale route parameter calls fail immediately, even though `vite build` alone is transpile-only.
-
-## Explore domain rules in the REPL
-
-Load the shared `app/` library directly in GHCi without starting the web server or connecting to PostgreSQL:
+Start a disposable PostgreSQL 16 container that matches the CI service, then create a development database next to the test database:
 
 ```sh
-cd spike/stage-0
-cabal repl lib:spike-app
+docker run --name laravel-hs-postgres -d \
+  -e POSTGRES_USER=postgres \
+  -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=laravel_hs_test \
+  -p 5432:5432 postgres:16
+
+docker exec laravel-hs-postgres createdb -U postgres laravel_hs_dev
 ```
 
-Inside GHCi, pure domain functions such as `Domain.Posts.mkPostTitle` and `Domain.Posts.publishPost` run immediately. For scoped database checks, `Application.runTinker` acquires a small pool via `bracket` and releases every connection before returning to the prompt.
+If a step fails, [Troubleshooting](/reference/troubleshooting) covers the common `libpq`, `pkg-config`, and port conflicts.
 
-## Inspect the routes
+## Build and test the workspace
 
-From `spike/stage-0`, run the route inventory (human table or `--json`). This command works with the demo server and PostgreSQL stopped.
+Run every command on this page from the repository root. The first build compiles roughly two hundred Hackage packages and takes several minutes. Later builds reuse the Cabal store.
 
 ```sh
-cabal run exe:route-list
-cabal run exe:route-list -- --json
+cabal update
+cabal build all --ghc-options="-Werror"
 ```
 
-The table shows each declared route's HTTP method, URI, name, surface (`inertia:page`, `web:redirect`, or `api:json`), and contract target. Look for `api.posts.show` to find the route you just tried.
-
-## Apply PostgreSQL migrations
-
-Use a fresh development database for the migration and worker exercises. Set `DATABASE_URL` in `spike/stage-0/.env` or export it in your shell. From `spike/stage-0`, apply the numbered SQL files and check the live schema against the Persistent models.
+Run the test suites. The non-PostgreSQL subset needs only the compiler:
 
 ```sh
-cabal run exe:spike-migrate -- migrate
-cabal run -v0 exe:spike-migrate -- status --json
-cabal run -v0 exe:spike-migrate -- check-drift --json
+# Unit, contract, and compile-fail checks (PostgreSQL may be stopped)
+cabal test all --test-show-details=direct --test-option='--skip=Postgres'
+
+# Full suite, including transaction, data-layer, and isolated-schema tests
+export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
+cabal test all --test-show-details=direct
 ```
 
-`status` reports the applied and pending files with their checksums. `check-drift` exits with code `4` when the live schema differs from the models. Run `migrate` explicitly before starting the worker. The web server reads migration history when it starts or reloads.
+The Stage 1 evidence for Square 1.7a recorded 147 passing examples across the four default test suites with PostgreSQL running, and 127 examples with the PostgreSQL group skipped.
 
-## Run the background worker and transaction tests
+## Run the starter server
 
-From `spike/stage-0`, start the durable PostgreSQL job worker (`exe:spike-worker`), which claims jobs from `job_queue` using `SELECT ... FOR UPDATE SKIP LOCKED`, renews active leases on a background heartbeat, applies exponential backoff with poison quarantine, and drains in-flight jobs cleanly on `SIGTERM` or <kbd>Ctrl</kbd>+<kbd>C</kbd>:
+The starter reads typed configuration from the live environment and an optional `.env` file in the working directory. Copy the template and start the server:
 
 ```sh
-cd spike/stage-0
-cabal run exe:spike-worker
+cp starter/.env.example .env
+cabal run exe:application
 ```
 
-Run the unified Hspec suite for the transaction, worker, migration, and schema-drift checks. The database tests create isolated schemas. `qualify-queue.sh` also checks worker takeover after `SIGKILL` and drain on `SIGTERM`.
+The server validates every configuration key in one pass before it opens a socket. A bad value exits with code `2` and a redacted list of every problem, rather than failing on the first key. When it is ready, check the health endpoint and fetch the seeded post from a second terminal:
 
 ```sh
-cabal test spike-app-test --test-show-details=direct
-bash scripts/qualify-queue.sh
+curl -fsS http://127.0.0.1:3000/healthz
+curl -fsS http://127.0.0.1:3000/api/posts/9007199254740993
 ```
 
-## Follow the request
+The post ID is `2^53 + 1` on purpose. It is larger than JavaScript's largest safe integer, so the response shows the contract layer at work: IDs and 64-bit integers travel as decimal strings, dates use ISO 8601, and the post status is a tagged union. Formatted for readability, the response looks like this:
 
-Open these files relative to `spike/stage-0`.
+```json
+{
+  "id": "9007199254740993",
+  "authorId": "42",
+  "title": "Laravel Haskell Starter Post",
+  "subtitle": "Typed routing and contracts",
+  "embargoDate": "2026-12-10",
+  "body": "Single-source contracts keep Haskell and TypeScript aligned.",
+  "status": { "tag": "Draft" },
+  "wordBudget": "9007199254740993",
+  "updatedAt": "2026-12-04T10:00:00Z"
+}
+```
 
-- In `app/Routes/Api.hs` and `app/Routes/Web.hs`, Servant `NamedRoutes` declare the API and browser routes without importing controllers.
-- In `app/Application.hs`, Servant `serveWithContext` binds `Routes.Web` and `Routes.Api` to controller handlers.
-- In `app/Http/Controllers/Posts.hs`, `apiShow`, `edit`, and `update` execute application logic and return typed contracts or Inertia `Page` responses.
-- In `app/Http/Requests/StorePost.hs`, `PostDto`, `PostEditProps`, and `UpdatePostInput` define the single-source `Framework.Contract` codecs shared by Aeson and `types.ts`.
-- In `app/Framework/Data/Tx.hs`, `app/Framework/Jobs.hs`, and `app/Jobs/NotifyPostPublished.hs`, `TxM` composes Persistent writes and durable `job_queue` inserts on one borrowed `PG.Connection`, while `spike-worker` renders `Mail.PostPublished` strictly after commit.
-- Open `/html/posts/1/edit` to try the server-rendered edit form. It validates and saves the title, subtitle, embargo date, word budget, and Markdown body in the spike's in-memory post store. With `HX-Request: true`, the route returns the form fragment for HTMX clients. The form, Inertia v3 root document, and notification emails use Shakespeare templates and `blaze-html`.
+::: tip The starter controllers use an in-memory store
+The starter's HTTP controllers read and write a `TVar`-backed post store so the routing and contract layers can be exercised without a schema. The PostgreSQL models, query helpers, factories, and seeders are exercised by the test suite today. See [Data layer and PostgreSQL testing](/guide/data-and-testing).
+:::
+
+Press <kbd>Ctrl</kbd>+<kbd>C</kbd>. The server stops accepting connections, drains in-flight requests up to `SHUTDOWN_TIMEOUT_SECONDS`, and runs every registered cleanup in reverse order before exiting `0`.
+
+## Inspect routes and regenerate contracts
+
+The `laravel-hs` CLI ships in `packages/laravel-hs-cli`. Project commands are delegated to the starter's own `exe:starter-cli`, so the framework CLI never depends on your application code.
+
+```sh
+cabal run -v0 exe:laravel-hs -- list
+cabal run -v0 exe:laravel-hs -- route:list
+cabal run -v0 exe:laravel-hs -- contract:generate --check
+```
+
+`route:list` prints every Servant route and mounted WAI sub-application with its surface (`inertia:page`, `web:redirect`, `api:json`, or `wai:mount`) and contract. `contract:generate --check` compares `starter/resources/js/generated/` against the Haskell source of truth and exits `3` if anything is stale. Type-check the generated files with the starter's TypeScript configuration:
+
+```sh
+npm --prefix starter ci
+npm --prefix starter run typecheck
+```
+
+[Routing and contracts](/guide/routing-and-contracts) explains each combinator, and the [typed endpoint recipe](/cookbook/typed-endpoint) walks through adding a route end to end.
+
+## Start the reload loop
+
+Stop the starter server first so port `3000` is free, then run the supervised GHCi reload server:
+
+```sh
+export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
+cabal run exe:laravel-hs -- dev --no-vite --port 3000
+```
+
+Open `starter/app/Http/Controllers/Posts.hs`, change the success flash message in `update`, and save. The outer HTTP gate keeps port `3000` bound while GHCi recompiles the single changed module and swaps the inner application. Every response carries an `X-Laravel-Hs-Reload` header that names the generation it was served from:
+
+```sh
+curl -sI http://127.0.0.1:3000/healthz | grep -i x-laravel-hs-reload
+curl -fsS http://127.0.0.1:3000/__dev/reload-status
+```
+
+If you introduce a type error, the gate answers with HTTP `503` and the exact `file:line:col` diagnostic until you fix it. It does not silently keep serving old code. [Reloads and module boundaries](/concepts/reload-and-module-boundaries) explains why.
+
+## Explore the domain in tinker
+
+`laravel-hs tinker` opens `cabal repl` over the project library. Pure expressions do not touch the database, so this works with PostgreSQL stopped:
+
+```sh
+cabal run exe:laravel-hs -- tinker --eval 'Domain.Posts.mkPostTitle "Shipping Stage 1"'
+# Right (PostTitle "Shipping Stage 1")
+```
+
+For database work, `Dev.runTinker` and `Dev.runTinkerTx` run an `AppM` or `TxM` action against a scoped two-connection pool and close it before returning to the prompt.
+
+## Where to go next
+
+- Learn how the packages fit together in [Packages and extensions](/guide/packages-and-extensions) and [Architecture and package layers](/concepts/architecture).
+- Read [AppM, WebM, and TxM](/concepts/appm-webm-txm) before writing your first handler.
+- Read [Migrations and schema drift](/guide/migrations) to apply SQL migrations, draft DDL from Persistent models, and gate pull requests with `migrate:check-drift`.
+- Coming from Laravel? Start with [Laravel to Haskell](/concepts/laravel-to-haskell).
+- Curious about the original proof of concept? The [Stage 0 spike walkthrough](/guide/stage-0-walkthrough) runs the preserved `spike/stage-0/` project.

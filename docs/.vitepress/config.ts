@@ -1,12 +1,66 @@
-import { defineConfig } from 'vitepress'
+import { defineConfig, type DefaultTheme } from 'vitepress'
 
 const base = '/laravel-haskell/'
 // Set DOCS_ORIGIN to change the origin used by metadata and the sitemap.
 const siteUrl = new URL(base, process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io')
 
+const guide: DefaultTheme.SidebarItem = {
+  text: 'Guide',
+  collapsed: false,
+  items: [
+    { text: 'Getting started', link: '/guide/getting-started' },
+    { text: 'Packages and extensions', link: '/guide/packages-and-extensions' },
+    { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
+    { text: 'Routing and contracts', link: '/guide/routing-and-contracts' },
+    { text: 'Data layer and PostgreSQL testing', link: '/guide/data-and-testing' },
+    { text: 'Migrations and schema drift', link: '/guide/migrations' },
+    { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
+    { text: 'Stage 0 spike walkthrough', link: '/guide/stage-0-walkthrough' },
+  ],
+}
+
+const concepts: DefaultTheme.SidebarItem = {
+  text: 'Core concepts',
+  collapsed: false,
+  items: [
+    { text: 'Architecture and package layers', link: '/concepts/architecture' },
+    { text: 'AppM, WebM, and TxM', link: '/concepts/appm-webm-txm' },
+    { text: 'Type-safe contracts', link: '/concepts/type-safe-contracts' },
+    { text: 'Reloads and module boundaries', link: '/concepts/reload-and-module-boundaries' },
+    { text: 'Laravel to Haskell', link: '/concepts/laravel-to-haskell' },
+  ],
+}
+
+const cookbook: DefaultTheme.SidebarItem = {
+  text: 'Cookbook',
+  collapsed: false,
+  items: [
+    { text: 'Add a typed API endpoint', link: '/cookbook/typed-endpoint' },
+    { text: 'N+1-free list queries', link: '/cookbook/n-plus-one-free-queries' },
+    { text: 'Package a reusable extension', link: '/cookbook/reusable-extension' },
+    { text: 'Choose a testing strategy', link: '/cookbook/testing-strategies' },
+  ],
+}
+
+const reference: DefaultTheme.SidebarItem = {
+  text: 'Reference',
+  collapsed: false,
+  items: [
+    { text: 'Package map', link: '/reference/packages' },
+    { text: 'Environment variables', link: '/reference/configuration' },
+    { text: 'laravel-hs CLI', link: '/reference/cli' },
+    { text: 'Errors and status codes', link: '/reference/error-handling' },
+    { text: 'Stage 0 benchmarks', link: '/reference/stage-0-benchmarks' },
+    { text: 'Troubleshooting', link: '/reference/troubleshooting' },
+    { text: 'Glossary', link: '/reference/glossary' },
+    { text: 'Roadmap and status', link: '/reference/roadmap' },
+  ],
+}
+
 export default defineConfig({
   title: 'Laravel Haskell',
-  description: 'Run the Stage 0 spike for Laravel-inspired web development in Haskell.',
+  description:
+    'An MIT-licensed, Laravel-inspired web framework for Haskell in active Stage 1 development: typed routes, shared Haskell and TypeScript contracts, single-connection transactions, and a supervised GHCi reload loop.',
   lang: 'en-US',
   base,
   markdown: { theme: { light: 'github-light-high-contrast', dark: 'github-dark' } },
@@ -33,28 +87,27 @@ export default defineConfig({
   },
   themeConfig: {
     nav: [
-      { text: 'Getting started', link: '/guide/getting-started' },
-      { text: 'Packages & extensions', link: '/guide/packages-and-extensions' },
-      { text: 'Config & lifecycle', link: '/guide/configuration-and-lifecycle' },
-      { text: 'Routing & contracts', link: '/guide/routing-and-contracts' },
-      { text: 'Data & testing', link: '/guide/data-and-testing' },
-      { text: 'CLI & dev workflow', link: '/guide/cli-and-dev-workflow' },
+      { text: 'Guide', link: '/guide/getting-started', activeMatch: '^/guide/' },
+      { text: 'Concepts', link: '/concepts/architecture', activeMatch: '^/concepts/' },
+      { text: 'Cookbook', link: '/cookbook/typed-endpoint', activeMatch: '^/cookbook/' },
+      {
+        text: 'Reference',
+        activeMatch: '^/reference/',
+        items: [
+          { text: 'Package map', link: '/reference/packages' },
+          { text: 'Environment variables', link: '/reference/configuration' },
+          { text: 'laravel-hs CLI', link: '/reference/cli' },
+          { text: 'Errors and status codes', link: '/reference/error-handling' },
+          { text: 'Stage 0 benchmarks', link: '/reference/stage-0-benchmarks' },
+          { text: 'Troubleshooting', link: '/reference/troubleshooting' },
+          { text: 'Glossary', link: '/reference/glossary' },
+        ],
+      },
+      { text: 'Roadmap', link: '/reference/roadmap' },
     ],
-    sidebar: {
-      '/guide/': [
-        {
-          text: 'Guide',
-          items: [
-            { text: 'Getting started', link: '/guide/getting-started' },
-            { text: 'Packages and extensions', link: '/guide/packages-and-extensions' },
-            { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
-            { text: 'Routing and contracts', link: '/guide/routing-and-contracts' },
-            { text: 'Data layer and PostgreSQL testing', link: '/guide/data-and-testing' },
-            { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
-          ],
-        },
-      ],
-    },
+    sidebar: [guide, concepts, cookbook, reference],
+    outline: { level: [2, 3], label: 'On this page' },
+    docFooter: { prev: 'Previous page', next: 'Next page' },
     search: { provider: 'local' },
     footer: { message: 'An independent project inspired by Laravel.' },
   },

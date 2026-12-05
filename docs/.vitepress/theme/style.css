@@ -222,11 +222,47 @@
   font-weight: 500;
 }
 
-.lh-explore {
-  padding: 2.25rem 0 clamp(3.25rem, 6vw, 5.25rem);
+.lh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+}
+
+.lh-actions .lh-button {
+  margin-top: 0;
+}
+
+.lh-button-secondary {
+  border: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-elv);
+  color: var(--vp-c-text-1);
+}
+
+.lh-button-secondary:hover {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-bg-soft);
+}
+
+.lh-trace small {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--vp-c-text-2);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.lh-section {
+  padding: clamp(2.5rem, 5vw, 3.75rem) 0;
   border-top: 1px solid var(--vp-c-divider);
 }
 
+.lh-section-head {
+  max-width: 46rem;
+  margin-bottom: 1.75rem;
+}
+
+.lh-section-head h2,
 .lh-explore > h2 {
   font-size: 1.5rem;
   font-weight: 650;
@@ -234,18 +270,147 @@
   line-height: 1.35;
 }
 
-.lh-explore-links {
+.lh-section-head p {
+  margin-top: 0.5rem;
+  color: var(--vp-c-text-2);
+  font-size: 1.0625rem;
+  line-height: 1.65;
+}
+
+.lh-section-head a,
+.lh-note a {
+  color: var(--vp-c-brand-1);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.lh-features {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.25rem 2.5rem;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lh-feature {
+  padding: 1.25rem 1.25rem 1.375rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 0.75rem;
+  background: var(--vp-c-bg-elv);
+}
+
+.lh-feature h3 {
+  margin: 0.625rem 0 0.375rem;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.lh-feature p {
+  color: var(--vp-c-text-2);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.lh-feature code,
+.lh-metric code,
+.lh-note code {
+  color: var(--lh-purple);
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+
+.lh-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border-radius: 1rem;
+  background: var(--lh-purple-soft);
+  color: var(--lh-purple);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1.6;
+}
+
+.lh-pill-planned {
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+}
+
+.lh-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lh-metric {
+  padding: 1.125rem 1.25rem;
+  border-left: 3px solid var(--lh-accent);
+  border-radius: 0.25rem;
+  background: var(--lh-example-bg);
+}
+
+.lh-metric strong {
+  display: block;
+  color: var(--vp-c-text-1);
+  font-size: 1.625rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.lh-metric span {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--vp-c-text-2);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.lh-note {
+  margin-top: 1.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 0.75rem;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font-size: 0.9375rem;
+  line-height: 1.65;
+}
+
+.lh-explore {
+  padding: clamp(2.5rem, 5vw, 3.75rem) 0 clamp(3.25rem, 6vw, 5.25rem);
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.lh-explore-links {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.5rem 2rem;
   margin-top: 1.25rem;
 }
 
 .lh-explore-links h3 {
-  margin-bottom: 0.3rem;
+  margin-bottom: 0.5rem;
   color: var(--vp-c-brand-1);
   font-size: 1rem;
   font-weight: 650;
+}
+
+.lh-explore-links ul {
+  margin: 0.625rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lh-explore-links li + li {
+  margin-top: 0.375rem;
 }
 
 .lh-explore-links a {
@@ -261,19 +426,58 @@
 .lh-explore-links p {
   max-width: 32ch;
   color: var(--vp-c-text-2);
+  font-size: 0.9375rem;
+  line-height: 1.6;
 }
 
 .vp-doc :is(p, li) > code {
   overflow-wrap: anywhere;
 }
 
+/* Reference tables stay readable when cells carry long code identifiers. */
+.vp-doc table code {
+  white-space: nowrap;
+}
+
+.vp-doc table td:last-child code,
+.vp-doc table td code.lh-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vp-doc .lh-module-list {
+  columns: 2;
+  column-gap: 2rem;
+}
+
+.vp-doc .lh-module-list li {
+  break-inside: avoid;
+}
+
+@media (max-width: 960px) {
+  .lh-features,
+  .lh-explore-links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lh-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 760px) {
   .lh-hero,
+  .lh-features,
+  .lh-metrics,
   .lh-explore-links {
     grid-template-columns: 1fr;
   }
 
   .lh-hero {
     padding-top: 3.5rem;
+  }
+
+  .vp-doc .lh-module-list {
+    columns: 1;
   }
 }
