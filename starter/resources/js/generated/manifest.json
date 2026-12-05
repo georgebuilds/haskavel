@@ -3,6 +3,11 @@
     {
       "kind": "brandedId",
       "manualOverride": false,
+      "name": "AttachmentId"
+    },
+    {
+      "kind": "brandedId",
+      "manualOverride": false,
       "name": "PostId"
     },
     {
@@ -20,6 +25,12 @@
       "manualOverride": false,
       "name": "PostStatus",
       "variantCount": 3
+    },
+    {
+      "fieldCount": 7,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "AttachmentDto"
     },
     {
       "fieldCount": 5,
@@ -94,7 +105,7 @@
       "name": "PostDto"
     },
     {
-      "fieldCount": 3,
+      "fieldCount": 7,
       "kind": "interface",
       "manualOverride": false,
       "name": "PostEditProps"

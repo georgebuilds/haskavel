@@ -70,6 +70,7 @@ import Data.Time (Day, UTCTime)
 import Data.Time.Format (defaultTimeLocale, formatTime, parseTimeM)
 import GHC.TypeLits (ErrorMessage (..), Symbol, TypeError)
 import Laravel.Config.Secret (DatabaseUrl, Secret)
+import Laravel.Services (ObjectKey)
 import Text.Read (readMaybe)
 
 {- | Three-state partial update field:
@@ -192,6 +193,17 @@ instance
   HasContract DatabaseUrl
   where
   contract = error "unreachable: HasContract DatabaseUrl is rejected at compile time"
+
+instance
+  {-# OVERLAPPING #-}
+  TypeError
+    ( 'Text
+        "ObjectKey values cannot be used in a Laravel Haskell contract (`HasContract ObjectKey` is forbidden)."
+        ':$$: 'Text "Expose a public downloadUrl in AttachmentDto instead of internal storage keys."
+    ) =>
+  HasContract ObjectKey
+  where
+  contract = error "unreachable: HasContract ObjectKey is rejected at compile time"
 
 instance
   {-# OVERLAPPABLE #-}

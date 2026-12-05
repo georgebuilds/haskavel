@@ -13,6 +13,7 @@ module Laravel.Inertia (
   InertiaGet,
   BrowserForm,
   BrowserPost,
+  BrowserMultipartPost,
   BrowserPut,
   BrowserPatch,
   BrowserDelete,
@@ -67,7 +68,7 @@ import Laravel.Contract (
   decodeContract,
  )
 import Laravel.Inertia.Protocol
-import Laravel.Routing (HasRouteInventory (..), RouteMeta (..))
+import Laravel.Routing (HasRouteInventory (..), RouteMeta (..), StreamDownload)
 import Laravel.Services (LogLevel (..), Logger, logWithLevel)
 import Laravel.Web.Security (SecretAuditConfig, SecretLeakFinding (..), assertNoSecretLeak)
 import Laravel.Web.Session (
@@ -88,6 +89,7 @@ import Network.HTTP.Types (
   methodDelete,
   methodGet,
   methodHead,
+  methodPost,
   mkStatus,
   status200,
   status303,
@@ -133,6 +135,7 @@ page = Page
 
 data InertiaGet (pageId :: Symbol) props
 data BrowserForm (method :: StdMethod) req
+data BrowserMultipartPost
 data BrowserDelete
 data BrowserGetRedirect
 
@@ -165,6 +168,10 @@ instance HasLink (InertiaGet pageId props) where
 
 instance HasLink (BrowserForm method req) where
   type MkLink (BrowserForm method req) a = a
+  toLink toA _ = toA
+
+instance HasLink BrowserMultipartPost where
+  type MkLink BrowserMultipartPost a = a
   toLink toA _ = toA
 
 instance HasLink BrowserDelete where
@@ -217,6 +224,21 @@ instance HasRouteInventory BrowserDelete where
         , routeAccess = "undeclared"
         , inertiaComponent = Nothing
         , requestContract = Nothing
+        , responseContract = Just "303"
+        }
+    ]
+
+instance HasRouteInventory BrowserMultipartPost where
+  routeInventory _ =
+    [ RouteMeta
+        { routeMethod = "POST"
+        , routeSegments = []
+        , routeQueryParams = []
+        , routeNameParts = []
+        , routeSurface = "web:upload"
+        , routeAccess = "undeclared"
+        , inertiaComponent = Nothing
+        , requestContract = Just "multipart/form-data"
         , responseContract = Just "303"
         }
     ]
@@ -495,6 +517,26 @@ serveBrowserForm rt req handlerFn =
           cookieHdrs <- liftIO (rtCookiesIO rt)
           pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
 
+instance HasContextEntry ctx InertiaRuntime => HasServer BrowserMultipartPost ctx where
+  type ServerT BrowserMultipartPost m = m BrowserAction
+  hoistServerWithContext _ _ nt action = nt action
+  route Proxy ctx delayed = leafRouter $ \env req respond ->
+    let rt = getContextEntry ctx
+        checked = addMethodCheck delayed (methodGate [methodPost] req)
+     in runAction (fmap (serveBrowserMultipartPost rt req) checked) env req respond Route
+
+serveBrowserMultipartPost ::
+  InertiaRuntime ->
+  Wai.Request ->
+  Handler BrowserAction ->
+  Handler Wai.Response
+serveBrowserMultipartPost rt req handlerAction =
+  serveBrowserMutation rt req $
+    catchInertiaServerError rt req $ do
+      RedirectSeeOther loc <- handlerAction
+      cookieHdrs <- liftIO (rtCookiesIO rt)
+      pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
+
 instance HasContextEntry ctx InertiaRuntime => HasServer BrowserDelete ctx where
   type ServerT BrowserDelete m = m BrowserAction
   hoistServerWithContext _ _ nt action = nt action
@@ -626,6 +668,12 @@ instance (KnownSymbol pageId, HasContract props) => CollectPages (InertiaGet pag
     ]
 
 instance CollectPages (BrowserForm method req) where
+  collectPages _ = []
+
+instance CollectPages BrowserMultipartPost where
+  collectPages _ = []
+
+instance CollectPages StreamDownload where
   collectPages _ = []
 
 instance CollectPages BrowserDelete where

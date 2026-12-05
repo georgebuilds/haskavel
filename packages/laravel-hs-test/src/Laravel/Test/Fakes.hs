@@ -14,9 +14,13 @@ module Laravel.Test.Fakes (
   readCapturedMail,
   clearCapturedMail,
   capturingMailerCapability,
-  InMemoryStorage,
+  InMemoryStorage (..),
   newInMemoryStorage,
   readStoredObjects,
+  failNextStoragePut,
+  failNextStorageGet,
+  failNextStorageDelete,
+  readStorageOpCounts,
   inMemoryStorageCapability,
   TestHandles (..),
   defaultTestCoreConfig,
@@ -27,11 +31,27 @@ module Laravel.Test.Fakes (
   mkTestRequestContext,
 ) where
 
-import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
+import Control.Concurrent.STM (
+  TVar,
+  atomically,
+  modifyTVar',
+  newTVarIO,
+  readTVar,
+  readTVarIO,
+  stateTVar,
+  writeTVar,
+ )
+import Crypto.Hash (Context, SHA256, hashFinalize, hashInit, hashUpdate)
+import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as Builder
+import Data.Char (toLower)
+import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian, secondsToDiffTime)
 import Data.Word (Word64)
@@ -65,6 +85,7 @@ import Laravel.Services (
   ObjectKey,
   Storage (..),
   StorageError (..),
+  StoredObjectMeta (..),
  )
 import Laravel.Web.Session (
   SessionRecord (..),
@@ -145,28 +166,132 @@ capturingMailerCapability cm =
     { sendMail = \msg -> atomically (modifyTVar' cm.mailMessagesVar (<> [msg]))
     }
 
-newtype InMemoryStorage = InMemoryStorage
-  { storageObjectsVar :: TVar (Map ObjectKey ByteString)
+data InMemoryStorage = InMemoryStorage
+  { storageObjectsVar :: !(TVar (Map ObjectKey ByteString))
+  , nextPutErrorVar :: !(TVar (Maybe StorageError))
+  , nextGetErrorVar :: !(TVar (Maybe StorageError))
+  , nextDeleteErrorVar :: !(TVar (Maybe StorageError))
+  , storagePutCountVar :: !(TVar Int)
+  , storageDeleteCountVar :: !(TVar Int)
+  , storageStreamBytesVar :: !(TVar Int64)
   }
 
 newInMemoryStorage :: IO InMemoryStorage
-newInMemoryStorage = InMemoryStorage <$> newTVarIO Map.empty
+newInMemoryStorage =
+  InMemoryStorage
+    <$> newTVarIO Map.empty
+    <*> newTVarIO Nothing
+    <*> newTVarIO Nothing
+    <*> newTVarIO Nothing
+    <*> newTVarIO 0
+    <*> newTVarIO 0
+    <*> newTVarIO 0
 
 readStoredObjects :: InMemoryStorage -> IO (Map ObjectKey ByteString)
 readStoredObjects ims = readTVarIO ims.storageObjectsVar
+
+failNextStoragePut :: InMemoryStorage -> StorageError -> IO ()
+failNextStoragePut ims err = atomically (writeTVar ims.nextPutErrorVar (Just err))
+
+failNextStorageGet :: InMemoryStorage -> StorageError -> IO ()
+failNextStorageGet ims err = atomically (writeTVar ims.nextGetErrorVar (Just err))
+
+failNextStorageDelete :: InMemoryStorage -> StorageError -> IO ()
+failNextStorageDelete ims err = atomically (writeTVar ims.nextDeleteErrorVar (Just err))
+
+readStorageOpCounts :: InMemoryStorage -> IO (Int, Int, Int64)
+readStorageOpCounts ims =
+  atomically $ do
+    puts <- readTVar ims.storagePutCountVar
+    deletes <- readTVar ims.storageDeleteCountVar
+    streamed <- readTVar ims.storageStreamBytesVar
+    pure (puts, deletes, streamed)
 
 inMemoryStorageCapability :: InMemoryStorage -> Storage
 inMemoryStorageCapability ims =
   Storage
     { storagePut = \k bytes -> do
-        atomically (modifyTVar' ims.storageObjectsVar (Map.insert k bytes))
-        pure (Right ())
+        mErr <- atomically $ do
+          modifyTVar' ims.storagePutCountVar (+ 1)
+          stateTVar ims.nextPutErrorVar (\m -> (m, Nothing))
+        case mErr of
+          Just err -> pure (Left err)
+          Nothing -> do
+            atomically (modifyTVar' ims.storageObjectsVar (Map.insert k bytes))
+            pure (Right ())
+    , storagePutStream = \k maxBytes nextChunk ->
+        if maxBytes <= 0
+          then pure (Left (StorageLimitExceeded 0))
+          else do
+            mErr <- atomically $ do
+              modifyTVar' ims.storagePutCountVar (+ 1)
+              stateTVar ims.nextPutErrorVar (\m -> (m, Nothing))
+            case mErr of
+              Just err -> pure (Left err)
+              Nothing ->
+                let loop :: Int64 -> Context SHA256 -> [ByteString] -> IO (Either StorageError StoredObjectMeta)
+                    loop !total !ctx acc = do
+                      chunk <- nextChunk
+                      if BS.null chunk
+                        then do
+                          let fullBytes = BS.concat (reverse acc)
+                              digest = hashFinalize ctx
+                              hexText = T.map toLower (TE.decodeUtf8Lenient (convertToBase Base16 digest))
+                          atomically $ do
+                            modifyTVar' ims.storageObjectsVar (Map.insert k fullBytes)
+                            modifyTVar' ims.storageStreamBytesVar (+ total)
+                          pure
+                            ( Right
+                                StoredObjectMeta
+                                  { storedObjectKey = k
+                                  , storedByteSize = total
+                                  , storedSha256Hex = hexText
+                                  }
+                            )
+                        else
+                          let !nextTotal = total + fromIntegral (BS.length chunk)
+                           in if nextTotal > maxBytes
+                                then pure (Left (StorageLimitExceeded maxBytes))
+                                else
+                                  let !nextCtx = hashUpdate ctx chunk
+                                   in loop nextTotal nextCtx (chunk : acc)
+                 in loop 0 hashInit []
     , storageGet = \k -> do
-        m <- readTVarIO ims.storageObjectsVar
-        pure (maybe (Left (ObjectNotFound k)) Right (Map.lookup k m))
+        mErr <- atomically (stateTVar ims.nextGetErrorVar (\m -> (m, Nothing)))
+        case mErr of
+          Just err -> pure (Left err)
+          Nothing -> do
+            m <- readTVarIO ims.storageObjectsVar
+            pure (maybe (Left (ObjectNotFound k)) Right (Map.lookup k m))
+    , storageGetStream = \k consume -> do
+        mErr <- atomically (stateTVar ims.nextGetErrorVar (\m -> (m, Nothing)))
+        case mErr of
+          Just err -> pure (Left err)
+          Nothing -> do
+            m <- readTVarIO ims.storageObjectsVar
+            case Map.lookup k m of
+              Nothing -> pure (Left (ObjectNotFound k))
+              Just bytes -> do
+                let streamingBody :: Wai.StreamingBody
+                    streamingBody sendChunk flush = go bytes
+                      where
+                        go remaining
+                          | BS.null remaining = flush
+                          | otherwise = do
+                              let (slice, rest) = BS.splitAt 4096 remaining
+                              sendChunk (Builder.byteString slice)
+                              flush
+                              go rest
+                Right <$> consume streamingBody
     , storageDelete = \k -> do
-        atomically (modifyTVar' ims.storageObjectsVar (Map.delete k))
-        pure (Right ())
+        mErr <- atomically $ do
+          modifyTVar' ims.storageDeleteCountVar (+ 1)
+          stateTVar ims.nextDeleteErrorVar (\m -> (m, Nothing))
+        case mErr of
+          Just err -> pure (Left err)
+          Nothing -> do
+            atomically (modifyTVar' ims.storageObjectsVar (Map.delete k))
+            pure (Right ())
     , storageExists = \k -> do
         m <- readTVarIO ims.storageObjectsVar
         pure (Right (Map.member k m))

@@ -92,7 +92,21 @@ newS3Storage scope cfg = do
     Storage
       { storagePut = \key _bytes ->
           pure (Left (StorageBackendError ("S3 put wired for " <> cfg.s3Bucket <> "/" <> unObjectKey key)))
+      , storagePutStream = \key _maxBytes _nextChunk ->
+          pure
+            ( Left
+                ( StorageBackendError
+                    ("S3 streaming put is not yet implemented for " <> cfg.s3Bucket <> "/" <> unObjectKey key)
+                )
+            )
       , storageGet = \key -> pure (Left (ObjectNotFound key))
+      , storageGetStream = \key _consume ->
+          pure
+            ( Left
+                ( StorageBackendError
+                    ("S3 streaming get is not yet implemented for " <> cfg.s3Bucket <> "/" <> unObjectKey key)
+                )
+            )
       , storageDelete = \_ -> pure (Right ())
       , storageExists = \_ -> pure (Right False)
       }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { Head, Link, router, usePage } from "@inertiajs/vue3";
+import AttachmentPanel from "../../components/AttachmentPanel.vue";
 import FieldError from "../../components/FieldError.vue";
 import { usePatchForm } from "../../composables/usePatchForm";
 import type { DecimalIntString, IsoDate } from "../../generated/scalars";
@@ -286,4 +287,11 @@ function deletePost(): void {
       </button>
     </div>
   </form>
+
+  <AttachmentPanel
+    :post-id="props.post.id"
+    :attachments="props.attachments"
+    :max-attachment-bytes="props.maxAttachmentBytes"
+    :allowed-attachment-mimes="props.allowedAttachmentMimes"
+  />
 </template>

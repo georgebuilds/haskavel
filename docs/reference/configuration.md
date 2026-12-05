@@ -65,6 +65,7 @@ The process prints every error to `stderr` and exits `2` before opening a socket
 | `SESSION_SECRET` | Stored as `Secret ByteString`. `Show` prints `<REDACTED>`, `ToJSON` is a compile error, comparison is constant time, and errors are marked `[redacted]` |
 | `DATABASE_URL` | Stored as `DatabaseUrl`. The startup summary shows it through `redactDatabaseUrl`, which masks the password in both URI and `password=...` forms |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Wrapped in `Secret Text` by the S3 driver |
+| `ObjectKey` (storage keys) | Opaque key type whose `ToJSON` and `HasContract` instances fail compilation; starter responses expose only public `downloadUrl` links |
 
 `renderRedactedSummary` prints a startup banner with the mode, name, base URL, listen address, limits, redacted database URL, `sessionSecret: <REDACTED>`, pool size, and log level.
 
@@ -86,6 +87,9 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 | --- | --- | --- | --- |
 | `SUPPORT_EMAIL` | text | `support@example.test` | Non-blank text |
 | `POSTS_PER_PAGE` | integer | `20` | Positive integer |
+| `STORAGE_LOCAL_ROOT` | path | `storage/app` | Non-blank filesystem path without NUL bytes |
+| `UPLOAD_MAX_FILE_BYTES` | bytes | `5242880` (`5 MiB`) | Positive 64-bit integer (`> 0`) |
+| `UPLOAD_MAX_REQUEST_BYTES` | bytes | `10485760` (`10 MiB`) | Positive 64-bit integer `>= UPLOAD_MAX_FILE_BYTES` |
 
 ## Dev server keys
 

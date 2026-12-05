@@ -2,6 +2,8 @@
 // DO NOT EDIT MANUALLY. Source of truth: Laravel.Contract definitions in app/.
 import type { DecimalIntString, IsoDate, Rfc3339Utc } from "./scalars";
 
+export type AttachmentId = string & { readonly __brand: "AttachmentId" };
+
 export type PostId = string & { readonly __brand: "PostId" };
 
 export type TeamSlug = string & { readonly __brand: "TeamSlug" };
@@ -12,6 +14,16 @@ export type PostStatus =
   | { readonly tag: "Draft" }
   | { readonly tag: "Scheduled"; readonly scheduledFor: Rfc3339Utc }
   | { readonly tag: "Published"; readonly publishedAt: Rfc3339Utc; readonly reviewerId: UserId }
+
+export interface AttachmentDto {
+  readonly id: AttachmentId;
+  readonly postId: PostId;
+  readonly originalFilename: string;
+  readonly contentType: string;
+  readonly byteSize: DecimalIntString;
+  readonly downloadUrl: string;
+  readonly createdAt: Rfc3339Utc;
+}
 
 export interface CreatePostInput {
   readonly title: string;
@@ -103,6 +115,10 @@ export interface PostEditProps {
   readonly post: PostDto;
   readonly submitUrl: string;
   readonly indexUrl: string;
+  readonly attachments: readonly AttachmentDto[];
+  readonly attachmentUploadUrl: string;
+  readonly maxAttachmentBytes: DecimalIntString;
+  readonly allowedAttachmentMimes: readonly string[];
   readonly errors: Readonly<Record<string, string>>;
   readonly flash: { readonly success: string | null; readonly notice: string | null; readonly error: string | null; readonly oldInput: Readonly<Record<string, string>> };
   readonly csrfToken: string;

@@ -9,9 +9,11 @@ module Application (
   starterExtensions,
   starterAppMounts,
   uploadAttachmentBodyOverride,
+  starterBodyLimitOverrides,
   starterPrincipalLoader,
   acquireStarterAppEnv,
   buildStarterAppEnv,
+  buildStarterAppEnvWithStorage,
   buildWaiApplication,
   buildWaiApplicationWithViews,
   buildWaiApplicationWithSharedProps,
@@ -30,14 +32,18 @@ module Application (
 
 import Config (
   StarterConfig (..),
+  StorageConfig (..),
+  defaultStorageConfig,
   loadStarterConfig,
   resolveStarterAssetVersion,
   starterViteToViteConfig,
+  storageConfigToUploadPolicy,
  )
 import Data.Aeson (Object, Value, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString.Builder qualified as Builder
 import Data.IORef (modifyIORef', newIORef, readIORef)
+import Data.Int (Int64)
 import Data.Pool (Pool)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
@@ -46,6 +52,7 @@ import Data.Text.Encoding qualified as TE
 import Data.Word (Word64)
 import Database.Persist (EntityDef)
 import Database.Persist.Sql (SqlBackend)
+import Http.Controllers.Attachments qualified as AttachmentsController
 import Http.Controllers.Auth qualified as AuthController
 import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
 import Http.Controllers.Posts qualified as PostsController
@@ -103,6 +110,7 @@ import Laravel.Routing (
   validateMountedPrefixes,
  )
 import Laravel.Services (localDiskStorage, logCaptureMailer, logInfo, systemClock)
+import Laravel.Storage.Upload (UploadPolicy (..))
 import Laravel.Views (
   ViteConfig (..),
   resolveViteRuntime,
@@ -125,6 +133,7 @@ import Laravel.Web.Session (
   sessionSetCookieHeadersFromHandle,
  )
 import Models.Accounts qualified as Accounts
+import Models.Attachments qualified as Attachments
 import Models.Publishing qualified as Publishing
 import Network.HTTP.Types (
   hContentType,
@@ -182,7 +191,7 @@ withS3DriverEnabled = False
 #endif
 
 allStarterEntityDefs :: [EntityDef]
-allStarterEntityDefs = Accounts.entityDefs <> Publishing.entityDefs
+allStarterEntityDefs = Accounts.entityDefs <> Publishing.entityDefs <> Attachments.entityDefs
 
 starterExtensionList :: [Extension]
 #ifdef WITH_S3_DRIVER
@@ -257,15 +266,23 @@ starterAppMounts =
 
 uploadAttachmentBodyOverride :: BodyLimitOverride
 uploadAttachmentBodyOverride =
+  mkUploadAttachmentBodyOverride defaultStorageConfig.maxRequestBytes
+
+mkUploadAttachmentBodyOverride :: Int64 -> BodyLimitOverride
+mkUploadAttachmentBodyOverride maxReqBytes =
   BodyLimitOverride
     { bloMethod = methodPost
     , bloPathMatcher = \segs ->
         case segs of
           ["posts", _postId, "attachments"] -> True
+          ["html", "posts", _postId, "attachments"] -> True
           _ -> False
-    , bloMaxBytes = 10 * 1024 * 1024
+    , bloMaxBytes = maxReqBytes
     , bloLabel = "posts.attachments.upload"
     }
+
+starterBodyLimitOverrides :: Int64 -> [BodyLimitOverride]
+starterBodyLimitOverrides maxReqBytes = [mkUploadAttachmentBodyOverride maxReqBytes]
 
 type RootApi =
   (Access 'PublicAccess :> "healthz" :> Get '[JSON] Value)
@@ -289,8 +306,11 @@ healthRoutesMeta =
   ]
 
 buildStarterAppEnv :: AppResources -> IO AppEnv
-buildStarterAppEnv resources = do
-  storage <- localDiskStorage "storage/app"
+buildStarterAppEnv = buildStarterAppEnvWithStorage defaultStorageConfig
+
+buildStarterAppEnvWithStorage :: StorageConfig -> AppResources -> IO AppEnv
+buildStarterAppEnvWithStorage storageCfg resources = do
+  storage <- localDiskStorage storageCfg.localRoot
   let mailer = logCaptureMailer resources.logger
   pure
     AppEnv
@@ -331,7 +351,7 @@ acquireStarterAppEnv scope cfg = do
           , shutdown = resources.shutdown
           , assetVersion = resolvedAssetVer
           }
-  env <- buildStarterAppEnv resourcesWithVersion
+  env <- buildStarterAppEnvWithStorage cfg.storage resourcesWithVersion
   logInfo env.logger Nothing (renderRedactedSummary cfg.core)
   pure env
 
@@ -361,10 +381,13 @@ webRoutesServer postStore viewRt =
           { index = PostsController.index postStore viewRt
           , create = PostsController.create
           , store = PostsController.store postStore
-          , edit = PostsController.edit postStore
+          , edit = PostsController.edit postStore viewRt
           , update = PostsController.update postStore
           , publish = PostsController.publish postStore
           , destroy = PostsController.destroy postStore
+          , attachmentsStore = AttachmentsController.store viewRt.uploadPolicy
+          , attachmentsDownload = AttachmentsController.download
+          , attachmentsDestroy = AttachmentsController.destroy
           }
     , htmlAuth =
         HtmlAuthRoutes
@@ -389,6 +412,8 @@ webRoutesServer postStore viewRt =
           , edit = PostsController.htmlEdit postStore viewRt
           , update = PostsController.htmlUpdate postStore viewRt
           , publish = PostsController.htmlPublish postStore viewRt
+          , attachmentsStore = AttachmentsController.htmlStore viewRt viewRt.uploadPolicy
+          , attachmentsDestroy = AttachmentsController.htmlDestroy viewRt viewRt.uploadPolicy
           }
     }
 
@@ -643,7 +668,7 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
             env.logger
             isRequestAuthenticated
         )
-          { bodyLimitOverrides = [uploadAttachmentBodyOverride]
+          { bodyLimitOverrides = starterBodyLimitOverrides viewRt.uploadPolicy.maxRequestEnvelope
           }
   pure
     $ withBrowserSecurityDefaults secCfg
@@ -673,6 +698,7 @@ mkStarterWaiAppFromConfig env cfg = do
           , devRuntimeTemplates = cfg.devRuntimeTemplates
           , runtimeEditTemplatePath = "resources/views/posts/edit-runtime.hamlet"
           , postsPerPage = cfg.postsPerPage
+          , uploadPolicy = storageConfigToUploadPolicy cfg.storage
           }
   mkStarterWaiAppWithViews env viewRt
 

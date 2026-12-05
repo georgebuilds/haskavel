@@ -40,6 +40,7 @@ import Laravel.Core.Lifecycle (
   trackInFlightMiddleware,
   withBoundedPermit,
   withMaxRequestBody,
+  withMaxRequestBodyPolicy,
   withRequestTimeout,
   withResourceScope,
  )
@@ -272,6 +273,59 @@ spec = describe "Laravel.Core.Lifecycle (L-01..L-08)" $ do
       simpleStatus okResp `shouldBe` status200
       simpleBody okResp `shouldBe` "hello world"
       readIORef handlerRanRef >>= (`shouldBe` True)
+
+  it
+    "L-05b: withMaxRequestBodyPolicy enforces per-route limits streaming chunked bodies without buffering"
+    $ do
+      let downstream :: Wai.Application
+          downstream req respond = do
+            body <- Wai.strictRequestBody req
+            respond (Wai.responseLBS status200 [(hContentType, "application/octet-stream")] body)
+          selectLimit r =
+            case Wai.pathInfo r of
+              ["upload"] -> 24
+              _ -> 8
+          mw = withMaxRequestBodyPolicy selectLimit downstream
+
+      -- Default route rejects 12-byte chunked body with 413
+      refDefault <- newIORef (["123456", "789012"] :: [ByteString])
+      let nextDefault =
+            atomicModifyIORef' refDefault $ \xs ->
+              case xs of
+                [] -> ([], BS.empty)
+                (c : cs) -> (cs, c)
+          reqDefault =
+            Wai.setRequestBodyChunks nextDefault $
+              (setPath defaultRequest "/other") {Wai.requestBodyLength = Wai.ChunkedBody}
+      respDefault <- runSession (request reqDefault) mw
+      simpleStatus respDefault `shouldBe` status413
+
+      -- Upload route accepts 12-byte chunked body (<= 24)
+      refOk <- newIORef (["123456", "789012"] :: [ByteString])
+      let nextOk =
+            atomicModifyIORef' refOk $ \xs ->
+              case xs of
+                [] -> ([], BS.empty)
+                (c : cs) -> (cs, c)
+          reqOk =
+            Wai.setRequestBodyChunks nextOk $
+              (setPath defaultRequest "/upload") {Wai.requestBodyLength = Wai.ChunkedBody}
+      respOk <- runSession (request reqOk) mw
+      simpleStatus respOk `shouldBe` status200
+      simpleBody respOk `shouldBe` "123456789012"
+
+      -- Upload route rejects 30-byte chunked body (> 24) with 413
+      refOver <- newIORef (["0123456789", "0123456789", "0123456789"] :: [ByteString])
+      let nextOver =
+            atomicModifyIORef' refOver $ \xs ->
+              case xs of
+                [] -> ([], BS.empty)
+                (c : cs) -> (cs, c)
+          reqOver =
+            Wai.setRequestBodyChunks nextOver $
+              (setPath defaultRequest "/upload") {Wai.requestBodyLength = Wai.ChunkedBody}
+      respOver <- runSession (request reqOver) mw
+      simpleStatus respOver `shouldBe` status413
 
   it
     "L-06: BoundedRunner caps peak concurrency, cancels siblings on failure, and restores all permits"

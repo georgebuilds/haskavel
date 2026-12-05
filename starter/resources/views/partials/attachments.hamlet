@@ -1,0 +1,20 @@
+<section #post-attachments aria-labelledby="html-attachments-heading">
+  <h2 #html-attachments-heading>Attachments
+  <form method="POST" action=@{HtmlPostAttachmentsStoreR vm.postId} enctype="multipart/form-data" hx-post=@{HtmlPostAttachmentsStoreR vm.postId} hx-encoding="multipart/form-data" hx-target="#post-attachments" hx-swap="outerHTML">
+    <input type="hidden" name="_token" value=#{vm.csrfToken}>
+    <label for="html-attachment-input">Attach file
+    <input #html-attachment-input type="file" name="attachment" accept=#{vm.acceptMimes}>
+    $maybe errMsg <- vm.attachmentError
+      <p role="alert" class="field-error">#{errMsg}
+    <button type="submit">Upload attachment
+  $if null vm.attachments
+    <p>No attachments uploaded yet.
+  $else
+    <ul>
+      $forall att <- vm.attachments
+        <li>
+          <a href=#{att.downloadUrl}>#{att.originalFilename}
+          <span> (#{att.contentType}, #{att.formattedSize})
+          <form method="POST" action=@{HtmlPostAttachmentsDestroyR vm.postId att.id} class="inline-form" hx-post=@{HtmlPostAttachmentsDestroyR vm.postId att.id} hx-target="#post-attachments" hx-swap="outerHTML">
+            <input type="hidden" name="_token" value=#{vm.csrfToken}>
+            <button type="submit">Delete

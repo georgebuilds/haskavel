@@ -49,6 +49,7 @@ library
   import:          shared-opts
   hs-source-dirs:  app, database/seeders
   exposed-modules:
+    Actions.Attachments
     Actions.Posts
     Application
     Config
@@ -56,14 +57,17 @@ library
     Dev
     Domain.Accounts
     Domain.Posts
+    Http.Controllers.Attachments
     Http.Controllers.Auth
     Http.Controllers.Posts
+    Http.Requests.Attachment
     Http.Requests.Auth
     Http.Requests.StorePost
     Mail.ResetPassword
     Mail.VerifyEmail
     Mail.Welcome
     Models.Accounts
+    Models.Attachments
     Models.Publishing
     Policies.Attachment
     Policies.Post
@@ -135,6 +139,7 @@ test-suite application-test
     AppMonadSpec
     Factories.Publishing
     Feature.ActionPolicySpec
+    Feature.AttachmentUploadSpec
     Feature.AuthFeatureSpec
     Feature.AuthorizationSpec
     Feature.CompileFailSpec

@@ -14,6 +14,7 @@ import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Domain.Posts (PostId)
 import GHC.Generics (Generic)
+import Http.Requests.Attachment (AttachmentId)
 import Http.Requests.Auth (
   EmptyBody,
   ForgotPasswordInput,
@@ -41,6 +42,7 @@ import Laravel.Auth.Policy (
 import Laravel.Inertia (
   BrowserDelete,
   BrowserGetRedirect,
+  BrowserMultipartPost,
   BrowserPost,
   BrowserPut,
   InertiaGet,
@@ -48,7 +50,7 @@ import Laravel.Inertia (
   PageRegistryError,
   pageRegistryFromApi,
  )
-import Laravel.Routing (RouteMeta, renderRelativeLink, routeInventory)
+import Laravel.Routing (RouteMeta, StreamDownload, renderRelativeLink, routeInventory)
 import Laravel.Views (HTML, HtmlResponse)
 import Servant.API (Capture, Get, NamedRoutes, Post, QueryParam, (:-), (:>))
 import Servant.Links (AsLink, allFieldLinks')
@@ -138,6 +140,27 @@ data PostsWebRoutes mode = PostsWebRoutes
           :> "publish"
           :> BrowserPost EmptyBody
   , destroy :: mode :- Access 'VerifiedAccess :> Capture "post" PostId :> BrowserDelete
+  , attachmentsStore ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> Capture "post" PostId
+          :> "attachments"
+          :> BrowserMultipartPost
+  , attachmentsDownload ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> Capture "post" PostId
+          :> "attachments"
+          :> Capture "attachment" AttachmentId
+          :> "download"
+          :> StreamDownload
+  , attachmentsDestroy ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> Capture "post" PostId
+          :> "attachments"
+          :> Capture "attachment" AttachmentId
+          :> BrowserDelete
   }
   deriving stock (Generic)
 
@@ -158,6 +181,20 @@ data HtmlPostsWebRoutes mode = HtmlPostsWebRoutes
         :- Access ('RoleAccess "editor")
           :> Capture "post" PostId
           :> "publish"
+          :> Post '[HTML] HtmlResponse
+  , attachmentsStore ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> Capture "post" PostId
+          :> "attachments"
+          :> Post '[HTML] HtmlResponse
+  , attachmentsDestroy ::
+      mode
+        :- Access 'AuthenticatedAccess
+          :> Capture "post" PostId
+          :> "attachments"
+          :> Capture "attachment" AttachmentId
+          :> "delete"
           :> Post '[HTML] HtmlResponse
   }
   deriving stock (Generic)

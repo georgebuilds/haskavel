@@ -1,3 +1,7 @@
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TypeOperators #-}
+{-# LANGUAGE UndecidableInstances #-}
+
 module Laravel.Services (
   -- * Clock
   Clock (..),
@@ -26,29 +30,62 @@ module Laravel.Services (
   mkObjectKey,
   unObjectKey,
   StorageError (..),
+  StoredObjectMeta (..),
   Storage (..),
+  runStorageGetStream,
   localDiskStorage,
 ) where
 
-import Control.Exception (IOException, evaluate, try)
+import Control.Exception (
+  IOException,
+  evaluate,
+  mask,
+  onException,
+  try,
+ )
 import Control.Monad (when)
-import Data.Aeson (Value, (.=))
+import Crypto.Hash (Context, SHA256, hashFinalize, hashInit, hashUpdate)
+import Crypto.Random (getRandomBytes)
+import Data.Aeson (ToJSON (..), Value, (.=))
 import Data.Aeson qualified as Aeson
+import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy.Char8 qualified as BL8
+import Data.Char (ord)
+import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Int (Int64)
+import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime, getCurrentTime)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile)
-import System.FilePath (takeDirectory, (</>))
-import System.IO (hFlush, stderr)
+import GHC.TypeLits (ErrorMessage (..), TypeError)
+import Network.Wai qualified as Wai
+import System.Directory (
+  canonicalizePath,
+  createDirectoryIfMissing,
+  doesFileExist,
+  doesPathExist,
+  pathIsSymbolicLink,
+  removeFile,
+  renameFile,
+ )
+import System.FilePath (dropTrailingPathSeparator, splitDirectories, takeDirectory, (</>))
+import System.IO (
+  IOMode (ReadMode, WriteMode),
+  hClose,
+  hFlush,
+  openBinaryFile,
+  stderr,
+  withBinaryFile,
+ )
 
 data Clock = Clock
   { nowUtc :: IO UTCTime
@@ -170,9 +207,19 @@ logCaptureMailer logger =
           )
     }
 
--- | Opaque validated storage key rejecting "..", leading "/", and NUL bytes.
+-- | Opaque validated storage key rejecting "..", leading "/", control characters, and NUL bytes.
 newtype ObjectKey = ObjectKey {unObjectKey :: Text}
   deriving stock (Eq, Ord, Show)
+
+-- | Compile-time guard: internal storage keys must not serialize into Inertia props or JSON DTOs.
+instance
+  TypeError
+    ( 'Text "ObjectKey values cannot be serialized via ToJSON."
+        ':$$: 'Text "Expose a public downloadUrl in AttachmentDto instead of internal storage keys."
+    ) =>
+  ToJSON ObjectKey
+  where
+  toJSON = error "unreachable: ToJSON ObjectKey is rejected at compile time"
 
 unObjectKey :: ObjectKey -> Text
 unObjectKey (ObjectKey key) = key
@@ -184,55 +231,206 @@ data StorageError
   | StorageBackendError !Text
   deriving stock (Eq, Show)
 
+data StoredObjectMeta = StoredObjectMeta
+  { storedObjectKey :: !ObjectKey
+  , storedByteSize :: !Int64
+  , storedSha256Hex :: !Text
+  }
+  deriving stock (Eq, Show)
+
 mkObjectKey :: Text -> Either StorageError ObjectKey
 mkObjectKey raw
   | T.any (== '\0') raw = Left (InvalidObjectKey "Object key must not contain NUL bytes")
+  | T.any isControlChar raw = Left (InvalidObjectKey "Object key must not contain control characters")
   | T.null stripped = Left (InvalidObjectKey "Object key must not be empty")
+  | T.length stripped > 512 = Left (InvalidObjectKey "Object key must not exceed 512 characters")
   | T.isPrefixOf "/" stripped = Left (InvalidObjectKey "Object key must be relative")
   | T.any (== '\\') stripped = Left (InvalidObjectKey ("Unsafe backslash in object key: " <> raw))
-  | any (\seg -> T.null seg || seg == "." || seg == "..") (T.splitOn "/" stripped) =
+  | any (\seg -> T.null seg || seg == "." || seg == "..") segments =
       Left (InvalidObjectKey ("Unsafe path segment in object key: " <> raw))
+  | isReservedTmpPrefix segments =
+      Left (InvalidObjectKey "Object key must not use reserved .tmp prefix")
   | otherwise = Right (ObjectKey stripped)
   where
     stripped = T.strip raw
+    segments = T.splitOn "/" stripped
+    isControlChar c = let code = ord c in code < 0x20 || code == 0x7f
+    isReservedTmpPrefix (".tmp" : _) = True
+    isReservedTmpPrefix _ = False
 
 data Storage = Storage
   { storagePut :: ObjectKey -> ByteString -> IO (Either StorageError ())
+  , storagePutStream :: ObjectKey -> Int64 -> IO ByteString -> IO (Either StorageError StoredObjectMeta)
   , storageGet :: ObjectKey -> IO (Either StorageError ByteString)
+  , storageGetStream :: forall a. ObjectKey -> (Wai.StreamingBody -> IO a) -> IO (Either StorageError a)
   , storageDelete :: ObjectKey -> IO (Either StorageError ())
   , storageExists :: ObjectKey -> IO (Either StorageError Bool)
   }
 
+-- | Helper to invoke the rank-2 storageGetStream field cleanly under NoFieldSelectors.
+runStorageGetStream ::
+  Storage -> ObjectKey -> (Wai.StreamingBody -> IO a) -> IO (Either StorageError a)
+runStorageGetStream Storage {storageGetStream = fn} = fn
+
 localDiskStorage :: FilePath -> IO Storage
 localDiskStorage rootDir = do
   createDirectoryIfMissing True rootDir
+  canonRoot <- canonicalizePath rootDir
+  let rootDirs = splitDirectories (dropTrailingPathSeparator canonRoot)
+      isWithinRootStrict canonTarget =
+        let targetDirs = splitDirectories (dropTrailingPathSeparator canonTarget)
+         in rootDirs `isPrefixOf` targetDirs && length targetDirs > length rootDirs
+      isWithinRootOrSelf canonDir =
+        let dirParts = splitDirectories (dropTrailingPathSeparator canonDir)
+         in rootDirs `isPrefixOf` dirParts
+
+      resolvePath (ObjectKey key) =
+        foldl (</>) canonRoot (map T.unpack (T.splitOn "/" key))
+
+      mapIoErr :: Either IOException a -> Either StorageError a
+      mapIoErr =
+        either (Left . StorageBackendError . T.pack . show) Right
+
+      ignoringIoErrors :: IO () -> IO ()
+      ignoringIoErrors act = do
+        _ <- try @IOException act
+        pure ()
+
+      checkReadableTarget key = do
+        let target = resolvePath key
+        linkRes <- try @IOException (doesPathExist target)
+        case linkRes of
+          Left ioErr -> pure (Left (StorageBackendError (T.pack (show ioErr))))
+          Right False -> do
+            -- Also check if target is a dangling symlink pointing outside root
+            symRes <- try @IOException (pathIsSymbolicLink target)
+            case symRes of
+              Right True -> pure (Left (StorageBackendError "Resolved storage path escapes storage root"))
+              _ -> pure (Left (ObjectNotFound key))
+          Right True -> do
+            fileExistsRes <- try @IOException (doesFileExist target)
+            case fileExistsRes of
+              Left ioErr -> pure (Left (StorageBackendError (T.pack (show ioErr))))
+              Right False -> pure (Left (ObjectNotFound key))
+              Right True -> do
+                canonRes <- try @IOException (canonicalizePath target)
+                case canonRes of
+                  Left ioErr -> pure (Left (StorageBackendError (T.pack (show ioErr))))
+                  Right canonTarget ->
+                    if isWithinRootStrict canonTarget
+                      then pure (Right canonTarget)
+                      else pure (Left (StorageBackendError "Resolved storage path escapes storage root"))
+
+      putStreamImpl key maxBytes nextChunk
+        | maxBytes <= 0 = pure (Left (StorageLimitExceeded 0))
+        | otherwise = do
+            let target = resolvePath key
+                tmpDir = canonRoot </> ".tmp"
+            ioRes <- try @IOException $ do
+              createDirectoryIfMissing True tmpDir
+              randBytes <- getRandomBytes 16 :: IO ByteString
+              let tmpHex = T.unpack (TE.decodeUtf8Lenient (convertToBase Base16 randBytes))
+                  tmpPath = tmpDir </> (tmpHex <> ".part")
+              mask $ \restore -> do
+                handle <- openBinaryFile tmpPath WriteMode
+                let cleanupOpen = do
+                      ignoringIoErrors (hClose handle)
+                      ignoringIoErrors (removeFile tmpPath)
+                    streamLoop :: Int64 -> Context SHA256 -> IO (Either StorageError StoredObjectMeta)
+                    streamLoop !totalBytes !hashCtx = do
+                      chunk <- restore nextChunk
+                      if BS.null chunk
+                        then do
+                          hFlush handle
+                          hClose handle
+                          let targetDir = takeDirectory target
+                          createDirectoryIfMissing True targetDir
+                          canonTargetDir <- canonicalizePath targetDir
+                          targetIsSymlink <-
+                            either (const False) id <$> try @IOException (pathIsSymbolicLink target)
+                          if not (isWithinRootOrSelf canonTargetDir) || targetIsSymlink
+                            then do
+                              ignoringIoErrors (removeFile tmpPath)
+                              pure (Left (StorageBackendError "Resolved storage path escapes storage root"))
+                            else do
+                              renameFile tmpPath target
+                              let digest = hashFinalize hashCtx
+                                  hexText = TE.decodeUtf8Lenient (convertToBase Base16 digest)
+                              pure
+                                ( Right
+                                    StoredObjectMeta
+                                      { storedObjectKey = key
+                                      , storedByteSize = totalBytes
+                                      , storedSha256Hex = hexText
+                                      }
+                                )
+                        else
+                          let !nextTotal = totalBytes + fromIntegral (BS.length chunk)
+                           in if nextTotal > maxBytes
+                                then do
+                                  cleanupOpen
+                                  pure (Left (StorageLimitExceeded maxBytes))
+                                else do
+                                  BS.hPut handle chunk
+                                  let !nextCtx = hashUpdate hashCtx chunk
+                                  streamLoop nextTotal nextCtx
+                streamLoop 0 hashInit `onException` cleanupOpen
+            case ioRes of
+              Left ioErr -> pure (Left (StorageBackendError (T.pack (show ioErr))))
+              Right result -> pure result
+
   pure
     Storage
       { storagePut = \key content -> do
-          let target = resolvePath rootDir key
-          res <- try $ do
-            createDirectoryIfMissing True (takeDirectory target)
-            BS.writeFile target content
-          pure (mapIoErr res)
+          sentRef <- newIORef False
+          let singleChunk =
+                atomicModifyIORef' sentRef $ \sent ->
+                  if sent then (True, BS.empty) else (True, content)
+              limit = max 1 (fromIntegral (BS.length content))
+          res <- putStreamImpl key limit singleChunk
+          pure (const () <$> res)
+      , storagePutStream = putStreamImpl
       , storageGet = \key -> do
-          let target = resolvePath rootDir key
-          exists <- doesFileExist target
-          if not exists
-            then pure (Left (ObjectNotFound key))
-            else mapIoErr <$> try (BS.readFile target >>= evaluate)
+          checked <- checkReadableTarget key
+          case checked of
+            Left err -> pure (Left err)
+            Right canonTarget -> mapIoErr <$> try (BS.readFile canonTarget >>= evaluate)
+      , storageGetStream = \key consume -> do
+          checked <- checkReadableTarget key
+          case checked of
+            Left err -> pure (Left err)
+            Right canonTarget -> do
+              let streamingBody :: Wai.StreamingBody
+                  streamingBody sendChunk flush =
+                    withBinaryFile canonTarget ReadMode $ \h ->
+                      let loop = do
+                            chunk <- BS.hGetSome h 65536
+                            if BS.null chunk
+                              then flush
+                              else do
+                                sendChunk (Builder.byteString chunk)
+                                flush
+                                loop
+                       in loop
+              Right <$> consume streamingBody
       , storageDelete = \key -> do
-          let target = resolvePath rootDir key
-          exists <- doesFileExist target
-          if not exists
-            then pure (Right ())
-            else mapIoErr <$> try (removeFile target)
+          let target = resolvePath key
+          existsRes <- try @IOException (doesFileExist target)
+          case existsRes of
+            Left ioErr -> pure (Left (StorageBackendError (T.pack (show ioErr))))
+            Right False -> pure (Right ())
+            Right True -> do
+              canonRes <- try @IOException (canonicalizePath target)
+              case canonRes of
+                Left ioErr -> pure (Left (StorageBackendError (T.pack (show ioErr))))
+                Right canonTarget
+                  | not (isWithinRootStrict canonTarget) ->
+                      pure (Left (StorageBackendError "Resolved storage path escapes storage root"))
+                  | otherwise -> mapIoErr <$> try (removeFile target)
       , storageExists = \key -> do
-          let target = resolvePath rootDir key
-          mapIoErr <$> try (doesFileExist target)
+          checked <- checkReadableTarget key
+          case checked of
+            Left (ObjectNotFound _) -> pure (Right False)
+            Left err -> pure (Left err)
+            Right _ -> pure (Right True)
       }
-  where
-    resolvePath base (ObjectKey key) =
-      foldl (</>) base (map T.unpack (T.splitOn "/" key))
-    mapIoErr :: Either IOException a -> Either StorageError a
-    mapIoErr =
-      either (Left . StorageBackendError . T.pack . show) Right

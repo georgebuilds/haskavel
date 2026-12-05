@@ -18,7 +18,7 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 
 ## Applicative validation and production safety
 
-`EnvReader` validates fields applicatively rather than short-circuiting on the first missing or malformed key. When `starter` boots (`starter/app/Config.hs`), `decodeCoreConfig`, application settings (`SUPPORT_EMAIL`, `POSTS_PER_PAGE`), and every registered extension's `extConfig` run in a single pass. If any error occurs, `loadStarterConfigOrExit` prints redacted field diagnostics to `stderr` and exits with code `2` before opening sockets or database pools.
+`EnvReader` validates fields applicatively rather than short-circuiting on the first missing or malformed key. When `starter` boots (`starter/app/Config.hs`), `decodeCoreConfig`, application settings (`SUPPORT_EMAIL`, `POSTS_PER_PAGE`, `STORAGE_LOCAL_ROOT`, `UPLOAD_MAX_FILE_BYTES`, `UPLOAD_MAX_REQUEST_BYTES`), and every registered extension's `extConfig` run in a single pass. If any error occurs, `loadStarterConfigOrExit` prints redacted field diagnostics to `stderr` and exits with code `2` before opening sockets or database pools.
 
 | Environment key | `CoreConfig` field | Dev / Test default | Production rule |
 | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 `Laravel.Config.Secret` hides the `Secret` and `DatabaseUrl` data constructors from its export list:
 
 - `Show (Secret a)` always renders `"<REDACTED>"`.
-- `ToJSON (Secret a)`, `ToJSON DatabaseUrl`, `HasContract (Secret a)`, and `HasContract DatabaseUrl` fail compilation via `GHC.TypeLits.TypeError`, preventing accidental serialization in API responses, shared contracts, Inertia props, or JSON logs. See [Policies and browser security defaults](/guide/policies-and-security) for route policies, trusted-proxy CIDR handling, and runtime prop auditing.
+- `ToJSON (Secret a)`, `ToJSON DatabaseUrl`, `ToJSON ObjectKey`, `HasContract (Secret a)`, `HasContract DatabaseUrl`, and `HasContract ObjectKey` fail compilation via `GHC.TypeLits.TypeError`, preventing accidental serialization in API responses, shared contracts, Inertia props, or JSON logs. See [Policies and browser security defaults](/guide/policies-and-security) and [File uploads and local storage](/guide/uploads-and-storage) for route policies, trusted-proxy CIDR handling, and prop redaction.
 - `eqSecretBytes` and `eqSecretText` compare secret material in constant time using `Data.ByteArray.constEq` from `ram`.
 - `redactDatabaseUrl` masks passwords in both `postgresql://user:pass@host/db` URIs and `password=...` libpq strings.
 
@@ -86,7 +86,7 @@ Business actions run in `AppM` (`ReaderT AppEnv IO`) and HTTP handlers run in `W
 
 - **`ResourceScope`**: `acquireInScope` acquires resources under `mask` and registers cleanups atomically. `releaseResourceScope` executes registered cleanups in strict LIFO order inside `uninterruptibleMask_`, is idempotent if called twice, continues running remaining cleanups if one finalizer throws a synchronous exception, and preserves `SomeAsyncException`.
 - **`withRequestTimeout`**: Races each request against `server.requestTimeout`. On timeout, cancels the handler thread cleanly (running any `bracket` cleanups), logs a `LogWarn` entry, and sends HTTP `504 Gateway Timeout` once without double-responding.
-- **`withMaxRequestBody`**: Rejects both `Content-Length` and chunked bodies exceeding `server.maxRequestBodyBytes` with HTTP `413 Payload Too Large` before the downstream handler executes.
+- **`withMaxRequestBody` and `withMaxRequestBodyPolicy`**: Rejects both `Content-Length` and chunked bodies exceeding the configured limit with HTTP `413 Payload Too Large`. `withMaxRequestBodyPolicy` computes per-route limits without buffering chunked uploads in memory so attachment upload endpoints can allow `UPLOAD_MAX_REQUEST_BYTES` (`10 MiB`) while standard endpoints remain capped at `HTTP_MAX_BODY_BYTES` (`1 MiB`).
 - **`BoundedRunner`**: Enforces an explicit concurrency ceiling via STM permits (`withBoundedPermit`, `mapConcurrentlyBounded`), cancels sibling tasks when one item fails, and restores all permits via `bracket_`. Callers executing database work should size limits below the connection pool ceiling (`<= max 1 (pool.maxConnections - 2)`).
 - **Graceful `SIGINT` and `SIGTERM` shutdown**: `installShutdownHandlers` hooks POSIX `SIGINT` and `SIGTERM` into `ShutdownHandle`. `runServerWithGracefulShutdown` wraps Warp with `trackInFlightMiddleware` (returning HTTP `503` with `Connection: close` once shutdown begins), stops accepting new sockets, drains active requests via `drainInFlight` up to `server.gracefulShutdownTimeout`, cancels scoped background tasks (`spawnScopedTask`), and unwinds `ResourceScope` cleanups in LIFO order before exiting `0`.
 

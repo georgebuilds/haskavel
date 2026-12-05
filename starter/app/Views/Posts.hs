@@ -6,6 +6,11 @@ module Views.Posts (
   PostsIndexViewModel (..),
   PostCreateViewModel (..),
   PostEditViewModel (..),
+  AttachmentViewModel (..),
+  AttachmentPanelViewModel (..),
+  formatAttachmentBytes,
+  attachmentsPanelHamlet,
+  renderAttachmentsPanelFragment,
   NotFoundViewModel (..),
   StatusErrorViewModel (..),
   layoutAppHamlet,
@@ -32,6 +37,7 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Domain.Posts (PostId, PostStatus (..))
+import Http.Requests.Attachment (AttachmentId)
 import Laravel.Views (
   FieldSpec (..),
   FlashBanner (..),
@@ -48,6 +54,7 @@ import Text.Blaze.Html5 qualified as H
 import Text.Blaze.Html5.Attributes qualified as A
 import Text.Hamlet (HtmlUrl, hamletFile)
 import Text.Hamlet.Runtime qualified as HR
+import Text.Printf (printf)
 import Views.Routes (StarterRoute (..), renderStarterRoute)
 
 postsPageComponent :: Text
@@ -93,6 +100,30 @@ data PostCreateViewModel = PostCreateViewModel
   }
   deriving stock (Eq, Show)
 
+data AttachmentViewModel = AttachmentViewModel
+  { id :: !AttachmentId
+  , originalFilename :: !Text
+  , contentType :: !Text
+  , formattedSize :: !Text
+  , downloadUrl :: !Text
+  }
+  deriving stock (Eq, Show)
+
+data AttachmentPanelViewModel = AttachmentPanelViewModel
+  { postId :: !PostId
+  , csrfToken :: !Text
+  , acceptMimes :: !Text
+  , attachmentError :: !(Maybe Text)
+  , attachments :: ![AttachmentViewModel]
+  }
+  deriving stock (Eq, Show)
+
+formatAttachmentBytes :: Int64 -> Text
+formatAttachmentBytes n
+  | n < 1024 = T.pack (show n) <> " B"
+  | n < 1024 * 1024 = T.pack (printf "%.1f KiB" (fromIntegral n / 1024.0 :: Double))
+  | otherwise = T.pack (printf "%.2f MiB" (fromIntegral n / (1024.0 * 1024.0) :: Double))
+
 data PostEditViewModel = PostEditViewModel
   { postId :: !PostId
   , slugText :: !Text
@@ -110,6 +141,8 @@ data PostEditViewModel = PostEditViewModel
   , csrfToken :: !Text
   , fieldErrors :: !(Map Text Text)
   , flashBanner :: !FlashBanner
+  , attachments :: ![AttachmentViewModel]
+  , acceptAttachmentMimes :: !Text
   , viteConfig :: !ViteConfig
   , viteManifest :: !(Maybe ViteManifest)
   }
@@ -280,7 +313,21 @@ editFormUrl viewModel =
       versionText = T.pack (show viewModel.version)
       versionError = Map.lookup "version" viewModel.fieldErrors
       conflictBanner = viewModel.flashBanner.flashErrorText
+      attachmentPanelVm =
+        AttachmentPanelViewModel
+          { postId = viewModel.postId
+          , csrfToken = viewModel.csrfToken
+          , acceptMimes = viewModel.acceptAttachmentMimes
+          , attachmentError = Map.lookup "attachment" viewModel.fieldErrors
+          , attachments = viewModel.attachments
+          }
    in $(hamletFile "resources/views/posts/edit.hamlet")
+
+attachmentsPanelHamlet :: AttachmentPanelViewModel -> HtmlUrl StarterRoute
+attachmentsPanelHamlet vm = $(hamletFile "resources/views/partials/attachments.hamlet")
+
+renderAttachmentsPanelFragment :: AttachmentPanelViewModel -> Html
+renderAttachmentsPanelFragment vm = attachmentsPanelHamlet vm renderStarterRoute
 
 renderEditPostFragment :: PostEditViewModel -> Html
 renderEditPostFragment vm = editFormUrl vm renderStarterRoute

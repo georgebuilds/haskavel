@@ -1,6 +1,6 @@
 // Generated in resources/js/generated/routes.ts by `laravel-hs contract:generate`
 // DO NOT EDIT MANUALLY. Source of truth: Routes.Web and Routes.Api.
-import type { PostId } from "./types";
+import type { AttachmentId, PostId } from "./types";
 
 export interface RouteTarget<M extends "get" | "post" | "put" | "patch" | "delete"> {
   readonly method: M;
@@ -62,6 +62,9 @@ export const routes = {
     verifyResend: (): RouteTarget<"post"> => ({ method: "post", url: "/verify-email/resend" }),
   },
   posts: {
+    attachmentsDestroy: (params: { readonly post: PostId; readonly attachment: AttachmentId }): RouteTarget<"delete"> => ({ method: "delete", url: `/posts/${encodeURIComponent(String(params.post))}/attachments/${encodeURIComponent(String(params.attachment))}` }),
+    attachmentsDownload: (params: { readonly post: PostId; readonly attachment: AttachmentId }): RouteTarget<"get"> => ({ method: "get", url: `/posts/${encodeURIComponent(String(params.post))}/attachments/${encodeURIComponent(String(params.attachment))}/download` }),
+    attachmentsStore: (params: { readonly post: PostId }): RouteTarget<"post"> => ({ method: "post", url: `/posts/${encodeURIComponent(String(params.post))}/attachments` }),
     create: (): RouteTarget<"get"> => ({ method: "get", url: "/posts/create" }),
     destroy: (params: { readonly post: PostId }): RouteTarget<"delete"> => ({ method: "delete", url: `/posts/${encodeURIComponent(String(params.post))}` }),
     edit: (params: { readonly post: PostId }): RouteTarget<"get"> => ({ method: "get", url: `/posts/${encodeURIComponent(String(params.post))}/edit` }),

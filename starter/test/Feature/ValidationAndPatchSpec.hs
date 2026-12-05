@@ -454,11 +454,16 @@ spec = do
                 Right [a, b] -> pure (a, b)
                 other -> fail ("Expected 2 legacy SQLite post IDs, got: " <> show other)
 
-            -- Copy 0006 (both PG and SQLite companions) and upgrade
-            copyStarterMigrations ["0006_add_post_slug_and_version.sql"] migRoot
+            -- Copy 0006 and 0007 (both PG and SQLite companions) and upgrade
+            copyStarterMigrations
+              ["0006_add_post_slug_and_version.sql", "0007_create_post_attachments.sql"]
+              migRoot
             copyFile
               (sqliteSrcDir </> "0006_add_post_slug_and_version.sql")
               (sqMigDir </> "0006_add_post_slug_and_version.sql")
+            copyFile
+              (sqliteSrcDir </> "0007_create_post_attachments.sql")
+              (sqMigDir </> "0007_create_post_attachments.sql")
             rPost <- applyMigrations migCfg
             either (expectationFailure . ("SQLite 0006 failed: " <>) . show) (const (pure ())) rPost
 
@@ -706,8 +711,10 @@ spec = do
                   [Only a, Only b] -> pure (a, b)
                   other -> fail ("Expected 2 legacy rows, got: " <> show other)
 
-            -- Apply 0006_add_post_slug_and_version.sql
-            copyStarterMigrations ["0006_add_post_slug_and_version.sql"] dir
+            -- Apply 0006_add_post_slug_and_version.sql and 0007_create_post_attachments.sql
+            copyStarterMigrations
+              ["0006_add_post_slug_and_version.sql", "0007_create_post_attachments.sql"]
+              dir
             let fullCfg = withDirConfig base dir
             rPost <- applyMigrations fullCfg
             either (expectationFailure . ("0006 migrate failed: " <>) . show) (const (pure ())) rPost

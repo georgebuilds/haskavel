@@ -75,6 +75,7 @@ import Domain.Posts (
   unWordBudget,
   userIdContract,
  )
+import Http.Requests.Attachment (AttachmentDto, AttachmentId)
 import Laravel.Contract (
   HasContract (..),
   Patch (..),
@@ -246,6 +247,10 @@ data PostEditProps = PostEditProps
   { post :: !PostDto
   , submitUrl :: !Text
   , indexUrl :: !Text
+  , attachments :: ![AttachmentDto]
+  , attachmentUploadUrl :: !Text
+  , maxAttachmentBytes :: !Int64
+  , allowedAttachmentMimes :: ![Text]
   }
   deriving stock (Eq, Show)
   deriving (ToJSON, FromJSON) via (ViaContract PostEditProps)
@@ -257,6 +262,10 @@ instance HasContract PostEditProps where
         <$> reqField "post" (.post) contract
         <*> reqField "submitUrl" (.submitUrl) textContract
         <*> reqField "indexUrl" (.indexUrl) textContract
+        <*> reqField "attachments" (.attachments) (listContract contract)
+        <*> reqField "attachmentUploadUrl" (.attachmentUploadUrl) textContract
+        <*> reqField "maxAttachmentBytes" (.maxAttachmentBytes) int64DecimalContract
+        <*> reqField "allowedAttachmentMimes" (.allowedAttachmentMimes) (listContract textContract)
 
 data InertiaErrorProps = InertiaErrorProps
   { status :: !Int
@@ -584,6 +593,8 @@ starterExtraDecls :: [TsDecl]
 starterExtraDecls =
   concat
     [ contractDeclsOf (Proxy @TeamSlug)
+    , contractDeclsOf (Proxy @AttachmentId)
+    , contractDeclsOf (Proxy @AttachmentDto)
     , contractDeclsOf (Proxy @PostAuthorDto)
     , contractDeclsOf (Proxy @PaginationMetaDto)
     , contractDeclsOf (Proxy @PostsIndexFiltersDto)

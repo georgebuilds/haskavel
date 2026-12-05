@@ -25,6 +25,7 @@ module Http.Controllers.Posts (
   apiDestroy,
 ) where
 
+import Actions.Attachments (listPostAttachments)
 import Actions.Posts (
   ActionError (..),
   actionErrorToAppHttpError,
@@ -47,6 +48,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Ord (Down (..))
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -72,6 +74,7 @@ import Domain.Posts (
   unPostTitle,
   unWordBudget,
  )
+import Http.Requests.Attachment (AttachmentDto (..))
 import Http.Requests.Auth (EmptyBody)
 import Http.Requests.StorePost (
   CreatePostInput,
@@ -128,6 +131,7 @@ import Laravel.Data (
  )
 import Laravel.Inertia (BrowserAction, Page, page, redirectSeeOther)
 import Laravel.Services (Clock (..))
+import Laravel.Storage.Upload (UploadPolicy (..), defaultAttachmentUploadPolicy)
 import Laravel.Validation (
   Validation (..),
   firstFieldErrors,
@@ -179,12 +183,14 @@ import Routes.Web (
 import Servant.API (NoContent (..))
 import Text.Blaze.Html5 qualified as H
 import Views.Posts (
+  AttachmentViewModel (..),
   NotFoundViewModel (..),
   PostCreateViewModel (..),
   PostEditViewModel (..),
   PostSummaryRow (..),
   PostsIndexViewModel (..),
   StatusErrorViewModel (..),
+  formatAttachmentBytes,
   renderCreatePost,
   renderCreatePostFragment,
   renderEditPost,
@@ -204,6 +210,7 @@ data StarterViewRuntime = StarterViewRuntime
   , devRuntimeTemplates :: !Bool
   , runtimeEditTemplatePath :: !FilePath
   , postsPerPage :: !Int
+  , uploadPolicy :: !UploadPolicy
   }
   deriving stock (Eq, Show)
 
@@ -215,6 +222,7 @@ defaultStarterViewRuntime =
     , devRuntimeTemplates = False
     , runtimeEditTemplatePath = "resources/views/posts/edit-runtime.hamlet"
     , postsPerPage = 20
+    , uploadPolicy = defaultAttachmentUploadPolicy
     }
 
 data StoredPost = StoredPost
@@ -653,20 +661,25 @@ store postStore rawInput = do
           flashSuccess "Post created."
           redirectSeeOther (webLinks.posts.edit created.id)
 
-edit :: PostStore -> PostId -> WebM (Page "Posts/Edit" PostEditProps)
-edit postStore pid = do
+edit :: PostStore -> StarterViewRuntime -> PostId -> WebM (Page "Posts/Edit" PostEditProps)
+edit postStore viewRt pid = do
   principal <- requireVerifiedBrowser webLinks.auth.loginPage webLinks.auth.verifyNotice
   mDom <- liftApp (loadDomainPostService postStore pid)
   domPost <- case mDom of
     Nothing -> liftIO (throwIO (NotFoundError "Post not found"))
     Just dp -> pure dp
   authorizePolicyWeb (canEditPost principal domPost)
+  atts <- liftApp (listPostAttachments pid webLinks.posts.attachmentsDownload)
   pure $
     page
       PostEditProps
         { post = toPostDto domPost
         , submitUrl = webLinks.posts.update pid
         , indexUrl = webLinks.posts.index Nothing Nothing
+        , attachments = atts
+        , attachmentUploadUrl = webLinks.posts.attachmentsStore pid
+        , maxAttachmentBytes = viewRt.uploadPolicy.maxFileSizeBytes
+        , allowedAttachmentMimes = Set.toAscList viewRt.uploadPolicy.allowedMimeTypes
         }
 
 update :: PostStore -> PostId -> UpdatePostInput -> WebM BrowserAction
@@ -944,6 +957,18 @@ htmlEdit postStore viewRt pid = do
               pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs webLinks.htmlAuth.loginPage)
             Right () -> do
               let dto = toPostDto domPost
+              atts <- liftApp (listPostAttachments pid webLinks.posts.attachmentsDownload)
+              let attVms =
+                    [ AttachmentViewModel
+                        { id = a.id
+                        , originalFilename = a.originalFilename
+                        , contentType = a.contentType
+                        , formattedSize = formatAttachmentBytes a.byteSize
+                        , downloadUrl = a.downloadUrl
+                        }
+                    | a <- atts
+                    ]
+                  acceptMimes = T.intercalate "," (Set.toAscList viewRt.uploadPolicy.allowedMimeTypes)
               (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
               let old = bag.oldInput
                   serverSub = fromMaybe "" dto.subtitle
@@ -966,6 +991,8 @@ htmlEdit postStore viewRt pid = do
                       , csrfToken = csrf
                       , fieldErrors = flatFieldErrorsFromBag bag
                       , flashBanner = flashBannerFromBag bag
+                      , attachments = attVms
+                      , acceptAttachmentMimes = acceptMimes
                       , viteConfig = viewRt.viteConfig
                       , viteManifest = viewRt.viteManifest
                       }
@@ -1009,6 +1036,8 @@ buildHtmlEditErrorVm viewRt reqCtx existing form displayVersion flatErrs banner 
     , csrfToken = reqCtx.csrfToken
     , fieldErrors = flatErrs
     , flashBanner = banner
+    , attachments = []
+    , acceptAttachmentMimes = T.intercalate "," (Set.toAscList viewRt.uploadPolicy.allowedMimeTypes)
     , viteConfig = viewRt.viteConfig
     , viteManifest = viewRt.viteManifest
     }

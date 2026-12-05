@@ -7,6 +7,7 @@ module Views.Routes (
 
 import Data.Text (Text)
 import Domain.Posts (PostId)
+import Http.Requests.Attachment (AttachmentId)
 import Laravel.Views (renderAbsoluteRouteWithQuery, renderRouteWithQuery)
 import Routes.Web (
   AuthWebRoutes (..),
@@ -30,6 +31,9 @@ data StarterRoute
   | RoutePostEdit !PostId
   | RoutePostUpdate !PostId
   | RoutePostDestroy !PostId
+  | RoutePostAttachmentsStore !PostId
+  | RoutePostAttachmentDownload !PostId !AttachmentId
+  | RoutePostAttachmentDestroy !PostId !AttachmentId
   | RouteHtmlLogin
   | RouteHtmlLoginSubmit
   | RouteHtmlRegister
@@ -46,6 +50,8 @@ data StarterRoute
   | RouteHtmlPostStore
   | RouteHtmlPostEdit !PostId
   | RouteHtmlPostUpdate !PostId
+  | HtmlPostAttachmentsStoreR !PostId
+  | HtmlPostAttachmentsDestroyR !PostId !AttachmentId
   deriving stock (Eq, Show)
 
 starterRoutePath :: StarterRoute -> Text
@@ -62,6 +68,9 @@ starterRoutePath r =
     RoutePostEdit pid -> webLinks.posts.edit pid
     RoutePostUpdate pid -> webLinks.posts.update pid
     RoutePostDestroy pid -> webLinks.posts.destroy pid
+    RoutePostAttachmentsStore pid -> webLinks.posts.attachmentsStore pid
+    RoutePostAttachmentDownload pid attId -> webLinks.posts.attachmentsDownload pid attId
+    RoutePostAttachmentDestroy pid attId -> webLinks.posts.attachmentsDestroy pid attId
     RouteHtmlLogin -> webLinks.htmlAuth.loginPage
     RouteHtmlLoginSubmit -> webLinks.htmlAuth.loginSubmit
     RouteHtmlRegister -> webLinks.htmlAuth.registerPage
@@ -78,6 +87,8 @@ starterRoutePath r =
     RouteHtmlPostStore -> webLinks.htmlPosts.store
     RouteHtmlPostEdit pid -> webLinks.htmlPosts.edit pid
     RouteHtmlPostUpdate pid -> webLinks.htmlPosts.update pid
+    HtmlPostAttachmentsStoreR pid -> webLinks.htmlPosts.attachmentsStore pid
+    HtmlPostAttachmentsDestroyR pid attId -> webLinks.htmlPosts.attachmentsDestroy pid attId
 
 renderStarterRoute :: Render StarterRoute
 renderStarterRoute = renderRouteWithQuery starterRoutePath

@@ -17,6 +17,7 @@ import Domain.Posts (
   publishPost,
  )
 import Feature.ActionPolicySpec qualified
+import Feature.AttachmentUploadSpec qualified
 import Feature.AuthFeatureSpec qualified
 import Feature.AuthorizationSpec qualified
 import Feature.CompileFailSpec qualified
@@ -155,5 +156,6 @@ main = hspec $ do
   Policies.PostSpec.spec
   Feature.AuthorizationSpec.spec
   Feature.ActionPolicySpec.spec
+  Feature.AttachmentUploadSpec.spec
   Feature.SecurityMiddlewareSpec.spec
   Properties.ContractPropertySpec.spec

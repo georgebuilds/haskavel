@@ -15,7 +15,9 @@ module Laravel.Core.Lifecycle (
   drainInFlight,
   trackInFlightMiddleware,
   withRequestTimeout,
+  BodyTooLargeException (..),
   withMaxRequestBody,
+  withMaxRequestBodyPolicy,
   installShutdownHandlers,
   runServerWithGracefulShutdown,
   BoundedRunner,
@@ -233,12 +235,40 @@ data BodyTooLargeException = BodyTooLargeException !Int64
 
 instance Exception BodyTooLargeException
 
+{- | Enforces maximum request body size per route without buffering chunked
+uploads in heap memory, returning HTTP 413 on overflow.
+-}
+withMaxRequestBodyPolicy :: (Wai.Request -> Int64) -> Wai.Middleware
+withMaxRequestBodyPolicy selectLimit app req respond =
+  let maxBytes = max 1 (selectLimit req)
+   in case checkDeclaredBodyLength req of
+        Just declared | declared > maxBytes -> respond (payloadTooLargeResponse maxBytes)
+        _ -> do
+          seenRef <- newIORef (0 :: Int64)
+          respondedRef <- newIORef False
+          let guardedRespond resp = do
+                _ <- atomicModifyIORef' respondedRef (\_ -> (True, ()))
+                respond resp
+              guardedChunk = do
+                chunk <- Wai.getRequestBodyChunk req
+                let len = fromIntegral (BS.length chunk) :: Int64
+                total <- atomicModifyIORef' seenRef (\prev -> let !next = prev + len in (next, next))
+                if total > maxBytes
+                  then throwIO (BodyTooLargeException maxBytes)
+                  else pure chunk
+              req' = Wai.setRequestBodyChunks guardedChunk req
+          app req' guardedRespond `catch` \(BodyTooLargeException lim) -> do
+            already <- atomicModifyIORef' respondedRef (\b -> (True, b))
+            if already
+              then throwIO (BodyTooLargeException lim)
+              else respond (payloadTooLargeResponse lim)
+
 {- | Enforces maximum request body size for both Content-Length and chunked
 uploads before the downstream handler executes, returning HTTP 413.
 -}
 withMaxRequestBody :: Int64 -> Wai.Middleware
 withMaxRequestBody maxBytes app req respond =
-  case checkDeclaredLength req of
+  case checkDeclaredBodyLength req of
     Just declared | declared > maxBytes -> respond (payloadTooLargeResponse maxBytes)
     _ ->
       case Wai.requestBodyLength req of
@@ -255,33 +285,17 @@ withMaxRequestBody maxBytes app req respond =
                         (c : cs) -> (cs, c)
                   req' = Wai.setRequestBodyChunks replayChunk req
               app req' respond
-        Wai.KnownLength _ -> do
-          seenRef <- newIORef (0 :: Int64)
-          respondedRef <- newIORef False
-          let guardedRespond resp = do
-                _ <- atomicModifyIORef' respondedRef (\_ -> (True, ()))
-                respond resp
-              guardedChunk = do
-                chunk <- Wai.getRequestBodyChunk req
-                let len = fromIntegral (BS.length chunk) :: Int64
-                total <- atomicModifyIORef' seenRef (\prev -> let next = prev + len in (next, next))
-                if total > maxBytes
-                  then throwIO (BodyTooLargeException maxBytes)
-                  else pure chunk
-              req' = Wai.setRequestBodyChunks guardedChunk req
-          app req' guardedRespond `catch` \(BodyTooLargeException lim) -> do
-            already <- atomicModifyIORef' respondedRef (\b -> (True, b))
-            if already
-              then throwIO (BodyTooLargeException lim)
-              else respond (payloadTooLargeResponse lim)
-  where
-    checkDeclaredLength r =
-      case lookup hContentLength (Wai.requestHeaders r) >>= readMaybe @Int64 . BS8.unpack of
-        Just n -> Just n
-        Nothing ->
-          case Wai.requestBodyLength r of
-            Wai.KnownLength w -> Just (fromIntegral w)
-            Wai.ChunkedBody -> Nothing
+        Wai.KnownLength _ ->
+          withMaxRequestBodyPolicy (const maxBytes) app req respond
+
+checkDeclaredBodyLength :: Wai.Request -> Maybe Int64
+checkDeclaredBodyLength r =
+  case lookup hContentLength (Wai.requestHeaders r) >>= readMaybe @Int64 . BS8.unpack of
+    Just n -> Just n
+    Nothing ->
+      case Wai.requestBodyLength r of
+        Wai.KnownLength w -> Just (fromIntegral w)
+        Wai.ChunkedBody -> Nothing
 
 readBoundedChunks :: Int64 -> IO ByteString -> IO (Maybe [ByteString])
 readBoundedChunks maxBytes nextChunk = go 0 []

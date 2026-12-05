@@ -17,6 +17,7 @@ module Laravel.Routing (
   QueryParamKind (..),
   QueryParamMeta (..),
   RouteMeta (..),
+  StreamDownload,
   routeUri,
   routeName,
   routeParams,
@@ -48,10 +49,12 @@ import GHC.Generics (C, D, Generic (..), K1 (..), M1 (..), S, Selector (..), (:*
 import GHC.TypeLits (KnownSymbol, symbolVal)
 import Laravel.Contract (HasContract, ViaContract, contractNameOf, encodePrettySortedJson)
 import Laravel.Extension (MountedWai (..))
+import Network.HTTP.Types (methodGet, methodHead)
 import Network.URI (uriPath, uriQuery)
 import Network.Wai qualified as Wai
 import Servant.API (
   Capture,
+  HasLink (..),
   NamedRoutes,
   NoContent,
   NoContentVerb,
@@ -68,6 +71,12 @@ import Servant.API (
  )
 import Servant.API.Generic (AsApi)
 import Servant.Links (Link, linkURI)
+import Servant.Server (HasServer (..))
+import Servant.Server.Internal.Delayed (addMethodCheck, runAction)
+import Servant.Server.Internal.DelayedIO (delayedFail)
+import Servant.Server.Internal.RouteResult (RouteResult (..))
+import Servant.Server.Internal.Router (leafRouter)
+import Servant.Server.Internal.ServerError (err405)
 
 -- | Normalizes prefix segments by trimming slashes and removing empty segments.
 normalizeMountPrefix :: [Text] -> [Text]
@@ -456,6 +465,40 @@ instance HasRouteInventory Raw where
         , responseContract = Nothing
         }
     ]
+
+-- | Typed GET/HEAD endpoint returning a streaming Wai.Response without buffering.
+data StreamDownload
+
+instance HasLink StreamDownload where
+  type MkLink StreamDownload a = a
+  toLink toA _ = toA
+
+instance HasRouteInventory StreamDownload where
+  routeInventory _ =
+    [ RouteMeta
+        { routeMethod = "GET"
+        , routeSegments = []
+        , routeQueryParams = []
+        , routeNameParts = []
+        , routeSurface = "web:download"
+        , routeAccess = "undeclared"
+        , inertiaComponent = Nothing
+        , requestContract = Nothing
+        , responseContract = Just "BinaryStream"
+        }
+    ]
+
+instance HasServer StreamDownload ctx where
+  type ServerT StreamDownload m = m Wai.Response
+  hoistServerWithContext _ _ nt action = nt action
+  route Proxy _ delayed = leafRouter $ \env req respond ->
+    let checked = addMethodCheck delayed (streamMethodGate req)
+     in runAction checked env req respond Route
+    where
+      streamMethodGate r =
+        if Wai.requestMethod r `elem` [methodGet, methodHead]
+          then pure ()
+          else delayedFail err405
 
 instance GRouteInventory (Rep (routes AsApi)) => HasRouteInventory (NamedRoutes routes) where
   routeInventory _ = gRouteInventory (Proxy @(Rep (routes AsApi)))

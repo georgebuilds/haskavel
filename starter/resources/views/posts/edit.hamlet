@@ -46,3 +46,4 @@
     #{csrfHiddenInput viewModel.csrfToken}
     #{methodOverrideInput "DELETE"}
     <button type="submit" .lh-btn .lh-btn-danger>Delete post
+  ^{attachmentsPanelHamlet attachmentPanelVm}

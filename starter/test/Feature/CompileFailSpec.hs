@@ -198,3 +198,15 @@ spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
         , ghcExtraArgs = starterGhcPkgArgs
         , ghcExpectedSubstrings = ["missing an explicit `Access` policy declaration", "NoContentVerb"]
         }
+
+  it "ST-06: rejects ObjectKeyToJsonFail.hs with ToJSON ObjectKey TypeError" $ do
+    dir <- resolveStarterDir
+    assertGhcCompileFails
+      GhcFixtureSpec
+        { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "ObjectKeyToJsonFail.hs"
+        , ghcExtraArgs = starterGhcPkgArgs
+        , ghcExpectedSubstrings =
+            [ "ObjectKey values cannot be serialized via ToJSON"
+            , "AttachmentDto"
+            ]
+        }

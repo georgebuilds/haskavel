@@ -1,5 +1,8 @@
 module Config (
   StarterViteConfig (..),
+  StorageConfig (..),
+  defaultStorageConfig,
+  storageConfigToUploadPolicy,
   StarterConfig (..),
   starterViteToViteConfig,
   resolveStarterAssetVersion,
@@ -8,6 +11,7 @@ module Config (
   loadStarterConfigOrExit,
 ) where
 
+import Data.Int (Int64)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
@@ -29,6 +33,7 @@ import Laravel.Config (
  )
 import Laravel.Core.App (validateExtensionConfigs)
 import Laravel.Extension (ExtensionRegistry)
+import Laravel.Storage.Upload (UploadPolicy (..), defaultAttachmentUploadPolicy)
 import Laravel.Views.Vite (
   ViteConfig (..),
   ViteManifest,
@@ -37,6 +42,7 @@ import Laravel.Views.Vite (
  )
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (hFlush, stderr)
+import Text.Read (readMaybe)
 
 data StarterViteConfig = StarterViteConfig
   { viteDevServerUrl :: !(Maybe Text)
@@ -45,10 +51,33 @@ data StarterViteConfig = StarterViteConfig
   }
   deriving stock (Eq, Show)
 
+data StorageConfig = StorageConfig
+  { localRoot :: !FilePath
+  , maxFileBytes :: !Int64
+  , maxRequestBytes :: !Int64
+  }
+  deriving stock (Eq, Show)
+
+defaultStorageConfig :: StorageConfig
+defaultStorageConfig =
+  StorageConfig
+    { localRoot = "storage/app"
+    , maxFileBytes = 5 * 1024 * 1024
+    , maxRequestBytes = 10 * 1024 * 1024
+    }
+
+storageConfigToUploadPolicy :: StorageConfig -> UploadPolicy
+storageConfigToUploadPolicy sc =
+  defaultAttachmentUploadPolicy
+    { maxFileSizeBytes = sc.maxFileBytes
+    , maxRequestEnvelope = sc.maxRequestBytes
+    }
+
 data StarterConfig = StarterConfig
   { core :: !CoreConfig
   , supportEmail :: !Text
   , postsPerPage :: !Int
+  , storage :: !StorageConfig
   , vite :: !StarterViteConfig
   , devRuntimeTemplates :: !Bool
   , explicitAssetVersion :: !(Maybe Text)
@@ -88,6 +117,83 @@ decodeStarterViteConfig mode =
     <$> decodeViteDevServerUrl mode
     <*> (T.unpack <$> defText "VITE_MANIFEST_PATH" "public/build/manifest.json")
     <*> (T.unpack <$> defText "VITE_BUILD_DIR" "public/build")
+
+decodeStorageLocalRoot :: EnvReader FilePath
+decodeStorageLocalRoot = EnvReader $ \src ->
+  case src.lookupConfigKey "STORAGE_LOCAL_ROOT" of
+    Nothing -> Right defaultStorageConfig.localRoot
+    Just (kind, raw) ->
+      let trimmed = T.strip raw
+       in if T.null trimmed || T.any (== '\0') raw
+            then
+              Left
+                [ ConfigError
+                    { errKind = InvalidEnvValue
+                    , errKey = "STORAGE_LOCAL_ROOT"
+                    , errSource = kind
+                    , errExpected = "non-blank filesystem path without NUL bytes"
+                    , errMessage = "Invalid STORAGE_LOCAL_ROOT value"
+                    , errRedacted = False
+                    }
+                ]
+            else Right (T.unpack trimmed)
+
+decodePositiveInt64 :: Text -> Int64 -> EnvReader Int64
+decodePositiveInt64 keyName defVal = EnvReader $ \src ->
+  case src.lookupConfigKey keyName of
+    Nothing -> Right defVal
+    Just (kind, raw) ->
+      let trimmed = T.strip raw
+       in case readMaybe @Int64 (T.unpack trimmed) of
+            Just n | n > 0 -> Right n
+            _ ->
+              Left
+                [ ConfigError
+                    { errKind = InvalidEnvValue
+                    , errKey = keyName
+                    , errSource = kind
+                    , errExpected = "positive 64-bit integer (> 0)"
+                    , errMessage = "Invalid " <> keyName <> ": " <> T.pack (show trimmed)
+                    , errRedacted = False
+                    }
+                ]
+
+decodeStorageConfig :: EnvReader StorageConfig
+decodeStorageConfig = EnvReader $ \src ->
+  let rRoot = runEnvReader src decodeStorageLocalRoot
+      rMaxFile = runEnvReader src (decodePositiveInt64 "UPLOAD_MAX_FILE_BYTES" defaultStorageConfig.maxFileBytes)
+      rMaxReq =
+        runEnvReader
+          src
+          (decodePositiveInt64 "UPLOAD_MAX_REQUEST_BYTES" defaultStorageConfig.maxRequestBytes)
+   in case (rRoot, rMaxFile, rMaxReq) of
+        (Right rootDir, Right maxFile, Right maxReq)
+          | maxReq < maxFile ->
+              let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey "UPLOAD_MAX_REQUEST_BYTES")
+               in Left
+                    [ ConfigError
+                        { errKind = InvalidEnvValue
+                        , errKey = "UPLOAD_MAX_REQUEST_BYTES"
+                        , errSource = srcKind
+                        , errExpected = "positive integer >= UPLOAD_MAX_FILE_BYTES"
+                        , errMessage =
+                            "UPLOAD_MAX_REQUEST_BYTES ("
+                              <> T.pack (show maxReq)
+                              <> ") must be >= UPLOAD_MAX_FILE_BYTES ("
+                              <> T.pack (show maxFile)
+                              <> ")"
+                        , errRedacted = False
+                        }
+                    ]
+          | otherwise ->
+              Right
+                StorageConfig
+                  { localRoot = rootDir
+                  , maxFileBytes = maxFile
+                  , maxRequestBytes = maxReq
+                  }
+        _ ->
+          Left (either id (const []) rRoot <> either id (const []) rMaxFile <> either id (const []) rMaxReq)
 
 decodeViteDevServerUrl :: AppEnvMode -> EnvReader (Maybe Text)
 decodeViteDevServerUrl mode = EnvReader $ \src ->
@@ -164,20 +270,22 @@ decodeStarterConfig exts src =
       effectiveMode = either (const Development) (.appEnv) coreResult
       restResult =
         runEnvReader src $
-          (\sup perPage viteCfg devRt expVer -> (sup, perPage, viteCfg, devRt, expVer))
+          (\sup perPage stCfg viteCfg devRt expVer -> (sup, perPage, stCfg, viteCfg, devRt, expVer))
             <$> defText "SUPPORT_EMAIL" "support@example.test"
             <*> defPositiveInt "POSTS_PER_PAGE" 20
+            <*> decodeStorageConfig
             <*> decodeStarterViteConfig effectiveMode
             <*> decodeDevRuntimeTemplates effectiveMode
             <*> decodeExplicitAssetVersion
       appResult =
         case (coreResult, restResult) of
-          (Right coreCfg, Right (sup, perPage, viteCfg, devRt, expVer)) ->
+          (Right coreCfg, Right (sup, perPage, stCfg, viteCfg, devRt, expVer)) ->
             Right
               StarterConfig
                 { core = coreCfg
                 , supportEmail = sup
                 , postsPerPage = perPage
+                , storage = stCfg
                 , vite = viteCfg
                 , devRuntimeTemplates = devRt
                 , explicitAssetVersion = expVer

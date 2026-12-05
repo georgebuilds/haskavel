@@ -63,7 +63,7 @@ import Data.Text.Encoding qualified as TE
 import Data.Word (Word16, Word32, Word8)
 import Laravel.Config (AppEnvMode (..), CoreConfig (..), ServerConfig (..))
 import Laravel.Config.Secret (exposeDatabaseUrl, exposeSecret)
-import Laravel.Core.Lifecycle (withMaxRequestBody)
+import Laravel.Core.Lifecycle (withMaxRequestBodyPolicy)
 import Laravel.Services (LogLevel (..), Logger, logWithLevel)
 import Laravel.Web.Session (
   SessionRecord (..),
@@ -513,15 +513,15 @@ extractMultipartCsrfToken boundary rawPrefix =
 multipartCsrfPeekLimit :: Int
 multipartCsrfPeekLimit = 65_536
 
-readMultipartPrefix :: Int -> IO ByteString -> IO [ByteString]
+readMultipartPrefix :: Int -> IO ByteString -> IO ([ByteString], Bool)
 readMultipartPrefix limit nextChunk = go 0 []
   where
     go seen acc
-      | seen >= limit = pure (reverse acc)
+      | seen >= limit = pure (reverse acc, False)
       | otherwise = do
           chunk <- nextChunk
           if BS.null chunk
-            then pure (reverse acc)
+            then pure (reverse acc, True)
             else go (seen + BS.length chunk) (chunk : acc)
 
 readAllChunks :: IO ByteString -> IO [ByteString]
@@ -595,7 +595,7 @@ verifyBrowserCsrfMiddleware cfg app req respond
               pure (tok, Wai.setRequestBodyChunks replayChunk r)
             Just ct | Just boundary <- extractMultipartBoundary ct -> do
               let origChunk = Wai.getRequestBodyChunk r
-              peeked <- readMultipartPrefix multipartCsrfPeekLimit origChunk
+              (peeked, hitEof) <- readMultipartPrefix multipartCsrfPeekLimit origChunk
               peekedRef <- newIORef peeked
               let replayStream = do
                     mChunk <- atomicModifyIORef' peekedRef $ \xs ->
@@ -604,7 +604,7 @@ verifyBrowserCsrfMiddleware cfg app req respond
                         (c : cs) -> (cs, Just c)
                     case mChunk of
                       Just c -> pure c
-                      Nothing -> origChunk
+                      Nothing -> if hitEof then pure BS.empty else origChunk
                   tok = extractMultipartCsrfToken boundary (BS.concat peeked)
               pure (tok, Wai.setRequestBodyChunks replayStream r)
             _ -> pure (Nothing, r)
@@ -724,12 +724,11 @@ data BodyLimitOverride = BodyLimitOverride
   }
 
 withRouteBodyLimits :: Int64 -> [BodyLimitOverride] -> Wai.Middleware
-withRouteBodyLimits defaultMax overrides app req respond =
-  let effectiveLimit =
-        case filter (\o -> o.bloMethod == Wai.requestMethod req && o.bloPathMatcher (Wai.pathInfo req)) overrides of
-          (matched : _) -> matched.bloMaxBytes
-          [] -> defaultMax
-   in withMaxRequestBody effectiveLimit app req respond
+withRouteBodyLimits defaultMax overrides =
+  withMaxRequestBodyPolicy $ \req ->
+    case filter (\o -> o.bloMethod == Wai.requestMethod req && o.bloPathMatcher (Wai.pathInfo req)) overrides of
+      (matched : _) -> matched.bloMaxBytes
+      [] -> defaultMax
 
 -- * Runtime secret-leakage audit
 
@@ -774,6 +773,8 @@ defaultSecretAuditConfig cfg =
               , "raw_token"
               , "private_key"
               , "secret_key"
+              , "object_key"
+              , "objectkey"
               ]
         , allowedExactKeys =
             Set.fromList
