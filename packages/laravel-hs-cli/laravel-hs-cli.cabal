@@ -36,20 +36,32 @@ library
   hs-source-dirs:  src
   exposed-modules:
     Laravel.Cli.Command
+    Laravel.Cli.Dev
     Laravel.Cli.Json
     Laravel.Cli.Project
+    Laravel.Cli.Tinker
   build-depends:
     , aeson                >= 2.2  && < 2.4
+    , async                >= 2.2  && < 2.3
     , base                 >= 4.18 && < 5
     , bytestring           >= 0.11 && < 0.13
+    , case-insensitive     >= 1.2  && < 1.3
     , containers           >= 0.6  && < 0.8
     , directory            >= 1.3  && < 1.5
     , filepath             >= 1.4  && < 1.6
+    , fsnotify             >= 0.4  && < 0.5
+    , http-types           >= 0.12 && < 0.13
     , laravel-hs-core      >= 0.1  && < 0.2
     , laravel-hs-inertia   >= 0.1  && < 0.2
+    , network              >= 3.2  && < 3.3
     , optparse-applicative >= 0.18 && < 0.20
     , process              >= 1.6  && < 1.7
+    , stm                  >= 2.5  && < 2.6
     , text                 >= 2.0  && < 2.2
+    , time                 >= 1.12 && < 1.16
+    , unix                 >= 2.8  && < 2.9
+    , wai                  >= 3.2  && < 3.3
+    , warp                 >= 3.3  && < 3.6
 
 executable laravel-hs
   import:         shared-opts
@@ -72,20 +84,25 @@ test-suite laravel-hs-cli-test
   main-is:        Main.hs
   other-modules:
     Laravel.Cli.CommandSpec
+    Laravel.Cli.DevSupervisorSpec
     Laravel.Cli.JsonSpec
     Laravel.Cli.ProjectSpec
-  ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
+    Laravel.Cli.TinkerSpec
+  build-tool-depends: laravel-hs-cli:laravel-hs
+  ghc-options:        -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:
-    , aeson           >= 2.2  && < 2.4
-    , base            >= 4.18 && < 5
-    , bytestring      >= 0.11 && < 0.13
-    , containers      >= 0.6  && < 0.8
-    , directory       >= 1.3  && < 1.5
-    , filepath        >= 1.4  && < 1.6
-    , hspec           >= 2.11 && < 2.13
+    , aeson              >= 2.2  && < 2.4
+    , base               >= 4.18 && < 5
+    , bytestring         >= 0.11 && < 0.13
+    , containers         >= 0.6  && < 0.8
+    , directory          >= 1.3  && < 1.5
+    , filepath           >= 1.4  && < 1.6
+    , hspec              >= 2.11 && < 2.13
+    , http-types         >= 0.12 && < 0.13
     , laravel-hs-cli
     , laravel-hs-core
     , laravel-hs-inertia
-    , process         >= 1.6  && < 1.7
-    , temporary       >= 1.3  && < 1.4
-    , text            >= 2.0  && < 2.2
+    , process            >= 1.6  && < 1.7
+    , temporary          >= 1.3  && < 1.4
+    , text               >= 2.0  && < 2.2
+    , wai                >= 3.2  && < 3.3

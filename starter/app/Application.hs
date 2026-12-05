@@ -9,22 +9,34 @@ module Application (
   starterExtensions,
   starterAppMounts,
   acquireStarterAppEnv,
+  buildStarterAppEnv,
   buildWaiApplication,
   mkStarterWaiApp,
+  starterDevHooks,
+  devReload,
+  devReloadJson,
+  devTriggerGc,
+  devShutdown,
+  withDevApp,
+  runTinker,
+  runTinkerTx,
 ) where
 
-import Config (StarterConfig (..))
+import Config (StarterConfig (..), loadStarterConfig)
 import Data.Aeson (Value, encode, object, (.=))
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Word (Word64)
 import Database.Persist (EntityDef)
 import Http.Controllers.Posts qualified as PostsController
 import Laravel.Config (
   AppEnvMode (Production),
   CoreConfig (..),
   ServerConfig (..),
+  computeConfigFingerprint,
+  renderConfigErrors,
   renderRedactedSummary,
  )
 import Laravel.Core.App (
@@ -39,11 +51,17 @@ import Laravel.Core.App (
   hoistWebMToHandler,
   mkRequestContext,
  )
+import Laravel.Core.Dev (
+  DevHooks (..),
+  ReloadOutcome,
+ )
+import Laravel.Core.Dev qualified as CoreDev
 import Laravel.Core.Lifecycle (
   ResourceScope,
   withMaxRequestBody,
   withRequestTimeout,
  )
+import Laravel.Data.Tx (TxM)
 import Laravel.Extension (
   Extension (..),
   ExtensionError,
@@ -149,24 +167,28 @@ healthRoutesMeta =
   , RouteMeta "GET" [Left "api", Left "health"] [] ["api", "health"] "api:json" Nothing Nothing Nothing
   ]
 
+buildStarterAppEnv :: AppResources -> IO AppEnv
+buildStarterAppEnv resources = do
+  storage <- localDiskStorage "storage/app"
+  let mailer = logCaptureMailer resources.logger
+  pure
+    AppEnv
+      { config = resources.coreConfig
+      , dbPool = resources.dbPool
+      , clock = systemClock
+      , logger = resources.logger
+      , mailer = mailer
+      , storage = storage
+      , sessionStore = resources.sessionStore
+      , shutdown = resources.shutdown
+      , assetVersion = resources.assetVersion
+      }
+
 acquireStarterAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
 acquireStarterAppEnv scope cfg = do
   resources <- acquireCoreResources scope cfg.core
   acquireExtensions starterExtensions cfg.core scope
-  storage <- localDiskStorage "storage/app"
-  let mailer = logCaptureMailer resources.logger
-      env =
-        AppEnv
-          { config = resources.coreConfig
-          , dbPool = resources.dbPool
-          , clock = systemClock
-          , logger = resources.logger
-          , mailer = mailer
-          , storage = storage
-          , sessionStore = resources.sessionStore
-          , shutdown = resources.shutdown
-          , assetVersion = resources.assetVersion
-          }
+  env <- buildStarterAppEnv resources
   logInfo env.logger Nothing (renderRedactedSummary cfg.core)
   pure env
 
@@ -246,3 +268,43 @@ buildWaiApplication env extensions appMounts = do
 
 mkStarterWaiApp :: AppEnv -> IO Wai.Application
 mkStarterWaiApp env = buildWaiApplication env starterExtensionList starterAppMounts
+
+starterDevHooks :: DevHooks
+starterDevHooks =
+  DevHooks
+    { devLoadCoreConfig = do
+        res <- loadStarterConfig starterExtensions
+        case res of
+          Right starterCfg -> pure starterCfg.core
+          Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    , devConfigFingerprint = computeConfigFingerprint
+    , devEntityDefs = allStarterEntityDefs
+    , devAcquireResources = \scope coreCfg -> do
+        resources <- acquireCoreResources scope coreCfg
+        acquireExtensions starterExtensions coreCfg scope
+        pure resources
+    , devBuildAppEnv = buildStarterAppEnv
+    , devBuildWaiApp = mkStarterWaiApp
+    , devDrainTimeoutUs = 5_000_000
+    }
+
+devReload :: IO ReloadOutcome
+devReload = CoreDev.devReload starterDevHooks
+
+devReloadJson :: IO ()
+devReloadJson = CoreDev.devReloadJson starterDevHooks
+
+devTriggerGc :: IO Word64
+devTriggerGc = CoreDev.devTriggerGc
+
+devShutdown :: IO ()
+devShutdown = CoreDev.devShutdown
+
+withDevApp :: (AppEnv -> IO a) -> IO a
+withDevApp = CoreDev.withDevApp starterDevHooks
+
+runTinker :: AppM a -> IO a
+runTinker = CoreDev.runTinker starterDevHooks
+
+runTinkerTx :: TxM a -> IO a
+runTinkerTx = CoreDev.runTinkerTx starterDevHooks

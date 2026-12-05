@@ -11,12 +11,16 @@ import { data } from '../.vitepress/stage-zero.data'
 Run the posts demo from a local copy of the Laravel Haskell repository. This Stage 0 spike lets you explore a small Haskell web app with Servant named routes, Inertia v3 + Vue 3 contracts, single-connection PostgreSQL transactions (`TxM`) with a durable background worker, and a supervised GHCi reload loop.
 
 ::: tip Stage 1 workspace at the repository root
-The Stage 1 multi-package Cabal monorepo now lives at the repository root (`packages/laravel-hs-{core,inertia,test,cli}` and `starter/`), while `spike/stage-0/` remains preserved intact for the Stage 0 walkthrough below. See [Packages and extensions](/guide/packages-and-extensions) for the root workspace commands, optional `cabal.project.drivers` isolation, and `laravel-hs` CLI usage, [Configuration and lifecycle](/guide/configuration-and-lifecycle) for typed environment validation, `Secret` redaction, `AppM`/`WebM`, and graceful `SIGTERM` draining, [Routing and contracts](/guide/routing-and-contracts) for cycle-free Servant named routes, `MountedWai`, typed Inertia `Page`/`PageRegistry`, `laravel-hs route:list [--json]`, and `laravel-hs contract:generate [--check]`, and [Data layer and PostgreSQL testing](/guide/data-and-testing) for `TxM`, query helpers, batch loaders, isolated PostgreSQL test fixtures (`TEST_DATABASE_URL`), N+1 assertions, factories, and idempotent seeders.
+The Stage 1 multi-package Cabal monorepo now lives at the repository root (`packages/laravel-hs-{core,inertia,test,cli}` and `starter/`), while `spike/stage-0/` remains preserved intact for the Stage 0 walkthrough below. See [Packages and extensions](/guide/packages-and-extensions) for the root workspace commands, optional `cabal.project.drivers` isolation, and `laravel-hs` CLI usage, [Configuration and lifecycle](/guide/configuration-and-lifecycle) for typed environment validation, `Secret` redaction, `AppM`/`WebM`, and graceful `SIGTERM` draining, [Routing and contracts](/guide/routing-and-contracts) for cycle-free Servant named routes, `MountedWai`, typed Inertia `Page`/`PageRegistry`, `laravel-hs route:list [--json]`, and `laravel-hs contract:generate [--check]`, [Data layer and PostgreSQL testing](/guide/data-and-testing) for `TxM`, query helpers, batch loaders, isolated PostgreSQL test fixtures (`TEST_DATABASE_URL`), N+1 assertions, factories, and idempotent seeders, and [CLI and dev workflow](/guide/cli-and-dev-workflow) for the supervised `laravel-hs dev --no-vite` GHCi reload server and `laravel-hs tinker`.
 
-From the repository root, run the full Stage 1 test suite against PostgreSQL 16 with:
+From the repository root, run the Stage 1 dev server, tinker REPL, or full test suite against PostgreSQL 16 with:
 
 ```sh
-export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
+export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
+export TEST_DATABASE_URL="$DATABASE_URL"
+
+cabal run exe:laravel-hs -- dev --no-vite --port 3000
+cabal run exe:laravel-hs -- tinker --eval 'Domain.Posts.mkPostTitle "Shipping Stage 1"'
 cabal test all --test-show-details=direct
 ```
 :::

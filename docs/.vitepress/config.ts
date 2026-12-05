@@ -38,6 +38,7 @@ export default defineConfig({
       { text: 'Config & lifecycle', link: '/guide/configuration-and-lifecycle' },
       { text: 'Routing & contracts', link: '/guide/routing-and-contracts' },
       { text: 'Data & testing', link: '/guide/data-and-testing' },
+      { text: 'CLI & dev workflow', link: '/guide/cli-and-dev-workflow' },
     ],
     sidebar: {
       '/guide/': [
@@ -49,6 +50,7 @@ export default defineConfig({
             { text: 'Configuration and lifecycle', link: '/guide/configuration-and-lifecycle' },
             { text: 'Routing and contracts', link: '/guide/routing-and-contracts' },
             { text: 'Data layer and PostgreSQL testing', link: '/guide/data-and-testing' },
+            { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
           ],
         },
       ],

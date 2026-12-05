@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Laravel.ConfigSpec qualified as ConfigSpec
+import Laravel.Core.DevSpec qualified as DevSpec
 import Laravel.DataHelpersSpec qualified as DataHelpersSpec
 import Laravel.ExtensionSpec qualified as ExtensionSpec
 import Laravel.LifecycleSpec qualified as LifecycleSpec
@@ -13,6 +14,7 @@ import Test.Hspec (hspec)
 main :: IO ()
 main = hspec $ do
   ConfigSpec.spec
+  DevSpec.spec
   DataHelpersSpec.spec
   ExtensionSpec.spec
   LifecycleSpec.spec

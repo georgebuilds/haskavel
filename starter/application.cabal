@@ -46,6 +46,7 @@ library
     Application
     Config
     Database.Seeders.Starter
+    Dev
     Domain.Posts
     Http.Controllers.Posts
     Http.Requests.StorePost

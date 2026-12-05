@@ -12,6 +12,12 @@ import Laravel.Cli.Command (
   CommandScope (..),
   formatCommandTable,
  )
+import Laravel.Cli.Dev (
+  DevOptions (..),
+  devUsageText,
+  parseDevOptions,
+  runDevCommand,
+ )
 import Laravel.Cli.Json (schemaVersion, writeCanonicalJson, writeCliJsonError)
 import Laravel.Cli.Project (
   ProjectContext (..),
@@ -19,6 +25,12 @@ import Laravel.Cli.Project (
   delegateToProjectCli,
   discoverProject,
   runProjectCliCaptureJson,
+ )
+import Laravel.Cli.Tinker (
+  TinkerOptions (..),
+  parseTinkerOptions,
+  runTinkerCommand,
+  tinkerUsageText,
  )
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
@@ -38,9 +50,19 @@ instance FromJSON ProjectListPayload where
 workspaceEntries :: [CommandListEntry]
 workspaceEntries =
   [ CommandListEntry
+      { entryName = "dev"
+      , entryScope = ScopeWorkspace
+      , entrySummary = "Run supervised GHCi reload server and Vite 6 HMR"
+      }
+  , CommandListEntry
       { entryName = "list"
       , entryScope = ScopeWorkspace
       , entrySummary = "List available workspace, project, and extension commands"
+      }
+  , CommandListEntry
+      { entryName = "tinker"
+      , entryScope = ScopeWorkspace
+      , entrySummary = "Start cabal repl over the project library with scoped DB helpers"
       }
   , CommandListEntry
       { entryName = "version"
@@ -78,6 +100,36 @@ runCli mProjectDir args =
         [] -> runList mProjectDir False
         ["--json"] -> runList mProjectDir True
         _ -> reportInvalidUsage ("Unsupported arguments for list: " <> T.unwords rest) ("--json" `elem` rest)
+    ("dev" : rest) ->
+      case parseDevOptions rest of
+        Left errMsg ->
+          reportInvalidUsage errMsg ("--json" `elem` rest)
+        Right opts
+          | opts.devHelp -> do
+              TIO.putStr devUsageText
+              pure ExitSuccess
+          | otherwise -> do
+              discovered <- discoverProject mProjectDir
+              case discovered of
+                Right ctx -> runDevCommand ctx opts
+                Left discErr -> do
+                  TIO.hPutStrLn stderr ("Project discovery failed: " <> renderDiscoveryError discErr)
+                  pure (ExitFailure 1)
+    ("tinker" : rest) ->
+      case parseTinkerOptions rest of
+        Left errMsg ->
+          reportInvalidUsage errMsg ("--json" `elem` rest)
+        Right opts
+          | opts.tinkerHelp -> do
+              TIO.putStr tinkerUsageText
+              pure ExitSuccess
+          | otherwise -> do
+              discovered <- discoverProject mProjectDir
+              case discovered of
+                Right ctx -> runTinkerCommand ctx opts
+                Left discErr -> do
+                  TIO.hPutStrLn stderr ("Project discovery failed: " <> renderDiscoveryError discErr)
+                  pure (ExitFailure 1)
     ("version" : rest) ->
       case rest of
         [] -> do
