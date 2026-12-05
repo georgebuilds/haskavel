@@ -37,6 +37,12 @@ import Laravel.Config (
 import Laravel.Core.App (AppEnv (..), runAppM, sessionConfigFromCore)
 import Laravel.Data.SchemaCheck (checkSchemaDrift)
 import Laravel.Inertia (hXInertia)
+import Laravel.Mail (
+  Mailable (..),
+  mkMailAddress,
+  mkMailRenderContext,
+  sendMailAfterCommit,
+ )
 import Laravel.Services (Clock (..), MailMessage (..))
 import Laravel.Test (
   GhcFixtureSpec (..),
@@ -67,7 +73,7 @@ import Laravel.Web.Session (
   sessionCookieName,
   sessionSetCookieHeadersFromHandle,
  )
-import Mail.Welcome (WelcomeMail (..), renderWelcomeMail, sendMailAfterCommit)
+import Mail.Welcome (WelcomeMail (..))
 import Models.Accounts (AuthTokenPurpose (..), insertAccountTx, issueAuthTokenTx)
 import Network.HTTP.Types (
   Header,
@@ -761,7 +767,16 @@ spec = do
         tok <- generateOpaqueToken
         emailAddr <- either (fail . show) pure (mkEmailAddress "rollback@example.test")
         dispName <- either (fail . show) pure (mkDisplayName "Rollback User")
-        let welcomeMsg = renderWelcomeMail (WelcomeMail "rollback@example.test" "Rollback User" "Test")
+        mailCtx <- either (fail . show) pure (mkMailRenderContext tenv.appEnv.config)
+        mailAddr <- either (fail . show) pure (mkMailAddress "rollback@example.test")
+        let welcomeMsg =
+              renderMailable
+                mailCtx
+                WelcomeMail
+                  { recipientAddress = mailAddr
+                  , recipientName = "Rollback User"
+                  , accountId = 99
+                  }
         rbRes <-
           runAppM tenv.appEnv . sendMailAfterCommit $ do
             ins <- insertAccountTx emailAddr dispName pwdHash now

@@ -5,5 +5,6 @@ database/*.sqlite-shm
 database/*.sqlite-journal
 database/*.migrate.lock
 storage/
+storage/mail-capture/
 public/build/
 node_modules/

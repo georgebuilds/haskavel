@@ -13,6 +13,8 @@ extra-source-files:
   .env.example
   database/migrations/*.sql
   database/migrations/sqlite/*.sql
+  resources/mail/*.hamlet
+  resources/mail/*.txt
   resources/views/auth/*.hamlet
   resources/views/layouts/*.hamlet
   resources/views/partials/*.hamlet
@@ -63,6 +65,8 @@ library
     Http.Requests.Attachment
     Http.Requests.Auth
     Http.Requests.StorePost
+    Mail.Layout
+    Mail.PostPublished
     Mail.ResetPassword
     Mail.VerifyEmail
     Mail.Welcome
@@ -148,6 +152,7 @@ test-suite application-test
     Feature.HtmlCompanionSpec
     Feature.InertiaProtocolSpec
     Feature.InertiaStarterSpec
+    Feature.MailSpec
     Feature.ManualOverrideSpec
     Feature.MigrationRunnerSpec
     Feature.RoutingAndMountSpec

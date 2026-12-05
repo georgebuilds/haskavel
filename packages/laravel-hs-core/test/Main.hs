@@ -8,6 +8,7 @@ import Laravel.Core.DevSpec qualified as DevSpec
 import Laravel.DataHelpersSpec qualified as DataHelpersSpec
 import Laravel.ExtensionSpec qualified as ExtensionSpec
 import Laravel.LifecycleSpec qualified as LifecycleSpec
+import Laravel.MailSpec qualified as MailSpec
 import Laravel.PolicySpec qualified as PolicySpec
 import Laravel.PreludeCompatSpec qualified as PreludeCompatSpec
 import Laravel.QualifiedImportsSpec qualified as QualifiedImportsSpec
@@ -30,6 +31,7 @@ main = hspec $ do
   DataHelpersSpec.spec
   ExtensionSpec.spec
   LifecycleSpec.spec
+  MailSpec.spec
   PolicySpec.spec
   PreludeCompatSpec.spec
   QualifiedImportsSpec.spec

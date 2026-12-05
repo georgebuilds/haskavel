@@ -59,6 +59,7 @@ validProdEnv =
     , "postgresql://prod_user:SuperSecretPass99@db.example.com:5432/app_prod?sslmode=require"
     )
   , ("SESSION_SECRET", "prod-unique-session-secret-key-with-plenty-of-entropy-1234567890")
+  , ("MAIL_FROM_ADDRESS", "noreply@app.example.com")
   ]
 
 spec :: Spec
@@ -149,6 +150,7 @@ spec = describe "Laravel.Config (C-01..C-06)" $ do
             , ("APP_BASE_URL", "https://app.example.com")
             , ("DATABASE_URL", "postgresql://u:p@db.example.com:5432/prod")
             , ("SESSION_SECRET", "too-short-secret")
+            , ("MAIL_FROM_ADDRESS", "noreply@app.example.com")
             ]
     case runEnvReader shortSecret decodeCoreConfig of
       Right _ -> expectationFailure "Expected InvalidEnvValue for short SESSION_SECRET"
@@ -163,6 +165,7 @@ spec = describe "Laravel.Config (C-01..C-06)" $ do
             , ("APP_BASE_URL", "https://app.example.com")
             , ("DATABASE_URL", "postgresql://u:p@db.example.com:5432/prod")
             , ("SESSION_SECRET", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+            , ("MAIL_FROM_ADDRESS", "noreply@app.example.com")
             ]
     case runEnvReader placeholderSecret decodeCoreConfig of
       Right _ -> expectationFailure "Expected UnsafeProductionDefault for placeholder SESSION_SECRET"
@@ -365,6 +368,7 @@ spec = describe "Laravel.Config (C-01..C-06)" $ do
           , ("DB_CONNECTION", "sqlite")
           , ("DB_DATABASE", "/var/lib/app/prod.sqlite")
           , ("SESSION_SECRET", "prod-unique-session-secret-key-with-plenty-of-entropy-1234567890")
+          , ("MAIL_FROM_ADDRESS", "noreply@app.example.com")
           ]
     -- Rejected without ALLOW_SQLITE_PRODUCTION=true
     case runEnvReader (configSourceFromList baseProdSqlite) decodeCoreConfig of
@@ -381,6 +385,7 @@ spec = describe "Laravel.Config (C-01..C-06)" $ do
           , ("DB_DATABASE", ":memory:")
           , ("ALLOW_SQLITE_PRODUCTION", "true")
           , ("SESSION_SECRET", "prod-unique-session-secret-key-with-plenty-of-entropy-1234567890")
+          , ("MAIL_FROM_ADDRESS", "noreply@app.example.com")
           ]
     case runEnvReader (configSourceFromList prodMemSqlite) decodeCoreConfig of
       Right _ -> expectationFailure "Expected UnsafeProductionDefault for :memory: in Production"

@@ -1,0 +1,7 @@
+Hello #{m.recipientName},
+
+Confirm your email address to activate your #{ctx.appName} account:
+@{MailRouteVerifyEmail m.verificationToken}
+
+This verification link expires at #{expiresIso}.
+If you did not create an account, you can ignore this email.

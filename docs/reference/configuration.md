@@ -38,6 +38,10 @@ Every error is reported together, with the key, the source (`process env`, `.env
 | `DB_POOL_IDLE_SECONDS` | seconds | `30` | `30` | `60` | At least `1` |
 | `DB_POOL_STRIPES` | integer | unset | unset | unset | Optional, `1` to `64` |
 | `LOG_LEVEL` | level | `debug` | `warn` | `info` | `debug`, `info`, `warn`, or `error` |
+| `MAIL_DRIVER` | driver | `capture` | `log` | `log` | `log` or `capture`; `capture` is refused in production with `UnsafeProductionDefault` |
+| `MAIL_FROM_ADDRESS` | email | `noreply@example.test` | same | **required** | Valid `local@domain.tld` without CRLF/NUL; production refuses missing or placeholder `noreply@example.test` |
+| `MAIL_FROM_NAME` | text | `APP_NAME` | same | same | Non-blank text without CRLF/NUL; defaults to `APP_NAME` |
+| `MAIL_CAPTURE_DIR` | path | `storage/mail-capture` | same | same | Path without NUL bytes or `..` traversal segments |
 
 Booleans accept `true`, `false`, `1`, `0`, `yes`, and `no`. Text keys with a default reject a present-but-blank value instead of silently using the default.
 
@@ -55,6 +59,8 @@ When `APP_ENV=production`, `decodeCoreConfig` refuses to boot with values that a
 | `DATABASE_URL` | Missing, or equal to the development placeholder `postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_dev` |
 | `SESSION_SECRET` | Missing, or equal to a known placeholder such as the built-in development key, the starter's example value, `changeme`, or `secret` |
 | `TRUSTED_PROXY_CIDRS` | Empty when `TRUST_PROXY_HEADERS=true` |
+| `MAIL_DRIVER` | Set to `capture` in production |
+| `MAIL_FROM_ADDRESS` | Missing, or equal to the placeholder `noreply@example.test` |
 
 The process prints every error to `stderr` and exits `2` before opening a socket or a database pool.
 
@@ -75,7 +81,7 @@ The process prints every error to `stderr` and exits `2` before opening a socket
 
 | Included in the fingerprint | Not included |
 | --- | --- |
-| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUSTED_PROXY_CIDRS`, `DATABASE_URL`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES` | `APP_NAME`, `LOG_LEVEL`, `TRUST_PROXY_HEADERS`, and application keys such as `POSTS_PER_PAGE` |
+| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUSTED_PROXY_CIDRS`, `DATABASE_URL`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES`, `MAIL_DRIVER`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `MAIL_CAPTURE_DIR` | `APP_NAME`, `LOG_LEVEL`, `TRUST_PROXY_HEADERS`, and application keys such as `POSTS_PER_PAGE` |
 
 Changing a key in the right-hand column takes effect on the next compatible reload without rebuilding the pool.
 

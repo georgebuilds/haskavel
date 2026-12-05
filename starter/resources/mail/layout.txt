@@ -1,0 +1,4 @@
+#{innerBodyText}
+
+Sent by #{appTitle}.
+Open application: @{MailRoutePostsIndex}

@@ -11,7 +11,7 @@ import { data } from '../.vitepress/workspace.data'
 Laravel Haskell is an MIT-licensed, Laravel-inspired web framework for Haskell. New applications created with `laravel-hs new` default to a zero-config local SQLite database (`database/database.sqlite`) with vendored `persistent-sqlite`, so you can scaffold, migrate, run tests, and boot the live reload loop with zero Docker containers and zero external database servers. PostgreSQL 16 remains first-class for staging, CI, and production via `--db postgres` or a `.env` change.
 
 ::: info Project status
-Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped) and **Stage 2 Squares 2.1 and 2.7** (accounts, Argon2id password hashing, database-backed sessions, login throttling, starter auth flows, and the lightweight SQLite zero-config dev profile). Remaining Stage 2 and Stage 3 squares (shared validation DSL, resource policies, uploads, full mail capture UI, durable queue workers, and production drivers) are in progress. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
+Laravel Haskell has completed **Stage 1** (`7 / 7` squares shipped) and **Stage 2 Squares 2.1, 2.2, 2.3, 2.4, 2.5, and 2.7** (accounts, sessions, applicative validation and `Patch` updates, type-level route policies and browser security defaults, streaming uploads and local storage, typed mail with local capture and `/_dev/mail`, plus the lightweight SQLite zero-config dev profile). Remaining Stage 2 docs publishing (`2.6`) and Stage 3 operational capabilities (durable queue workers and production drivers) are queued next. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
 :::
 
 ## Quick start: four commands, zero Docker (SQLite default)
@@ -146,7 +146,7 @@ curl -i http://127.0.0.1:3000/api/auth/me
 # HTTP/1.1 401 Unauthorized -> {"error":"Authentication required."}
 ```
 
-Visit `http://127.0.0.1:3000/register` (or `http://127.0.0.1:3000/html/register`) to create an account, or seed the development accounts (`editor@example.test` and `author@example.test`, both using development-only password `laravel-hs-dev-password` with verified emails) via `Database.Seeders.Starter.runStarterSeeders` in `laravel-hs tinker`. See [Authentication and sessions](/guide/authentication-and-sessions) for Argon2id defaults, session rotation, and login throttling.
+Visit `http://127.0.0.1:3000/register` (or `http://127.0.0.1:3000/html/register`) to create an account, or seed the development accounts (`editor@example.test` and `author@example.test`, both using development-only password `laravel-hs-dev-password` with verified emails) via `Database.Seeders.Starter.runStarterSeeders` in `laravel-hs tinker`. In development mode, outgoing welcome, verification, and password-reset emails are captured atomically under `storage/mail-capture/` and can be inspected at `http://127.0.0.1:3000/_dev/mail` without running an SMTP server. See [Authentication and sessions](/guide/authentication-and-sessions) and [Typed mail and local capture](/guide/mail-and-capture).
 
 ## Build and serve the frontend assets
 
@@ -227,4 +227,5 @@ See [CLI and dev workflow](/guide/cli-and-dev-workflow) for all generator flags 
 - Read [AppM, WebM, and TxM](/concepts/appm-webm-txm) before writing your first handler.
 - Read [Migrations and schema drift](/guide/migrations) to apply SQL migrations, draft DDL from Persistent models, and gate pull requests with `migrate:check-drift`.
 - Read [Authentication and sessions](/guide/authentication-and-sessions) for Argon2id password hashing, sessions, single-use tokens, and login throttling.
+- Read [Typed mail and local capture](/guide/mail-and-capture) to author Hamlet + plain-text `Mailable` emails, inspect `storage/mail-capture/` and `/_dev/mail`, and hand off mail safely outside `TxM`.
 - Coming from Laravel? Start with [Laravel to Haskell](/concepts/laravel-to-haskell).

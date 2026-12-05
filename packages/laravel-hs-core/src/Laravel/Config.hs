@@ -33,6 +33,9 @@ module Laravel.Config (
   SessionDriver (..),
   AuthConfig (..),
   defaultAuthConfig,
+  MailDriverMode (..),
+  MailConfig (..),
+  defaultMailConfig,
   CoreConfig (..),
   ConfigFingerprint (..),
   defaultCoreConfig,
@@ -51,7 +54,7 @@ import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
-import Data.Char (isDigit, isHexDigit, isSpace)
+import Data.Char (isDigit, isHexDigit, isSpace, ord)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -666,6 +669,38 @@ defaultAuthConfig mode =
     , resetTokenTtl = 3600
     }
 
+data MailDriverMode
+  = MailLog
+  | MailCaptureDir !FilePath
+  deriving stock (Eq, Show)
+
+data MailConfig = MailConfig
+  { mailDriver :: !MailDriverMode
+  , mailFromAddress :: !Text
+  , mailFromName :: !Text
+  , mailCaptureDir :: !FilePath
+  }
+  deriving stock (Eq, Show)
+
+defaultMailCaptureDir :: FilePath
+defaultMailCaptureDir = "storage/mail-capture"
+
+defaultMailFromAddress :: Text
+defaultMailFromAddress = "noreply@example.test"
+
+defaultMailConfig :: AppEnvMode -> MailConfig
+defaultMailConfig mode =
+  MailConfig
+    { mailDriver =
+        case mode of
+          Development -> MailCaptureDir defaultMailCaptureDir
+          Test -> MailLog
+          Production -> MailLog
+    , mailFromAddress = defaultMailFromAddress
+    , mailFromName = "Laravel Haskell"
+    , mailCaptureDir = defaultMailCaptureDir
+    }
+
 data CoreConfig = CoreConfig
   { appEnv :: !AppEnvMode
   , appName :: !Text
@@ -680,6 +715,7 @@ data CoreConfig = CoreConfig
   , pool :: !PoolConfig
   , logLevel :: !LogLevel
   , auth :: !AuthConfig
+  , mail :: !MailConfig
   }
   deriving stock (Show)
 
@@ -731,6 +767,7 @@ defaultCoreConfig =
           }
     , logLevel = LogDebug
     , auth = defaultAuthConfig Development
+    , mail = defaultMailConfig Development
     }
 
 decodeCoreConfig :: EnvReader CoreConfig
@@ -767,7 +804,7 @@ decodeAppEnv src =
 decodeCoreFields :: AppEnvMode -> EnvReader CoreConfig
 decodeCoreFields mode = EnvReader $ \src ->
   let effectiveDialect = inferDialectForDefaults src
-      buildCore name baseUrl srv (dialect, dbUrl, busyMs, allowSqliteProd) sessSec assetVer poolCfg lvl authCfg =
+      buildCore name baseUrl srv (dialect, dbUrl, busyMs, allowSqliteProd) sessSec assetVer poolCfg lvl authCfg mailCfg =
         CoreConfig
           { appEnv = mode
           , appName = name
@@ -782,6 +819,10 @@ decodeCoreFields mode = EnvReader $ \src ->
           , pool = poolCfg
           , logLevel = lvl
           , auth = authCfg
+          , mail =
+              if T.null mailCfg.mailFromName
+                then mailCfg {mailFromName = name}
+                else mailCfg
           }
    in runEnvReader src $
         buildCore
@@ -794,6 +835,7 @@ decodeCoreFields mode = EnvReader $ \src ->
           <*> decodePoolConfig mode effectiveDialect
           <*> decodeLogLevel mode
           <*> decodeAuthConfig mode
+          <*> decodeMailConfig mode
 
 inferDialectForDefaults :: ConfigSource -> DbDialect
 inferDialectForDefaults src =
@@ -1669,6 +1711,209 @@ decodeMinSeconds key minSecs fallback = EnvReader $ \src ->
                     False
                 )
 
+decodeMailConfig :: AppEnvMode -> EnvReader MailConfig
+decodeMailConfig mode = EnvReader $ \src ->
+  let dirRes = runEnvReader src decodeMailCaptureDir
+      effectiveDir = either (const defaultMailCaptureDir) id dirRes
+      drvRes = runEnvReader src (decodeMailDriver mode effectiveDir)
+      fromAddrRes = runEnvReader src (decodeMailFromAddress mode)
+      fromNameRes = runEnvReader src decodeMailFromName
+      allErrs =
+        either id (const []) dirRes
+          <> either id (const []) drvRes
+          <> either id (const []) fromAddrRes
+          <> either id (const []) fromNameRes
+   in case (drvRes, fromAddrRes, fromNameRes, dirRes) of
+        (Right drv, Right fromAddr, Right fromName, Right captureDir)
+          | null allErrs ->
+              Right
+                MailConfig
+                  { mailDriver = drv
+                  , mailFromAddress = fromAddr
+                  , mailFromName = fromName
+                  , mailCaptureDir = captureDir
+                  }
+        _ -> Left allErrs
+
+hasMailControlChar :: Text -> Bool
+hasMailControlChar = T.any (\c -> let code = ord c in code < 0x20 || code == 0x7f)
+
+decodeMailCaptureDir :: EnvReader FilePath
+decodeMailCaptureDir = EnvReader $ \src ->
+  case src.lookupConfigKey "MAIL_CAPTURE_DIR" of
+    Nothing -> Right defaultMailCaptureDir
+    Just (kind, raw)
+      | hasMailControlChar raw ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "MAIL_CAPTURE_DIR"
+                kind
+                "relative or absolute directory path without control characters or '..'"
+                "MAIL_CAPTURE_DIR must not contain NUL bytes or control characters"
+                False
+            )
+      | otherwise ->
+          let trimmed = T.strip raw
+              segments = T.split (\c -> c == '/' || c == '\\') trimmed
+           in if T.null trimmed
+                then
+                  Left
+                    ( mkErr
+                        InvalidEnvValue
+                        "MAIL_CAPTURE_DIR"
+                        kind
+                        "non-blank directory path"
+                        "MAIL_CAPTURE_DIR must not be blank"
+                        False
+                    )
+                else
+                  if any (== "..") segments
+                    then
+                      Left
+                        ( mkErr
+                            InvalidEnvValue
+                            "MAIL_CAPTURE_DIR"
+                            kind
+                            "directory path without '..' traversal segments"
+                            "MAIL_CAPTURE_DIR must not contain '..' path traversal segments"
+                            False
+                        )
+                    else Right (T.unpack trimmed)
+
+decodeMailDriver :: AppEnvMode -> FilePath -> EnvReader MailDriverMode
+decodeMailDriver mode captureDir = EnvReader $ \src ->
+  case src.lookupConfigKey "MAIL_DRIVER" of
+    Nothing ->
+      case mode of
+        Development -> Right (MailCaptureDir captureDir)
+        Test -> Right MailLog
+        Production -> Right MailLog
+    Just (kind, raw) ->
+      case T.toLower (T.strip raw) of
+        "log" -> Right MailLog
+        "capture"
+          | mode == Production ->
+              Left
+                ( mkErr
+                    UnsafeProductionDefault
+                    "MAIL_DRIVER"
+                    kind
+                    "log in Production (or a production transport driver)"
+                    "MAIL_DRIVER=capture is forbidden in Production so user emails are not written to local disk"
+                    False
+                )
+          | otherwise -> Right (MailCaptureDir captureDir)
+        other ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "MAIL_DRIVER"
+                kind
+                "log | capture"
+                ("Unknown MAIL_DRIVER value: " <> T.pack (show other))
+                False
+            )
+
+decodeMailFromAddress :: AppEnvMode -> EnvReader Text
+decodeMailFromAddress mode = EnvReader $ \src ->
+  case src.lookupConfigKey "MAIL_FROM_ADDRESS" of
+    Nothing ->
+      case mode of
+        Production ->
+          Left
+            ( mkErr
+                UnsafeProductionDefault
+                "MAIL_FROM_ADDRESS"
+                SourceDefault
+                "valid non-placeholder sender email address"
+                "MAIL_FROM_ADDRESS must be explicitly configured in Production (placeholder defaults are forbidden)"
+                False
+            )
+        _ -> Right defaultMailFromAddress
+    Just (kind, raw)
+      | hasMailControlChar raw ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "MAIL_FROM_ADDRESS"
+                kind
+                "valid email address without CRLF, NUL, or control characters"
+                "MAIL_FROM_ADDRESS must not contain CRLF, NUL, or control characters"
+                False
+            )
+      | otherwise ->
+          let trimmed = T.strip raw
+           in if not (isValidConfigEmail trimmed)
+                then
+                  Left
+                    ( mkErr
+                        InvalidEnvValue
+                        "MAIL_FROM_ADDRESS"
+                        kind
+                        "valid email address (local@domain.tld)"
+                        ("Invalid MAIL_FROM_ADDRESS: " <> T.pack (show trimmed))
+                        False
+                    )
+                else
+                  if mode == Production && T.toLower trimmed == defaultMailFromAddress
+                    then
+                      Left
+                        ( mkErr
+                            UnsafeProductionDefault
+                            "MAIL_FROM_ADDRESS"
+                            kind
+                            "production sender email address (not noreply@example.test)"
+                            "Refusing to boot Production with placeholder MAIL_FROM_ADDRESS"
+                            False
+                        )
+                    else Right trimmed
+
+isValidConfigEmail :: Text -> Bool
+isValidConfigEmail addr =
+  not (T.null addr)
+    && T.length addr <= 254
+    && not (T.any isSpace addr)
+    && not (T.any (\c -> c == '<' || c == '>') addr)
+    && case T.splitOn "@" addr of
+      [localPart, domainPart] ->
+        not (T.null localPart)
+          && T.length localPart <= 64
+          && not (T.null domainPart)
+          && "." `T.isInfixOf` domainPart
+          && all (not . T.null) (T.splitOn "." domainPart)
+      _ -> False
+
+decodeMailFromName :: EnvReader Text
+decodeMailFromName = EnvReader $ \src ->
+  case src.lookupConfigKey "MAIL_FROM_NAME" of
+    Nothing -> Right ""
+    Just (kind, raw)
+      | hasMailControlChar raw ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "MAIL_FROM_NAME"
+                kind
+                "non-blank display name without CRLF, NUL, or control characters"
+                "MAIL_FROM_NAME must not contain CRLF, NUL, or control characters"
+                False
+            )
+      | otherwise ->
+          let trimmed = T.strip raw
+           in if T.null trimmed
+                then
+                  Left
+                    ( mkErr
+                        InvalidEnvValue
+                        "MAIL_FROM_NAME"
+                        kind
+                        "non-blank display name"
+                        "MAIL_FROM_NAME must not be blank"
+                        False
+                    )
+                else Right trimmed
+
 loadCoreConfig :: Maybe FilePath -> IO (Either [ConfigError] CoreConfig)
 loadCoreConfig mEnvPath = do
   srcResult <- loadConfigSource mEnvPath
@@ -1707,6 +1952,10 @@ computeConfigFingerprint cfg =
           , BS8.pack (show cfg.pool.idleSeconds)
           , BS8.pack (show cfg.pool.stripeCount)
           , BS8.pack (show cfg.auth)
+          , BS8.pack (show cfg.mail.mailDriver)
+          , TE.encodeUtf8 cfg.mail.mailFromAddress
+          , TE.encodeUtf8 cfg.mail.mailFromName
+          , BS8.pack cfg.mail.mailCaptureDir
           ]
    in ConfigFingerprint (convertToBase Base16 (hashWith SHA256 raw))
 
@@ -1762,5 +2011,9 @@ renderRedactedSummary cfg =
     , "  sessionSecret:   <REDACTED>"
     , "  dbPoolMax:       " <> T.pack (show cfg.pool.maxConnections)
     , "  sessionDriver:   " <> T.pack (show cfg.auth.sessionDriver)
+    , "  mailDriver:      " <> T.pack (show cfg.mail.mailDriver)
+    , "  mailFromAddress: " <> cfg.mail.mailFromAddress
+    , "  mailFromName:    " <> cfg.mail.mailFromName
+    , "  mailCaptureDir:  " <> T.pack cfg.mail.mailCaptureDir
     , "  logLevel:        " <> T.pack (show cfg.logLevel)
     ]

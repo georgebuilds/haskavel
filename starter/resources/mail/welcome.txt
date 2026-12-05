@@ -1,0 +1,4 @@
+Hello #{m.recipientName},
+
+Welcome to #{ctx.appName}. Your account is ready and you can start drafting and collaborating right away:
+@{MailRoutePostsIndex}

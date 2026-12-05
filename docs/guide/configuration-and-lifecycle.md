@@ -50,8 +50,12 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 | `AUTH_LOGIN_WINDOW_SECONDS` | `auth.loginWindowSeconds` | `900` | Seconds `>= 10`. |
 | `AUTH_VERIFY_TOKEN_TTL_MINUTES` | `auth.verifyTokenTtl` | `60` | Integer in `5..1440`. |
 | `AUTH_RESET_TOKEN_TTL_MINUTES` | `auth.resetTokenTtl` | `60` | Integer in `5..1440`. |
+| `MAIL_DRIVER` | `mail.mailDriver` | `capture` (dev) / `log` (test) | Defaults to `log`; setting `capture` fails startup with `UnsafeProductionDefault`. |
+| `MAIL_FROM_ADDRESS` | `mail.mailFromAddress` | `"noreply@example.test"` | Required non-placeholder address; omitting or reusing `"noreply@example.test"` fails with `UnsafeProductionDefault`. Rejects CRLF/NUL in all modes. |
+| `MAIL_FROM_NAME` | `mail.mailFromName` | Falls back to `APP_NAME` | Falls back to `APP_NAME`; rejects blank text and CRLF/NUL characters. |
+| `MAIL_CAPTURE_DIR` | `mail.mailCaptureDir` | `"storage/mail-capture"` | Validated against NUL bytes and `..` traversal segments; unused unless `MAIL_DRIVER=capture`. |
 
-`computeConfigFingerprint` hashes all resource-affecting fields (including pool settings, trusted proxy CIDRs, database URL, and session secret) with SHA-256 Base16 via `crypton`, while `renderRedactedSummary` prints a safe startup banner with credentials masked.
+`computeConfigFingerprint` hashes all resource-affecting fields (including pool settings, trusted proxy CIDRs, database URL, session secret, and mail settings) with SHA-256 Base16 via `crypton`, while `renderRedactedSummary` prints a safe startup banner with credentials masked.
 
 ## `Secret` and `DatabaseUrl` protection
 
@@ -67,7 +71,7 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 Business actions run in `AppM` (`ReaderT AppEnv IO`) and HTTP handlers run in `WebM` (`ReaderT RequestContext AppM`) without a string-keyed service container or ambient task-local state:
 
 - `AppEnv` holds immutable capability records (`Clock`, `Logger`, `Mailer`, `Storage`) alongside `CoreConfig`, `Maybe (Pool SqlBackend)`, `SessionStore`, and `ShutdownHandle`.
-- `Laravel.Services` provides default runtime constructors: `systemClock`, `stderrJsonLogger`, `noopLogger`, `logCaptureMailer`, and `localDiskStorage`, plus `mkObjectKey` which rejects empty keys, absolute paths, `..` traversal segments, backslashes, and NUL bytes.
+- `Laravel.Services` provides default runtime constructors: `systemClock`, `stderrJsonLogger`, `noopLogger`, `logCaptureMailer`, and `localDiskStorage`, plus `mkObjectKey` which rejects empty keys, absolute paths, `..` traversal segments, backslashes, and NUL bytes. `Laravel.Mail` adds `fileCaptureMailer`, `mailerFromConfig`, and the development-only `/_dev/mail` preview mount (see [Typed mail and local capture](/guide/mail-and-capture)).
 - `hoistAppMToHandler` and `hoistWebMToHandler` map synchronous `AppHttpError` values (`NotFoundError`, `ValidationError`, `UnauthorizedError`, `ForbiddenError`, `ConflictError`, `RequestTimeoutError`, `PayloadTooLargeError`) to JSON Servant `ServerError` responses while letting `SomeAsyncException` propagate unmodified.
 - `Laravel.Test` supplies deterministic STM-backed fakes (`FakeClock`, `CapturingLogger`, `CapturingMailer`, `InMemoryStorage`), `mkTestAppEnv`, and `mkTestRequestContext` so tests run in process without PostgreSQL or network access.
 

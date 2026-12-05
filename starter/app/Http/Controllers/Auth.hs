@@ -42,7 +42,6 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
-import Data.Text qualified as T
 import Data.Time (NominalDiffTime, addUTCTime)
 import Database.Persist (Entity (..), get)
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
@@ -83,6 +82,7 @@ import Laravel.Auth (Principal (..))
 import Laravel.Auth.Password (PasswordHasher (..))
 import Laravel.Auth.Throttle (LoginThrottle (..), ThrottleDecision (..))
 import Laravel.Auth.Tokens (
+  TokenHash (..),
   exposeOpaqueToken,
   generateOpaqueToken,
   hashOpaqueToken,
@@ -113,6 +113,12 @@ import Laravel.Core.App (
  )
 import Laravel.Data (runSql, transaction, transaction_)
 import Laravel.Inertia (BrowserAction, Page, page, redirectSeeOther)
+import Laravel.Mail (
+  Mailable (..),
+  mkMailAddress,
+  mkMailRenderContext,
+  sendMailAfterCommit,
+ )
 import Laravel.Services (Clock (..))
 import Laravel.Views (
   HtmlResponse,
@@ -133,9 +139,9 @@ import Laravel.Web.Session (
   rotateHandleSession,
   sessionSetCookieHeadersFromHandle,
  )
-import Mail.ResetPassword (ResetPasswordMail (..), renderResetPasswordMail)
-import Mail.VerifyEmail (VerifyEmailMail (..), renderVerifyEmailMail)
-import Mail.Welcome (WelcomeMail (..), renderWelcomeMail, sendMailAfterCommit)
+import Mail.ResetPassword (ResetPasswordMail (..))
+import Mail.VerifyEmail (VerifyEmailMail (..))
+import Mail.Welcome (WelcomeMail (..))
 import Models.Accounts (
   AccountRecord (..),
   AccountRecordId,
@@ -187,13 +193,6 @@ neutralThrottleMessage = "Too many login attempts. Please try again later."
 neutralForgotNotice :: Text
 neutralForgotNotice =
   "If an account matches that email address, we have sent a password reset link."
-
-buildAbsoluteUrl :: CoreConfig -> Text -> Text
-buildAbsoluteUrl cfg relPath =
-  T.dropWhileEnd (== '/') cfg.appBaseUrl <> relPath
-
-ttlMinutes :: NominalDiffTime -> Int
-ttlMinutes dt = max 1 (round (dt / 60))
 
 flatFieldErrors :: FlashBag -> Map Text Text
 flatFieldErrors bag =
@@ -258,9 +257,11 @@ executeLoginAttempt vl = do
           pure LoginInvalidCredentials
 
 executeRegistration ::
-  Bool -> ValidatedRegister -> WebM (Either RegisterAccountError AccountRecordId)
-executeRegistration isHtml vr = do
+  ValidatedRegister -> WebM (Either RegisterAccountError AccountRecordId)
+executeRegistration vr = do
   env <- askAppEnv
+  mailCtx <- either (liftIO . throwIO) pure (mkMailRenderContext env.config)
+  recipientAddr <- either (liftIO . throwIO) pure (mkMailAddress (unEmailAddress vr.validEmail))
   now <- liftIO env.clock.nowUtc
   hashRes <- liftIO (env.passwordHasher.hashPassword (unPlainPassword vr.validPassword))
   pwdHash <- case hashRes of
@@ -270,24 +271,15 @@ executeRegistration isHtml vr = do
   let tokHash = hashOpaqueToken rawToken
       ttl = env.config.auth.verifyTokenTtl
       expiresAt = addUTCTime ttl now
-      verifyRelPath =
-        if isHtml
-          then webLinks.htmlAuth.verifyConsume (exposeOpaqueToken rawToken)
-          else webLinks.auth.verifyConsume (exposeOpaqueToken rawToken)
       verifyMail =
-        renderVerifyEmailMail
+        renderMailable
+          mailCtx
           VerifyEmailMail
-            { recipientEmail = unEmailAddress vr.validEmail
+            { recipientAddress = recipientAddr
             , recipientName = unDisplayName vr.validDisplayName
-            , verificationUrl = buildAbsoluteUrl env.config verifyRelPath
-            , expiresInMinutes = ttlMinutes ttl
-            }
-      welcomeMail =
-        renderWelcomeMail
-          WelcomeMail
-            { recipientEmail = unEmailAddress vr.validEmail
-            , recipientName = unDisplayName vr.validDisplayName
-            , appName = env.config.appName
+            , verificationToken = exposeOpaqueToken rawToken
+            , expiresAt = expiresAt
+            , tokenId = tokHash.unTokenHash
             }
   liftApp . sendMailAfterCommit $ do
     insRes <- insertAccountTx vr.validEmail vr.validDisplayName pwdHash now
@@ -295,36 +287,46 @@ executeRegistration isHtml vr = do
       Left EmailAlreadyTaken -> pure (Left EmailAlreadyTaken)
       Right acctId -> do
         issueAuthTokenTx acctId PurposeEmailVerification tokHash expiresAt now
+        let welcomeMail =
+              renderMailable
+                mailCtx
+                WelcomeMail
+                  { recipientAddress = recipientAddr
+                  , recipientName = unDisplayName vr.validDisplayName
+                  , accountId = fromSqlKey acctId
+                  }
         pure (Right (acctId, [verifyMail, welcomeMail]))
 
-executeForgotPassword :: Bool -> Text -> WebM ()
-executeForgotPassword isHtml normEmail = do
+executeForgotPassword :: Text -> WebM ()
+executeForgotPassword normEmail = do
   env <- askAppEnv
+  mailCtx <- either (liftIO . throwIO) pure (mkMailRenderContext env.config)
   now <- liftIO env.clock.nowUtc
   rawToken <- liftIO generateOpaqueToken
   let tokHash = hashOpaqueToken rawToken
       ttl = env.config.auth.resetTokenTtl
       expiresAt = addUTCTime ttl now
-      resetRelPath =
-        if isHtml
-          then webLinks.htmlAuth.resetPage (exposeOpaqueToken rawToken)
-          else webLinks.auth.resetPage (exposeOpaqueToken rawToken)
   _ <-
     liftApp . sendMailAfterCommit $ do
       mAcct <- runSql (findAccountByEmail normEmail)
       case mAcct of
         Nothing -> pure (Right @() ((), []))
-        Just (Entity acctId acctRec) -> do
-          issueAuthTokenTx acctId PurposePasswordReset tokHash expiresAt now
-          let mailMsg =
-                renderResetPasswordMail
-                  ResetPasswordMail
-                    { recipientEmail = accountRecordEmail acctRec
-                    , recipientName = accountRecordDisplayName acctRec
-                    , resetUrl = buildAbsoluteUrl env.config resetRelPath
-                    , expiresInMinutes = ttlMinutes ttl
-                    }
-          pure (Right ((), [mailMsg]))
+        Just (Entity acctId acctRec) ->
+          case mkMailAddress (accountRecordEmail acctRec) of
+            Left _ -> pure (Right @() ((), []))
+            Right recipientAddr -> do
+              issueAuthTokenTx acctId PurposePasswordReset tokHash expiresAt now
+              let mailMsg =
+                    renderMailable
+                      mailCtx
+                      ResetPasswordMail
+                        { recipientAddress = recipientAddr
+                        , recipientName = accountRecordDisplayName acctRec
+                        , resetToken = exposeOpaqueToken rawToken
+                        , expiresAt = expiresAt
+                        , requestId = tokHash.unTokenHash
+                        }
+              pure (Right ((), [mailMsg]))
   pure ()
 
 executeResetPassword :: ValidatedReset -> WebM Bool
@@ -347,12 +349,13 @@ executeResetPassword vr = do
           pure (Right acctId)
   pure (either (const False) (const True) res)
 
-executeResendVerification :: Bool -> Principal -> WebM Bool
-executeResendVerification isHtml principal =
+executeResendVerification :: Principal -> WebM Bool
+executeResendVerification principal =
   case principal.principalAccountId of
     Nothing -> pure False
     Just acctInt -> do
       env <- askAppEnv
+      mailCtx <- either (liftIO . throwIO) pure (mkMailRenderContext env.config)
       now <- liftIO env.clock.nowUtc
       rawToken <- liftIO generateOpaqueToken
       let acctId :: AccountRecordId
@@ -360,10 +363,6 @@ executeResendVerification isHtml principal =
           tokHash = hashOpaqueToken rawToken
           ttl = env.config.auth.verifyTokenTtl
           expiresAt = addUTCTime ttl now
-          verifyRelPath =
-            if isHtml
-              then webLinks.htmlAuth.verifyConsume (exposeOpaqueToken rawToken)
-              else webLinks.auth.verifyConsume (exposeOpaqueToken rawToken)
       res <-
         liftApp . sendMailAfterCommit $ do
           mRec <- runSql (get acctId)
@@ -372,17 +371,22 @@ executeResendVerification isHtml principal =
             Just rec ->
               case accountRecordEmailVerifiedAt rec of
                 Just _ -> pure (Right (False, []))
-                Nothing -> do
-                  issueAuthTokenTx acctId PurposeEmailVerification tokHash expiresAt now
-                  let msg =
-                        renderVerifyEmailMail
-                          VerifyEmailMail
-                            { recipientEmail = accountRecordEmail rec
-                            , recipientName = accountRecordDisplayName rec
-                            , verificationUrl = buildAbsoluteUrl env.config verifyRelPath
-                            , expiresInMinutes = ttlMinutes ttl
-                            }
-                  pure (Right (True, [msg]))
+                Nothing ->
+                  case mkMailAddress (accountRecordEmail rec) of
+                    Left _ -> pure (Left ())
+                    Right recipientAddr -> do
+                      issueAuthTokenTx acctId PurposeEmailVerification tokHash expiresAt now
+                      let msg =
+                            renderMailable
+                              mailCtx
+                              VerifyEmailMail
+                                { recipientAddress = recipientAddr
+                                , recipientName = accountRecordDisplayName rec
+                                , verificationToken = exposeOpaqueToken rawToken
+                                , expiresAt = expiresAt
+                                , tokenId = tokHash.unTokenHash
+                                }
+                      pure (Right (True, [msg]))
       pure (either (const False) id res)
 
 -- * Inertia / Vue 3 WebM handlers
@@ -448,7 +452,7 @@ submitRegister rawInput = do
         )
       redirectSeeOther webLinks.auth.registerPage
     Right vr -> do
-      regRes <- executeRegistration False vr
+      regRes <- executeRegistration vr
       case regRes of
         Left EmailAlreadyTaken -> do
           flashErrors (Map.singleton "email" "An account with this email already exists.")
@@ -518,7 +522,7 @@ consumeVerifyEmail rawToken = do
 resendVerifyEmail :: EmptyBody -> WebM BrowserAction
 resendVerifyEmail _ = do
   principal <- requireAuthenticatedBrowser webLinks.auth.loginPage
-  sent <- executeResendVerification False principal
+  sent <- executeResendVerification principal
   if sent
     then do
       flashNotice "A fresh verification link has been sent to your email address."
@@ -546,7 +550,7 @@ submitForgotPassword rawInput = do
       flashOldInput (Map.singleton "email" rawInput.email)
       redirectSeeOther webLinks.auth.forgotPage
     Right validEmail -> do
-      executeForgotPassword False (unEmailAddress validEmail)
+      executeForgotPassword (unEmailAddress validEmail)
       flashNotice neutralForgotNotice
       redirectSeeOther webLinks.auth.forgotPage
 
@@ -718,7 +722,7 @@ htmlSubmitRegister viewRt = do
         else case validateRegisterInput rawInput of
           Left fieldErrs -> htmlRegisterError viewRt rawInput fieldErrs
           Right vr -> do
-            regRes <- executeRegistration True vr
+            regRes <- executeRegistration vr
             case regRes of
               Left EmailAlreadyTaken ->
                 htmlRegisterError
@@ -854,7 +858,7 @@ htmlResendVerifyEmail = do
           cookies <- currentCookieHeaders
           pure (htmlCsrfFailure cookies)
         else do
-          sent <- executeResendVerification True principal
+          sent <- executeResendVerification principal
           cookies <- currentCookieHeaders
           if sent
             then do
@@ -931,7 +935,7 @@ htmlSubmitForgotPassword viewRt = do
                 flashOldInput (Map.singleton "email" rawInput.email)
                 pure (htmxOrRedirectResponse False cookies webLinks.htmlAuth.forgotPage)
           Right validEmail -> do
-            executeForgotPassword True (unEmailAddress validEmail)
+            executeForgotPassword (unEmailAddress validEmail)
             flashNotice neutralForgotNotice
             cookies <- currentCookieHeaders
             pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies webLinks.htmlAuth.forgotPage)

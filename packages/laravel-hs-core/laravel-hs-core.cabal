@@ -56,6 +56,7 @@ library
     Laravel.Data.Tx.Internal
     Laravel.Extension
     Laravel.Jobs
+    Laravel.Mail
     Laravel.Prelude
     Laravel.Routing
     Laravel.Services
@@ -126,6 +127,7 @@ test-suite laravel-hs-core-test
     Laravel.DataHelpersSpec
     Laravel.ExtensionSpec
     Laravel.LifecycleSpec
+    Laravel.MailSpec
     Laravel.PolicySpec
     Laravel.PreludeCompatSpec
     Laravel.QualifiedImportsSpec
@@ -156,6 +158,7 @@ test-suite laravel-hs-core-test
     , resource-pool     >= 0.4  && < 0.6
     , servant           >= 0.20 && < 0.22
     , servant-server    >= 0.20 && < 0.22
+    , shakespeare       >= 2.1  && < 2.2
     , stm             >= 2.5  && < 2.6
     , temporary       >= 1.3  && < 1.4
     , text            >= 2.0  && < 2.2

@@ -1,49 +1,48 @@
+{-# LANGUAGE TemplateHaskell #-}
+
 module Mail.VerifyEmail (
   VerifyEmailMail (..),
-  renderVerifyEmailMail,
 ) where
 
 import Data.Text (Text)
-import Data.Text qualified as T
-import Laravel.Services (MailMessage (..))
-import Text.Blaze.Html (toHtml)
-import Text.Blaze.Html.Renderer.Utf8 (renderHtml)
-import Text.Blaze.Html5 qualified as H
-import Text.Blaze.Html5.Attributes qualified as A
+import Data.Time (UTCTime)
+import Laravel.Mail (
+  MailAddress,
+  MailMessage (..),
+  MailRenderContext (..),
+  Mailable (..),
+  unMailAddress,
+ )
+import Mail.Layout (
+  MailRoute (..),
+  defaultSenderHeader,
+  formatUtcIso8601,
+  renderStarterMailHtml,
+  renderStarterMailText,
+ )
+import Text.Hamlet (hamletFile)
+import Text.Shakespeare.Text (textFile)
 
 data VerifyEmailMail = VerifyEmailMail
-  { recipientEmail :: !Text
+  { recipientAddress :: !MailAddress
   , recipientName :: !Text
-  , verificationUrl :: !Text
-  , expiresInMinutes :: !Int
+  , verificationToken :: !Text
+  , expiresAt :: !UTCTime
+  , tokenId :: !Text
   }
   deriving stock (Eq, Show)
 
-renderVerifyEmailMail :: VerifyEmailMail -> MailMessage
-renderVerifyEmailMail m =
-  let htmlDoc = H.docTypeHtml $ do
-        H.body $ do
-          H.h1 "Verify your email address"
-          H.p ("Hello " <> toHtml m.recipientName <> ",")
-          H.p "Please confirm your email address by visiting the link below:"
-          H.p $
-            H.a H.! A.href (H.toValue m.verificationUrl) $
-              toHtml m.verificationUrl
-          H.p ("This verification link expires in " <> toHtml (show m.expiresInMinutes) <> " minutes.")
-      textDoc =
-        T.unlines
-          [ "Hello " <> m.recipientName <> ","
-          , ""
-          , "Please confirm your email address by visiting:"
-          , m.verificationUrl
-          , ""
-          , "This verification link expires in " <> T.pack (show m.expiresInMinutes) <> " minutes."
-          ]
-   in MailMessage
-        { mailTo = [m.recipientEmail]
-        , mailFrom = Nothing
-        , mailSubject = "Verify your email address"
-        , mailHtmlBody = renderHtml htmlDoc
-        , mailTextBody = textDoc
-        , mailIdempotencyKey = Nothing
-        }
+instance Mailable VerifyEmailMail where
+  renderMailable ctx m =
+    let subject = "Verify your email address"
+        expiresIso = formatUtcIso8601 m.expiresAt
+     in MailMessage
+          { mailTo = [unMailAddress m.recipientAddress]
+          , mailFrom = defaultSenderHeader ctx
+          , mailSubject = subject
+          , mailHtmlBody =
+              renderStarterMailHtml ctx subject ($(hamletFile "resources/mail/verify-email.hamlet"))
+          , mailTextBody =
+              renderStarterMailText ctx ($(textFile "resources/mail/verify-email.txt"))
+          , mailIdempotencyKey = Just ("auth.verify-email:" <> m.tokenId)
+          }

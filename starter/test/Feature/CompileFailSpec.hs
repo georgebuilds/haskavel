@@ -210,3 +210,12 @@ spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
             , "AttachmentDto"
             ]
         }
+
+  it "MCF-01: rejects SendMailInTxFail.hs because TxM intentionally omits MonadIO" $ do
+    dir <- resolveStarterDir
+    assertGhcCompileFails
+      GhcFixtureSpec
+        { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "SendMailInTxFail.hs"
+        , ghcExtraArgs = starterGhcPkgArgs
+        , ghcExpectedSubstrings = ["MonadIO", "TxM"]
+        }

@@ -44,6 +44,7 @@ import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString.Builder qualified as Builder
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Int (Int64)
+import Data.Maybe (maybeToList)
 import Data.Pool (Pool)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
@@ -68,6 +69,7 @@ import Laravel.Auth.Policy (
 import Laravel.Config (
   AppEnvMode (Production),
   CoreConfig (..),
+  MailConfig (..),
   ServerConfig (..),
   computeConfigFingerprint,
   renderConfigErrors,
@@ -103,13 +105,14 @@ import Laravel.Extension (
   composeExtensions,
  )
 import Laravel.Inertia (InertiaRuntime (..), renderInertiaError)
+import Laravel.Mail (devMailPreviewMount, mailerFromConfig)
 import Laravel.Routing (
   RouteMeta (..),
   mountSubApp,
   mountWai,
   validateMountedPrefixes,
  )
-import Laravel.Services (localDiskStorage, logCaptureMailer, logInfo, systemClock)
+import Laravel.Services (localDiskStorage, logInfo, systemClock)
 import Laravel.Storage.Upload (UploadPolicy (..))
 import Laravel.Views (
   ViteConfig (..),
@@ -264,6 +267,11 @@ starterAppMounts =
   , viteStaticAssetsMount "public/build"
   ]
 
+starterAppMountsForEnv :: AppEnv -> [MountedWai]
+starterAppMountsForEnv env =
+  starterAppMounts
+    <> maybeToList (devMailPreviewMount env.config.appEnv env.config.mail.mailCaptureDir)
+
 uploadAttachmentBodyOverride :: BodyLimitOverride
 uploadAttachmentBodyOverride =
   mkUploadAttachmentBodyOverride defaultStorageConfig.maxRequestBytes
@@ -311,7 +319,7 @@ buildStarterAppEnv = buildStarterAppEnvWithStorage defaultStorageConfig
 buildStarterAppEnvWithStorage :: StorageConfig -> AppResources -> IO AppEnv
 buildStarterAppEnvWithStorage storageCfg resources = do
   storage <- localDiskStorage storageCfg.localRoot
-  let mailer = logCaptureMailer resources.logger
+  mailer <- mailerFromConfig resources.coreConfig.mail systemClock resources.logger
   pure
     AppEnv
       { config = resources.coreConfig
@@ -676,11 +684,11 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
     $ mountSubApp allMounts primaryServantApp
 
 mkStarterWaiApp :: AppEnv -> IO Wai.Application
-mkStarterWaiApp env = buildWaiApplication env starterExtensionList starterAppMounts
+mkStarterWaiApp env = buildWaiApplication env starterExtensionList (starterAppMountsForEnv env)
 
 mkStarterWaiAppWithViews :: AppEnv -> StarterViewRuntime -> IO Wai.Application
 mkStarterWaiAppWithViews env viewRt =
-  let nonBuildMounts = filter (\m -> m.mountPrefix /= ["build"]) starterAppMounts
+  let nonBuildMounts = filter (\m -> m.mountPrefix /= ["build"]) (starterAppMountsForEnv env)
    in buildWaiApplicationWithViews env viewRt starterExtensionList nonBuildMounts
 
 mkStarterWaiAppFromConfig :: AppEnv -> StarterConfig -> IO Wai.Application

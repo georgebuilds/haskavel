@@ -1,0 +1,8 @@
+Hello #{m.recipientName},
+
+A team post has been published on #{ctx.appName}:
+Title: #{m.postTitle}
+#{subtitleLine}Published at: #{publishedIso}
+
+Open post in editor:
+@{MailRoutePostEdit m.postId}

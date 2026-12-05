@@ -53,6 +53,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy qualified as LBS
 import Data.ByteString.Lazy.Char8 qualified as BL8
 import Data.Char (ord)
 import Data.IORef (atomicModifyIORef', newIORef)
@@ -201,7 +202,11 @@ logCaptureMailer logger =
           Nothing
           "mail.captured"
           ( Map.fromList
-              [ ("subject", Aeson.toJSON msg.mailSubject)
+              [ ("from", Aeson.toJSON msg.mailFrom)
+              , ("htmlBytes", Aeson.toJSON (LBS.length msg.mailHtmlBody))
+              , ("idempotencyKey", Aeson.toJSON msg.mailIdempotencyKey)
+              , ("subject", Aeson.toJSON msg.mailSubject)
+              , ("textBytes", Aeson.toJSON (BS.length (TE.encodeUtf8 msg.mailTextBody)))
               , ("to", Aeson.toJSON msg.mailTo)
               ]
           )

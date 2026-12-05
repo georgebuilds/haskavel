@@ -26,6 +26,7 @@ import Feature.DataLayerSpec qualified
 import Feature.HtmlCompanionSpec qualified
 import Feature.InertiaProtocolSpec qualified
 import Feature.InertiaStarterSpec qualified
+import Feature.MailSpec qualified
 import Feature.ManualOverrideSpec qualified
 import Feature.MigrationRunnerSpec qualified
 import Feature.RoutingAndMountSpec qualified
@@ -143,6 +144,7 @@ main = hspec $ do
   Feature.RoutingAndMountSpec.spec
   Feature.InertiaProtocolSpec.spec
   Feature.InertiaStarterSpec.spec
+  Feature.MailSpec.spec
   Feature.HtmlCompanionSpec.spec
   Feature.CrossPathConsistencySpec.spec
   Feature.AuthFeatureSpec.spec

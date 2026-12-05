@@ -100,6 +100,7 @@ spec = do
                 , ("APP_BASE_URL", "https://prod.example.test")
                 , ("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/prod_db")
                 , ("SESSION_SECRET", "prod-secret-value-that-is-well-over-thirty-two-bytes-long")
+                , ("MAIL_FROM_ADDRESS", "noreply@prod.example.test")
                 , ("DEV_RUNTIME_TEMPLATES", "1")
                 ]
         case decodeStarterConfig starterExtensions prodSrc of
