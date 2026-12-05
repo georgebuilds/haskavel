@@ -42,6 +42,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, addUTCTime)
 import Database.Persist (Entity (..), get)
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
@@ -131,8 +132,11 @@ import Laravel.Views (
  )
 import Laravel.Web.Security (effectiveSecureCookies)
 import Laravel.Web.Session (
+  ActiveSessionState (..),
   FlashBag (..),
+  SessionId (..),
   checkRequestOrFormCsrf,
+  peekFlashBag,
   popFlashBag,
   popIntendedUrl,
   revokeHandleSession,
@@ -156,7 +160,7 @@ import Models.Accounts (
   revokeAccountSessionsTx,
   updatePasswordHashTx,
  )
-import Network.HTTP.Types (Header, mkStatus, status200, status422)
+import Network.HTTP.Types (Header, methodHead, mkStatus, status200, status422)
 import Network.Wai qualified as Wai
 import Routes.Web (
   AuthWebRoutes (..),
@@ -166,6 +170,8 @@ import Routes.Web (
   WebRoutes (..),
   webLinks,
  )
+import Servant.API (Headers, addHeader, noHeader)
+import Servant.API qualified as ServantApi
 import Text.Blaze.Html5 qualified as H
 import Views.Auth (
   ForgotPasswordViewModel (..),
@@ -586,6 +592,13 @@ submitResetPassword rawInput = do
 
 -- * Server HTML / HTMX Companion WebM handlers
 
+readHtmlFlashBag :: RequestContext -> WebM (FlashBag, Text)
+readHtmlFlashBag reqCtx =
+  liftIO $
+    if Wai.requestMethod reqCtx.rawRequest == methodHead
+      then peekFlashBag reqCtx.sessionHandle
+      else popFlashBag reqCtx.sessionHandle
+
 htmlShowLogin :: StarterViewRuntime -> WebM HtmlResponse
 htmlShowLogin viewRt = do
   reqCtx <- askRequestContext
@@ -596,7 +609,7 @@ htmlShowLogin viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             LoginViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -682,7 +695,7 @@ htmlShowRegister viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             RegisterViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -788,7 +801,7 @@ htmlShowVerifyEmail viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies loginPath)
     Right principal -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             VerifyEmailViewModel
               { emailText = fromMaybe "" principal.principalEmail
@@ -879,7 +892,7 @@ htmlShowForgotPassword viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             ForgotPasswordViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -950,7 +963,7 @@ htmlShowResetPassword viewRt tokenParam = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             ResetPasswordViewModel
               { tokenValue = tokenParam
@@ -1024,11 +1037,20 @@ apiMe = do
   principal <- requireAuthenticatedApi
   pure (ViaContract (currentUserDtoFromPrincipal principal))
 
-apiLogin :: ViaContract LoginInput -> WebM (ViaContract CurrentUserDto)
+apiLogin ::
+  ViaContract LoginInput ->
+  WebM
+    ( Headers
+        '[ ServantApi.Header "Set-Cookie" Text
+         , ServantApi.Header "Set-Cookie" Text
+         ]
+        (ViaContract CurrentUserDto)
+    )
 apiLogin (ViaContract rawInput) =
   case validateLoginInput rawInput of
     Left fieldErrs -> liftIO (throwIO (ValidationError fieldErrs))
     Right vl -> do
+      reqCtx <- askRequestContext
       outcome <- executeLoginAttempt vl
       case outcome of
         LoginThrottled retryAfter ->
@@ -1036,5 +1058,14 @@ apiLogin (ViaContract rawInput) =
         LoginInvalidCredentials ->
           liftIO (throwIO (UnauthorizedError neutralLoginErrorMessage))
         LoginSucceeded acctKey acctRec -> do
-          let principal = accountRecordToPrincipal acctKey acctRec Nothing
-          pure (ViaContract (currentUserDtoFromPrincipal principal))
+          rotated <- liftIO (rotateHandleSession reqCtx.sessionHandle (Just (fromSqlKey acctKey)))
+          cookieHdrs <- currentCookieHeaders
+          let principal =
+                accountRecordToPrincipal acctKey acctRec (Just rotated.activeSessionId.unSessionId)
+              body = ViaContract (currentUserDtoFromPrincipal principal)
+              cookieTexts = [TE.decodeUtf8Lenient v | (_, v) <- cookieHdrs]
+          pure $
+            case cookieTexts of
+              [c1, c2] -> addHeader c1 (addHeader c2 body)
+              [c1] -> addHeader c1 (noHeader body)
+              _ -> noHeader (noHeader body)

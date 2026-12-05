@@ -4,7 +4,7 @@
     method="post"
     action=@{RouteHtmlPostUpdate viewModel.postId}
     hx-post=@{RouteHtmlPostUpdate viewModel.postId}
-    hx-target="#post-edit-form"
+    hx-target="#post-edit-wrapper"
     hx-swap="outerHTML">
     #{csrfHiddenInput viewModel.csrfToken}
     #{methodOverrideInput "PUT"}

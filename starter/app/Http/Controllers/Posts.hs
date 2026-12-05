@@ -60,6 +60,7 @@ import Domain.Posts (
   DomainPost (..),
   PostId (..),
   PostStatus (..),
+  PublishError (..),
   UserId (..),
   ValidatedPostPatch (..),
   applyPostEdits,
@@ -154,6 +155,7 @@ import Laravel.Web.Security (effectiveSecureCookies)
 import Laravel.Web.Session (
   FlashBag (..),
   checkRequestOrFormCsrf,
+  peekFlashBag,
   popFlashBag,
   sessionSetCookieHeadersFromHandle,
  )
@@ -168,7 +170,7 @@ import Models.Publishing (
   postRecordToDomain,
   postsSearchTitleScope,
  )
-import Network.HTTP.Types (Header, mkStatus, status200, status403, status409, status422)
+import Network.HTTP.Types (Header, methodHead, mkStatus, status200, status403, status409, status422)
 import Network.Wai qualified as Wai
 import Policies.Post (canCreatePost, canDeletePost, canEditPost, canPublishPost, canViewPost)
 import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiLinks)
@@ -656,6 +658,15 @@ store postStore rawInput = do
     VSuccess vc -> do
       res <- liftApp (createPostService postStore principal vc)
       case res of
+        Left (ActionFieldErrors fe) -> do
+          flashFieldErrors fe
+          redirectSeeOther webLinks.posts.create
+        Left (ActionValidationError errs) -> do
+          flashErrors errs
+          redirectSeeOther webLinks.posts.create
+        Left (ActionConflict msg) -> do
+          flashError msg
+          redirectSeeOther webLinks.posts.create
         Left actErr -> liftIO (throwIO (actionErrorToAppHttpError actErr))
         Right created -> do
           flashSuccess "Post created."
@@ -706,6 +717,14 @@ update postStore pid rawInput = do
           flashErrors (Map.singleton "version" (staleVersionFieldErrorText curVer))
           flashOldInput oldInputMap
           redirectSeeOther (webLinks.posts.edit pid)
+        Left (ActionValidationError errs) -> do
+          flashErrors errs
+          flashOldInput oldInputMap
+          redirectSeeOther (webLinks.posts.edit pid)
+        Left (ActionConflict msg) -> do
+          flashError msg
+          flashOldInput oldInputMap
+          redirectSeeOther (webLinks.posts.edit pid)
         Left otherErr ->
           liftIO (throwIO (actionErrorToAppHttpError otherErr))
 
@@ -714,6 +733,22 @@ publish postStore pid _ = do
   principal <- requireVerifiedBrowser webLinks.auth.loginPage webLinks.auth.verifyNotice
   res <- liftApp (publishPostService postStore principal pid)
   case res of
+    Left (ActionDomainError EmptyBodyCannotPublish) -> do
+      flashErrors (Map.singleton "body" "Post body cannot be empty when publishing.")
+      flashError "Post body cannot be empty when publishing."
+      redirectSeeOther (webLinks.posts.edit pid)
+    Left (ActionDomainError AlreadyPublished {}) -> do
+      flashError "Post is already published."
+      redirectSeeOther (webLinks.posts.edit pid)
+    Left (ActionConflict msg) -> do
+      flashError msg
+      redirectSeeOther (webLinks.posts.edit pid)
+    Left (ActionValidationError errs) -> do
+      flashErrors errs
+      redirectSeeOther (webLinks.posts.edit pid)
+    Left (ActionFieldErrors fe) -> do
+      flashFieldErrors fe
+      redirectSeeOther (webLinks.posts.edit pid)
     Left actErr -> liftIO (throwIO (actionErrorToAppHttpError actErr))
     Right _ -> do
       flashSuccess "Post published."
@@ -754,6 +789,27 @@ formatUtcIso = T.pack . iso8601Show
 formatDayIso :: Maybe Day -> Text
 formatDayIso = maybe "" (T.pack . iso8601Show)
 
+readHtmlFlashBag :: RequestContext -> WebM (FlashBag, Text)
+readHtmlFlashBag reqCtx =
+  liftIO $
+    if Wai.requestMethod reqCtx.rawRequest == methodHead
+      then peekFlashBag reqCtx.sessionHandle
+      else popFlashBag reqCtx.sessionHandle
+
+loadHtmlAttachmentViewModels :: PostId -> WebM [AttachmentViewModel]
+loadHtmlAttachmentViewModels pid = do
+  atts <- liftApp (listPostAttachments pid webLinks.posts.attachmentsDownload)
+  pure
+    [ AttachmentViewModel
+        { id = a.id
+        , originalFilename = a.originalFilename
+        , contentType = a.contentType
+        , formattedSize = formatAttachmentBytes a.byteSize
+        , downloadUrl = a.downloadUrl
+        }
+    | a <- atts
+    ]
+
 htmlIndex ::
   PostStore ->
   StarterViewRuntime ->
@@ -769,7 +825,7 @@ htmlIndex postStore viewRt mSearch mPage = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs loginPath)
     Right _ -> do
       cookieHdrs <- webCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       props <- liftApp (loadPostsPageService postStore viewRt.postsPerPage mSearch mPage)
       let rows =
             [ PostSummaryRow
@@ -819,7 +875,7 @@ htmlCreate viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs redirPath)
     Right _ -> do
       cookieHdrs <- webCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let old = bag.oldInput
           vm =
             PostCreateViewModel
@@ -957,19 +1013,9 @@ htmlEdit postStore viewRt pid = do
               pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs webLinks.htmlAuth.loginPage)
             Right () -> do
               let dto = toPostDto domPost
-              atts <- liftApp (listPostAttachments pid webLinks.posts.attachmentsDownload)
-              let attVms =
-                    [ AttachmentViewModel
-                        { id = a.id
-                        , originalFilename = a.originalFilename
-                        , contentType = a.contentType
-                        , formattedSize = formatAttachmentBytes a.byteSize
-                        , downloadUrl = a.downloadUrl
-                        }
-                    | a <- atts
-                    ]
-                  acceptMimes = T.intercalate "," (Set.toAscList viewRt.uploadPolicy.allowedMimeTypes)
-              (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+              attVms <- loadHtmlAttachmentViewModels pid
+              let acceptMimes = T.intercalate "," (Set.toAscList viewRt.uploadPolicy.allowedMimeTypes)
+              (bag, csrf) <- readHtmlFlashBag reqCtx
               let old = bag.oldInput
                   serverSub = fromMaybe "" dto.subtitle
                   serverEmbargo = formatDayIso dto.embargoDate
@@ -1017,8 +1063,9 @@ buildHtmlEditErrorVm ::
   Int64 ->
   Map Text Text ->
   FlashBanner ->
+  [AttachmentViewModel] ->
   PostEditViewModel
-buildHtmlEditErrorVm viewRt reqCtx existing form displayVersion flatErrs banner =
+buildHtmlEditErrorVm viewRt reqCtx existing form displayVersion flatErrs banner attVms =
   PostEditViewModel
     { postId = existing.id
     , slugText = fromMaybe existing.slug (Map.lookup "slug" form)
@@ -1036,7 +1083,7 @@ buildHtmlEditErrorVm viewRt reqCtx existing form displayVersion flatErrs banner 
     , csrfToken = reqCtx.csrfToken
     , fieldErrors = flatErrs
     , flashBanner = banner
-    , attachments = []
+    , attachments = attVms
     , acceptAttachmentMimes = T.intercalate "," (Set.toAscList viewRt.uploadPolicy.allowedMimeTypes)
     , viteConfig = viewRt.viteConfig
     , viteManifest = viewRt.viteManifest
@@ -1112,7 +1159,8 @@ htmlUpdate postStore viewRt pid = do
                   case decodeAndValidateUpdatePostForm existing.status form of
                     VFailure fe ->
                       if reqCtx.isHtmxRequest
-                        then
+                        then do
+                          attVms <- loadHtmlAttachmentViewModels pid
                           let vm =
                                 buildHtmlEditErrorVm
                                   viewRt
@@ -1122,8 +1170,9 @@ htmlUpdate postStore viewRt pid = do
                                   existing.version
                                   (firstFieldErrors fe)
                                   emptyFlashBanner
-                           in pure $
-                                renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
+                                  attVms
+                          pure $
+                            renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
                         else do
                           flashFieldErrors fe
                           flashOldInput form
@@ -1138,7 +1187,8 @@ htmlUpdate postStore viewRt pid = do
                           pure (htmlForbiddenResponse reqCtx.isHtmxRequest viewRt cookieHdrs reason)
                         Left (ActionFieldErrors fe) ->
                           if reqCtx.isHtmxRequest
-                            then
+                            then do
+                              attVms <- loadHtmlAttachmentViewModels pid
                               let vm =
                                     buildHtmlEditErrorVm
                                       viewRt
@@ -1148,8 +1198,9 @@ htmlUpdate postStore viewRt pid = do
                                       existing.version
                                       (firstFieldErrors fe)
                                       emptyFlashBanner
-                               in pure $
-                                    renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
+                                      attVms
+                              pure $
+                                renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
                             else do
                               flashFieldErrors fe
                               flashOldInput form
@@ -1158,7 +1209,8 @@ htmlUpdate postStore viewRt pid = do
                           let conflictMsg = staleVersionBannerText curVer
                               verErrs = Map.singleton "version" (staleVersionFieldErrorText curVer)
                            in if reqCtx.isHtmxRequest
-                                then
+                                then do
+                                  attVms <- loadHtmlAttachmentViewModels pid
                                   let vm =
                                         buildHtmlEditErrorVm
                                           viewRt
@@ -1168,8 +1220,9 @@ htmlUpdate postStore viewRt pid = do
                                           curVer
                                           verErrs
                                           (emptyFlashBanner {flashErrorText = Just conflictMsg})
-                                   in pure $
-                                        renderHtmlResponse status409 cookieHdrs (renderEditPostFragment vm)
+                                          attVms
+                                  pure $
+                                    renderHtmlResponse status409 cookieHdrs (renderEditPostFragment vm)
                                 else do
                                   flashError conflictMsg
                                   flashErrors verErrs
@@ -1225,6 +1278,16 @@ htmlPublish postStore viewRt pid = do
                   cookieHdrs
                   (renderNotFoundPost nfVm)
                   (renderNotFoundPostFragment nfVm)
+        Left (ActionDomainError EmptyBodyCannotPublish) -> do
+          flashErrors (Map.singleton "body" "Post body cannot be empty when publishing.")
+          flashError "Post body cannot be empty when publishing."
+          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+        Left (ActionDomainError AlreadyPublished {}) -> do
+          flashError "Post is already published."
+          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+        Left (ActionConflict msg) -> do
+          flashError msg
+          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
         Left otherErr -> liftIO (throwIO (actionErrorToAppHttpError otherErr))
 
 -- * Authenticated JSON API handlers (401/403 JSON, never redirect)
