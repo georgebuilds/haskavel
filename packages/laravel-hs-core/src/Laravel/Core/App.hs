@@ -11,6 +11,7 @@ module Laravel.Core.App (
   askConfig,
   askAppEnv,
   askRequestContext,
+  askWaiRequest,
   askSessionHandle,
   flashErrors,
   flashSuccess,
@@ -126,6 +127,7 @@ data RequestContext = RequestContext
   , clientIp :: !(Maybe Text)
   , isInertiaRequest :: !Bool
   , isHtmxRequest :: !Bool
+  , rawRequest :: !Wai.Request
   }
 
 data AppHttpError
@@ -177,6 +179,9 @@ askAppEnv = liftApp ask
 askRequestContext :: WebM RequestContext
 askRequestContext = ask
 
+askWaiRequest :: WebM Wai.Request
+askWaiRequest = asks (.rawRequest)
+
 askSessionHandle :: WebM SessionHandle
 askSessionHandle = asks (.sessionHandle)
 
@@ -225,6 +230,7 @@ mkRequestContext env req = do
       , clientIp = clientAddr
       , isInertiaRequest = isInertia
       , isHtmxRequest = isHtmx
+      , rawRequest = req
       }
   where
     resolveRequestId r =

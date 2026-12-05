@@ -22,6 +22,7 @@ module Models.Publishing (
   postsByAuthorScope,
   postsWithStatusScope,
   postsWithMinWordBudgetScope,
+  postsSearchTitleScope,
   listPostsCursor,
   listPostsOffset,
   postRecordToDomain,
@@ -35,12 +36,17 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Time (Day, UTCTime)
 import Database.Esqueleto.Experimental (
   Entity (..),
   SqlPersistT,
   desc,
+  like,
+  lower_,
   val,
+  (%),
+  (++.),
   (==.),
   (>=.),
   (^.),
@@ -121,6 +127,11 @@ postsWithStatusScope tag = QueryScope $ \p -> p ^. PostRecordStatusTag ==. val t
 
 postsWithMinWordBudgetScope :: Int64 -> QueryScope PostRecord
 postsWithMinWordBudgetScope minWords = QueryScope $ \p -> p ^. PostRecordWordBudget >=. val minWords
+
+postsSearchTitleScope :: Text -> QueryScope PostRecord
+postsSearchTitleScope needle =
+  QueryScope $ \p ->
+    lower_ (p ^. PostRecordTitle) `like` ((%) ++. val (T.toLower needle) ++. (%))
 
 {- | Loads authors and optional editors for a batch of posts in at most 1 SQL query.
 Fails explicitly with Left (NotFoundError ...) if a required author row is missing.

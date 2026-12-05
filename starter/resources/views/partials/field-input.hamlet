@@ -1,0 +1,15 @@
+<div .lh-field>
+  <label .lh-label for=#{field.fieldId}>#{field.fieldLabel}
+  <input
+    id=#{field.fieldId}
+    name=#{field.fieldName}
+    type=#{field.fieldType}
+    value=#{field.fieldValue}
+    :field.fieldRequired:required
+    :hasError:aria-invalid="true"
+    :not hasError:aria-invalid="false"
+    :hasError:aria-describedby=#{errId}>
+  $maybe helpTxt <- field.fieldHelp
+    <p .lh-help>#{helpTxt}
+  $maybe errTxt <- field.fieldError
+    <p ##{errId} .lh-error role="alert">#{errTxt}

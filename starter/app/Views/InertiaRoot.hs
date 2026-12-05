@@ -1,0 +1,36 @@
+{-# LANGUAGE TemplateHaskell #-}
+
+module Views.InertiaRoot (
+  InertiaRootViewModel (..),
+  renderInertiaRoot,
+) where
+
+import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy qualified as LBS
+import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
+import Laravel.Inertia (escapeJsonForScriptTag)
+import Laravel.Views (ViteConfig, ViteManifest, renderViteTags)
+import Text.Blaze.Html (preEscapedToHtml)
+import Text.Blaze.Html.Renderer.Utf8 (renderHtml)
+import Text.Hamlet (hamletFile)
+import Views.Routes (renderStarterRoute)
+
+data InertiaRootViewModel = InertiaRootViewModel
+  { pageTitle :: !Text
+  , viteConfig :: !ViteConfig
+  , viteManifest :: !(Maybe ViteManifest)
+  , encodedPageJson :: !LazyByteString
+  , companionHtml :: !(Maybe LazyByteString)
+  }
+  deriving stock (Eq, Show)
+
+renderInertiaRoot :: InertiaRootViewModel -> LazyByteString
+renderInertiaRoot vm =
+  let assetsHtml = renderViteTags vm.viteConfig vm.viteManifest
+      companionHtmlMarkup =
+        preEscapedToHtml . TE.decodeUtf8Lenient . LBS.toStrict <$> vm.companionHtml
+      safeJsonHtml =
+        preEscapedToHtml
+          (TE.decodeUtf8Lenient (LBS.toStrict (escapeJsonForScriptTag vm.encodedPageJson)))
+   in renderHtml ($(hamletFile "resources/views/layouts/inertia-root.hamlet") renderStarterRoute)

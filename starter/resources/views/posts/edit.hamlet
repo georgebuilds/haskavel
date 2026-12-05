@@ -1,0 +1,32 @@
+<section #post-edit-wrapper>
+  <form #post-edit-form .lh-form
+    data-marker="hamlet-compiled-v1"
+    method="post"
+    action=@{RouteHtmlPostUpdate viewModel.postId}
+    hx-post=@{RouteHtmlPostUpdate viewModel.postId}
+    hx-target="#post-edit-form"
+    hx-swap="outerHTML">
+    #{csrfHiddenInput viewModel.csrfToken}
+    #{methodOverrideInput "PUT"}
+    <div .lh-form-header>
+      <h1>Edit post: #{viewModel.titleText}
+      <a .lh-back-link href=@{RouteHtmlPostsIndex}>Back to all posts
+    <aside .lh-editorial-bar aria-labelledby="editorial-bar-heading">
+      <div .lh-editorial-bar__lead>
+        <div>
+          <h2 #editorial-bar-heading .lh-editorial-bar__title>Editorial workflow
+          <p #editorial-bar-hint .lh-editorial-bar__hint>Edits validate through the same domain rules as the Vue and Inertia path.
+      <div .lh-editorial-bar__actions role="toolbar" aria-describedby="editorial-bar-hint">
+        <span .lh-status-badge>Status: #{statusLabel viewModel.status}
+    ^{fieldInputHamlet titleField}
+    ^{fieldInputHamlet subtitleField}
+    ^{fieldInputHamlet embargoField}
+    ^{fieldInputHamlet wordBudgetField}
+    ^{fieldTextareaHamlet 8 bodyField}
+    <div .lh-form-footer>
+      <a .lh-link-secondary href=@?{(RoutePostEdit viewModel.postId, [("preview", "1")])}>Open in Vue editor
+      <button type="submit" .lh-btn .lh-btn-primary>Save changes
+  <form .lh-delete-form method="post" action=@{RouteHtmlPostUpdate viewModel.postId}>
+    #{csrfHiddenInput viewModel.csrfToken}
+    #{methodOverrideInput "DELETE"}
+    <button type="submit" .lh-btn .lh-btn-danger>Delete post

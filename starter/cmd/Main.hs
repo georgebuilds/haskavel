@@ -1,6 +1,6 @@
 module Main (main) where
 
-import Application (acquireStarterAppEnv, mkStarterWaiApp, starterExtensions)
+import Application (acquireStarterAppEnv, mkStarterWaiAppFromConfig, starterExtensions)
 import Config (loadStarterConfigOrExit)
 import Laravel.Config (CoreConfig (..))
 import Laravel.Core.App (AppEnv (..))
@@ -15,6 +15,6 @@ main = do
   cfg <- loadStarterConfigOrExit starterExtensions
   withResourceScope $ \scope -> do
     env <- acquireStarterAppEnv scope cfg
-    waiApp <- mkStarterWaiApp env
+    waiApp <- mkStarterWaiAppFromConfig env cfg
     installShutdownHandlers env.shutdown env.logger
     runServerWithGracefulShutdown env.config.server env.shutdown env.logger waiApp

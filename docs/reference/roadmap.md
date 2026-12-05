@@ -7,7 +7,7 @@ description: Honest Stage 0 through Stage 5 roadmap for Laravel Haskell, clearly
 Laravel Haskell is planned across **six stages** and **32 work squares**, moving from empirical architectural proofs (Stage 0) to a reusable multi-package skeleton (Stage 1), a private product alpha (Stage 2), an operable production-ready stack (Stage 3), a public beta (Stage 4), and demand-led expansion (Stage 5).
 
 ::: warning Pre-1.0 development status
-Laravel Haskell is in active **Stage 1** development. Authentication, the Vue 3 starter pages with Vite child supervision, mail delivery, file uploads, durable background workers in the reusable packages, and production cloud drivers are **not shipped yet**. Read the tables below before building anything you plan to ship.
+Laravel Haskell is in active **Stage 1** development. Authentication, mail delivery, file uploads, Vite child supervision inside `laravel-hs dev`, durable background workers in the reusable packages, and production cloud drivers are **not shipped yet**. Read the tables below before building anything you plan to ship.
 :::
 
 ## Status at a glance
@@ -15,7 +15,7 @@ Laravel Haskell is in active **Stage 1** development. Authentication, the Vue 3 
 | Stage | Goal | Squares | Current status |
 | --- | --- | ---: | --- |
 | **Stage 0** | Prove the architecture | 6 | **Complete (`6 / 6` gates passed)**, preserved in `spike/stage-0/` |
-| **Stage 1** | Application skeleton | 7 | **In active delivery**: core packages, config/lifecycle, routing/contracts, data/testing, migrations, and `dev`/`tinker` CLI shipped; Vue/Hamlet starter pages (`1.6`) and `new`/`make:*`/Vite supervision/skills (`1.7b`) upcoming |
+| **Stage 1** | Application skeleton | 7 | **In active delivery**: core packages, config/lifecycle, routing/contracts, data/testing, migrations, Inertia/Vue 3 + Hamlet/HTMX starter (`1.6`), and `dev`/`tinker` CLI (`1.7a`) shipped; `new`/`make:*`/Vite supervision/skills (`1.7b`) upcoming |
 | **Stage 2** | Private product alpha | 6 | **Specified and reconciled** (`92` gates defined across `2.1` through `2.6`); not yet implemented |
 | **Stage 3** | Operable application | 5 | **Outlined** (durable queue workers, scheduler, cache, production drivers, observability, container image) |
 | **Stage 4** | Public beta | 4 | **Outlined** (supported toolchain matrix, PVP releases, unified Haddock, feature matrix, external pilots) |
@@ -47,13 +47,13 @@ Stage 1 extracts the Stage 0 proof into MIT-licensed reusable Cabal packages (`l
 | `1.3` | Routing, links, and TS contracts | Cycle-free `Routes.Web`/`Routes.Api`, `MountedWai`, `PageRegistry`, `HasContract`/`ViaContract` codecs, `Patch`, `laravel-hs route:list`, deterministic `contract:generate [--check]`, and compile-fail fixtures. |
 | `1.4` | Data layer and PostgreSQL testing | Hardened `TxM`, `withSavepoint`, `tryConstraint`, signed cursor and bounded offset pagination, composable Esqueleto `QueryScope`, `O(1)` batch loaders, rollback-scoped and isolated PostgreSQL test fixtures, `assertMaxQueries`, factories, and idempotent seeders. |
 | `1.5` | Migration subsystem and drift checks | `Laravel.Data.Migrations`, `Laravel.Data.SchemaCheck`, `Laravel.Cli.Migrate` (`migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft`), SQL line/column diagnostics, dirty recovery SQL, extension `MigrationSource` support, and CI `postgres-integration`. |
+| `1.6` | Inertia/Vue 3 starter and HTML companion | Baseline Inertia v3 protocol (`IN-01..IN-10`), `Laravel.Views` + `Laravel.Views.Vite` dev/production manifest loader and safe `/build/assets/` serving (`VT-01..VT-06`), `Laravel.Test.Inertia`, typed Vue 3 starter CRUD (`Posts/Index`, `Posts/Create`, `Posts/Edit`, `Errors/Status`), Gate 3 Hamlet + HTMX companion pages (`HT-01..HT-06`, `XSS-01..XSS-06`), cross-path parity (`CP-01..CP-07`), and CI `frontend-check`. |
 | `1.7a` | `laravel-hs dev` and `tinker` | Supervised GHCi reload server (`--no-vite`), `X-Laravel-Hs-Reload` headers, `pause` and `serve-stale` compile-error modes, fingerprinted `DrainedRebuild`, `/__dev/reload-status`, `/__dev/gc`, clean `SIGINT`/`SIGTERM` teardown, and offline/scoped `laravel-hs tinker`. |
 
 ### Upcoming in Stage 1
 
 | Square | Area | Planned deliverables |
 | --- | --- | --- |
-| `1.6` | Inertia/Vue 3 starter and HTML companion | Full Inertia v3 protocol suite (`IN-01..IN-10`), Vite 6 dev/production manifest loader and safe `/build/assets/` serving (`VT-01..VT-06`), typed Vue 3 starter pages (`Posts/Index`, `Posts/Edit`, `Errors/Status`), Gate 3 Hamlet + HTMX companion pages with automatic XSS checks, and cross-path parity. |
 | `1.7b` | Scaffolding, generators, Vite supervision, and skills | `laravel-hs new`, `make:*` code generators with safety checks, Vite 6 child process supervision inside `laravel-hs dev`, full three-edit and 20-reload Vite leak benchmarks, starter `.agents/skills/` guidance, and `skills:check`. |
 
 ## Stage 2: Private product alpha (Specified, not yet implemented)

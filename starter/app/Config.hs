@@ -1,17 +1,26 @@
 module Config (
+  StarterViteConfig (..),
   StarterConfig (..),
+  starterViteToViteConfig,
+  resolveStarterAssetVersion,
   decodeStarterConfig,
   loadStarterConfig,
   loadStarterConfigOrExit,
 ) where
 
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Laravel.Config (
-  ConfigError,
-  ConfigSource,
-  CoreConfig,
+  AppEnvMode (..),
+  ConfigError (..),
+  ConfigErrorKind (..),
+  ConfigSource (..),
+  ConfigSourceKind (..),
+  CoreConfig (..),
+  EnvReader (..),
   decodeCoreConfig,
+  defBool,
   defPositiveInt,
   defText,
   loadConfigSource,
@@ -20,24 +29,162 @@ import Laravel.Config (
  )
 import Laravel.Core.App (validateExtensionConfigs)
 import Laravel.Extension (ExtensionRegistry)
+import Laravel.Views.Vite (
+  ViteConfig (..),
+  ViteManifest,
+  ViteMode (..),
+  assetVersionFromManifest,
+ )
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (hFlush, stderr)
+
+data StarterViteConfig = StarterViteConfig
+  { viteDevServerUrl :: !(Maybe Text)
+  , viteManifestPath :: !FilePath
+  , viteBuildDir :: !FilePath
+  }
+  deriving stock (Eq, Show)
 
 data StarterConfig = StarterConfig
   { core :: !CoreConfig
   , supportEmail :: !Text
   , postsPerPage :: !Int
+  , vite :: !StarterViteConfig
+  , devRuntimeTemplates :: !Bool
+  , explicitAssetVersion :: !(Maybe Text)
   }
   deriving stock (Show)
 
+starterViteToViteConfig :: StarterViteConfig -> ViteConfig
+starterViteToViteConfig sv =
+  ViteConfig
+    { viteMode =
+        case sv.viteDevServerUrl of
+          Just origin -> ViteDev origin
+          Nothing -> ViteProd sv.viteManifestPath
+    , viteBuildDir = sv.viteBuildDir
+    , vitePublicBase = "/build"
+    , viteEntry = "resources/js/app.ts"
+    }
+
+{- | Deterministic 3-step asset version precedence rule:
+  1. Explicit ASSET_VERSION environment override (when not a default sentinel).
+  2. Production Vite manifest SHA-256 token ("vite-" <> 16 hex chars).
+  3. Development sentinel ("dev").
+-}
+resolveStarterAssetVersion :: Maybe Text -> ViteConfig -> Maybe ViteManifest -> Text
+resolveStarterAssetVersion mExplicit viteCfg mManifest =
+  case mExplicit of
+    Just override -> override
+    Nothing ->
+      case (viteCfg.viteMode, mManifest) of
+        (ViteProd _, Just manifest) -> assetVersionFromManifest manifest
+        (ViteDev _, _) -> "dev"
+        (ViteProd _, Nothing) -> "v1"
+
+decodeStarterViteConfig :: AppEnvMode -> EnvReader StarterViteConfig
+decodeStarterViteConfig mode =
+  StarterViteConfig
+    <$> decodeViteDevServerUrl mode
+    <*> (T.unpack <$> defText "VITE_MANIFEST_PATH" "public/build/manifest.json")
+    <*> (T.unpack <$> defText "VITE_BUILD_DIR" "public/build")
+
+decodeViteDevServerUrl :: AppEnvMode -> EnvReader (Maybe Text)
+decodeViteDevServerUrl mode = EnvReader $ \src ->
+  case src.lookupConfigKey "VITE_DEV_SERVER_URL" of
+    Nothing ->
+      case mode of
+        Production -> Right Nothing
+        _ -> Right (Just "http://127.0.0.1:5173")
+    Just (kind, raw) ->
+      let trimmed = T.strip raw
+       in if T.null trimmed
+            then Right Nothing
+            else
+              if mode == Production
+                then
+                  Left
+                    [ ConfigError
+                        { errKind = UnsafeProductionDefault
+                        , errKey = "VITE_DEV_SERVER_URL"
+                        , errSource = kind
+                        , errExpected = "unset or empty in Production (use built Vite manifest)"
+                        , errMessage = "VITE_DEV_SERVER_URL must not be enabled in Production"
+                        , errRedacted = False
+                        }
+                    ]
+                else
+                  if "http://" `T.isPrefixOf` trimmed || "https://" `T.isPrefixOf` trimmed
+                    then Right (Just (T.dropWhileEnd (== '/') trimmed))
+                    else
+                      Left
+                        [ ConfigError
+                            { errKind = InvalidEnvValue
+                            , errKey = "VITE_DEV_SERVER_URL"
+                            , errSource = kind
+                            , errExpected = "http:// or https:// Vite dev server origin"
+                            , errMessage = "Invalid VITE_DEV_SERVER_URL: " <> T.pack (show trimmed)
+                            , errRedacted = False
+                            }
+                        ]
+
+decodeDevRuntimeTemplates :: AppEnvMode -> EnvReader Bool
+decodeDevRuntimeTemplates mode = EnvReader $ \src ->
+  case runEnvReader src (defBool "DEV_RUNTIME_TEMPLATES" False) of
+    Left errs -> Left errs
+    Right enabled ->
+      if enabled && mode == Production
+        then
+          let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey "DEV_RUNTIME_TEMPLATES")
+           in Left
+                [ ConfigError
+                    { errKind = UnsafeProductionDefault
+                    , errKey = "DEV_RUNTIME_TEMPLATES"
+                    , errSource = srcKind
+                    , errExpected = "0 or false in Production"
+                    , errMessage = "DEV_RUNTIME_TEMPLATES must not be enabled in Production"
+                    , errRedacted = False
+                    }
+                ]
+        else Right enabled
+
+decodeExplicitAssetVersion :: EnvReader (Maybe Text)
+decodeExplicitAssetVersion = EnvReader $ \src ->
+  case src.lookupConfigKey "ASSET_VERSION" of
+    Nothing -> Right Nothing
+    Just (_, raw) ->
+      let trimmed = T.strip raw
+       in if T.null trimmed || trimmed == "dev" || trimmed == "v1"
+            then Right Nothing
+            else Right (Just trimmed)
+
 decodeStarterConfig :: ExtensionRegistry -> ConfigSource -> Either [ConfigError] StarterConfig
 decodeStarterConfig exts src =
-  let appResult =
+  let coreResult = runEnvReader src decodeCoreConfig
+      effectiveMode = either (const Development) (.appEnv) coreResult
+      restResult =
         runEnvReader src $
-          StarterConfig
-            <$> decodeCoreConfig
-            <*> defText "SUPPORT_EMAIL" "support@example.test"
+          (\sup perPage viteCfg devRt expVer -> (sup, perPage, viteCfg, devRt, expVer))
+            <$> defText "SUPPORT_EMAIL" "support@example.test"
             <*> defPositiveInt "POSTS_PER_PAGE" 20
+            <*> decodeStarterViteConfig effectiveMode
+            <*> decodeDevRuntimeTemplates effectiveMode
+            <*> decodeExplicitAssetVersion
+      appResult =
+        case (coreResult, restResult) of
+          (Right coreCfg, Right (sup, perPage, viteCfg, devRt, expVer)) ->
+            Right
+              StarterConfig
+                { core = coreCfg
+                , supportEmail = sup
+                , postsPerPage = perPage
+                , vite = viteCfg
+                , devRuntimeTemplates = devRt
+                , explicitAssetVersion = expVer
+                }
+          (Left e1, Left e2) -> Left (e1 <> e2)
+          (Left e1, Right _) -> Left e1
+          (Right _, Left e2) -> Left e2
       extResult = validateExtensionConfigs exts src
    in case (appResult, extResult) of
         (Right cfg, Right ()) -> Right cfg

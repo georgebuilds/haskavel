@@ -94,7 +94,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
       resp <- sendReq app methodGet "/posts/9007199254740993/edit" [] ""
       simpleStatus resp `shouldBe` status200
       lookup hContentType (simpleHeaders resp) `shouldBe` Just "text/html; charset=utf-8"
-      lookup "Vary" (simpleHeaders resp) `shouldBe` Just "X-Inertia"
+      lookup "Vary" (simpleHeaders resp) `shouldBe` Just "X-Inertia, Accept"
       let bodyTxt = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody resp))
       T.isInfixOf "<div id=\"app\"></div>" bodyTxt `shouldBe` True
       T.count "<!DOCTYPE html>" bodyTxt `shouldBe` 1
@@ -144,7 +144,7 @@ spec = describe "Feature.InertiaProtocolSpec (S1.3-04)" $ do
     simpleStatus resp `shouldBe` status200
     lookup hContentType (simpleHeaders resp) `shouldBe` Just "application/json; charset=utf-8"
     lookup "X-Inertia" (simpleHeaders resp) `shouldBe` Just "true"
-    lookup "Vary" (simpleHeaders resp) `shouldBe` Just "X-Inertia"
+    lookup "Vary" (simpleHeaders resp) `shouldBe` Just "X-Inertia, Accept"
     pageObj <- decodeJsonObj (simpleBody resp)
     KM.lookup "component" pageObj `shouldBe` Just (String "Posts/Edit")
     KM.lookup "url" pageObj `shouldBe` Just (String "/posts/9007199254740993/edit")

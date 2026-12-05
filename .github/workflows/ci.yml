@@ -198,6 +198,57 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP TABLE ci_drift_canary"
           rm -f drift.json
 
+  frontend-check:
+    name: Frontend Contracts, Vue Typecheck, and Vite Build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native C dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
+
+      - uses: haskell-actions/setup@v2
+        id: setup-haskell
+        with:
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+
+      - name: Cache Cabal store
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.setup-haskell.outputs.cabal-store }}
+            dist-newstyle/cache
+          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
+          restore-keys: |
+            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Verify generated TS contracts have zero drift
+        run: |
+          cabal update
+          cabal run -v0 exe:starter-cli -- contract:generate --check
+
+      - name: Install starter frontend dependencies
+        run: npm --prefix starter ci
+
+      - name: Type-check TypeScript and Vue SFC templates
+        run: npm --prefix starter run typecheck
+
+      - name: Build production Vite bundle and verify manifest.json
+        run: |
+          npm --prefix starter run build
+          test -f starter/public/build/manifest.json
+          python3 -m json.tool starter/public/build/manifest.json > /dev/null
+
   format-check:
     name: Fourmolu formatting check
     runs-on: ubuntu-24.04

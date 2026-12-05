@@ -19,6 +19,7 @@ module Laravel.Inertia (
   BrowserAction (..),
   redirectSeeOther,
   InertiaRuntime (..),
+  renderInertiaError,
   PageEntry (..),
   PageRegistry (..),
   PageRegistryError (..),
@@ -34,11 +35,13 @@ module Laravel.Inertia (
   module Laravel.Inertia.Protocol,
 ) where
 
+import Control.Monad.Except (catchError, throwError)
 import Control.Monad.IO.Class (liftIO)
-import Data.Aeson (Value (..), object, (.=))
+import Data.Aeson (Object, Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
+import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -50,6 +53,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.Generics (C, D, Generic (..), K1 (..), M1 (..), S, (:*:) (..))
 import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
+import Laravel.Auth (Principal)
 import Laravel.Contract (
   HasContract,
   TsDecl,
@@ -61,13 +65,15 @@ import Laravel.Contract (
 import Laravel.Inertia.Protocol
 import Laravel.Routing (HasRouteInventory (..), RouteMeta (..))
 import Laravel.Web.Session (
+  FlashBag (..),
   SessionHandle (..),
   checkRequestCsrf,
-  popFlashAndErrors,
+  popFlashBag,
   sessionSetCookieHeaders,
  )
 import Network.HTTP.Types (
   Header,
+  Status,
   StdMethod (..),
   hContentType,
   hLocation,
@@ -78,6 +84,7 @@ import Network.HTTP.Types (
   status200,
   status303,
   status422,
+  statusCode,
  )
 import Network.Wai qualified as Wai
 import Servant.API (
@@ -95,7 +102,13 @@ import Servant.API (
   (:>),
  )
 import Servant.API.Generic (AsApi)
-import Servant.Server (Handler, HasContextEntry, HasServer (..), getContextEntry)
+import Servant.Server (
+  Handler,
+  HasContextEntry,
+  HasServer (..),
+  ServerError (..),
+  getContextEntry,
+ )
 import Servant.Server.Internal.Delayed (addMethodCheck, runAction)
 import Servant.Server.Internal.DelayedIO (DelayedIO, delayedFail)
 import Servant.Server.Internal.RouteResult (RouteResult (..))
@@ -126,9 +139,11 @@ data InertiaRuntime = InertiaRuntime
   { assetVersion :: !Text
   , sessionHandle :: !SessionHandle
   , csrfToken :: !Text
+  , principal :: !(Maybe Principal)
+  , extraSharedProps :: !(Wai.Request -> IO Object)
   , secureCookies :: !Bool
-  , htmlCompanionShell :: Wai.Request -> IO (Maybe LazyByteString)
-  , renderRootShell :: Value -> Maybe LazyByteString -> LazyByteString
+  , htmlCompanionShell :: !(Wai.Request -> IO (Maybe LazyByteString))
+  , renderRootShell :: !(Value -> Maybe LazyByteString -> LazyByteString)
   }
 
 -- | Non-orphan HasLink instances live alongside InertiaGet, BrowserForm, and BrowserDelete.
@@ -199,6 +214,85 @@ rtCookies rt =
     rt.sessionHandle.sessionId
     rt.csrfToken
 
+{- | Renders a structured Inertia error page ("Errors/Status") with the exact HTTP status code
+(404, 403, 419, 500) as either HTML root document or X-Inertia JSON, preserving Vary: X-Inertia, Accept.
+-}
+renderInertiaError ::
+  InertiaRuntime ->
+  Wai.Request ->
+  Status ->
+  Text ->
+  IO Wai.Response
+renderInertiaError rt req st headline = do
+  extraObj <- rt.extraSharedProps req
+  let hdrs = Wai.requestHeaders req
+      isInertia = isInertiaRequest hdrs
+      rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
+      cookieHdrs = rtCookies rt
+      shared =
+        SharedProps
+          { auth = sharedAuthFromPrincipal rt.principal
+          , flash = SharedFlash {success = Nothing, notice = Nothing, error = Nothing}
+          , errors = KM.empty
+          , csrfToken = rt.csrfToken
+          , extra = extraObj
+          }
+      errProps =
+        KM.fromList
+          [ ("status", Aeson.toJSON (statusCode st))
+          , ("message", String headline)
+          ]
+      mergedProps = mergeSharedProps errProps shared
+      pageEnvelope =
+        buildPageEnvelope
+          "Errors/Status"
+          mergedProps
+          (TE.decodeUtf8Lenient rawUrlBytes)
+          rt.assetVersion
+  if isInertia
+    then
+      pure $
+        Wai.responseLBS
+          st
+          ( [ (hContentType, "application/json; charset=utf-8")
+            , (hXInertia, "true")
+            , (hVary, varyInertiaAcceptValue)
+            ]
+              <> cookieHdrs
+          )
+          (Aeson.encode pageEnvelope)
+    else
+      pure $
+        Wai.responseLBS
+          st
+          ( [ (hContentType, "text/html; charset=utf-8")
+            , (hVary, varyInertiaAcceptValue)
+            ]
+              <> cookieHdrs
+          )
+          (rt.renderRootShell pageEnvelope Nothing)
+
+extractServerErrorMessage :: ServerError -> Text
+extractServerErrorMessage se =
+  case Aeson.eitherDecode @Value se.errBody of
+    Right (Object obj)
+      | Just (String msg) <- KM.lookup "error" obj -> msg
+    _ -> T.pack se.errReasonPhrase
+
+catchInertiaServerError ::
+  InertiaRuntime ->
+  Wai.Request ->
+  Handler Wai.Response ->
+  Handler Wai.Response
+catchInertiaServerError rt req action =
+  action `catchError` \se ->
+    if se.errHTTPCode `elem` [401, 403, 404, 419]
+      then
+        let st = mkStatus se.errHTTPCode (BS8.pack se.errReasonPhrase)
+            msg = extractServerErrorMessage se
+         in liftIO (renderInertiaError rt req st msg)
+      else throwError se
+
 -- | Non-orphan HasServer instances for InertiaGet, BrowserForm, and BrowserDelete.
 instance
   (KnownSymbol pageId, HasContract props, HasContextEntry ctx InertiaRuntime) =>
@@ -230,44 +324,55 @@ serveInertiaGet compName rt req handlerAction = do
       cookieHdrs = rtCookies rt
   case checkAssetVersionConflict rt.assetVersion req cookieHdrs of
     Just conflictResp -> pure conflictResp
-    Nothing -> do
-      Page propsVal <- handlerAction
-      (errsVal, flashVal, csrf) <- liftIO (popFlashAndErrors rt.sessionHandle)
-      let baseObj =
-            case contractToValue propsVal of
-              Object o -> o
-              other -> KM.singleton "data" other
-          filteredObj = filterPartialProps isInertia compName hdrs baseObj
-          mergedProps =
-            Object
-              ( KM.insert
-                  "errors"
-                  errsVal
-                  (KM.insert "flash" flashVal (KM.insert "csrfToken" (String csrf) filteredObj))
-              )
-          pageEnvelope =
-            buildPageEnvelope compName mergedProps (TE.decodeUtf8Lenient rawUrlBytes) rt.assetVersion
-      if isInertia
-        then
-          pure $
-            Wai.responseLBS
-              status200
-              ( [ (hContentType, "application/json; charset=utf-8")
-                , (inertiaHeader, "true")
-                , ("Vary", "X-Inertia")
-                ]
-                  <> cookieHdrs
-              )
-              (Aeson.encode pageEnvelope)
-        else do
-          mCompanion <- liftIO (rt.htmlCompanionShell req)
-          pure $
-            Wai.responseLBS
-              status200
-              ( [(hContentType, "text/html; charset=utf-8"), ("Vary", "X-Inertia")]
-                  <> cookieHdrs
-              )
-              (rt.renderRootShell pageEnvelope mCompanion)
+    Nothing ->
+      catchInertiaServerError rt req $ do
+        Page propsVal <- handlerAction
+        (bag, csrf) <- liftIO (popFlashBag rt.sessionHandle)
+        extraObj <- liftIO (rt.extraSharedProps req)
+        let baseObj =
+              case contractToValue propsVal of
+                Object o -> o
+                other -> KM.singleton "data" other
+            filteredObj = filterPartialProps isInertia compName hdrs baseObj
+            shared =
+              SharedProps
+                { auth = sharedAuthFromPrincipal rt.principal
+                , flash =
+                    SharedFlash
+                      { success = bag.flashSuccess
+                      , notice = bag.flashNotice
+                      , error = bag.flashError
+                      }
+                , errors = bag.pendingErrors
+                , csrfToken = csrf
+                , extra = extraObj
+                }
+            mergedProps = mergeSharedProps filteredObj shared
+            pageEnvelope =
+              buildPageEnvelope compName mergedProps (TE.decodeUtf8Lenient rawUrlBytes) rt.assetVersion
+        if isInertia
+          then
+            pure $
+              Wai.responseLBS
+                status200
+                ( [ (hContentType, "application/json; charset=utf-8")
+                  , (hXInertia, "true")
+                  , (hVary, varyInertiaAcceptValue)
+                  ]
+                    <> cookieHdrs
+                )
+                (Aeson.encode pageEnvelope)
+          else do
+            mCompanion <- liftIO (rt.htmlCompanionShell req)
+            pure $
+              Wai.responseLBS
+                status200
+                ( [ (hContentType, "text/html; charset=utf-8")
+                  , (hVary, varyInertiaAcceptValue)
+                  ]
+                    <> cookieHdrs
+                )
+                (rt.renderRootShell pageEnvelope mCompanion)
 
 instance
   (ReflectMethod method, HasContract req, HasContextEntry ctx InertiaRuntime) =>
@@ -288,18 +393,19 @@ serveBrowserForm ::
   (req -> Handler BrowserAction) ->
   Handler Wai.Response
 serveBrowserForm rt req handlerFn =
-  serveBrowserMutation rt req $ do
-    rawBody <- liftIO (Wai.strictRequestBody req)
-    case decodeContract @req rawBody of
-      Left err ->
-        pure $
-          Wai.responseLBS
-            status422
-            [(hContentType, "application/json; charset=utf-8")]
-            (Aeson.encode (object ["error" .= T.pack err]))
-      Right decoded -> do
-        RedirectSeeOther loc <- handlerFn decoded
-        pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : rtCookies rt) ""
+  serveBrowserMutation rt req $
+    catchInertiaServerError rt req $ do
+      rawBody <- liftIO (Wai.strictRequestBody req)
+      case decodeContract @req rawBody of
+        Left err ->
+          pure $
+            Wai.responseLBS
+              status422
+              [(hContentType, "application/json; charset=utf-8")]
+              (Aeson.encode (object ["error" .= T.pack err]))
+        Right decoded -> do
+          RedirectSeeOther loc <- handlerFn decoded
+          pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : rtCookies rt) ""
 
 instance HasContextEntry ctx InertiaRuntime => HasServer BrowserDelete ctx where
   type ServerT BrowserDelete m = m BrowserAction
@@ -315,9 +421,10 @@ serveBrowserDelete ::
   Handler BrowserAction ->
   Handler Wai.Response
 serveBrowserDelete rt req handlerAction =
-  serveBrowserMutation rt req $ do
-    RedirectSeeOther loc <- handlerAction
-    pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : rtCookies rt) ""
+  serveBrowserMutation rt req $
+    catchInertiaServerError rt req $ do
+      RedirectSeeOther loc <- handlerAction
+      pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : rtCookies rt) ""
 
 serveBrowserMutation ::
   InertiaRuntime ->
@@ -329,10 +436,11 @@ serveBrowserMutation rt req onVerified = do
   if csrfOk
     then onVerified
     else
-      pure $
-        Wai.responseLBS
+      liftIO $
+        renderInertiaError
+          rt
+          req
           (mkStatus 419 "Page Expired")
-          [(hContentType, "text/plain; charset=utf-8")]
           "CSRF token mismatch (419 Page Expired)."
 
 -- | Explicit PageRegistry mapping each Inertia component name to its prop contract and TS declarations.

@@ -11,6 +11,7 @@ import Laravel.Web.Session (
   FlashBag (..),
   SessionHandle (..),
   checkRequestCsrf,
+  checkRequestOrFormCsrf,
   emptyFlashBag,
   newInMemorySessionStore,
   popFlashAndErrors,
@@ -88,6 +89,8 @@ spec = describe "Laravel.Web.Session (A-04)" $ do
     checkRequestCsrf sh reqCsrf >>= (`shouldBe` True)
     checkRequestCsrf sh reqWrong >>= (`shouldBe` False)
     checkRequestCsrf sh reqMissing >>= (`shouldBe` False)
+    checkRequestOrFormCsrf sh reqMissing (Just csrf) >>= (`shouldBe` True)
+    checkRequestOrFormCsrf sh reqMissing (Just "bad-token") >>= (`shouldBe` False)
 
   it "stores flash messages, errors, and secret-stripped oldInput and consumes them once" $ do
     store <- newInMemorySessionStore
@@ -105,6 +108,7 @@ spec = describe "Laravel.Web.Session (A-04)" $ do
           , ("password_confirmation", "super-secret-pw")
           , ("api_key", "sk_live_123")
           , ("_token", csrf)
+          , ("_method", "PUT")
           ]
       )
 

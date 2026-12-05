@@ -9,6 +9,7 @@ import Laravel.PreludeCompatSpec qualified as PreludeCompatSpec
 import Laravel.QualifiedImportsSpec qualified as QualifiedImportsSpec
 import Laravel.ServicesSpec qualified as ServicesSpec
 import Laravel.SessionSpec qualified as SessionSpec
+import Laravel.ViewsSpec qualified as ViewsSpec
 import Test.Hspec (hspec)
 
 main :: IO ()
@@ -22,3 +23,4 @@ main = hspec $ do
   QualifiedImportsSpec.spec
   ServicesSpec.spec
   SessionSpec.spec
+  ViewsSpec.spec

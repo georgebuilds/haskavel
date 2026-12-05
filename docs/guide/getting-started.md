@@ -11,7 +11,7 @@ import { data } from '../.vitepress/workspace.data'
 Laravel Haskell is an MIT-licensed, Laravel-inspired web framework for Haskell. It is organized as a multi-package Cabal workspace at the repository root, with a reference application under `starter/`. This page takes you from a fresh checkout to a running server, a regenerated TypeScript contract, a live reload loop, and a REPL session.
 
 ::: info Project status
-Laravel Haskell is in **Stage 1** of its roadmap. Stage 0 passed all six architecture gates. Stage 1 has shipped the core packages, typed configuration and lifecycle, routing and contracts, the data layer and PostgreSQL test fixtures, SQL migrations with live catalog drift checks, and the `dev` and `tinker` commands. Authentication, the Vue starter pages, mail, uploads, and production drivers are planned for later stages. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
+Laravel Haskell is in **Stage 1** of its roadmap. Stage 0 passed all six architecture gates. Stage 1 has shipped the core packages, typed configuration and lifecycle, routing and contracts, the data layer and PostgreSQL test fixtures, SQL migrations with live catalog drift checks, the Inertia v3 plus Vue 3 starter and Hamlet/HTMX companion views, and the `dev` and `tinker` commands. Authentication, mail, uploads, Vite child supervision, and production drivers are planned for upcoming squares and stages. See [Roadmap and status](/reference/roadmap) before you build anything you plan to ship.
 :::
 
 ## What you will build
@@ -134,9 +134,27 @@ The post ID is `2^53 + 1` on purpose. It is larger than JavaScript's largest saf
 }
 ```
 
-::: tip The starter controllers use an in-memory store
-The starter's HTTP controllers read and write a `TVar`-backed post store so the routing and contract layers can be exercised without a schema. The PostgreSQL models, query helpers, factories, and seeders are exercised by the test suite today. See [Data layer and PostgreSQL testing](/guide/data-and-testing).
+::: tip Database-backed CRUD with an in-memory unit-test fallback
+When the starter server boots with PostgreSQL configured (`DATABASE_URL`), the `/posts`, `/html/posts`, and `/api/posts` controllers persist posts and authors through `Models.Publishing` and `TxM`. Non-PostgreSQL unit tests fall back to an in-memory `TVar` store so `--skip=Postgres` runs without a database server. See [Data layer and PostgreSQL testing](/guide/data-and-testing) and [Frontend, Inertia, and views](/guide/frontend-and-views).
 :::
+
+## Build and serve the frontend assets
+
+The starter serves both the Inertia v3 + Vue 3 application at `/posts` and the server-rendered Hamlet + HTMX companion at `/html/posts`. Install the starter Node dependencies, type-check the TypeScript and Vue templates, and build the production Vite 6 manifest:
+
+```sh
+npm --prefix starter ci
+npm --prefix starter run typecheck
+npm --prefix starter run build
+```
+
+For local Vite HMR during development (matching `VITE_DEV_SERVER_URL=http://127.0.0.1:5173` in `starter/.env.example`), run the Vite dev server in a separate terminal:
+
+```sh
+npm --prefix starter run dev
+```
+
+With the server running on port `3000`, visit `http://127.0.0.1:3000/posts` for the Vue 3 + Inertia v3 CRUD interface or `http://127.0.0.1:3000/html/posts` for the server-rendered Hamlet + HTMX companion. See [Frontend, Inertia, and views](/guide/frontend-and-views) for the full protocol matrix, manifest versioning, and `DEV_RUNTIME_TEMPLATES` options.
 
 Press <kbd>Ctrl</kbd>+<kbd>C</kbd>. The server stops accepting connections, drains in-flight requests up to `SHUTDOWN_TIMEOUT_SECONDS`, and runs every registered cleanup in reverse order before exiting `0`.
 
@@ -193,5 +211,6 @@ For database work, `Dev.runTinker` and `Dev.runTinkerTx` run an `AppM` or `TxM` 
 - Learn how the packages fit together in [Packages and extensions](/guide/packages-and-extensions) and [Architecture and package layers](/concepts/architecture).
 - Read [AppM, WebM, and TxM](/concepts/appm-webm-txm) before writing your first handler.
 - Read [Migrations and schema drift](/guide/migrations) to apply SQL migrations, draft DDL from Persistent models, and gate pull requests with `migrate:check-drift`.
+- Read [Frontend, Inertia, and views](/guide/frontend-and-views) to work with Inertia v3, Vue 3, Vite 6 manifests, and the Hamlet plus HTMX server HTML companion.
 - Coming from Laravel? Start with [Laravel to Haskell](/concepts/laravel-to-haskell).
 - Curious about the original proof of concept? The [Stage 0 spike walkthrough](/guide/stage-0-walkthrough) runs the preserved `spike/stage-0/` project.

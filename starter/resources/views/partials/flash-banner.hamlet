@@ -1,0 +1,6 @@
+$maybe msg <- banner.flashSuccessText
+  <div .lh-flash .lh-flash-ok role="status">#{msg}
+$maybe msg <- banner.flashNoticeText
+  <div .lh-flash .lh-flash-notice role="status">#{msg}
+$maybe msg <- banner.flashErrorText
+  <div .lh-flash .lh-flash-err role="alert">#{msg}

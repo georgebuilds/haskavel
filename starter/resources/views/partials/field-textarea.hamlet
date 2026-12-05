@@ -1,0 +1,14 @@
+<div .lh-field>
+  <label .lh-label for=#{field.fieldId}>#{field.fieldLabel}
+  <textarea
+    id=#{field.fieldId}
+    name=#{field.fieldName}
+    rows=#{rowsCount}
+    :field.fieldRequired:required
+    :hasError:aria-invalid="true"
+    :not hasError:aria-invalid="false"
+    :hasError:aria-describedby=#{errId}>#{field.fieldValue}
+  $maybe helpTxt <- field.fieldHelp
+    <p .lh-help>#{helpTxt}
+  $maybe errTxt <- field.fieldError
+    <p ##{errId} .lh-error role="alert">#{errTxt}

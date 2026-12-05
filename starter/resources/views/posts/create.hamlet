@@ -1,0 +1,18 @@
+<form #post-create-form .lh-form
+  method="post"
+  action=@{RouteHtmlPostStore}
+  hx-post=@{RouteHtmlPostStore}
+  hx-target="#post-create-form"
+  hx-swap="outerHTML">
+  #{csrfHiddenInput viewModel.csrfToken}
+  <div .lh-form-header>
+    <h1>Create post
+    <a .lh-back-link href=@{RouteHtmlPostsIndex}>Back to all posts
+  ^{fieldInputHamlet titleField}
+  ^{fieldInputHamlet subtitleField}
+  ^{fieldInputHamlet embargoField}
+  ^{fieldInputHamlet wordBudgetField}
+  ^{fieldTextareaHamlet 8 bodyField}
+  <div .lh-form-footer>
+    <a .lh-link-secondary href=@{RoutePostCreate}>Open in Vue editor
+    <button type="submit" .lh-btn .lh-btn-primary>Create post

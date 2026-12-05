@@ -40,6 +40,7 @@ library
     Laravel.Test.Contract
     Laravel.Test.Database
     Laravel.Test.Factory
+    Laravel.Test.Inertia
   other-modules:
     Laravel.Test.Fakes
   build-depends:

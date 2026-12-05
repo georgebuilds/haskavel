@@ -1,8 +1,303 @@
+{-# LANGUAGE TemplateHaskell #-}
+
 module Views.Posts (
   postsPageComponent,
+  PostSummaryRow (..),
+  PostsIndexViewModel (..),
+  PostCreateViewModel (..),
+  PostEditViewModel (..),
+  NotFoundViewModel (..),
+  layoutAppHamlet,
+  flashBannerHamlet,
+  fieldInputHamlet,
+  fieldTextareaHamlet,
+  renderPostsIndex,
+  renderPostsIndexFragment,
+  renderCreatePost,
+  renderCreatePostFragment,
+  renderEditPost,
+  renderEditPostFragment,
+  renderNotFoundPost,
+  renderNotFoundPostFragment,
+  renderEditPostDevReload,
 ) where
 
+import Data.Int (Int64)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
+import Data.Text qualified as T
+import Domain.Posts (PostId, PostStatus (..))
+import Laravel.Views (
+  FieldSpec (..),
+  FlashBanner (..),
+  PageLayout (..),
+  ViteConfig,
+  ViteManifest,
+  csrfHiddenInput,
+  emptyFlashBanner,
+  methodOverrideInput,
+  renderViteTags,
+ )
+import Text.Blaze.Html (Html, toHtml)
+import Text.Blaze.Html5 qualified as H
+import Text.Blaze.Html5.Attributes qualified as A
+import Text.Hamlet (HtmlUrl, hamletFile)
+import Text.Hamlet.Runtime qualified as HR
+import Views.Routes (StarterRoute (..), renderStarterRoute)
 
 postsPageComponent :: Text
 postsPageComponent = "Posts/Index"
+
+data PostSummaryRow = PostSummaryRow
+  { postId :: !PostId
+  , title :: !Text
+  , subtitle :: !(Maybe Text)
+  , authorName :: !Text
+  , status :: !PostStatus
+  , wordBudget :: !Int64
+  , updatedAtText :: !Text
+  }
+  deriving stock (Eq, Show)
+
+data PostsIndexViewModel = PostsIndexViewModel
+  { posts :: ![PostSummaryRow]
+  , searchQuery :: !(Maybe Text)
+  , currentPage :: !Int
+  , totalPages :: !Int
+  , totalCount :: !Int64
+  , hasPrevPage :: !Bool
+  , hasNextPage :: !Bool
+  , csrfToken :: !Text
+  , flashBanner :: !FlashBanner
+  , viteConfig :: !ViteConfig
+  , viteManifest :: !(Maybe ViteManifest)
+  }
+  deriving stock (Eq, Show)
+
+data PostCreateViewModel = PostCreateViewModel
+  { titleText :: !Text
+  , subtitleText :: !Text
+  , embargoDateText :: !Text
+  , wordBudgetText :: !Text
+  , bodyText :: !Text
+  , csrfToken :: !Text
+  , fieldErrors :: !(Map Text Text)
+  , flashBanner :: !FlashBanner
+  , viteConfig :: !ViteConfig
+  , viteManifest :: !(Maybe ViteManifest)
+  }
+  deriving stock (Eq, Show)
+
+data PostEditViewModel = PostEditViewModel
+  { postId :: !PostId
+  , titleText :: !Text
+  , subtitleText :: !Text
+  , embargoDateText :: !Text
+  , wordBudgetText :: !Text
+  , bodyText :: !Text
+  , status :: !PostStatus
+  , csrfToken :: !Text
+  , fieldErrors :: !(Map Text Text)
+  , flashBanner :: !FlashBanner
+  , viteConfig :: !ViteConfig
+  , viteManifest :: !(Maybe ViteManifest)
+  }
+  deriving stock (Eq, Show)
+
+data NotFoundViewModel = NotFoundViewModel
+  { message :: !Text
+  , viteConfig :: !ViteConfig
+  , viteManifest :: !(Maybe ViteManifest)
+  }
+  deriving stock (Eq, Show)
+
+statusLabel :: PostStatus -> Text
+statusLabel st =
+  case st of
+    Draft -> "Draft"
+    Scheduled _ -> "Scheduled"
+    Published _ _ -> "Published"
+
+flashBannerHamlet :: FlashBanner -> HtmlUrl StarterRoute
+flashBannerHamlet banner = $(hamletFile "resources/views/partials/flash-banner.hamlet")
+
+layoutAppHamlet :: PageLayout -> HtmlUrl StarterRoute -> Html
+layoutAppHamlet layout bodyUrl =
+  let assetsHtml = renderViteTags layout.viteConfig layout.viteManifest
+      flashBannerHtml = flashBannerHamlet layout.flashBanner
+   in $(hamletFile "resources/views/layouts/app.hamlet") renderStarterRoute
+
+fieldInputHamlet :: FieldSpec -> HtmlUrl StarterRoute
+fieldInputHamlet field =
+  let hasError = isJust field.fieldError
+      errId = field.fieldId <> "-error"
+   in $(hamletFile "resources/views/partials/field-input.hamlet")
+
+fieldTextareaHamlet :: Int -> FieldSpec -> HtmlUrl StarterRoute
+fieldTextareaHamlet rowsCount field =
+  let hasError = isJust field.fieldError
+      errId = field.fieldId <> "-error"
+   in $(hamletFile "resources/views/partials/field-textarea.hamlet")
+
+postsIndexUrl :: PostsIndexViewModel -> HtmlUrl StarterRoute
+postsIndexUrl viewModel =
+  let searchInputValue = fromMaybe "" viewModel.searchQuery
+      pageQuery targetPage =
+        [("search", q) | Just q <- [viewModel.searchQuery], not (T.null q)]
+          <> [("page", T.pack (show targetPage))]
+      prevPageParams = pageQuery (max 1 (viewModel.currentPage - 1))
+      nextPageParams = pageQuery (viewModel.currentPage + 1)
+   in $(hamletFile "resources/views/posts/index.hamlet")
+
+renderPostsIndexFragment :: PostsIndexViewModel -> Html
+renderPostsIndexFragment vm = postsIndexUrl vm renderStarterRoute
+
+renderPostsIndex :: PostsIndexViewModel -> Html
+renderPostsIndex vm =
+  let layout =
+        PageLayout
+          { pageTitle = "Posts - Laravel Haskell"
+          , viteConfig = vm.viteConfig
+          , viteManifest = vm.viteManifest
+          , flashBanner = vm.flashBanner
+          }
+   in layoutAppHamlet layout (postsIndexUrl vm)
+
+mkPostFields ::
+  Text ->
+  Text ->
+  Text ->
+  Text ->
+  Text ->
+  Map Text Text ->
+  (FieldSpec, FieldSpec, FieldSpec, FieldSpec, FieldSpec)
+mkPostFields titleTxt subTxt embargoTxt budgetTxt bodyTxt errs =
+  ( FieldSpec "field-title" "title" "Title" titleTxt "text" (Map.lookup "title" errs) True Nothing
+  , FieldSpec
+      "field-subtitle"
+      "subtitle"
+      "Subtitle"
+      subTxt
+      "text"
+      (Map.lookup "subtitle" errs)
+      False
+      (Just "Leave blank to clear subtitle.")
+  , FieldSpec
+      "field-embargo"
+      "embargoDate"
+      "Embargo date (ISO YYYY-MM-DD)"
+      embargoTxt
+      "date"
+      (Map.lookup "embargoDate" errs)
+      False
+      Nothing
+  , FieldSpec
+      "field-budget"
+      "wordBudget"
+      "Word budget"
+      budgetTxt
+      "text"
+      (Map.lookup "wordBudget" errs)
+      True
+      Nothing
+  , FieldSpec
+      "field-body"
+      "body"
+      "Body markdown"
+      bodyTxt
+      "textarea"
+      (Map.lookup "body" errs)
+      False
+      Nothing
+  )
+
+createFormUrl :: PostCreateViewModel -> HtmlUrl StarterRoute
+createFormUrl viewModel =
+  let (titleField, subtitleField, embargoField, wordBudgetField, bodyField) =
+        mkPostFields
+          viewModel.titleText
+          viewModel.subtitleText
+          viewModel.embargoDateText
+          viewModel.wordBudgetText
+          viewModel.bodyText
+          viewModel.fieldErrors
+   in $(hamletFile "resources/views/posts/create.hamlet")
+
+renderCreatePostFragment :: PostCreateViewModel -> Html
+renderCreatePostFragment vm = createFormUrl vm renderStarterRoute
+
+renderCreatePost :: PostCreateViewModel -> Html
+renderCreatePost vm =
+  let layout =
+        PageLayout
+          { pageTitle = "Create post - Laravel Haskell"
+          , viteConfig = vm.viteConfig
+          , viteManifest = vm.viteManifest
+          , flashBanner = vm.flashBanner
+          }
+   in layoutAppHamlet layout (createFormUrl vm)
+
+editFormUrl :: PostEditViewModel -> HtmlUrl StarterRoute
+editFormUrl viewModel =
+  let (titleField, subtitleField, embargoField, wordBudgetField, bodyField) =
+        mkPostFields
+          viewModel.titleText
+          viewModel.subtitleText
+          viewModel.embargoDateText
+          viewModel.wordBudgetText
+          viewModel.bodyText
+          viewModel.fieldErrors
+   in $(hamletFile "resources/views/posts/edit.hamlet")
+
+renderEditPostFragment :: PostEditViewModel -> Html
+renderEditPostFragment vm = editFormUrl vm renderStarterRoute
+
+renderEditPost :: PostEditViewModel -> Html
+renderEditPost vm =
+  let layout =
+        PageLayout
+          { pageTitle = "Edit: " <> vm.titleText
+          , viteConfig = vm.viteConfig
+          , viteManifest = vm.viteManifest
+          , flashBanner = vm.flashBanner
+          }
+   in layoutAppHamlet layout (editFormUrl vm)
+
+notFoundUrl :: NotFoundViewModel -> HtmlUrl StarterRoute
+notFoundUrl vm renderFn =
+  H.section H.! A.class_ "lh-card lh-not-found" H.! H.customAttribute "role" "alert" $ do
+    H.h1 "404 Not Found"
+    H.p (toHtml vm.message)
+    H.a H.! A.class_ "lh-btn lh-btn-primary" H.! A.href (H.toValue (renderFn RouteHtmlPostsIndex [])) $
+      "Back to all posts"
+
+renderNotFoundPostFragment :: NotFoundViewModel -> Html
+renderNotFoundPostFragment vm = notFoundUrl vm renderStarterRoute
+
+renderNotFoundPost :: NotFoundViewModel -> Html
+renderNotFoundPost vm =
+  let layout =
+        PageLayout
+          { pageTitle = "Not Found - Laravel Haskell"
+          , viteConfig = vm.viteConfig
+          , viteManifest = vm.viteManifest
+          , flashBanner = emptyFlashBanner
+          }
+   in layoutAppHamlet layout (notFoundUrl vm)
+
+{- | Optional development runtime reload renderer via Text.Hamlet.Runtime.
+Requires DEV_RUNTIME_TEMPLATES=1 in Development mode and uses a flat Map binding table.
+-}
+renderEditPostDevReload :: FilePath -> PostEditViewModel -> IO Html
+renderEditPostDevReload templatePath vm = do
+  tmpl <- HR.readHamletTemplateFile HR.defaultHamletSettings templatePath
+  let envMap =
+        Map.fromList
+          [ ("titleText", HR.toHamletData vm.titleText)
+          , ("csrfToken", HR.toHamletData vm.csrfToken)
+          , ("updateUrl", HR.toHamletData (renderStarterRoute (RouteHtmlPostUpdate vm.postId) []))
+          , ("indexUrl", HR.toHamletData (renderStarterRoute RouteHtmlPostsIndex []))
+          ]
+  HR.renderHamletTemplate tmpl envMap

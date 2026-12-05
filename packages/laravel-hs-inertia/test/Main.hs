@@ -35,10 +35,11 @@ import Laravel.Inertia (
   registerPage,
   renderInertiaDocument,
  )
+import Laravel.InertiaProtocolSpec qualified as InertiaProtocolSpec
 import Network.HTTP.Types (status409)
 import Network.Wai qualified as Wai
 import Servant.API (NamedRoutes, (:-), (:>))
-import Test.Hspec (describe, expectationFailure, hspec, it, shouldBe, shouldSatisfy)
+import Test.Hspec (Spec, describe, expectationFailure, hspec, it, shouldBe, shouldSatisfy)
 
 newtype HomeProps = HomeProps {homeHeading :: Text}
   deriving stock (Eq, Show)
@@ -68,7 +69,12 @@ data DuplicateRoutes mode = DuplicateRoutes
   deriving stock (Generic)
 
 main :: IO ()
-main = hspec $ describe "Laravel.Inertia" $ do
+main = hspec $ do
+  InertiaProtocolSpec.spec
+  legacySpec
+
+legacySpec :: Spec
+legacySpec = describe "Laravel.Inertia" $ do
   it "constructs a typed Page wrapper without frontend framework dependencies" $ do
     let p :: Page "Pages/Home" HomeProps
         p = page (HomeProps "Welcome")

@@ -11,7 +11,10 @@ module Application (
   acquireStarterAppEnv,
   buildStarterAppEnv,
   buildWaiApplication,
+  buildWaiApplicationWithViews,
   mkStarterWaiApp,
+  mkStarterWaiAppWithViews,
+  mkStarterWaiAppFromConfig,
   starterDevHooks,
   devReload,
   devReloadJson,
@@ -22,14 +25,21 @@ module Application (
   runTinkerTx,
 ) where
 
-import Config (StarterConfig (..), loadStarterConfig)
+import Config (
+  StarterConfig (..),
+  loadStarterConfig,
+  resolveStarterAssetVersion,
+  starterViteToViteConfig,
+ )
 import Data.Aeson (Value, encode, object, (.=))
+import Data.Aeson.KeyMap qualified as KM
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Word (Word64)
 import Database.Persist (EntityDef)
+import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
 import Http.Controllers.Posts qualified as PostsController
 import Laravel.Config (
   AppEnvMode (Production),
@@ -66,10 +76,10 @@ import Laravel.Extension (
   Extension (..),
   ExtensionError,
   ExtensionRegistry,
-  MountedWai,
+  MountedWai (..),
   composeExtensions,
  )
-import Laravel.Inertia (InertiaRuntime (..), renderInertiaDocument)
+import Laravel.Inertia (InertiaRuntime (..))
 import Laravel.Routing (
   RouteMeta (..),
   mountSubApp,
@@ -77,12 +87,22 @@ import Laravel.Routing (
   validateMountedPrefixes,
  )
 import Laravel.Services (localDiskStorage, logCaptureMailer, logInfo, systemClock)
+import Laravel.Views (
+  ViteConfig (..),
+  resolveViteRuntime,
+  viteStaticAssetsMount,
+ )
 import Models.Accounts qualified as Accounts
 import Models.Publishing qualified as Publishing
 import Network.HTTP.Types (hContentType, status200)
 import Network.Wai qualified as Wai
 import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiRouteInventory)
-import Routes.Web (PostsWebRoutes (..), WebRoutes (..), webRouteInventory)
+import Routes.Web (
+  HtmlPostsWebRoutes (..),
+  PostsWebRoutes (..),
+  WebRoutes (..),
+  webRouteInventory,
+ )
 import Servant.API (Get, JSON, NamedRoutes, (:<|>) (..), (:>))
 import Servant.Server (
   Context (..),
@@ -92,6 +112,7 @@ import Servant.Server (
   serveWithContext,
  )
 import Servant.Server.Generic (AsServerT)
+import Views.InertiaRoot (InertiaRootViewModel (..), renderInertiaRoot)
 
 #ifdef WITH_S3_DRIVER
 import Laravel.Config.Secret (mkSecret)
@@ -153,6 +174,7 @@ internalPingApp req respond =
 starterAppMounts :: [MountedWai]
 starterAppMounts =
   [ mountWai ["internal", "ping"] "internal-ping" internalPingApp
+  , viteStaticAssetsMount "public/build"
   ]
 
 type RootApi =
@@ -186,21 +208,51 @@ buildStarterAppEnv resources = do
 
 acquireStarterAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
 acquireStarterAppEnv scope cfg = do
+  let viteCfg = starterViteToViteConfig cfg.vite
+  viteRes <- resolveViteRuntime viteCfg
+  mManifest <-
+    case viteRes of
+      Left err -> ioError (userError ("Failed to load Vite manifest: " <> show err))
+      Right m -> pure m
+  let resolvedAssetVer = resolveStarterAssetVersion cfg.explicitAssetVersion viteCfg mManifest
   resources <- acquireCoreResources scope cfg.core
   acquireExtensions starterExtensions cfg.core scope
-  env <- buildStarterAppEnv resources
+  let resourcesWithVersion =
+        AppResources
+          { coreConfig = resources.coreConfig
+          , configFingerprint = resources.configFingerprint
+          , dbPool = resources.dbPool
+          , sessionStore = resources.sessionStore
+          , logger = resources.logger
+          , shutdown = resources.shutdown
+          , assetVersion = resolvedAssetVer
+          }
+  env <- buildStarterAppEnv resourcesWithVersion
   logInfo env.logger Nothing (renderRedactedSummary cfg.core)
   pure env
 
-webRoutesServer :: PostsController.PostStore -> WebRoutes (AsServerT WebM)
-webRoutesServer postStore =
+webRoutesServer ::
+  PostsController.PostStore ->
+  StarterViewRuntime ->
+  WebRoutes (AsServerT WebM)
+webRoutesServer postStore viewRt =
   WebRoutes
     { posts =
         PostsWebRoutes
-          { index = PostsController.index postStore
+          { index = PostsController.index postStore viewRt
+          , create = PostsController.create
+          , store = PostsController.store postStore
           , edit = PostsController.edit postStore
           , update = PostsController.update postStore
           , destroy = PostsController.destroy postStore
+          }
+    , htmlPosts =
+        HtmlPostsWebRoutes
+          { index = PostsController.htmlIndex postStore viewRt
+          , create = PostsController.htmlCreate viewRt
+          , store = PostsController.htmlStore postStore viewRt
+          , edit = PostsController.htmlEdit postStore viewRt
+          , update = PostsController.htmlUpdate postStore viewRt
           }
     }
 
@@ -219,9 +271,22 @@ buildWaiApplication ::
   [Extension] ->
   [MountedWai] ->
   IO Wai.Application
-buildWaiApplication env extensions appMounts = do
+buildWaiApplication env = buildWaiApplicationWithViews env defaultStarterViewRuntime
+
+buildWaiApplicationWithViews ::
+  AppEnv ->
+  StarterViewRuntime ->
+  [Extension] ->
+  [MountedWai] ->
+  IO Wai.Application
+buildWaiApplicationWithViews env viewRt extensions appMounts = do
   let extMounts = concatMap (.extRoutes) extensions
-      allMounts = extMounts <> appMounts
+      hasBuildMount = any (\m -> m.mountPrefix == ["build"]) (extMounts <> appMounts)
+      viteMountList =
+        if hasBuildMount
+          then []
+          else [viteStaticAssetsMount viewRt.viteConfig.viteBuildDir]
+      allMounts = extMounts <> appMounts <> viteMountList
       servantRoutes = healthRoutesMeta <> webRouteInventory <> apiRouteInventory
   case validateMountedPrefixes allMounts servantRoutes of
     Left errs -> ioError (userError (T.unpack (T.unlines errs)))
@@ -231,6 +296,15 @@ buildWaiApplication env extensions appMounts = do
       healthzHandler = pure (object ["status" .= ("ok" :: Text), "app" .= env.config.appName])
       apiHealthHandler :: Handler Value
       apiHealthHandler = pure (object ["status" .= ("ok" :: Text)])
+      renderShell pageVal mComp =
+        renderInertiaRoot
+          InertiaRootViewModel
+            { pageTitle = env.config.appName
+            , viteConfig = viewRt.viteConfig
+            , viteManifest = viewRt.viteManifest
+            , encodedPageJson = encode pageVal
+            , companionHtml = mComp
+            }
       primaryServantApp :: Wai.Application
       primaryServantApp req respond = do
         reqCtx <- mkRequestContext env req
@@ -239,9 +313,11 @@ buildWaiApplication env extensions appMounts = do
                 { assetVersion = env.assetVersion
                 , sessionHandle = reqCtx.sessionHandle
                 , csrfToken = reqCtx.csrfToken
+                , principal = reqCtx.principal
+                , extraSharedProps = const (pure KM.empty)
                 , secureCookies = env.config.appEnv == Production
                 , htmlCompanionShell = const (pure Nothing)
-                , renderRootShell = renderInertiaDocument
+                , renderRootShell = renderShell
                 }
             ctx = runtime :. EmptyContext
             ctxProxy = Proxy :: Proxy '[InertiaRuntime]
@@ -251,7 +327,7 @@ buildWaiApplication env extensions appMounts = do
                 (Proxy @(NamedRoutes WebRoutes))
                 ctxProxy
                 (hoistWebMToHandler env reqCtx)
-                (webRoutesServer postStore)
+                (webRoutesServer postStore viewRt)
             apiServer :: ServerT (NamedRoutes ApiRoutes) Handler
             apiServer =
               hoistServerWithContext
@@ -268,6 +344,29 @@ buildWaiApplication env extensions appMounts = do
 
 mkStarterWaiApp :: AppEnv -> IO Wai.Application
 mkStarterWaiApp env = buildWaiApplication env starterExtensionList starterAppMounts
+
+mkStarterWaiAppWithViews :: AppEnv -> StarterViewRuntime -> IO Wai.Application
+mkStarterWaiAppWithViews env viewRt =
+  let nonBuildMounts = filter (\m -> m.mountPrefix /= ["build"]) starterAppMounts
+   in buildWaiApplicationWithViews env viewRt starterExtensionList nonBuildMounts
+
+mkStarterWaiAppFromConfig :: AppEnv -> StarterConfig -> IO Wai.Application
+mkStarterWaiAppFromConfig env cfg = do
+  let viteCfg = starterViteToViteConfig cfg.vite
+  viteRes <- resolveViteRuntime viteCfg
+  mManifest <-
+    case viteRes of
+      Left err -> ioError (userError ("Failed to load Vite manifest: " <> show err))
+      Right m -> pure m
+  let viewRt =
+        StarterViewRuntime
+          { viteConfig = viteCfg
+          , viteManifest = mManifest
+          , devRuntimeTemplates = cfg.devRuntimeTemplates
+          , runtimeEditTemplatePath = "resources/views/posts/edit-runtime.hamlet"
+          , postsPerPage = cfg.postsPerPage
+          }
+  mkStarterWaiAppWithViews env viewRt
 
 starterDevHooks :: DevHooks
 starterDevHooks =

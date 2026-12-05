@@ -110,6 +110,7 @@ genUpdatePostInput =
     <*> genPatch genDay
     <*> genPostStatus
     <*> genInt64WithBoundaries
+    <*> genPatch genSafeText
 
 spec :: Spec
 spec = describe "Properties.ContractPropertySpec (S1.3-12)" $ do

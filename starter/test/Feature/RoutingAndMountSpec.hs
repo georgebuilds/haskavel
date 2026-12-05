@@ -47,6 +47,7 @@ import Network.Wai.Test (
  )
 import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiLinks, apiRouteInventory)
 import Routes.Web (
+  HtmlPostsWebRoutes (..),
   PostsWebRoutes (..),
   WebRoutes (..),
   starterPageRegistry,
@@ -77,11 +78,17 @@ spec :: Spec
 spec = describe "Feature.RoutingAndMountSpec (S1.3-02, S1.3-03, S1.3-04, S1.3-06)" $ do
   it "renders typed relative links and query parameters cleanly from cycle-free route modules" $ do
     let pid = PostId 9007199254740993
-    webLinks.posts.index Nothing `shouldBe` "/posts"
-    webLinks.posts.index (Just "haskell") `shouldBe` "/posts?search=haskell"
+    webLinks.posts.index Nothing Nothing `shouldBe` "/posts"
+    webLinks.posts.index (Just "haskell") Nothing `shouldBe` "/posts?search=haskell"
+    webLinks.posts.index (Just "haskell") (Just 2) `shouldBe` "/posts?search=haskell&page=2"
+    webLinks.posts.create `shouldBe` "/posts/create"
+    webLinks.posts.store `shouldBe` "/posts"
     webLinks.posts.edit pid `shouldBe` "/posts/9007199254740993/edit"
     webLinks.posts.update pid `shouldBe` "/posts/9007199254740993"
     webLinks.posts.destroy pid `shouldBe` "/posts/9007199254740993"
+    webLinks.htmlPosts.index Nothing Nothing `shouldBe` "/html/posts"
+    webLinks.htmlPosts.create `shouldBe` "/html/posts/create"
+    webLinks.htmlPosts.edit pid `shouldBe` "/html/posts/9007199254740993/edit"
     apiLinks.posts.show pid `shouldBe` "/api/posts/9007199254740993"
     apiLinks.posts.patch pid `shouldBe` "/api/posts/9007199254740993"
 
@@ -166,8 +173,9 @@ spec = describe "Feature.RoutingAndMountSpec (S1.3-02, S1.3-03, S1.3-04, S1.3-06
     case starterPageRegistry of
       Left err -> expectationFailure ("Unexpected starterPageRegistry failure: " <> show err)
       Right reg -> do
-        pageRegistryComponentNames reg `shouldBe` Set.fromList ["Posts/Index", "Posts/Edit"]
-        pageRegistryPropsNames reg `shouldBe` Set.fromList ["PostsIndexProps", "PostEditProps"]
+        pageRegistryComponentNames reg `shouldBe` Set.fromList ["Posts/Index", "Posts/Create", "Posts/Edit"]
+        pageRegistryPropsNames reg
+          `shouldBe` Set.fromList ["PostsIndexProps", "PostCreateProps", "PostEditProps"]
 
     case registerPage (Proxy @(Page "Posts/Edit" PostEditProps)) emptyPageRegistry
       >>= registerPage (Proxy @(Page "Posts/Edit" PostsIndexProps)) of

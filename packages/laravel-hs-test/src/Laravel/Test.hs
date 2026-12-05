@@ -4,6 +4,7 @@ module Laravel.Test (
   module Laravel.Test.Contract,
   module Laravel.Test.Database,
   module Laravel.Test.Factory,
+  module Laravel.Test.Inertia,
 ) where
 
 import Laravel.Test.CompileFail
@@ -11,3 +12,4 @@ import Laravel.Test.Contract
 import Laravel.Test.Database
 import Laravel.Test.Factory
 import Laravel.Test.Fakes
+import Laravel.Test.Inertia

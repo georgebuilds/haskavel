@@ -11,6 +11,7 @@ module Laravel.Web.Session (
   resolveOrInitSession,
   verifyCsrfConstantTime,
   checkRequestCsrf,
+  checkRequestOrFormCsrf,
   putFlashErrors,
   putFlashSuccess,
   putFlashNotice,
@@ -35,6 +36,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -42,6 +44,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Laravel.Config.Secret (Secret, exposeSecret)
 import Network.HTTP.Types (Header, hCookie)
+import Network.HTTP.Types.URI (urlDecode)
 import Network.Wai qualified as Wai
 import Web.Cookie (
   defaultSetCookie,
@@ -134,7 +137,7 @@ resolveOrInitSession store secretKey req = do
   let hdrs = Wai.requestHeaders req
       cookies = maybe [] parseCookies (lookup hCookie hdrs)
       mSid = lookup sessionCookieName cookies >>= verifySessionToken secretKey
-      mBag = TE.decodeUtf8Lenient <$> lookup "X-Inertia-Error-Bag" hdrs
+      mBag = lookup "X-Inertia-Error-Bag" hdrs >>= sanitizeErrorBag . TE.decodeUtf8Lenient
   existing <- case mSid of
     Nothing -> pure Nothing
     Just sid -> atomically (fmap (sid,) . Map.lookup sid <$> readTVar store.sessionsVar)
@@ -149,18 +152,34 @@ resolveOrInitSession store secretKey req = do
           (Map.insert freshSid SessionData {csrfToken = freshCsrf, flashBag = emptyFlashBag})
       pure (SessionHandle freshSid store secretKey mBag, freshCsrf)
 
+sanitizeErrorBag :: Text -> Maybe Text
+sanitizeErrorBag raw =
+  let trimmed = T.strip raw
+   in if not (T.null trimmed) && T.all isAllowedBagChar trimmed
+        then Just trimmed
+        else Nothing
+  where
+    isAllowedBagChar c = isAsciiLower c || isAsciiUpper c || isDigit c || c == '-' || c == '_'
+
 verifyCsrfConstantTime :: Text -> Text -> Bool
 verifyCsrfConstantTime expected provided =
   let e = TE.encodeUtf8 expected
    in not (BS.null e) && constEq e (TE.encodeUtf8 provided)
 
 checkRequestCsrf :: SessionHandle -> Wai.Request -> IO Bool
-checkRequestCsrf sh req = do
+checkRequestCsrf sh req = checkRequestOrFormCsrf sh req Nothing
+
+checkRequestOrFormCsrf :: SessionHandle -> Wai.Request -> Maybe Text -> IO Bool
+checkRequestOrFormCsrf sh req mFormToken = do
   let hdrs = Wai.requestHeaders req
+      mHeaderToken =
+        case lookup "X-XSRF-TOKEN" hdrs of
+          Just v -> Just (TE.decodeUtf8Lenient (urlDecode False v))
+          Nothing -> TE.decodeUtf8Lenient <$> lookup "X-CSRF-Token" hdrs
       mProvided =
-        TE.decodeUtf8Lenient <$> case lookup "X-XSRF-TOKEN" hdrs of
-          Just v -> Just v
-          Nothing -> lookup "X-CSRF-Token" hdrs
+        case mHeaderToken of
+          Just tok -> Just tok
+          Nothing -> mFormToken
   mData <- atomically (Map.lookup sh.sessionId <$> readTVar sh.store.sessionsVar)
   pure $ case (mData, mProvided) of
     (Just sd, Just provided) -> verifyCsrfConstantTime sd.csrfToken provided
@@ -202,19 +221,20 @@ stripSecretInputKeys =
   where
     isSecretFieldName key =
       let lower = T.toLower (T.strip key)
-       in any
-            (`T.isInfixOf` lower)
-            [ "password"
-            , "secret"
-            , "token"
-            , "csrf"
-            , "cvv"
-            , "cvc"
-            , "card_number"
-            , "credit_card"
-            , "api_key"
-            , "authorization"
-            ]
+       in lower == "_method"
+            || any
+              (`T.isInfixOf` lower)
+              [ "password"
+              , "secret"
+              , "token"
+              , "csrf"
+              , "cvv"
+              , "cvc"
+              , "card_number"
+              , "credit_card"
+              , "api_key"
+              , "authorization"
+              ]
 
 putFlashOldInput :: SessionHandle -> Map Text Text -> IO ()
 putFlashOldInput sh inputMap =

@@ -22,6 +22,36 @@
       "variantCount": 3
     },
     {
+      "fieldCount": 5,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "CreatePostInput"
+    },
+    {
+      "fieldCount": 2,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "InertiaErrorProps"
+    },
+    {
+      "fieldCount": 6,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "PaginationMetaDto"
+    },
+    {
+      "fieldCount": 2,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "PostAuthorDto"
+    },
+    {
+      "fieldCount": 2,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "PostCreateProps"
+    },
+    {
       "fieldCount": 9,
       "kind": "interface",
       "manualOverride": false,
@@ -34,19 +64,25 @@
       "name": "PostEditProps"
     },
     {
-      "fieldCount": 2,
+      "fieldCount": 1,
+      "kind": "interface",
+      "manualOverride": false,
+      "name": "PostsIndexFiltersDto"
+    },
+    {
+      "fieldCount": 7,
       "kind": "interface",
       "manualOverride": false,
       "name": "PostsIndexItemDto"
     },
     {
-      "fieldCount": 1,
+      "fieldCount": 3,
       "kind": "interface",
       "manualOverride": false,
       "name": "PostsIndexProps"
     },
     {
-      "fieldCount": 5,
+      "fieldCount": 6,
       "kind": "interface",
       "manualOverride": false,
       "name": "UpdatePostInput"
@@ -66,6 +102,10 @@
     }
   ],
   "pages": [
+    {
+      "component": "Posts/Create",
+      "propsContract": "PostCreateProps"
+    },
     {
       "component": "Posts/Edit",
       "propsContract": "PostEditProps"

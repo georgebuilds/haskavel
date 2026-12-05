@@ -1,0 +1,18 @@
+$doctype 5
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>#{layout.pageTitle}
+    #{assetsHtml}
+  <body .lh-shell>
+    <header .lh-topbar>
+      <div .lh-topbar-inner>
+        <a .lh-brand href=@{RouteHtmlPostsIndex}>Laravel Haskell Editorial
+        <nav .lh-nav aria-label="Primary">
+          <a .lh-nav-link href=@{RouteHtmlPostsIndex}>HTML Posts
+          <a .lh-nav-link href=@{RouteHtmlPostCreate}>New post
+          <a .lh-nav-link href=@{RoutePostsIndex}>Vue / Inertia UI
+    ^{flashBannerHtml}
+    <main .lh-main #main-content>
+      ^{bodyUrl}

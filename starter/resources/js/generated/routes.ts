@@ -42,9 +42,11 @@ export const routes = {
     },
   },
   posts: {
+    create: (): RouteTarget<"get"> => ({ method: "get", url: "/posts/create" }),
     destroy: (params: { readonly post: PostId }): RouteTarget<"delete"> => ({ method: "delete", url: `/posts/${encodeURIComponent(String(params.post))}` }),
     edit: (params: { readonly post: PostId }): RouteTarget<"get"> => ({ method: "get", url: `/posts/${encodeURIComponent(String(params.post))}/edit` }),
-    index: (query?: { readonly search?: string }): RouteTarget<"get"> => ({ method: "get", url: appendQuery("/posts", query) }),
+    index: (query?: { readonly search?: string; readonly page?: number }): RouteTarget<"get"> => ({ method: "get", url: appendQuery("/posts", query) }),
+    store: (): RouteTarget<"post"> => ({ method: "post", url: "/posts" }),
     update: (params: { readonly post: PostId }): RouteTarget<"put"> => ({ method: "put", url: `/posts/${encodeURIComponent(String(params.post))}` }),
   },
 } as const;

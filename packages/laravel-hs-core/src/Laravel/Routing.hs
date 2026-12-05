@@ -508,7 +508,12 @@ renderRoutesTs :: [RouteMeta] -> Text
 renderRoutesTs rawRoutes =
   let routes =
         filter
-          (\r -> r.routeSurface /= "wai:mount" && r.routeSurface /= "wai:raw" && not (null r.routeNameParts))
+          ( \r ->
+              r.routeSurface /= "wai:mount"
+                && r.routeSurface /= "wai:raw"
+                && not ("html:" `T.isPrefixOf` r.routeSurface)
+                && not (null r.routeNameParts)
+          )
           rawRoutes
       builtins = Set.fromList ["string", "number", "boolean"]
       scalars = Set.fromList ["DecimalIntString", "IsoDate", "Rfc3339Utc"]

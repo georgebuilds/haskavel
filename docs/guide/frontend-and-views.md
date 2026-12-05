@@ -1,0 +1,104 @@
+---
+description: Ship interactive Vue 3 screens with Inertia v3 and server-rendered Hamlet plus HTMX companion pages from one Haskell source of truth, wired to Vite 6 manifests and verified for cross-path parity.
+---
+
+# Frontend, Inertia, and views
+
+Laravel Haskell ships two supported Stage 1 browser presentation paths from one Haskell source of truth:
+
+1. **Inertia v3 with Vue 3 and TypeScript** under `/posts`, driven by the framework-agnostic server adapter in `packages/laravel-hs-inertia/` and Vite 6 in `starter/`.
+2. **Server-rendered Hamlet (`shakespeare`) and `blaze-html` with optional HTMX partials** under `/html/posts`, built on `Laravel.Views` in `packages/laravel-hs-core/` without importing the Yesod web framework.
+
+Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Laravel.Web.Session`), and PostgreSQL `TxM` queries (`Models.Publishing`).
+
+## Package boundaries
+
+The workspace keeps frontend tooling strictly separated from the reusable Haskell packages:
+
+- `packages/laravel-hs-inertia/` is MIT-licensed and does not depend on Vue, React, Node.js, `starter/`, `shakespeare`, `blaze-html`, or Template Haskell. Future starters (such as a React starter in Stage 5) can reuse this package without changing server code.
+- `packages/laravel-hs-core/src/Laravel/Views.hs` and `Laravel.Views.Vite` use generic Shakespeare `Render r` functions over Servant links and do not import `Yesod`, `RenderRoute`, or `WidgetFor`.
+- `starter/app/Views/` accepts pure view-model records only and does not import `Models.*`, `Database.Persist`, or `Laravel.Data.Tx`.
+
+## Stage 1 Inertia v3 protocol matrix
+
+Laravel Haskell publishes an explicit protocol matrix for the Stage 1 baseline in `Laravel.Inertia` and `Laravel.Inertia.Protocol`:
+
+| Capability | Stage 1 status | Wire behavior |
+| --- | --- | --- |
+| Initial HTML root shell | Shipped | Renders `<div id="app"></div>` and `<script type="application/json" data-page="app">` with `<`, `>`, `&`, `U+2028`, and `U+2029` escaped by `escapeJsonForScriptTag`. |
+| JSON navigation and cache safety | Shipped | Responds with `application/json; charset=utf-8` and `X-Inertia: true` when requested; emits `Vary: X-Inertia, Accept` on every HTML, JSON, and error response. |
+| Asset versioning and `409 Conflict` | Shipped | Compares `X-Inertia-Version` on `GET` and `HEAD`; returns `409 Conflict`, `X-Inertia-Location`, and an empty body without consuming pending session flash messages. |
+| Partial reloads | Shipped | Applies `X-Inertia-Partial-Data` and `X-Inertia-Partial-Except` only when `X-Inertia-Partial-Component` matches, while preserving shared `auth`, `flash`, `errors`, and `csrfToken` keys. |
+| Shared props, PRG redirects, and error bags | Shipped | Merges `SharedProps` (`auth`, `flash`, `errors`, `csrfToken`), responds to mutations with `303 See Other`, scopes errors under `X-Inertia-Error-Bag` when present, and clears flash and error bags after one hop. |
+| CSRF enforcement and error pages | Shipped | Validates `X-XSRF-TOKEN` in constant time (`419 Page Expired` on mismatch) and renders `Errors/Status` on `404`, `403`, and `419` responses. |
+| Multipart file uploads | Deferred to Stage 2.4 | Planned alongside streamed upload limits and storage authorization. |
+| Deferred props, merge props, history encryption, and JS SSR | Deferred to Stages 4.3 and 5.3 | The envelope emits `clearHistory: false` and `encryptHistory: false` today. |
+
+## Vue 3 starter and typed contracts
+
+The starter frontend lives under `starter/resources/js/` and consumes only the generated contract files in `starter/resources/js/generated/` (`scalars.ts`, `types.ts`, `routes.ts`, and `manifest.json`):
+
+- `resources/js/app.ts` boots Inertia v3 and Vue 3, imports `../css/app.css`, resolves pages eagerly under `./pages/**/*.vue`, and attaches `layouts/AppLayout.vue` by default.
+- `resources/js/pages/Posts/Index.vue`, `Create.vue`, `Edit.vue`, and `Errors/Status.vue` call generated `routes.posts.*` helpers exclusively and do not embed hand-coded `"/posts"` URL strings.
+- `Edit.vue` narrows the `PostStatus` tagged union (`Draft`, `Scheduled`, `Published`) and sends `Patch` payloads (`keep`, `clear`, `set`) under `strict: true`, `noUncheckedIndexedAccess: true`, and `exactOptionalPropertyTypes: true`.
+
+Verify contract freshness, Vue template type-checking, and production bundling from the repository root:
+
+```sh
+cabal run -v0 exe:starter-cli -- contract:generate --check
+npm --prefix starter ci
+npm --prefix starter run typecheck
+npm --prefix starter run build
+```
+
+Because `vite build` transpiles TypeScript without type-checking Vue templates, CI runs `contract:generate --check`, `npm --prefix starter run typecheck` (`vue-tsc --noEmit`), and `npm --prefix starter run build` as separate required steps in the `frontend-check` job.
+
+## Vite 6 dev and production manifest wiring
+
+`Laravel.Views.Vite` (re-exported from `Laravel.Views`) manages both local Vite HMR and production manifest bundles:
+
+- **Development (`ViteDev`):** When `VITE_DEV_SERVER_URL` is active (default `http://127.0.0.1:5173` in `Development`), `renderViteTags` emits `/@vite/client` and the entry module script tag, and `assetVersion` defaults to `"dev"` so HMR updates modules without triggering `409` reloads.
+- **Production (`ViteProd`):** When `APP_ENV=production` (or `VITE_DEV_SERVER_URL` is empty), startup loads `VITE_MANIFEST_PATH` (`public/build/manifest.json`) strictly via `loadViteManifest`. Missing or invalid manifests fail startup fast with `ViteManifestError`. `renderViteTags` emits deduplicated `<link rel="stylesheet">`, `<link rel="modulepreload">`, and `<script type="module">` tags from the manifest.
+- **Asset version precedence:** `resolveStarterAssetVersion` applies three ordered rules:
+  1. An explicit non-sentinel `ASSET_VERSION` environment variable override.
+  2. `"vite-" <> take 16 manifestRawSha256` derived from the raw bytes of `manifest.json` in `ViteProd` mode.
+  3. `"dev"` in `ViteDev` mode.
+- **Safe static serving:** `viteStaticAssetsMount` mounts `public/build` at `/build` via `MountedWai`. It allows only `GET` and `HEAD` (`405` otherwise), hides `manifest.json`, rejects path traversal and symlink escapes via `canonicalizePath` (`404`), sets accurate `Content-Type` headers, and serves `/build/assets/...` with `Cache-Control: public, max-age=31536000, immutable`.
+
+To run Vite locally alongside the starter server during development:
+
+```sh
+npm --prefix starter run dev
+```
+
+## Server HTML and HTMX companion path
+
+The server-rendered HTML companion lives under `/html/posts` (`HtmlPostsWebRoutes` in `starter/app/Routes/Web.hs`). Those routes appear in `route:list` and `route:list --json` tagged as `html:page` and `html:form`, and they are excluded from generated Inertia TypeScript route helpers so `routes.ts` stays focused on browser SPA targets.
+
+Templates under `starter/resources/views/` use compiled `$(hamletFile ...)` templates by default:
+
+- `layouts/app.hamlet` and `layouts/inertia-root.hamlet` provide the shared document shells and include `renderViteTags`.
+- `partials/field-input.hamlet`, `partials/field-textarea.hamlet`, and `partials/flash-banner.hamlet` render accessible form fields, inline `role="alert"` errors, and `role="status"` flash banners with automatic `blaze-html` escaping.
+- `posts/index.hamlet`, `posts/create.hamlet`, and `posts/edit.hamlet` render the CRUD views with `csrfHiddenInput`, `methodOverrideInput` (`PUT` and `DELETE`), and progressive `hx-post` / `hx-target` / `hx-swap` attributes.
+
+When a request carries `HX-Request: true`:
+
+- `GET` requests return bare HTML fragments without the outer `<!DOCTYPE html>` layout.
+- Invalid form submissions return HTTP `422` with the bare form fragment, inline errors, and preserved draft inputs.
+- Valid form submissions persist the record in PostgreSQL and return HTTP `200` with `HX-Redirect` (while plain browser submissions return `303 See Other` with `Location`, preserving draft input via secret-stripped `oldInput` flash on validation failure).
+
+### Optional `DEV_RUNTIME_TEMPLATES` toggle
+
+By default (`DEV_RUNTIME_TEMPLATES=0`), all Hamlet templates compile at build time with full GHC checking over view models and `StarterRoute` links. Setting `DEV_RUNTIME_TEMPLATES=1` in `Development` enables runtime template reloading on `starter/resources/views/posts/edit-runtime.hamlet` via `Text.Hamlet.Runtime`, which uses a flat `Map Text HamletData` binding table rather than arbitrary Haskell expressions.
+
+In `Production`, setting `DEV_RUNTIME_TEMPLATES=1` (or setting `VITE_DEV_SERVER_URL`) is rejected during startup configuration validation with `UnsafeProductionDefault`.
+
+## Cross-path parity and security verification
+
+Both `/posts` and `/html/posts` are verified side by side against isolated PostgreSQL 16 schemas in `starter/test/Feature/CrossPathConsistencySpec.hs` (`CP-01` through `CP-07`), alongside `InertiaStarterSpec.hs` (`IN-01..IN-10`, `VT-01..VT-06`) and `HtmlCompanionSpec.hs` (`HT-01..HT-06`, `XSS-01..XSS-06`):
+
+- Empty states, full CRUD persistence, and author loading via `PostWithAuthor` execute within bounded SQL query counts (`assertMaxQueries`, avoiding N+1 queries).
+- Validation failures emit identical field keys and messages across both paths without writing to PostgreSQL.
+- Missing records throw `AppHttpError.NotFoundError` and render clean `404` status views without exposing SQL errors.
+- Constant-time CSRF validation returns `419 Page Expired` on tampered `X-XSRF-TOKEN` headers or `_token` form fields.
+- Automatic HTML and JSON script-tag escaping protects all six `XSS-01..XSS-06` vectors, and `putFlashOldInput` strips `_token`, `_method`, `password`, `password_confirmation`, and `secret` keys before flashing draft inputs.

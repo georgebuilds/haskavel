@@ -1,0 +1,55 @@
+<section #posts-index .lh-card>
+  <div .lh-header-row>
+    <div>
+      <h1>Posts
+      <p .lh-muted>Server-rendered Hamlet and HTMX companion over PostgreSQL.
+    <a .lh-btn .lh-btn-primary href=@{RouteHtmlPostCreate}>Create post
+
+  <form .lh-search-form method="get" action=@{RouteHtmlPostsIndex}>
+    <label .lh-sr-only for="posts-search">Search posts
+    <input #posts-search type="search" name="search" value=#{searchInputValue} placeholder="Filter by title...">
+    <button type="submit" .lh-btn .lh-btn-secondary>Filter
+    $maybe _ <- viewModel.searchQuery
+      <a .lh-link-secondary href=@{RouteHtmlPostsIndex}>Reset
+
+  $if null viewModel.posts
+    <div .lh-empty-state data-empty-state="posts">
+      <h2>No posts yet
+      <p>Create the first post to verify server-rendered CRUD and Inertia parity.
+      <a .lh-btn .lh-btn-primary href=@{RouteHtmlPostCreate}>Create post
+  $else
+    <table .lh-table>
+      <thead>
+        <tr>
+          <th>Title
+          <th>Author
+          <th>Status
+          <th>Word budget
+          <th>Updated
+          <th>Actions
+      <tbody>
+        $forall row <- viewModel.posts
+          <tr>
+            <td>
+              <a .lh-row-title href=@{RouteHtmlPostEdit row.postId}>#{row.title}
+              $maybe sub <- row.subtitle
+                <p .lh-row-sub>#{sub}
+            <td>#{row.authorName}
+            <td>
+              <span .lh-status-badge>#{statusLabel row.status}
+            <td>#{row.wordBudget}
+            <td>#{row.updatedAtText}
+            <td .lh-actions>
+              <a .lh-btn .lh-btn-ghost href=@{RouteHtmlPostEdit row.postId}>Edit
+              <form .lh-inline-form method="post" action=@{RouteHtmlPostUpdate row.postId}>
+                #{csrfHiddenInput viewModel.csrfToken}
+                #{methodOverrideInput "DELETE"}
+                <button type="submit" .lh-btn .lh-btn-danger>Delete
+
+    <nav .lh-pagination aria-label="Pagination">
+      <span .lh-muted>Page #{viewModel.currentPage} of #{max 1 viewModel.totalPages} (#{viewModel.totalCount} total)
+      <div .lh-pagination-links>
+        $if viewModel.hasPrevPage
+          <a .lh-btn .lh-btn-ghost href=@?{(RouteHtmlPostsIndex, prevPageParams)}>Previous
+        $if viewModel.hasNextPage
+          <a .lh-btn .lh-btn-ghost href=@?{(RouteHtmlPostsIndex, nextPageParams)}>Next
