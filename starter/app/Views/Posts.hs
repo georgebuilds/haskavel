@@ -274,6 +274,7 @@ createFormUrl viewModel =
           viewModel.wordBudgetText
           viewModel.bodyText
           viewModel.fieldErrors
+      errBanner = viewModel.flashBanner.flashErrorText
    in $(hamletFile "resources/views/posts/create.hamlet")
 
 renderCreatePostFragment :: PostCreateViewModel -> Html

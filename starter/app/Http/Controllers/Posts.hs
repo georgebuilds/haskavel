@@ -905,6 +905,27 @@ htmlCsrfFailure cookieHdrs =
     cookieHdrs
     (H.p "CSRF token mismatch (419 Page Expired).")
 
+buildHtmlCreateErrorVm ::
+  StarterViewRuntime ->
+  RequestContext ->
+  Map Text Text ->
+  Map Text Text ->
+  FlashBanner ->
+  PostCreateViewModel
+buildHtmlCreateErrorVm viewRt reqCtx form flatErrs banner =
+  PostCreateViewModel
+    { titleText = fromMaybe "" (Map.lookup "title" form)
+    , subtitleText = fromMaybe "" (Map.lookup "subtitle" form)
+    , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" form)
+    , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
+    , bodyText = fromMaybe "" (Map.lookup "body" form)
+    , csrfToken = reqCtx.csrfToken
+    , fieldErrors = flatErrs
+    , flashBanner = banner
+    , viteConfig = viewRt.viteConfig
+    , viteManifest = viewRt.viteManifest
+    }
+
 htmlStore :: PostStore -> StarterViewRuntime -> WebM HtmlResponse
 htmlStore postStore viewRt = do
   reqCtx <- askRequestContext
@@ -929,19 +950,7 @@ htmlStore postStore viewRt = do
           VFailure fe ->
             if reqCtx.isHtmxRequest
               then
-                let vm =
-                      PostCreateViewModel
-                        { titleText = fromMaybe "" (Map.lookup "title" form)
-                        , subtitleText = fromMaybe "" (Map.lookup "subtitle" form)
-                        , embargoDateText = fromMaybe "" (Map.lookup "embargoDate" form)
-                        , wordBudgetText = fromMaybe "" (Map.lookup "wordBudget" form)
-                        , bodyText = fromMaybe "" (Map.lookup "body" form)
-                        , csrfToken = reqCtx.csrfToken
-                        , fieldErrors = firstFieldErrors fe
-                        , flashBanner = emptyFlashBanner
-                        , viteConfig = viewRt.viteConfig
-                        , viteManifest = viewRt.viteManifest
-                        }
+                let vm = buildHtmlCreateErrorVm viewRt reqCtx form (firstFieldErrors fe) emptyFlashBanner
                  in pure $
                       renderHtmlResponse status422 cookieHdrs (renderCreatePostFragment vm)
               else do
@@ -953,6 +962,44 @@ htmlStore postStore viewRt = do
             case res of
               Left (ActionPolicyError (PolicyForbidden _ reason)) ->
                 pure (htmlForbiddenResponse reqCtx.isHtmxRequest viewRt cookieHdrs reason)
+              Left (ActionPolicyError (PolicyUnauthenticated _)) ->
+                pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs webLinks.htmlAuth.loginPage)
+              Left (ActionFieldErrors fe) ->
+                if reqCtx.isHtmxRequest
+                  then
+                    let vm = buildHtmlCreateErrorVm viewRt reqCtx form (firstFieldErrors fe) emptyFlashBanner
+                     in pure $
+                          renderHtmlResponse status422 cookieHdrs (renderCreatePostFragment vm)
+                  else do
+                    flashFieldErrors fe
+                    flashOldInput form
+                    pure (htmxOrRedirectResponse False cookieHdrs webLinks.htmlPosts.create)
+              Left (ActionValidationError errs) ->
+                if reqCtx.isHtmxRequest
+                  then
+                    let vm = buildHtmlCreateErrorVm viewRt reqCtx form errs emptyFlashBanner
+                     in pure $
+                          renderHtmlResponse status422 cookieHdrs (renderCreatePostFragment vm)
+                  else do
+                    flashErrors errs
+                    flashOldInput form
+                    pure (htmxOrRedirectResponse False cookieHdrs webLinks.htmlPosts.create)
+              Left (ActionConflict msg) ->
+                if reqCtx.isHtmxRequest
+                  then
+                    let vm =
+                          buildHtmlCreateErrorVm
+                            viewRt
+                            reqCtx
+                            form
+                            Map.empty
+                            (emptyFlashBanner {flashErrorText = Just msg})
+                     in pure $
+                          renderHtmlResponse status409 cookieHdrs (renderCreatePostFragment vm)
+                  else do
+                    flashError msg
+                    flashOldInput form
+                    pure (htmxOrRedirectResponse False cookieHdrs webLinks.htmlPosts.create)
               Left actErr ->
                 liftIO (throwIO (actionErrorToAppHttpError actErr))
               Right created -> do
@@ -1125,6 +1172,8 @@ htmlUpdate postStore viewRt pid = do
                     )
                 Left (ActionPolicyError (PolicyForbidden _ reason)) ->
                   pure (htmlForbiddenResponse reqCtx.isHtmxRequest viewRt cookieHdrs reason)
+                Left (ActionPolicyError (PolicyUnauthenticated _)) ->
+                  pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs webLinks.htmlAuth.loginPage)
                 Left (ActionNotFound _) ->
                   let nfVm =
                         NotFoundViewModel
@@ -1138,6 +1187,15 @@ htmlUpdate postStore viewRt pid = do
                           cookieHdrs
                           (renderNotFoundPost nfVm)
                           (renderNotFoundPostFragment nfVm)
+                Left (ActionConflict msg) -> do
+                  flashError msg
+                  pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+                Left (ActionValidationError errs) -> do
+                  flashErrors errs
+                  pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+                Left (ActionFieldErrors fe) -> do
+                  flashFieldErrors fe
+                  pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
                 Left otherErr -> liftIO (throwIO (actionErrorToAppHttpError otherErr))
             else do
               mExisting <- liftApp (loadPostByIdService postStore pid)
@@ -1185,6 +1243,8 @@ htmlUpdate postStore viewRt pid = do
                           pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
                         Left (ActionPolicyError (PolicyForbidden _ reason)) ->
                           pure (htmlForbiddenResponse reqCtx.isHtmxRequest viewRt cookieHdrs reason)
+                        Left (ActionPolicyError (PolicyUnauthenticated _)) ->
+                          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs webLinks.htmlAuth.loginPage)
                         Left (ActionFieldErrors fe) ->
                           if reqCtx.isHtmxRequest
                             then do
@@ -1203,6 +1263,46 @@ htmlUpdate postStore viewRt pid = do
                                 renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
                             else do
                               flashFieldErrors fe
+                              flashOldInput form
+                              pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
+                        Left (ActionValidationError errs) ->
+                          if reqCtx.isHtmxRequest
+                            then do
+                              attVms <- loadHtmlAttachmentViewModels pid
+                              let vm =
+                                    buildHtmlEditErrorVm
+                                      viewRt
+                                      reqCtx
+                                      existing
+                                      form
+                                      existing.version
+                                      errs
+                                      emptyFlashBanner
+                                      attVms
+                              pure $
+                                renderHtmlResponse status422 cookieHdrs (renderEditPostFragment vm)
+                            else do
+                              flashErrors errs
+                              flashOldInput form
+                              pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
+                        Left (ActionConflict msg) ->
+                          if reqCtx.isHtmxRequest
+                            then do
+                              attVms <- loadHtmlAttachmentViewModels pid
+                              let vm =
+                                    buildHtmlEditErrorVm
+                                      viewRt
+                                      reqCtx
+                                      existing
+                                      form
+                                      existing.version
+                                      Map.empty
+                                      (emptyFlashBanner {flashErrorText = Just msg})
+                                      attVms
+                              pure $
+                                renderHtmlResponse status409 cookieHdrs (renderEditPostFragment vm)
+                            else do
+                              flashError msg
                               flashOldInput form
                               pure (htmxOrRedirectResponse False cookieHdrs (webLinks.htmlPosts.edit pid))
                         Left (ActionStaleVersion curVer) ->
@@ -1265,6 +1365,8 @@ htmlPublish postStore viewRt pid = do
           pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
         Left (ActionPolicyError (PolicyForbidden _ reason)) ->
           pure (htmlForbiddenResponse reqCtx.isHtmxRequest viewRt cookieHdrs reason)
+        Left (ActionPolicyError (PolicyUnauthenticated _)) ->
+          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs webLinks.htmlAuth.loginPage)
         Left (ActionNotFound _) ->
           let nfVm =
                 NotFoundViewModel
@@ -1287,6 +1389,12 @@ htmlPublish postStore viewRt pid = do
           pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
         Left (ActionConflict msg) -> do
           flashError msg
+          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+        Left (ActionValidationError errs) -> do
+          flashErrors errs
+          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
+        Left (ActionFieldErrors fe) -> do
+          flashFieldErrors fe
           pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs (webLinks.htmlPosts.edit pid))
         Left otherErr -> liftIO (throwIO (actionErrorToAppHttpError otherErr))
 
