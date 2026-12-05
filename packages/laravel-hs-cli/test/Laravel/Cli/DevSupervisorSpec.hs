@@ -2,6 +2,7 @@ module Laravel.Cli.DevSupervisorSpec (spec) where
 
 import Data.Aeson (Value (..), eitherDecode)
 import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy.Char8 qualified as BL8
 import Data.List (isInfixOf)
 import Data.Text qualified as T
@@ -11,6 +12,7 @@ import Laravel.Cli.Dev (
   DevOptions (..),
   SupervisorState (..),
   buildDevChildEnv,
+  buildProxyWireRequest,
   classifyWatchedPath,
   defaultDevOptions,
   initialSupervisorState,
@@ -231,6 +233,29 @@ spec = describe "Laravel.Cli.Dev (Supervisor)" $ do
       lookup "PATH" env `shouldBe` Just "/usr/bin"
       length (filter ((== "VITE_DEV_SERVER_URL") . fst) env) `shouldBe` 1
       length (filter ((== "APP_BASE_URL") . fst) env) `shouldBe` 1
+
+  describe "buildProxyWireRequest" $ do
+    it "strips Transfer-Encoding and preserves incoming Host while emitting Content-Length" $ do
+      let wire =
+            buildProxyWireRequest
+              41234
+              "POST"
+              "/posts"
+              [ ("Host", "localhost:3000")
+              , ("Transfer-Encoding", "chunked")
+              , ("Connection", "keep-alive")
+              , ("X-Inertia", "true")
+              ]
+              "{\"title\":\"Hello\"}"
+          wireStr = BS8.unpack wire
+      wireStr `shouldSatisfy` ("Host: localhost:3000\r\n" `isInfixOf`)
+      wireStr `shouldSatisfy` ("Content-Length: 17\r\n" `isInfixOf`)
+      wireStr `shouldSatisfy` ("X-Inertia: true\r\n" `isInfixOf`)
+      wireStr `shouldSatisfy` (not . ("Transfer-Encoding" `isInfixOf`))
+
+    it "falls back to 127.0.0.1:<port> when Host header is absent" $ do
+      let wire = buildProxyWireRequest 41234 "GET" "/__inner/stats" [] ""
+      BS8.unpack wire `shouldSatisfy` ("Host: 127.0.0.1:41234\r\n" `isInfixOf`)
   where
     isLeftVal (Left _) = True
     isLeftVal (Right _) = False

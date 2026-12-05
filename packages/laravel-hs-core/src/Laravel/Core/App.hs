@@ -35,6 +35,7 @@ module Laravel.Core.App (
   flashError,
   flashOldInput,
   mkRequestContext,
+  mkLazyRequestContext,
   acquireCoreResources,
   acquireExtensions,
   validateExtensionConfigs,
@@ -89,7 +90,7 @@ import Laravel.Config (
   SessionDriver (..),
   computeConfigFingerprint,
  )
-import Laravel.Config.Secret (exposeDatabaseUrl, sqliteFilePathFromUrl)
+import Laravel.Config.Secret (Secret, exposeDatabaseUrl, sqliteFilePathFromUrl)
 import Laravel.Core.Lifecycle (
   ResourceScope,
   ShutdownHandle,
@@ -132,6 +133,7 @@ import Laravel.Web.Session (
   putFlashSuccess,
   putIntendedUrl,
   resolveOrInitSession,
+  resolveSessionLazy,
  )
 import Network.HTTP.Types (hContentType, hLocation, methodGet, methodHead)
 import Network.Wai qualified as Wai
@@ -231,6 +233,7 @@ data AppHttpError
   | ForbiddenError !Text
   | ConflictError !Text
   | StaleVersionConflict !Text !Int64
+  | PageExpiredError !Text
   | TooManyRequestsError !NominalDiffTime !Text
   | RedirectSeeOtherError !Text
   | RequestTimeoutError !NominalDiffTime
@@ -386,7 +389,27 @@ flashOldInput inputMap = do
   liftIO (putFlashOldInput sh inputMap)
 
 mkRequestContext :: AppEnv -> Wai.Request -> IO RequestContext
-mkRequestContext env req = do
+mkRequestContext = mkRequestContextWith resolveOrInitSession
+
+{- | Builds a 'RequestContext' whose session is resolved lazily so unmatched
+routes and unauthenticated API calls do not insert orphaned rows into
+@auth_session@.
+-}
+mkLazyRequestContext :: AppEnv -> Wai.Request -> IO RequestContext
+mkLazyRequestContext = mkRequestContextWith resolveSessionLazy
+
+mkRequestContextWith ::
+  ( SessionStore ->
+    Secret ByteString ->
+    SessionConfig ->
+    Maybe Text ->
+    Wai.Request ->
+    IO (SessionHandle, Text)
+  ) ->
+  AppEnv ->
+  Wai.Request ->
+  IO RequestContext
+mkRequestContextWith resolveSessionFn env req = do
   let parsedCidrs = either (const []) id (parseTrustedProxyCidrs env.config.server.trustedProxyCidrs)
       proxyRes = resolveProxyContext env.config.server.trustProxyHeaders parsedCidrs req
       clientAddr = Just proxyRes.resolvedClientIp
@@ -395,7 +418,7 @@ mkRequestContext env req = do
         (sessionConfigFromCore env.config)
           { secureCookies = effectiveSecureCookies env.config.appEnv isHttps
           }
-  (sh, csrf) <- resolveOrInitSession env.sessionStore env.config.sessionSecret sessCfg clientAddr req
+  (sh, csrf) <- resolveSessionFn env.sessionStore env.config.sessionSecret sessCfg clientAddr req
   activeState <- currentSessionState sh
   resolvedPrincipal <-
     case activeState.activeAccountId of
@@ -547,6 +570,13 @@ appHttpErrorToServerError err =
             , "currentVersion" .= T.pack (show currentVer)
             ]
         )
+    PageExpiredError msg ->
+      ServerError
+        { errHTTPCode = 419
+        , errReasonPhrase = "Page Expired"
+        , errBody = encode (object ["error" .= msg])
+        , errHeaders = [(hContentType, "application/json; charset=utf-8")]
+        }
     TooManyRequestsError retryAfter msg ->
       let secs :: Int
           secs = max 1 (ceiling retryAfter)
