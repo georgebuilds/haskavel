@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-14",
+  "title": "SharedProps collision precedence preserves reserved keys and strips internal auth IDs",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "authenticated-collision-precedence",
+      "method": "GET",
+      "path": "/collision",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Collision",
+        "url": "/collision",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken",
+        "appTag",
+        "extraOnly"
+      ],
+      "expectJsonPaths": {
+        "props.appTag": "page-wins",
+        "props.extraOnly": "kept",
+        "props.auth.user.id": "user-7",
+        "props.auth.user.email": "editor@example.test",
+        "props.auth.user.displayName": "Demo Editor",
+        "props.auth.user.emailVerified": true
+      },
+      "forbidJsonPaths": [
+        "props.auth.user.principalSessionId",
+        "props.auth.user.principalAccountId"
+      ],
+      "forbidHtmlSubstrings": [
+        "spoofed-csrf",
+        "spoofed-auth",
+        "secret-session-id-777"
+      ]
+    },
+    {
+      "name": "anonymous-visit-emits-null-user",
+      "method": "GET",
+      "path": "/collision",
+      "principalMode": "anonymous",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectJsonPaths": {
+        "props.auth.user": null,
+        "props.appTag": "page-wins",
+        "props.extraOnly": "kept"
+      }
+    }
+  ]
+}

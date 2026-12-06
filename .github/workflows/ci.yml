@@ -695,3 +695,8 @@ jobs:
 
       - name: Verify freeze parity between default and optional drivers plans
         run: python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+
+      - name: Verify Inertia conformance matrix, naming, disclaimers, and six-package release readiness
+        run: |
+          python3 scripts/verify-release-readiness.py --selftest
+          python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.json

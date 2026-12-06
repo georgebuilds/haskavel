@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-10",
+  "title": "Missing or tampered CSRF tokens return 419 Page Expired across all mutation methods",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "bootstrap-session",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200
+    },
+    {
+      "name": "post-tampered-csrf-returns-419",
+      "method": "POST",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true",
+        "X-XSRF-TOKEN": "tampered-token"
+      },
+      "body": "{\"title\":\"Rejected\"}",
+      "expectStatus": 419,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Errors/Status",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.status": 419
+      }
+    },
+    {
+      "name": "put-missing-csrf-returns-419",
+      "method": "PUT",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true"
+      },
+      "body": "{\"title\":\"Rejected\"}",
+      "expectStatus": 419,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectJsonPaths": {
+        "component": "Errors/Status",
+        "props.status": 419
+      }
+    },
+    {
+      "name": "patch-tampered-csrf-returns-419",
+      "method": "PATCH",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true",
+        "X-XSRF-TOKEN": "wrong-patch-token"
+      },
+      "body": "{\"title\":\"Rejected\"}",
+      "expectStatus": 419,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectJsonPaths": {
+        "component": "Errors/Status",
+        "props.status": 419
+      }
+    },
+    {
+      "name": "delete-missing-csrf-returns-419",
+      "method": "DELETE",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true"
+      },
+      "body": "",
+      "expectStatus": 419,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectJsonPaths": {
+        "component": "Errors/Status",
+        "props.status": 419
+      }
+    }
+  ]
+}

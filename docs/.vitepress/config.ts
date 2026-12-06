@@ -74,6 +74,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Upgrading and dependency pins', link: '/guide/upgrading' },
+    { text: 'Public distribution and packaging', link: '/guide/public-distribution' },
     { text: 'Stage 0 spike walkthrough', link: '/guide/stage-0-walkthrough' },
   ],
 }
@@ -96,6 +97,7 @@ const reference: DefaultTheme.SidebarItem = {
     { text: 'Laravel to Haskavel glossary', link: '/reference/laravel-to-haskell' },
     { text: 'A-to-Z framework glossary', link: '/reference/glossary' },
     { text: 'Package map', link: '/reference/packages' },
+    { text: 'Inertia v3 feature matrix', link: '/reference/inertia-matrix' },
     { text: 'Compatibility and PVP policy', link: '/reference/compatibility' },
     { text: 'Environment variables', link: '/reference/configuration' },
     { text: 'haskavel CLI', link: '/reference/cli' },
@@ -205,6 +207,8 @@ export default defineConfig({
         items: [
           { text: 'Cookbook', link: '/cookbook/typed-endpoint' },
           { text: 'Package map', link: '/reference/packages' },
+          { text: 'Inertia v3 feature matrix', link: '/reference/inertia-matrix' },
+          { text: 'Public distribution', link: '/guide/public-distribution' },
           { text: 'Compatibility and PVP', link: '/reference/compatibility' },
           { text: 'Environment variables', link: '/reference/configuration' },
           { text: 'haskavel CLI', link: '/reference/cli' },

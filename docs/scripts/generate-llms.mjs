@@ -260,6 +260,12 @@ const SECTIONS = [
           'Step-by-step playbook for upgrading Haskavel releases, bumping Hackage index-state while preserving 195/195 freeze parity, verifying migrations and schema drift, and regenerating TypeScript contracts.',
       },
       {
+        rel: 'guide/public-distribution.md',
+        title: 'Public distribution and packaging',
+        description:
+          'MIT package boundaries across all six framework packages, cabal sdist tarball integrity, haskavel CLI installation workflows, Laravel trademark non-affiliation policy, isolated vendor/smtp-mail-0.3.0.0 rules, and scripts/verify-release-readiness.py.',
+      },
+      {
         rel: 'guide/stage-0-walkthrough.md',
         title: 'Stage 0 spike walkthrough (archived)',
         description:
@@ -317,6 +323,12 @@ const SECTIONS = [
         title: 'Package map',
         description:
           'Workspace Cabal packages, versions, licenses, exposed modules, and plan audit policy.',
+      },
+      {
+        rel: 'reference/inertia-matrix.md',
+        title: 'Inertia v3 feature matrix',
+        description:
+          'Honest Supported, Experimental, and Unavailable Inertia v3 protocol coverage table mapped 1:1 to sixteen client-independent JSON conformance fixtures (IC-01 through IC-16) executed by Haskavel.InertiaConformanceSpec.',
       },
       {
         rel: 'reference/compatibility.md',

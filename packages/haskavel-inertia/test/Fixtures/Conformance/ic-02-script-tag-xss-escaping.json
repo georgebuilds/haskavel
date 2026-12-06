@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-02",
+  "title": "Script-element JSON XSS and Unicode line-separator escaping round-trips verbatim",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "xss-script-escaping-visit",
+      "method": "GET",
+      "path": "/xss",
+      "headers": {},
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHeaders": [
+        "X-Inertia"
+      ],
+      "expectHtmlSubstrings": [
+        "\\u003c/script\\u003e\\u003cscript\\u003eevil()\\u003c/script\\u003e\\u003c!--",
+        "\\u2028",
+        "\\u2029",
+        "\\u0026"
+      ],
+      "forbidHtmlSubstrings": [
+        "</script><script>",
+        "<!--"
+      ],
+      "extractScriptPageJson": true,
+      "expectEnvelope": {
+        "component": "Demo/Xss",
+        "url": "/xss",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.payload": "</script><script>evil()</script><!--\u2028\u2029&"
+      }
+    }
+  ]
+}

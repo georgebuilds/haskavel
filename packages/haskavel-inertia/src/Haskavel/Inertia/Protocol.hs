@@ -10,7 +10,7 @@ module Haskavel.Inertia.Protocol (
   hVary,
   varyInertiaAcceptValue,
 
-  -- * Backwards-compatible Square 1.3 header aliases
+  -- * Backwards-compatible protocol header aliases
   inertiaHeader,
   inertiaVersionHeader,
   inertiaPartialDataHeader,

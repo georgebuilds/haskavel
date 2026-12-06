@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-08",
+  "title": "Partial reload component mismatch or omission returns full page props",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "mismatched-partial-component-returns-all-props",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Partial-Component": "Other/Page",
+        "X-Inertia-Partial-Data": "title"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "title",
+        "summary",
+        "secondary",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ]
+    },
+    {
+      "name": "missing-partial-component-returns-all-props",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Partial-Data": "title"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectPropsPresent": [
+        "title",
+        "summary",
+        "secondary",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-03",
+  "title": "X-Inertia JSON negotiation emits application/json, X-Inertia header, and Vary",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "inertia-json-visit",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "title",
+        "summary",
+        "secondary",
+        "appTag",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectJsonPaths": {
+        "props.title": "Hello",
+        "props.summary": "Summary",
+        "props.secondary": "Secondary",
+        "props.appTag": "extra"
+      }
+    }
+  ]
+}

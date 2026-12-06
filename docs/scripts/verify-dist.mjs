@@ -48,6 +48,7 @@ const REQUIRED_PAGES = [
   'guide/frontend-and-views.html',
   'guide/cli-and-dev-workflow.html',
   'guide/upgrading.html',
+  'guide/public-distribution.html',
   'guide/stage-0-walkthrough.html',
   'tutorial/index.html',
   'tutorial/01-setup-and-migrations.html',
@@ -75,6 +76,7 @@ const REQUIRED_PAGES = [
   'reference/laravel-to-haskell.html',
   'reference/glossary.html',
   'reference/packages.html',
+  'reference/inertia-matrix.html',
   'reference/compatibility.html',
   'reference/configuration.html',
   'reference/cli.html',
@@ -110,6 +112,9 @@ const REQUIRED_SEARCH_TERMS = [
   'check-release-plan.py',
   'index-state',
   'CHANGELOG.md',
+  'IC-01',
+  'InertiaConformanceSpec',
+  'verify-release-readiness',
 ]
 
 const UMBRELLA_BRAND_RE = /\b(?:Caravel|GeorgeBuilds framework family)\b/i

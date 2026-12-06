@@ -35,6 +35,7 @@ import Haskavel.Inertia (
   registerPage,
   renderInertiaDocument,
  )
+import Haskavel.InertiaConformanceSpec qualified as InertiaConformanceSpec
 import Haskavel.InertiaProtocolSpec qualified as InertiaProtocolSpec
 import Network.HTTP.Types (status409)
 import Network.Wai qualified as Wai
@@ -71,6 +72,7 @@ data DuplicateRoutes mode = DuplicateRoutes
 main :: IO ()
 main = hspec $ do
   InertiaProtocolSpec.spec
+  InertiaConformanceSpec.spec
   legacySpec
 
 legacySpec :: Spec

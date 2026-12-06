@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-04",
+  "title": "Stale X-Inertia-Version returns 409 Conflict with X-Inertia-Location and preserves pending flash",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "bootstrap-session",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200
+    },
+    {
+      "name": "prime-flash-via-post",
+      "method": "POST",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true"
+      },
+      "body": "{\"title\":\"Updated\"}",
+      "expectStatus": 303,
+      "expectHeaders": {
+        "Location": "/demo"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "stale-version-conflict-preserves-flash",
+      "method": "GET",
+      "path": "/demo?tab=all",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "stale-old-version"
+      },
+      "body": "",
+      "expectStatus": 409,
+      "expectHeaders": {
+        "X-Inertia-Location": "/demo?tab=all",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "matching-version-receives-preserved-flash",
+      "method": "GET",
+      "path": "/demo?tab=all",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo?tab=all",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.flash.success": "Saved!"
+      }
+    }
+  ]
+}
