@@ -12,6 +12,7 @@ const apiPackages = new Set([
   'haskavel-cli',
   'haskavel-driver-s3',
   'haskavel-driver-smtp',
+  'haskavel-driver-redis',
 ])
 
 const isApiPackage = (name: string) => apiPackages.has(name)
@@ -188,6 +189,18 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | --- | --- | --- |
 | `Haskavel.Driver.Smtp` | STARTTLS/TLS `newSmtpMailer`, RFC 2046 `buildMimeMail`, `SmtpConfig` production guards, `smtpExtension`, and `mail:smtp-status` / `mail:smtp-check` | [Production drivers (S3 and SMTP)](/guide/production-drivers) |
 
+### `haskavel-driver-redis` (drivers overlay only)
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Haskavel.Driver.Redis` | Umbrella re-export module for Redis/Valkey configuration, cache, session, rate-limit, Pub/Sub, and extension helpers | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.Config` | Redacted `RedisUrl`, trailing-colon `RedisKeyPrefix`, strict `rediss://` TLS `ClientParams` + `REDIS_CA_FILE`, single-shard topology check, and `ResourceScope` pool lifecycle | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.Cache` | `redisCacheStore` / `redisCacheStoreWithObs` (`SharedExternal "redis"`, `PSETEX`, `CacheInvalidTtl`, corrupt-JSON self-heal, outage miss degradation) | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.Session` | `redisSessionStore` (Redis hash + `Clock` parity, `WATCH`/`MULTI`/`EXEC` CAS `saveFlash`, lossless Lua `popFlash`, atomic rotation, `ZSET` account index) | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.RateLimit` | `redisRateLimiter` (atomic fixed-window Lua `INCR` + `PTTL < 0` `PEXPIRE` self-heal over hashed keys) | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.PubSub` | Dedicated `RedisPubSubConn` outside the command pool with prefixed `PSUBSCRIBE <prefix>bc:*` and automatic reconnect backoff | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.Extension` | `redisExtension`, bounded `checkRedisReadiness` probe for `readyzWaiAppWithProbes`, and `redis:status` / `redis:check` CLI commands | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
+
 ## Dependency directions
 
 ```text
@@ -199,14 +212,15 @@ haskavel-core  ◄──  haskavel-inertia  ◄──  haskavel-test
        │                     │                       │
        └──────────────  application  ────────────────┘
                              ▲
-                 ┌───────────┴───────────┐
-                 │ (+with-s3)            │ (+with-smtp)
-      haskavel-driver-s3       haskavel-driver-smtp
-      ──► haskavel-core,       ──► haskavel-core,
-          minio-hs                 smtp-mail, mime-mail
+        ┌────────────────────┼────────────────────┐
+        │ (+with-s3)         │ (+with-smtp)       │ (+with-redis)
+haskavel-driver-s3   haskavel-driver-smtp   haskavel-driver-redis
+──► haskavel-core,   ──► haskavel-core,     ──► haskavel-core,
+    minio-hs             smtp-mail,             hedis
+                         mime-mail
 ```
 
-No framework package depends on `application`, and no package in the default plan depends on `haskavel-driver-s3` or `haskavel-driver-smtp`.
+No framework package depends on `application`, and no package in the default plan depends on `haskavel-driver-s3`, `haskavel-driver-smtp`, or `haskavel-driver-redis`.
 
 ## License and plan audit policy
 

@@ -21,6 +21,7 @@ FRAMEWORK_PACKAGES: tuple[dict[str, str], ...] = (
     {"name": "haskavel-cli", "dir": "packages/haskavel-cli", "plan": "default"},
     {"name": "haskavel-driver-s3", "dir": "packages/haskavel-driver-s3", "plan": "drivers"},
     {"name": "haskavel-driver-smtp", "dir": "packages/haskavel-driver-smtp", "plan": "drivers"},
+    {"name": "haskavel-driver-redis", "dir": "packages/haskavel-driver-redis", "plan": "drivers"},
 )
 
 EXPECTED_HOMEPAGE = "https://georgebuilds.github.io/haskavel/"
@@ -999,7 +1000,7 @@ def main() -> int:
             f"legal=OK ({len(report['trademarkAndLegal']['disclaimersVerified'])} disclaimers), "
             f"planningLabels=OK (public={report['planningLabelAudit']['publicFileHits']}, haddock={report['planningLabelAudit']['haddockHeaderHits']}), "
             f"inertiaMatrix={report['inertiaMatrixAudit']['fixtureCount']}/{report['inertiaMatrixAudit']['matrixRefs']}, "
-            f"sdist={len(report['sdistAudit']['packagesChecked'])}/6 (inertiaFixtures={report['sdistAudit']['inertiaFixturesBundled']}), "
+            f"sdist={len(report['sdistAudit']['packagesChecked'])}/{len(FRAMEWORK_PACKAGES)} (inertiaFixtures={report['sdistAudit']['inertiaFixturesBundled']}), "
             f"driverIsolation=OK"
         )
         return 0

@@ -3,6 +3,7 @@
 ## 0.2.0.0 -- 2026-12-06
 
 * Aligned with the `0.2.0.0` lockstep release train alongside constructor- and field-aware PVP verification.
+* Added external driver seams (`SharedExternal` in `CacheBackendScope`, `*External` constructors on `CacheDriverMode`, `RateLimitDriverMode`, and `SessionDriver`), `rateLimitFailClosed`, `SessionStoreUnavailable` HTTP `503` handling, `readyzWaiAppWithProbes`, and `withRateLimitMiddlewareWithPolicy`.
 
 ## 0.1.0.0 -- 2026-12-06
 

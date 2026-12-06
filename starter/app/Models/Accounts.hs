@@ -29,6 +29,7 @@ module Models.Accounts (
   markEmailVerifiedTx,
   updatePasswordHashTx,
   revokeAccountSessionsTx,
+  deleteAccountTx,
   accountRecordToPrincipal,
   loadPrincipalByAccountIdTx,
 ) where
@@ -44,6 +45,7 @@ import Database.Persist (
   Entity (..),
   EntityDef,
   Unique,
+  delete,
   entityDef,
   get,
   getBy,
@@ -218,6 +220,17 @@ revokeAccountSessionsTx acctId mKeepHash now =
         rawExecuteCount
           "UPDATE auth_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL AND session_hash <> ?"
           [toPersistValue now, toPersistValue (fromSqlKey acctId), toPersistValue keepHash.unTokenHash]
+
+-- | Deletes an account record inside TxM, returning True when a row existed and was deleted.
+deleteAccountTx :: AccountRecordId -> TxM Bool
+deleteAccountTx acctId =
+  runSql $ do
+    mExisting <- get acctId
+    case mExisting of
+      Nothing -> pure False
+      Just _ -> do
+        delete acctId
+        pure True
 
 accountRecordToPrincipal :: AccountRecordId -> AccountRecord -> Maybe Text -> Principal
 accountRecordToPrincipal acctKey rec mSessionId =

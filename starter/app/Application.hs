@@ -4,6 +4,7 @@
 module Application (
   withS3DriverEnabled,
   withSmtpDriverEnabled,
+  withRedisDriverEnabled,
   allStarterEntityDefs,
   starterExtensionList,
   starterRegistry,
@@ -16,18 +17,24 @@ module Application (
   uploadAttachmentBodyOverride,
   starterBodyLimitOverrides,
   starterPrincipalLoader,
+  deleteAccountAndRevokeSessions,
   acquireStarterAppEnv,
+  acquireStarterAppEnvOrExit,
+  acquireStarterAppEnvWithProbesOrExit,
   acquireStarterAppEnvWithSource,
   acquireStarterWorkerAppEnv,
+  acquireStarterWorkerAppEnvOrExit,
   acquireStarterWorkerAppEnvWithSource,
   buildStarterAppEnv,
   buildStarterAppEnvWithStorage,
   buildWaiApplication,
   buildWaiApplicationWithViews,
   buildWaiApplicationWithSharedProps,
+  buildWaiApplicationWithReadinessProbes,
   mkStarterWaiApp,
   mkStarterWaiAppWithViews,
   mkStarterWaiAppFromConfig,
+  mkStarterWaiAppFromConfigWithProbes,
   starterDevHooks,
   devReload,
   devReloadJson,
@@ -42,6 +49,7 @@ import Config (
   StarterConfig (..),
   StorageConfig (..),
   StorageDriverMode (..),
+  compiledWithRedisDriver,
   compiledWithS3Driver,
   compiledWithSmtpDriver,
   decodeStarterConfig,
@@ -51,6 +59,7 @@ import Config (
   starterViteToViteConfig,
   storageConfigToUploadPolicy,
  )
+import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
 import Data.Aeson (Object, Value, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString qualified as BS
@@ -64,9 +73,10 @@ import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Time (NominalDiffTime)
 import Data.Word (Word64)
 import Database.Persist (EntityDef)
-import Database.Persist.Sql (SqlBackend)
+import Database.Persist.Sql (SqlBackend, fromSqlKey)
 import Haskavel.Auth (Principal (..))
 import Haskavel.Auth.Policy (
   Access,
@@ -76,15 +86,21 @@ import Haskavel.Auth.Policy (
   RouteAccessValue,
   assertAllRoutesDeclareAccess,
  )
+import Haskavel.Cache (CacheStore)
 import Haskavel.Config (
   AppEnvMode (Production),
+  AuthConfig (..),
+  CacheConfig (..),
+  CacheDriverMode (..),
   ConfigSource,
   CoreConfig (..),
   MailConfig (..),
   MailDriverMode (..),
   ObservabilityConfig (..),
-  RateLimitConfig,
+  RateLimitConfig (..),
+  RateLimitDriverMode (..),
   ServerConfig (..),
+  SessionDriver (..),
   computeConfigFingerprint,
   loadConfigSource,
   renderConfigErrors,
@@ -110,6 +126,7 @@ import Haskavel.Core.Dev qualified as CoreDev
 import Haskavel.Core.Lifecycle (
   ResourceScope,
   newResourceScope,
+  raceWithDeadline,
   withRequestTimeout,
  )
 import Haskavel.Data.Tx (TxM, runTxPool)
@@ -127,16 +144,18 @@ import Haskavel.Observability (
   ErrorPageRenderer (..),
   ErrorReferenceId (..),
   RequestObservabilityRuntime (..),
+  checkDatabaseReadiness,
   healthzResponse,
-  readyzWaiApp,
+  readyzWaiAppWithProbes,
   withRequestObservabilityMiddleware,
  )
 import Haskavel.RateLimit (
   RateLimitRule,
+  RateLimiter,
   defaultApiRateLimitRule,
   defaultWebRateLimitRule,
   principalOrIpRateLimitKey,
-  withRateLimitMiddleware,
+  withRateLimitMiddlewareWithPolicy,
  )
 import Haskavel.Routing (
   RouteMeta (..),
@@ -173,6 +192,8 @@ import Haskavel.Web.Security (
   withSecurityHeaders,
  )
 import Haskavel.Web.Session (
+  SessionId (..),
+  SessionStore (..),
   putFlashNotice,
   putIntendedUrl,
   sessionSetCookieHeadersFromHandle,
@@ -237,12 +258,33 @@ import Haskavel.Driver.S3 (newS3Storage, parseS3ConfigForMode, s3Extension)
 #ifdef WITH_SMTP_DRIVER
 import Haskavel.Driver.Smtp (newSmtpMailer, parseSmtpConfigForMode, smtpExtension)
 #endif
+#ifdef WITH_REDIS_DRIVER
+import Data.Text.IO qualified as TIO
+import Haskavel.Driver.Redis (
+  RedisConfig (..),
+  RedisDriverError (..),
+  RedisErrorKind (..),
+  acquireRedisConn,
+  checkRedisReadiness,
+  parseRedisConfigForMode,
+  redisCacheStoreWithObs,
+  redisExtension,
+  redisRateLimiter,
+  redisSessionStore,
+ )
+import Haskavel.Web.Session (SessionConfig (..))
+import System.Exit (ExitCode (ExitFailure), exitWith)
+import System.IO (hFlush, stderr)
+#endif
 
 withS3DriverEnabled :: Bool
 withS3DriverEnabled = compiledWithS3Driver
 
 withSmtpDriverEnabled :: Bool
 withSmtpDriverEnabled = compiledWithSmtpDriver
+
+withRedisDriverEnabled :: Bool
+withRedisDriverEnabled = compiledWithRedisDriver
 
 allStarterEntityDefs :: [EntityDef]
 allStarterEntityDefs = Accounts.entityDefs <> Publishing.entityDefs <> Attachments.entityDefs
@@ -261,8 +303,15 @@ smtpExtensionEntries = [smtpExtension]
 smtpExtensionEntries = []
 #endif
 
+redisExtensionEntries :: [Extension]
+#ifdef WITH_REDIS_DRIVER
+redisExtensionEntries = [redisExtension]
+#else
+redisExtensionEntries = []
+#endif
+
 starterExtensionList :: [Extension]
-starterExtensionList = s3ExtensionEntries <> smtpExtensionEntries
+starterExtensionList = s3ExtensionEntries <> smtpExtensionEntries <> redisExtensionEntries
 
 starterRegistry :: Either [ExtensionError] ExtensionRegistry
 starterRegistry = composeExtensions starterExtensionList
@@ -467,9 +516,104 @@ resolveStarterMailer scope mode src mailCfg logger =
     MailExternal "smtp" -> resolveSmtpMailerFromEnv scope mode src logger
     _ -> mailerFromConfig mailCfg systemClock logger
 
-buildStarterAppEnvWithSource ::
-  ResourceScope -> ConfigSource -> StorageConfig -> AppResources -> IO AppEnv
-buildStarterAppEnvWithSource scope src storageCfg resources = do
+needsRedisDriver :: CoreConfig -> Bool
+needsRedisDriver coreCfg =
+  coreCfg.cache.cacheDriver == CacheDriverExternal "redis"
+    || coreCfg.auth.sessionDriver == SessionDriverExternal "redis"
+    || coreCfg.rateLimit.rateLimitDriver == RateLimitDriverExternal "redis"
+
+#ifdef WITH_REDIS_DRIVER
+redisReadinessRequired :: CoreConfig -> Bool
+redisReadinessRequired coreCfg =
+  coreCfg.auth.sessionDriver == SessionDriverExternal "redis"
+    || ( coreCfg.rateLimit.rateLimitDriver == RateLimitDriverExternal "redis"
+           && coreCfg.rateLimit.rateLimitFailClosed
+       )
+#endif
+
+resolveStarterRedisStores ::
+  ResourceScope ->
+  ConfigSource ->
+  AppResources ->
+  IO (CacheStore, SessionStore, RateLimiter, [(Text, IO (Either Text Double))])
+#ifdef WITH_REDIS_DRIVER
+resolveStarterRedisStores scope src resources
+  | not (needsRedisDriver resources.coreConfig) =
+      pure (resources.cache, resources.sessionStore, resources.rateLimiter, [])
+  | otherwise = do
+      let coreCfg = resources.coreConfig
+      redisCfg <-
+        case parseRedisConfigForMode coreCfg.appEnv src of
+          Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+          Right cfg -> pure cfg
+      redisConn <- acquireRedisConn scope redisCfg
+      let prefix = redisCfg.redisKeyPrefix
+          sessCfg =
+            SessionConfig
+              { idleTimeout = coreCfg.auth.sessionIdleTimeout
+              , absoluteLifetime = coreCfg.auth.sessionAbsoluteLifetime
+              , touchInterval = coreCfg.auth.sessionTouchInterval
+              , secureCookies = coreCfg.appEnv == Production
+              }
+          cacheStore =
+            case coreCfg.cache.cacheDriver of
+              CacheDriverExternal "redis" ->
+                redisCacheStoreWithObs redisConn prefix resources.logger resources.metrics
+              _ -> resources.cache
+          sessStore =
+            case coreCfg.auth.sessionDriver of
+              SessionDriverExternal "redis" ->
+                redisSessionStore redisConn prefix systemClock sessCfg
+              _ -> resources.sessionStore
+          rlStore =
+            case coreCfg.rateLimit.rateLimitDriver of
+              RateLimitDriverExternal "redis" ->
+                redisRateLimiter redisConn prefix
+              _ -> resources.rateLimiter
+          timeoutDiff :: NominalDiffTime
+          timeoutDiff = fromIntegral (max 1 coreCfg.observability.obsReadinessTimeoutMs) / 1000
+          extraProbes =
+            [ ("redis", checkRedisReadiness systemClock timeoutDiff redisConn)
+            | redisReadinessRequired coreCfg
+            ]
+      pure (cacheStore, sessStore, rlStore, extraProbes)
+#else
+resolveStarterRedisStores _scope _src resources
+  | not (needsRedisDriver resources.coreConfig) =
+      pure (resources.cache, resources.sessionStore, resources.rateLimiter, [])
+  | otherwise =
+      ioError
+        ( userError
+            "Redis driver requires a binary compiled with haskavel-driver-redis (build with --project-file=cabal.project.drivers and +with-redis)"
+        )
+#endif
+
+{- | Deletes an account in SQL and explicitly revokes all of its active sessions
+across the configured 'SessionStore' (including Redis/Valkey, which does not
+inherit SQL ON DELETE CASCADE).
+-}
+deleteAccountAndRevokeSessions :: AppEnv -> Accounts.AccountRecordId -> IO (Either Text Int64)
+deleteAccountAndRevokeSessions env acctId =
+  case env.dbPool of
+    Nothing -> pure (Left "Database pool is unavailable")
+    Just pool -> do
+      txRes <-
+        runTxPool pool $ do
+          deleted <- Accounts.deleteAccountTx acctId
+          pure (if deleted then Right () else Left ("Account not found" :: Text))
+      case txRes of
+        Left errMsg -> pure (Left errMsg)
+        Right () -> do
+          revoked <- env.sessionStore.revokeAccountSessions (fromSqlKey acctId) Nothing
+          pure (Right revoked)
+
+buildStarterAppEnvWithSourceAndProbes ::
+  ResourceScope ->
+  ConfigSource ->
+  StorageConfig ->
+  AppResources ->
+  IO (AppEnv, [(Text, IO (Either Text Double))])
+buildStarterAppEnvWithSourceAndProbes scope src storageCfg resources = do
   storage <- resolveStarterStorage scope resources.coreConfig.appEnv src storageCfg
   mailer <-
     resolveStarterMailer
@@ -478,28 +622,40 @@ buildStarterAppEnvWithSource scope src storageCfg resources = do
       src
       resources.coreConfig.mail
       resources.logger
+  (cacheStore, sessStore, rlStore, extraProbes) <- resolveStarterRedisStores scope src resources
   pure
-    AppEnv
-      { config = resources.coreConfig
-      , dbPool = resources.dbPool
-      , clock = systemClock
-      , logger = resources.logger
-      , mailer = mailer
-      , storage = storage
-      , sessionStore = resources.sessionStore
-      , passwordHasher = resources.passwordHasher
-      , loginThrottle = resources.loginThrottle
-      , cache = resources.cache
-      , rateLimiter = resources.rateLimiter
-      , tracer = resources.tracer
-      , metrics = resources.metrics
-      , principalLoader = starterPrincipalLoader resources.dbPool
-      , shutdown = resources.shutdown
-      , assetVersion = resources.assetVersion
-      }
+    ( AppEnv
+        { config = resources.coreConfig
+        , dbPool = resources.dbPool
+        , clock = systemClock
+        , logger = resources.logger
+        , mailer = mailer
+        , storage = storage
+        , sessionStore = sessStore
+        , passwordHasher = resources.passwordHasher
+        , loginThrottle = resources.loginThrottle
+        , cache = cacheStore
+        , rateLimiter = rlStore
+        , tracer = resources.tracer
+        , metrics = resources.metrics
+        , principalLoader = starterPrincipalLoader resources.dbPool
+        , shutdown = resources.shutdown
+        , assetVersion = resources.assetVersion
+        }
+    , extraProbes
+    )
 
-acquireStarterAppEnvWithSource :: ResourceScope -> ConfigSource -> StarterConfig -> IO AppEnv
-acquireStarterAppEnvWithSource scope src cfg = do
+buildStarterAppEnvWithSource ::
+  ResourceScope -> ConfigSource -> StorageConfig -> AppResources -> IO AppEnv
+buildStarterAppEnvWithSource scope src storageCfg resources =
+  fst <$> buildStarterAppEnvWithSourceAndProbes scope src storageCfg resources
+
+acquireStarterAppEnvWithSourceAndProbes ::
+  ResourceScope ->
+  ConfigSource ->
+  StarterConfig ->
+  IO (AppEnv, [(Text, IO (Either Text Double))])
+acquireStarterAppEnvWithSourceAndProbes scope src cfg = do
   let viteCfg = starterViteToViteConfig cfg.vite
   viteRes <- resolveViteRuntime viteCfg
   mManifest <-
@@ -525,9 +681,13 @@ acquireStarterAppEnvWithSource scope src cfg = do
           , shutdown = resources.shutdown
           , assetVersion = resolvedAssetVer
           }
-  env <- buildStarterAppEnvWithSource scope src cfg.storage resourcesWithVersion
+  (env, probes) <- buildStarterAppEnvWithSourceAndProbes scope src cfg.storage resourcesWithVersion
   logInfo env.logger Nothing (renderRedactedSummary cfg.core)
-  pure env
+  pure (env, probes)
+
+acquireStarterAppEnvWithSource :: ResourceScope -> ConfigSource -> StarterConfig -> IO AppEnv
+acquireStarterAppEnvWithSource scope src cfg =
+  fst <$> acquireStarterAppEnvWithSourceAndProbes scope src cfg
 
 acquireStarterAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
 acquireStarterAppEnv scope cfg = do
@@ -535,6 +695,35 @@ acquireStarterAppEnv scope cfg = do
   case srcRes of
     Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
     Right src -> acquireStarterAppEnvWithSource scope src cfg
+
+{- | Acquires 'AppEnv' and any driver readiness probes (such as Redis @PING@),
+exiting cleanly with status @2@ on fatal startup topology violations (such as
+Redis Cluster mode in v1).
+-}
+acquireStarterAppEnvWithProbesOrExit ::
+  ResourceScope -> StarterConfig -> IO (AppEnv, [(Text, IO (Either Text Double))])
+#ifdef WITH_REDIS_DRIVER
+acquireStarterAppEnvWithProbesOrExit scope cfg = do
+  srcRes <- loadConfigSource Nothing
+  src <- either (ioError . userError . T.unpack . renderConfigErrors) pure srcRes
+  res <- try @RedisDriverError (acquireStarterAppEnvWithSourceAndProbes scope src cfg)
+  case res of
+    Right out -> pure out
+    Left drvErr
+      | drvErr.redisErrKind == RedisClusterUnsupported -> do
+          TIO.hPutStrLn stderr drvErr.redisErrMessage
+          hFlush stderr
+          exitWith (ExitFailure 2)
+      | otherwise -> throwIO drvErr
+#else
+acquireStarterAppEnvWithProbesOrExit scope cfg = do
+  env <- acquireStarterAppEnv scope cfg
+  pure (env, [])
+#endif
+
+acquireStarterAppEnvOrExit :: ResourceScope -> StarterConfig -> IO AppEnv
+acquireStarterAppEnvOrExit scope cfg =
+  fst <$> acquireStarterAppEnvWithProbesOrExit scope cfg
 
 {- | Acquires AppEnv for background queue workers and CLI operations without
 requiring built Vite frontend assets on disk.
@@ -551,6 +740,22 @@ acquireStarterWorkerAppEnv scope cfg = do
   case srcRes of
     Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
     Right src -> acquireStarterWorkerAppEnvWithSource scope src cfg
+
+acquireStarterWorkerAppEnvOrExit :: ResourceScope -> StarterConfig -> IO AppEnv
+#ifdef WITH_REDIS_DRIVER
+acquireStarterWorkerAppEnvOrExit scope cfg = do
+  res <- try @RedisDriverError (acquireStarterWorkerAppEnv scope cfg)
+  case res of
+    Right env -> pure env
+    Left drvErr
+      | drvErr.redisErrKind == RedisClusterUnsupported -> do
+          TIO.hPutStrLn stderr drvErr.redisErrMessage
+          hFlush stderr
+          exitWith (ExitFailure 2)
+      | otherwise -> throwIO drvErr
+#else
+acquireStarterWorkerAppEnvOrExit = acquireStarterWorkerAppEnv
+#endif
 
 webRoutesServer ::
   PostsController.PostStore ->
@@ -768,7 +973,18 @@ buildWaiApplicationWithSharedProps ::
   [Extension] ->
   [MountedWai] ->
   IO Wai.Application
-buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMounts = do
+buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMounts =
+  buildWaiApplicationWithReadinessProbes rawEnv viewRt extraPropsFn [] extensions appMounts
+
+buildWaiApplicationWithReadinessProbes ::
+  AppEnv ->
+  StarterViewRuntime ->
+  (Wai.Request -> IO Object) ->
+  [(Text, IO (Either Text Double))] ->
+  [Extension] ->
+  [MountedWai] ->
+  IO Wai.Application
+buildWaiApplicationWithReadinessProbes rawEnv viewRt extraPropsFn extraProbes extensions appMounts = do
   let env = combinePrincipalLoader rawEnv
       extMounts = concatMap (.extRoutes) extensions
       hasBuildMount = any (\m -> m.mountPrefix == ["build"]) (extMounts <> appMounts)
@@ -885,7 +1101,38 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
               else respond fullResp
         | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
             && Wai.pathInfo req == ["readyz"] =
-            readyzWaiApp env.config.observability env.clock env.shutdown env.dbPool req respond
+            let timeoutDiff :: NominalDiffTime
+                timeoutDiff = fromIntegral (max 1 env.config.observability.obsReadinessTimeoutMs) / 1000
+                dbProbe = ("database", checkDatabaseReadiness env.clock timeoutDiff env.dbPool)
+                hasExplicitRedis = any (\(k, _) -> k == "redis") extraProbes
+                fallbackRedisProbe =
+                  [ ( "redis"
+                    , do
+                        t0 <- env.clock.monotonicNsec
+                        outcome <-
+                          try @SomeException $
+                            raceWithDeadline timeoutDiff (env.sessionStore.loadSession (SessionId "readyz-probe"))
+                        case outcome of
+                          Left ex
+                            | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+                            | otherwise -> pure (Left "unreachable")
+                          Right Nothing -> pure (Left "unreachable")
+                          Right (Just _) -> do
+                            t1 <- env.clock.monotonicNsec
+                            let durMs =
+                                  if t1 >= t0
+                                    then fromIntegral (t1 - t0) / 1_000_000.0
+                                    else 0.0
+                            pure (Right durMs)
+                    )
+                  | not hasExplicitRedis && env.config.auth.sessionDriver == SessionDriverExternal "redis"
+                  ]
+             in readyzWaiAppWithProbes
+                  env.config.observability
+                  env.shutdown
+                  (dbProbe : extraProbes <> fallbackRedisProbe)
+                  req
+                  respond
         | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
             && Wai.pathInfo req == ["api", "health"] =
             let body =
@@ -978,7 +1225,13 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
     $ withRequestSessionMemoization
       . withSecurityHeaders secCfg.securityHeaders secCfg.isRequestAuthed
       . withRequestObservabilityMiddleware obsRuntime
-      . withRateLimitMiddleware env.rateLimiter env.clock env.logger rlRules
+      . withRateLimitMiddlewareWithPolicy
+        env.config.rateLimit.rateLimitFailClosed
+        env.metrics
+        env.rateLimiter
+        env.clock
+        env.logger
+        rlRules
       . withBrowserCsrfAndBodyLimits secCfg
       . withRequestTimeout env.config.server.requestTimeout env.logger
     $ mountSubApp allMounts primaryServantApp
@@ -992,7 +1245,11 @@ mkStarterWaiAppWithViews env viewRt =
    in buildWaiApplicationWithViews env viewRt starterExtensionList nonBuildMounts
 
 mkStarterWaiAppFromConfig :: AppEnv -> StarterConfig -> IO Wai.Application
-mkStarterWaiAppFromConfig env cfg = do
+mkStarterWaiAppFromConfig env cfg = mkStarterWaiAppFromConfigWithProbes env cfg []
+
+mkStarterWaiAppFromConfigWithProbes ::
+  AppEnv -> StarterConfig -> [(Text, IO (Either Text Double))] -> IO Wai.Application
+mkStarterWaiAppFromConfigWithProbes env cfg extraProbes = do
   let viteCfg = starterViteToViteConfig cfg.vite
   viteRes <- resolveViteRuntime viteCfg
   mManifest <-
@@ -1008,7 +1265,14 @@ mkStarterWaiAppFromConfig env cfg = do
           , postsPerPage = cfg.postsPerPage
           , uploadPolicy = storageConfigToUploadPolicy cfg.storage
           }
-  mkStarterWaiAppWithViews env viewRt
+      nonBuildMounts = filter (\m -> m.mountPrefix /= ["build"]) (starterAppMountsForEnv env)
+  buildWaiApplicationWithReadinessProbes
+    env
+    viewRt
+    (const (pure KM.empty))
+    extraProbes
+    starterExtensionList
+    nonBuildMounts
 
 starterDevHooks :: DevHooks
 starterDevHooks =

@@ -3,7 +3,13 @@
 module Main (main) where
 
 import AppMonadSpec qualified
-import Application (mkStarterWaiApp, starterRegistry, withS3DriverEnabled, withSmtpDriverEnabled)
+import Application (
+  mkStarterWaiApp,
+  starterRegistry,
+  withRedisDriverEnabled,
+  withS3DriverEnabled,
+  withSmtpDriverEnabled,
+ )
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
 import Domain.Posts (
@@ -67,8 +73,15 @@ expectedSmtpEnabled = True
 expectedSmtpEnabled = False
 #endif
 
+expectedRedisEnabled :: Bool
+#ifdef WITH_REDIS_DRIVER
+expectedRedisEnabled = True
+#else
+expectedRedisEnabled = False
+#endif
+
 expectedExtensionNames :: [Text]
-expectedExtensionNames = s3Names <> smtpNames
+expectedExtensionNames = s3Names <> smtpNames <> redisNames
   where
 #ifdef WITH_S3_DRIVER
     s3Names = ["driver-s3"]
@@ -79,6 +92,11 @@ expectedExtensionNames = s3Names <> smtpNames
     smtpNames = ["driver-smtp"]
 #else
     smtpNames = []
+#endif
+#ifdef WITH_REDIS_DRIVER
+    redisNames = ["driver-redis"]
+#else
+    redisNames = []
 #endif
 
 main :: IO ()
@@ -151,6 +169,7 @@ main = hspec $ do
           let names = map (.extName) (registryExtensions reg)
           withS3DriverEnabled `shouldBe` expectedS3Enabled
           withSmtpDriverEnabled `shouldBe` expectedSmtpEnabled
+          withRedisDriverEnabled `shouldBe` expectedRedisEnabled
           names `shouldBe` expectedExtensionNames
 
   with (mkTestAppEnv >>= mkStarterWaiApp . fst) $ describe "Starter HTTP smoke" $ do

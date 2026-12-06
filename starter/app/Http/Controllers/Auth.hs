@@ -33,7 +33,7 @@ module Http.Controllers.Auth (
 ) where
 
 import Control.Exception (throwIO)
-import Control.Monad (when)
+import Control.Monad (void, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (Value (..))
 import Data.Aeson.Key qualified as Key
@@ -108,6 +108,7 @@ import Haskavel.Web.Session (
   ActiveSessionState (..),
   FlashBag (..),
   SessionId (..),
+  SessionStore (..),
   checkRequestOrFormCsrf,
   peekFlashBag,
   popFlashBag,
@@ -353,7 +354,11 @@ executeResetPassword vr = do
           updatePasswordHashTx acctId newHash now
           _ <- revokeAccountSessionsTx acctId Nothing now
           pure (Right acctId)
-  pure (either (const False) (const True) res)
+  case res of
+    Left () -> pure False
+    Right acctId -> do
+      liftIO (void (env.sessionStore.revokeAccountSessions (fromSqlKey acctId) Nothing))
+      pure True
 
 executeResendVerification :: Principal -> WebM Bool
 executeResendVerification principal =

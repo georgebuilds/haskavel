@@ -1,0 +1,7 @@
+# Revision history for haskavel-driver-redis
+
+## 0.2.0.0 -- 2026-12-06
+
+* Initial optional MIT release of `haskavel-driver-redis` (7 exposed modules) isolated in `cabal.project.drivers` (`+with-redis`, over BSD-3-Clause `hedis == 0.16.4`).
+* Provides `redisCacheStore`, hash-backed `redisSessionStore` (`Clock` + `SessionConfig` parity, `WATCH`/`MULTI`/`EXEC` CAS `saveFlash`, lossless Lua `popFlash`, atomic rotation, and `ZSET` account-session index), atomic fixed-window Lua `redisRateLimiter`, dedicated `RedisPubSubConn` (`PSUBSCRIBE <prefix>bc:*`), strict `rediss://` TLS + `REDIS_CA_FILE` validation, single-shard startup guards, `/readyz` readiness probe, and `redis:status` / `redis:check` CLI commands.
+* See the repository root changelog for the full cross-package release summary: https://github.com/georgebuilds/haskavel/blob/main/CHANGELOG.md

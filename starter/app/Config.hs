@@ -3,6 +3,7 @@
 module Config (
   compiledWithS3Driver,
   compiledWithSmtpDriver,
+  compiledWithRedisDriver,
   StarterViteConfig (..),
   StorageDriverMode (..),
   StorageConfig (..),
@@ -22,6 +23,9 @@ import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Haskavel.Config (
   AppEnvMode (..),
+  AuthConfig (..),
+  CacheConfig (..),
+  CacheDriverMode (..),
   ConfigError (..),
   ConfigErrorKind (..),
   ConfigSource (..),
@@ -30,6 +34,9 @@ import Haskavel.Config (
   EnvReader (..),
   MailConfig (..),
   MailDriverMode (..),
+  RateLimitConfig (..),
+  RateLimitDriverMode (..),
+  SessionDriver (..),
   decodeCoreConfig,
   defBool,
   defPositiveInt,
@@ -63,6 +70,13 @@ compiledWithSmtpDriver :: Bool
 compiledWithSmtpDriver = True
 #else
 compiledWithSmtpDriver = False
+#endif
+
+compiledWithRedisDriver :: Bool
+#ifdef WITH_REDIS_DRIVER
+compiledWithRedisDriver = True
+#else
+compiledWithRedisDriver = False
 #endif
 
 data StarterViteConfig = StarterViteConfig
@@ -397,7 +411,29 @@ decodeStarterConfig exts src =
                               }
                           ]
                 _ -> []
-         in s3Guard <> smtpGuard
+            redisGuard =
+              case coreResult of
+                Right coreCfg
+                  | not compiledWithRedisDriver ->
+                      let mkRedisGuardErr envKey =
+                            let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey envKey)
+                             in ConfigError
+                                  { errKind = ExtensionConfigError
+                                  , errKey = envKey
+                                  , errSource = srcKind
+                                  , errExpected = "binary compiled with +with-redis via cabal.project.drivers"
+                                  , errMessage =
+                                      envKey
+                                        <> "=redis requires a binary compiled with haskavel-driver-redis (build with --project-file=cabal.project.drivers and +with-redis)"
+                                  , errRedacted = False
+                                  }
+                       in [mkRedisGuardErr "CACHE_DRIVER" | coreCfg.cache.cacheDriver == CacheDriverExternal "redis"]
+                            <> [mkRedisGuardErr "SESSION_DRIVER" | coreCfg.auth.sessionDriver == SessionDriverExternal "redis"]
+                            <> [ mkRedisGuardErr "RATE_LIMIT_DRIVER"
+                               | coreCfg.rateLimit.rateLimitDriver == RateLimitDriverExternal "redis"
+                               ]
+                _ -> []
+         in s3Guard <> smtpGuard <> redisGuard
       appResult =
         case (coreResult, restResult) of
           (Right coreCfg, Right (sup, perPage, stCfg, viteCfg, devRt, expVer, graceMs))

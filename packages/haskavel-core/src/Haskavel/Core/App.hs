@@ -90,8 +90,9 @@ import Haskavel.Auth.Throttle (
   postgresLoginThrottle,
  )
 import Haskavel.Cache (
+  CacheBackendScope (..),
   CacheKey,
-  CacheStore,
+  CacheStore (..),
   cacheRememberWith,
   defaultLocalCacheMaxEntries,
   newLocalMemoryCache,
@@ -137,7 +138,7 @@ import Haskavel.Observability (
   structuredLogTracer,
  )
 import Haskavel.RateLimit (
-  RateLimiter,
+  RateLimiter (..),
   newLocalMemoryRateLimiter,
   postgresRateLimiter,
  )
@@ -163,6 +164,7 @@ import Haskavel.Web.Session (
   SessionHandle,
   SessionId (..),
   SessionStore (..),
+  SessionStoreUnavailable (..),
   currentSessionState,
   newInMemorySessionStore,
   postgresSessionStore,
@@ -581,6 +583,7 @@ acquireCoreResources scope cfg = do
       ( case cfg.auth.sessionDriver of
           SessionDriverPostgres -> pure (postgresSessionStore pool systemClock sessCfg)
           SessionDriverMemory -> newInMemorySessionStore systemClock sessCfg
+          SessionDriverExternal driverName -> pure (unwiredExternalSessionStore driverName)
       )
       (\_ -> pure ())
   hasher <-
@@ -596,6 +599,7 @@ acquireCoreResources scope cfg = do
       ( case cfg.auth.sessionDriver of
           SessionDriverPostgres -> pure (postgresLoginThrottle pool systemClock throttleCfg)
           SessionDriverMemory -> inMemoryLoginThrottle systemClock throttleCfg
+          SessionDriverExternal _ -> pure (postgresLoginThrottle pool systemClock throttleCfg)
       )
       (\_ -> pure ())
   cacheStore <-
@@ -605,6 +609,7 @@ acquireCoreResources scope cfg = do
       ( case cfg.cache.cacheDriver of
           CacheDriverPostgres -> pure (postgresCacheStore pool systemClock)
           CacheDriverMemory -> newLocalMemoryCache systemClock defaultLocalCacheMaxEntries
+          CacheDriverExternal driverName -> pure (unwiredExternalCacheStore driverName)
       )
       (\_ -> pure ())
   rlStore <-
@@ -614,6 +619,7 @@ acquireCoreResources scope cfg = do
       ( case cfg.rateLimit.rateLimitDriver of
           RateLimitDriverPostgres -> pure (postgresRateLimiter pool systemClock)
           RateLimitDriverMemory -> newLocalMemoryRateLimiter systemClock
+          RateLimitDriverExternal driverName -> pure (unwiredExternalRateLimiter driverName)
       )
       (\_ -> pure ())
   when
@@ -726,4 +732,64 @@ appHttpErrorToServerError err =
       baseErr
         { errBody = encode bodyVal
         , errHeaders = [(hContentType, "application/json; charset=utf-8")]
+        }
+
+unwiredExternalSessionStore :: Text -> SessionStore
+unwiredExternalSessionStore driverName =
+  let failUnwired :: IO a
+      failUnwired =
+        throwIO
+          ( SessionStoreUnavailable
+              ( "External session driver '"
+                  <> driverName
+                  <> "' is configured but not wired into AppEnv.sessionStore"
+              )
+          )
+   in SessionStore
+        { loadSession = const failUnwired
+        , createSession = \_ _ _ -> failUnwired
+        , saveFlash = \_ _ -> failUnwired
+        , popFlash = const failUnwired
+        , rotateSession = \_ _ _ _ -> failUnwired
+        , bindAccount = \_ _ -> failUnwired
+        , revokeSession = const failUnwired
+        , revokeAccountSessions = \_ _ -> failUnwired
+        , pruneExpiredSessions = failUnwired
+        }
+
+unwiredExternalCacheStore :: Text -> CacheStore
+unwiredExternalCacheStore driverName =
+  let failUnwired :: IO a
+      failUnwired =
+        ioError
+          ( userError
+              ( "External cache driver '"
+                  <> T.unpack driverName
+                  <> "' is configured but not wired into AppEnv.cache"
+              )
+          )
+   in CacheStore
+        { cacheScope = SharedExternal driverName
+        , cacheGet = const failUnwired
+        , cachePut = \_ _ _ -> failUnwired
+        , cacheDelete = const failUnwired
+        , cachePruneExpired = failUnwired
+        }
+
+unwiredExternalRateLimiter :: Text -> RateLimiter
+unwiredExternalRateLimiter driverName =
+  let failUnwired :: IO a
+      failUnwired =
+        ioError
+          ( userError
+              ( "External rate-limit driver '"
+                  <> T.unpack driverName
+                  <> "' is configured but not wired into AppEnv.rateLimiter"
+              )
+          )
+   in RateLimiter
+        { rateLimitScope = SharedExternal driverName
+        , checkAndIncrementRateLimit = \_ _ -> failUnwired
+        , resetRateLimitKey = \_ _ -> failUnwired
+        , pruneExpiredBuckets = failUnwired
         }

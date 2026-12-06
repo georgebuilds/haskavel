@@ -66,6 +66,7 @@ unCacheKey key = key.rawCacheKey
 data CacheBackendScope
   = LocalProcessOnly
   | SharedPostgres
+  | SharedExternal !Text
   deriving stock (Eq, Ord, Show)
 
 data CacheError

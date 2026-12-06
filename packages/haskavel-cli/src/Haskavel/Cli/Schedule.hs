@@ -154,6 +154,7 @@ executionModeText ScheduleLocalDevOnly = "local_dev_only"
 backendScopeText :: CacheBackendScope -> Text
 backendScopeText LocalProcessOnly = "local_process_only"
 backendScopeText SharedPostgres = "shared_postgres"
+backendScopeText (SharedExternal name) = "shared_external:" <> name
 
 runStatusText :: ScheduleRunStatus -> Text
 runStatusText status =

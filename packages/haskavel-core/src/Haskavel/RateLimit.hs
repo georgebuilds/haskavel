@@ -13,9 +13,11 @@ module Haskavel.RateLimit (
   newBoundedLocalMemoryRateLimiter,
   postgresRateLimiter,
   withRateLimitMiddleware,
+  withRateLimitMiddlewareWithPolicy,
 ) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, stateTVar)
+import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad (void)
 import Control.Monad.Reader (runReaderT)
 import Data.Aeson (encode, object, toJSON, (.=))
@@ -48,6 +50,13 @@ import Haskavel.Config (CoreConfig (..), RateLimitConfig (..), ServerConfig (..)
 import Haskavel.Config.Secret (DbDialect (..))
 import Haskavel.Data.Sqlite (sqlBackendDialect)
 import Haskavel.Data.Tx (extractSimpleConn)
+import Haskavel.Observability (
+  MetricName,
+  MetricValue (..),
+  MetricsSink (..),
+  mkMetricName,
+  noopMetrics,
+ )
 import Haskavel.Services (Clock (..), LogLevel (..), Logger, logWithClock)
 import Haskavel.Web.Security (ParsedCidr, ProxyResolution (..), resolveProxyContext)
 import Haskavel.Web.Session (
@@ -63,6 +72,7 @@ import Network.HTTP.Types (
   methodGet,
   methodHead,
   status429,
+  status503,
  )
 import Network.Wai qualified as Wai
 
@@ -341,42 +351,140 @@ withRateLimitHeaders maxReqs remaining resetEpoch existing =
         : (hXRateLimitReset, BS8.pack (show resetEpoch))
         : kept
 
+rateLimitBackendErrorMetric :: MetricName
+rateLimitBackendErrorMetric =
+  case mkMetricName "rate_limit.backend.error" of
+    Right mn -> mn
+    Left err -> error ("Invalid internal rate-limit metric name: " <> T.unpack err)
+
 withRateLimitMiddleware :: RateLimiter -> Clock -> Logger -> [RateLimitRule] -> Wai.Middleware
-withRateLimitMiddleware limiter clock logger rules app req respond
+withRateLimitMiddleware = withRateLimitMiddlewareWithPolicy False noopMetrics
+
+{- | Rate-limiting WAI middleware with explicit external-backend outage policy:
+for external shared backends ('SharedExternal'), when @failClosed == False@
+(default), backend transport/timeout errors fail open with a structured warning
+log and @rate_limit.backend.error@ metric; when @failClosed == True@, external
+backend errors return HTTP @503 Service Unavailable@. Primary database
+('SharedPostgres') and process-local ('LocalProcessOnly') backend errors
+propagate untouched so unhandled SQL/schema faults still produce correlated
+HTTP @500@ responses. Async exceptions always propagate immediately.
+-}
+withRateLimitMiddlewareWithPolicy ::
+  Bool ->
+  MetricsSink ->
+  RateLimiter ->
+  Clock ->
+  Logger ->
+  [RateLimitRule] ->
+  Wai.Middleware
+withRateLimitMiddlewareWithPolicy failClosed metrics limiter clock logger rules app req respond
   | isRateLimitExemptRequest req = app req respond
   | otherwise =
       case find (\r -> r.ruleMatcher req) rules of
         Nothing -> app req respond
         Just rule -> do
           subject <- rule.ruleKeyExtractor req
-          decision <- limiter.checkAndIncrementRateLimit rule subject
-          now <- clock.nowUtc
-          let maxReqs = max 1 rule.ruleMaxRequests
-          case decision of
-            RateLimitAllowed remaining resetDelta -> do
-              let resetEpoch :: Int64
-                  resetEpoch = ceiling (utcTimeToPOSIXSeconds (addUTCTime resetDelta now))
-              app req $ \resp ->
-                respond (Wai.mapResponseHeaders (withRateLimitHeaders maxReqs remaining resetEpoch) resp)
-            RateLimitExceeded retryDelta -> do
-              let retrySecs :: Int
-                  retrySecs = max 1 (ceiling retryDelta)
-                  resetEpoch :: Int64
-                  resetEpoch = ceiling (utcTimeToPOSIXSeconds (addUTCTime retryDelta now))
-              logWithClock
-                clock
-                logger
-                LogWarn
-                Nothing
-                "http.rate_limit.exceeded"
-                ( Map.fromList
-                    [ ("method", toJSON (TE.decodeUtf8Lenient (Wai.requestMethod req)))
-                    , ("path", toJSON (TE.decodeUtf8Lenient (Wai.rawPathInfo req)))
-                    , ("retryAfterSeconds", toJSON retrySecs)
-                    , ("rule", toJSON rule.ruleName)
-                    ]
-                )
-              respond (rateLimitedResponse req maxReqs retrySecs resetEpoch)
+          outcome <-
+            case limiter.rateLimitScope of
+              SharedExternal _ ->
+                try @SomeException (limiter.checkAndIncrementRateLimit rule subject)
+              _ ->
+                Right <$> limiter.checkAndIncrementRateLimit rule subject
+          case outcome of
+            Left ex
+              | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+              | otherwise -> do
+                  let policyMode :: Text
+                      policyMode = if failClosed then "fail_closed" else "fail_open"
+                  metrics.recordMetric
+                    rateLimitBackendErrorMetric
+                    (Map.fromList [("mode", policyMode), ("rule", rule.ruleName)])
+                    (MetricCounter 1)
+                  logWithClock
+                    clock
+                    logger
+                    LogWarn
+                    Nothing
+                    "http.rate_limit.backend_error"
+                    ( Map.fromList
+                        [ ("method", toJSON (TE.decodeUtf8Lenient (Wai.requestMethod req)))
+                        , ("mode", toJSON policyMode)
+                        , ("path", toJSON (TE.decodeUtf8Lenient (Wai.rawPathInfo req)))
+                        , ("rule", toJSON rule.ruleName)
+                        ]
+                    )
+                  if failClosed
+                    then respond (rateLimitUnavailableResponse req)
+                    else app req respond
+            Right decision -> do
+              now <- clock.nowUtc
+              let maxReqs = max 1 rule.ruleMaxRequests
+              case decision of
+                RateLimitAllowed remaining resetDelta -> do
+                  let resetEpoch :: Int64
+                      resetEpoch = ceiling (utcTimeToPOSIXSeconds (addUTCTime resetDelta now))
+                  app req $ \resp ->
+                    respond (Wai.mapResponseHeaders (withRateLimitHeaders maxReqs remaining resetEpoch) resp)
+                RateLimitExceeded retryDelta -> do
+                  let retrySecs :: Int
+                      retrySecs = max 1 (ceiling retryDelta)
+                      resetEpoch :: Int64
+                      resetEpoch = ceiling (utcTimeToPOSIXSeconds (addUTCTime retryDelta now))
+                  logWithClock
+                    clock
+                    logger
+                    LogWarn
+                    Nothing
+                    "http.rate_limit.exceeded"
+                    ( Map.fromList
+                        [ ("method", toJSON (TE.decodeUtf8Lenient (Wai.requestMethod req)))
+                        , ("path", toJSON (TE.decodeUtf8Lenient (Wai.rawPathInfo req)))
+                        , ("retryAfterSeconds", toJSON retrySecs)
+                        , ("rule", toJSON rule.ruleName)
+                        ]
+                    )
+                  respond (rateLimitedResponse req maxReqs retrySecs resetEpoch)
+
+rateLimitUnavailableResponse :: Wai.Request -> Wai.Response
+rateLimitUnavailableResponse req =
+  let hdrs = Wai.requestHeaders req
+      isInertia = lookup "X-Inertia" hdrs == Just "true"
+      isApiPath =
+        case Wai.pathInfo req of
+          ("api" : _) -> True
+          _ -> False
+      wantsJson =
+        isApiPath
+          || isInertia
+          || maybe False ("application/json" `BS.isInfixOf`) (lookup hAccept hdrs)
+      baseHeaders =
+        [ ("Cache-Control", "no-store")
+        , (hRetryAfter, "5")
+        ]
+   in if wantsJson
+        then
+          let body =
+                encode
+                  ( object
+                      [ "error" .= ("Rate limiter temporarily unavailable. Please retry shortly." :: Text)
+                      ]
+                  )
+              ctHdrs =
+                (hContentType, "application/json; charset=utf-8")
+                  : ([("Vary", "X-Inertia, Accept") | isInertia] <> baseHeaders)
+           in Wai.responseLBS status503 ctHdrs body
+        else
+          let body :: LBS.ByteString
+              body =
+                LBS.fromStrict $
+                  TE.encodeUtf8
+                    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>503 Service Unavailable</title></head>\
+                    \<body><h1>503 Service Unavailable</h1>\
+                    \<p>Rate limiting is temporarily unavailable. Please retry shortly.</p></body></html>"
+           in Wai.responseLBS
+                status503
+                ((hContentType, "text/html; charset=utf-8") : baseHeaders)
+                body
 
 rateLimitedResponse :: Wai.Request -> Int -> Int -> Int64 -> Wai.Response
 rateLimitedResponse req maxReqs retrySecs resetEpoch =

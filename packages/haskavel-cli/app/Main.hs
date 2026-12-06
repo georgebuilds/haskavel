@@ -138,6 +138,8 @@ defaultProjectCommandNames =
   , "queue:failed"
   , "queue:retry"
   , "queue:work"
+  , "redis:check"
+  , "redis:status"
   , "route:list"
   , "schedule:list"
   , "schedule:run"

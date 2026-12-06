@@ -236,6 +236,12 @@ const SECTIONS = [
           'Opt-in MIT streaming S3/MinIO storage (haskavel-driver-s3) and STARTTLS/TLS SMTP mail delivery (haskavel-driver-smtp) isolated in cabal.project.drivers, with fail-fast runtime guards, audit-plan.py parity, and storage:s3-*/mail:smtp-* CLI probes.',
       },
       {
+        rel: 'guide/redis-valkey-drivers.md',
+        title: 'Redis and Valkey 8 drivers',
+        description:
+          'Opt-in MIT Redis and Valkey 8 driver (haskavel-driver-redis) isolated in cabal.project.drivers (+with-redis) for shared cache, hash-backed sessions with CAS saveFlash and ZSET account index, atomic Lua fixed-window rate limits, rediss:// TLS validation, outage policies, readyzWaiAppWithProbes, dedicated Pub/Sub, and redis:status/redis:check CLI probes.',
+      },
+      {
         rel: 'guide/observability-and-health.md',
         title: 'Observability and health probes',
         description:
@@ -719,7 +725,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
     if (section.title === 'Reference') {
       const apiIndexUrl = new URL('api/index.html', siteUrl).href
       indexLines.push(
-        `- [Unified Haddock API Reference](${apiIndexUrl}): Cross-linked Haddock module documentation, type signatures, hyperlinked sources, and QuickJump index across all six MIT framework packages (haskavel-core, haskavel-inertia, haskavel-test, haskavel-cli, haskavel-driver-s3, and haskavel-driver-smtp).`,
+        `- [Unified Haddock API Reference](${apiIndexUrl}): Cross-linked Haddock module documentation, type signatures, hyperlinked sources, and QuickJump index across all seven MIT framework packages (haskavel-core, haskavel-inertia, haskavel-test, haskavel-cli, haskavel-driver-s3, haskavel-driver-smtp, and haskavel-driver-redis).`,
       )
     }
     indexLines.push('')

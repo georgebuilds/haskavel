@@ -1,6 +1,10 @@
 module Main (main) where
 
-import Application (acquireStarterAppEnv, mkStarterWaiAppFromConfig, starterExtensions)
+import Application (
+  acquireStarterAppEnvWithProbesOrExit,
+  mkStarterWaiAppFromConfigWithProbes,
+  starterExtensions,
+ )
 import Config (StarterConfig (..), loadStarterConfigOrExit)
 import Haskavel.Config (CoreConfig (..))
 import Haskavel.Core.App (AppEnv (..))
@@ -14,8 +18,8 @@ main :: IO ()
 main = do
   cfg <- loadStarterConfigOrExit starterExtensions
   withResourceScope $ \scope -> do
-    env <- acquireStarterAppEnv scope cfg
-    waiApp <- mkStarterWaiAppFromConfig env cfg
+    (env, extraProbes) <- acquireStarterAppEnvWithProbesOrExit scope cfg
+    waiApp <- mkStarterWaiAppFromConfigWithProbes env cfg extraProbes
     let drainGrace = fromIntegral cfg.shutdownReadinessGraceMs / 1000
     installShutdownHandlersWithDrainGrace drainGrace env.shutdown env.logger
     runServerWithGracefulShutdown env.config.server env.shutdown env.logger waiApp

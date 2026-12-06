@@ -14,6 +14,7 @@ module Haskavel.Web.Session (
   FlashBag (..),
   emptyFlashBag,
   SessionRecord (..),
+  SessionStoreUnavailable (..),
   SessionStore (..),
   ActiveSessionState (..),
   RequestSessionCache,
@@ -57,7 +58,7 @@ module Haskavel.Web.Session (
 ) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, stateTVar)
-import Control.Exception (SomeException, mask, throwIO, try)
+import Control.Exception (Exception, SomeException, mask, throwIO, try)
 import Control.Monad (void, when)
 import Control.Monad.Reader (runReaderT)
 import Crypto.Hash.Algorithms (SHA256)
@@ -214,6 +215,17 @@ data SessionRecord = SessionRecord
   , createdAt :: !UTCTime
   }
   deriving stock (Eq, Show)
+
+{- | Typed exception thrown by external session backends (such as Redis/Valkey)
+when the backing store is unreachable. Caught by observability middleware to
+return HTTP 503 Service Unavailable rather than fabricating a guest session.
+-}
+newtype SessionStoreUnavailable = SessionStoreUnavailable
+  { sessionUnavailableReason :: Text
+  }
+  deriving stock (Eq, Show)
+
+instance Exception SessionStoreUnavailable
 
 data SessionStore = SessionStore
   { loadSession :: SessionId -> IO (Maybe SessionRecord)

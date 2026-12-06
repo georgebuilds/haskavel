@@ -43,6 +43,7 @@ module Haskavel.Web.Security (
   withBrowserSecurityDefaults,
 ) where
 
+import Control.Exception (try)
 import Data.Aeson (Value (..), encode, object, (.=))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
@@ -70,6 +71,7 @@ import Haskavel.Services (LogLevel (..), Logger, logWithLevel)
 import Haskavel.Web.Session (
   SessionRecord (..),
   SessionStore (..),
+  SessionStoreUnavailable (..),
   loadRequestSessionMemoized,
   lookupRequestPostAuthState,
   sessionCookieName,
@@ -90,6 +92,7 @@ import Network.HTTP.Types (
   mkStatus,
   parseSimpleQuery,
   status413,
+  statusCode,
   urlDecode,
  )
 import Network.Socket (
@@ -790,9 +793,10 @@ withSecurityHeaders secHdrs isAuthed app req respond =
             . addDefaultHeader hXFrameOptions secHdrs.frameOptions
             . addDefaultHeader hReferrerPolicy secHdrs.referrerPolicy
             $ hdrs
+    let respCode = statusCode (Wai.responseStatus resp)
     authed <-
-      if isHtmlOrInertia respHdrs || setsSessionCookie respHdrs
-        then isAuthed req
+      if respCode < 500 && (isHtmlOrInertia respHdrs || setsSessionCookie respHdrs)
+        then either (const True) id <$> try @SessionStoreUnavailable (isAuthed req)
         else pure False
     let transformHeaders hdrs =
           let withCore = withCoreHeaders hdrs

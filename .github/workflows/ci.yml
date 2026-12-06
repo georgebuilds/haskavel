@@ -50,7 +50,7 @@ jobs:
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
 
-      - name: Check all seven Cabal package descriptions
+      - name: Check all eight Cabal package descriptions
         run: |
           for pkg in \
             packages/haskavel-core \
@@ -59,6 +59,7 @@ jobs:
             packages/haskavel-cli \
             packages/haskavel-driver-s3 \
             packages/haskavel-driver-smtp \
+            packages/haskavel-driver-redis \
             starter; do
             (cd "$pkg" && cabal check)
           done
@@ -134,7 +135,7 @@ jobs:
       - name: Build and test optional drivers graph
         run: |
           cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
-          cabal test haskavel-driver-s3-test haskavel-driver-smtp-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
+          cabal test haskavel-driver-s3-test haskavel-driver-smtp-test haskavel-driver-redis-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
       - name: Audit drivers plan.json and freeze-file version parity
         run: |
@@ -846,3 +847,42 @@ jobs:
         run: |
           CLI_BIN="$(cabal list-bin -v0 exe:haskavel | tail -n 1)"
           bash scripts/verify-react-starter.sh --cli-bin "$CLI_BIN" --json-out /tmp/react-starter-report.json
+
+  redis-valkey-driver-check:
+    name: Redis and Valkey 8 driver verification (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          project-local-file: cabal.project.drivers.local
+          store-cache-profile: drivers
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
+
+      - name: Build optional drivers overlay (+with-redis)
+        run: |
+          cabal build --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers \
+            haskavel-driver-redis haskavel-driver-redis-test exe:application exe:starter-cli test:application-test
+          python3 scripts/audit-plan.py \
+            --plan dist-newstyle-drivers/cache/plan.json \
+            --store-dir "${{ steps.setup-haskell.outputs.cabal-store }}" \
+            --allow-cloud \
+            --allow-mpl
+          python3 scripts/audit-plan.py \
+            --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+
+      - name: Run live plaintext, TLS, cluster, outage, and CLI Valkey 8 verification
+        run: |
+          bash scripts/verify-valkey-driver.sh --json-out /tmp/valkey-driver-report.json

@@ -48,6 +48,7 @@ FRAMEWORK_LIBS = (
     "haskavel-cli",
     "haskavel-driver-s3",
     "haskavel-driver-smtp",
+    "haskavel-driver-redis",
 )
 
 
@@ -99,14 +100,22 @@ def resolve_packagedb_flags(repo_root: Path, builddir: str) -> list[str]:
             seen.add(uid)
             unit_ids.append(uid)
 
+    core_cabal = (repo_root / "packages/haskavel-core/haskavel-core.cabal").read_text(encoding="utf-8")
+    ver_match = re.search(r"^version:\s*(\S+)", core_cabal, re.MULTILINE)
+    current_version = ver_match.group(1).strip() if ver_match else ""
     core_conf_path: Path | None = None
     missing: list[str] = []
     for pkg in FRAMEWORK_LIBS:
-        matches = sorted(pkgdb.glob(f"{pkg}-*-inplace.conf"))
+        exact_conf = pkgdb / f"{pkg}-{current_version}-inplace.conf" if current_version else None
+        matches = (
+            [exact_conf]
+            if exact_conf is not None and exact_conf.is_file()
+            else sorted(pkgdb.glob(f"{pkg}-*-inplace.conf"))
+        )
         if not matches:
             missing.append(pkg)
             continue
-        conf_path = matches[0]
+        conf_path = matches[-1]
         if pkg == "haskavel-core":
             core_conf_path = conf_path
         conf_text = conf_path.read_text(encoding="utf-8")
