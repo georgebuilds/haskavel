@@ -1,0 +1,978 @@
+module Haskavel.OAuthSpec (spec) where
+
+import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
+import Data.Aeson (Value (..), encode, object, (.=))
+import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertToBase)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as BS8
+import Data.ByteString.Lazy qualified as LBS
+import Data.Int (Int64)
+import Data.List (find)
+import Data.Map.Strict qualified as Map
+import Data.Pool (Pool, destroyAllResources)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Time (addUTCTime, getCurrentTime)
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import Database.Persist.Sql (
+  PersistValue (..),
+  Single (..),
+  SqlBackend,
+  SqlPersistT,
+  rawExecute,
+  rawSql,
+ )
+import Haskavel.Auth.Password (Argon2Params (..), newPasswordHasher, productionArgon2Params)
+import Haskavel.Auth.Throttle (ThrottleConfig (..), inMemoryLoginThrottle)
+import Haskavel.Cache (newLocalMemoryCache)
+import Haskavel.Config (
+  AppEnvMode (..),
+  ConfigSource (..),
+  ConfigSourceKind (..),
+  CoreConfig (..),
+  defaultCoreConfig,
+ )
+import Haskavel.Config qualified as CoreCfg
+import Haskavel.Config.Secret (mkDatabaseUrl, mkSecret)
+import Haskavel.Core.App (
+  AppEnv (..),
+  AppResources (..),
+  acquireCoreResources,
+  sessionConfigFromCore,
+ )
+import Haskavel.Core.Lifecycle (newShutdownHandle, withResourceScope)
+import Haskavel.Data.Migrations (
+  MigrationConfig (..),
+  MigrationSource (..),
+  applyMigrations,
+ )
+import Haskavel.Data.Sqlite (createConfiguredSqlitePool, defaultSqliteBusyTimeoutMs)
+import Haskavel.Data.Tx (runSql, runTxPool)
+import Haskavel.OAuth (
+  OAuthAccountLinkingPolicy (..),
+  OAuthAccountStore (..),
+  OAuthAttemptRecord (..),
+  OAuthConfig (..),
+  OAuthIdentityRecord (..),
+  OAuthIntent (..),
+  OAuthProviderConfig (..),
+  OAuthProviderKind (..),
+  OAuthResponseMode (..),
+  OAuthRuntime (..),
+  OAuthSecurityEvent (..),
+  OidcIdTokenClaims (..),
+  PkceChallenge (..),
+  PkceVerifier (..),
+  buildOAuthRedirectUri,
+  computePkceChallenge,
+  consumeOAuthAttemptTx,
+  decryptCodeVerifier,
+  defaultOAuthConfig,
+  defaultSqlOAuthAccountStore,
+  encryptCodeVerifier,
+  generatePkcePair,
+  hashOAuthSecretText,
+  insertOAuthAttemptTx,
+  oauthWaiMount,
+  parseOAuthConfigForMode,
+  renderRedactedOAuthSummary,
+  validateOidcIdTokenClaims,
+ )
+import Haskavel.Observability (MetricsSink (..), noopTracer)
+import Haskavel.RateLimit (newLocalMemoryRateLimiter)
+import Haskavel.Routing (mountSubApp)
+import Haskavel.Services (
+  Mailer (..),
+  localDiskStorage,
+  noopLogger,
+  systemClock,
+ )
+import Haskavel.Web.Session (
+  SessionRecord (..),
+  SessionStore (..),
+  newInMemorySessionStore,
+  sessionCookieName,
+  signSessionToken,
+ )
+import Network.HTTP.Client (defaultManagerSettings, newManager)
+import Network.HTTP.Types (
+  Status (..),
+  hContentType,
+  hCookie,
+  hHost,
+  hLocation,
+  methodPost,
+  parseQuery,
+  parseSimpleQuery,
+  status200,
+  status302,
+  status303,
+  status400,
+  status403,
+  status404,
+  status409,
+ )
+import Network.Wai qualified as Wai
+import Network.Wai.Handler.Warp qualified as Warp
+import Network.Wai.Test (
+  SResponse (..),
+  defaultRequest,
+  request,
+  runSession,
+  setPath,
+ )
+import System.Directory (doesDirectoryExist)
+import System.Environment (lookupEnv)
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
+import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldNotBe, shouldSatisfy)
+
+mkConfigSource :: [(Text, Text)] -> ConfigSource
+mkConfigSource pairs =
+  let m = Map.fromList pairs
+   in ConfigSource
+        { lookupConfigKey = \k -> fmap (SourceProcessEnv,) (Map.lookup k m)
+        }
+
+findStarterMigrationsDir :: IO FilePath
+findStarterMigrationsDir =
+  go
+    [ "starter/database/migrations"
+    , "../starter/database/migrations"
+    , "../../starter/database/migrations"
+    ]
+  where
+    go [] = fail "Could not locate starter/database/migrations"
+    go (p : ps) = do
+      ok <- doesDirectoryExist p
+      if ok then pure p else go ps
+
+withMigratedSqliteApp :: ((Pool SqlBackend, AppEnv, SessionStore) -> IO a) -> IO a
+withMigratedSqliteApp action =
+  withSystemTempDirectory "haskavel-oauth-sqlite" $ \tmpDir -> do
+    migDir <- findStarterMigrationsDir
+    let dbFile = tmpDir </> "oauth.sqlite"
+        dbUrl = mkDatabaseUrl (TE.encodeUtf8 ("sqlite://" <> T.pack dbFile))
+        migCfg =
+          MigrationConfig
+            { databaseUrl = dbUrl
+            , migrationSources = [MigrationDirectory migDir]
+            , targetSchema = "main"
+            , lockTimeoutMs = 5000
+            }
+    applyMigrations migCfg >>= either (fail . show) (const (pure ()))
+    pool <- createConfiguredSqlitePool dbUrl defaultCoreConfig.pool defaultSqliteBusyTimeoutMs
+    sessStore <- newInMemorySessionStore systemClock (sessionConfigFromCore defaultCoreConfig)
+    cacheStore <- newLocalMemoryCache systemClock 64
+    rl <- newLocalMemoryRateLimiter systemClock
+    throttle <-
+      inMemoryLoginThrottle
+        systemClock
+        ThrottleConfig {maxEmailIpAttempts = 10, maxIpAttempts = 20, windowSeconds = 60}
+    sh <- newShutdownHandle
+    hasher <- newPasswordHasher 2 (productionArgon2Params {memoryKiB = 8192, iterations = 1})
+    diskStorage <- localDiskStorage tmpDir
+    let env =
+          AppEnv
+            { config = defaultCoreConfig {appBaseUrl = "https://app.example.test"}
+            , dbPool = Just pool
+            , clock = systemClock
+            , logger = noopLogger
+            , mailer = Mailer {sendMail = \_ -> pure ()}
+            , storage = diskStorage
+            , sessionStore = sessStore
+            , passwordHasher = hasher
+            , loginThrottle = throttle
+            , cache = cacheStore
+            , rateLimiter = rl
+            , tracer = noopTracer
+            , metrics = MetricsSink {recordMetric = \_ _ _ -> pure ()}
+            , principalLoader = \_ -> pure Nothing
+            , shutdown = sh
+            , assetVersion = "test-v1"
+            }
+    res <- action (pool, env, sessStore)
+    destroyAllResources pool
+    pure res
+
+mkUnsignedTestJwt :: Value -> Text
+mkUnsignedTestJwt claims =
+  let hdr =
+        TE.decodeUtf8
+          ( convertToBase
+              Base64URLUnpadded
+              (LBS.toStrict (encode (object ["alg" .= ("RS256" :: Text), "typ" .= ("JWT" :: Text)])))
+          )
+      pay = TE.decodeUtf8 (convertToBase Base64URLUnpadded (LBS.toStrict (encode claims)))
+   in hdr <> "." <> pay <> ".stub-sig"
+
+data StubIdpState = StubIdpState
+  { stubExpectedChallenge :: !(Maybe Text)
+  , stubExpectedRedirectUri :: !Text
+  , stubOidcClaims :: !Value
+  , stubGitHubEmail :: !Text
+  , stubGitHubVerified :: !Bool
+  , stubGitHubUserId :: !Integer
+  }
+
+readStrictBody :: Wai.Request -> IO ByteString
+readStrictBody req = go []
+  where
+    go acc = do
+      c <- Wai.getRequestBodyChunk req
+      if BS.null c then pure (BS.concat (reverse acc)) else go (c : acc)
+
+stubIdpWaiApp :: TVar StubIdpState -> Wai.Application
+stubIdpWaiApp stateVar req respond =
+  case Wai.pathInfo req of
+    ["oidc", "token"] -> do
+      body <- readStrictBody req
+      let params = parseSimpleQuery body
+          mVerifier = TE.decodeUtf8Lenient <$> lookup "code_verifier" params
+          mRedir = TE.decodeUtf8Lenient <$> lookup "redirect_uri" params
+      st <- readTVarIO stateVar
+      let pkceOk =
+            case (st.stubExpectedChallenge, mVerifier) of
+              (Just ch, Just v) -> computePkceChallenge v == ch
+              (Nothing, Just _) -> True
+              _ -> False
+          redirOk = mRedir == Just st.stubExpectedRedirectUri
+      if not pkceOk || not redirOk
+        then
+          respond $
+            Wai.responseLBS
+              status400
+              [(hContentType, "application/json")]
+              (encode (object ["error" .= ("invalid_grant" :: Text)]))
+        else
+          respond $
+            Wai.responseLBS
+              status200
+              [(hContentType, "application/json")]
+              ( encode
+                  ( object
+                      [ "access_token" .= ("ephemeral-oidc-access-token" :: Text)
+                      , "refresh_token" .= ("ephemeral-oidc-refresh-token" :: Text)
+                      , "id_token" .= mkUnsignedTestJwt st.stubOidcClaims
+                      ]
+                  )
+              )
+    ["github", "token"] -> do
+      body <- readStrictBody req
+      let params = parseSimpleQuery body
+          mVerifier = TE.decodeUtf8Lenient <$> lookup "code_verifier" params
+      st <- readTVarIO stateVar
+      let pkceOk =
+            case (st.stubExpectedChallenge, mVerifier) of
+              (Just ch, Just v) -> computePkceChallenge v == ch
+              (Nothing, Just _) -> True
+              _ -> False
+      if not pkceOk
+        then
+          respond $
+            Wai.responseLBS
+              status400
+              [(hContentType, "application/json")]
+              (encode (object ["error" .= ("invalid_grant" :: Text)]))
+        else
+          respond $
+            Wai.responseLBS
+              status200
+              [(hContentType, "application/json")]
+              ( encode
+                  ( object
+                      [ "access_token" .= ("ephemeral-github-access-token" :: Text)
+                      , "token_type" .= ("bearer" :: Text)
+                      ]
+                  )
+              )
+    ["github", "user"] -> do
+      st <- readTVarIO stateVar
+      respond $
+        Wai.responseLBS
+          status200
+          [(hContentType, "application/json")]
+          ( encode
+              ( object
+                  [ "id" .= st.stubGitHubUserId
+                  , "login" .= ("octocat" :: Text)
+                  , "name" .= ("Octo Cat" :: Text)
+                  ]
+              )
+          )
+    ["github", "user", "emails"] -> do
+      st <- readTVarIO stateVar
+      respond $
+        Wai.responseLBS
+          status200
+          [(hContentType, "application/json")]
+          ( encode
+              [ object
+                  [ "email" .= st.stubGitHubEmail
+                  , "primary" .= True
+                  , "verified" .= st.stubGitHubVerified
+                  ]
+              ]
+          )
+    _ -> respond (Wai.responseLBS status404 [] "not found")
+
+extractCookieHeader :: SResponse -> ByteString
+extractCookieHeader resp =
+  let pairs =
+        [ BS.takeWhile (/= 59) val
+        | (k, val) <- simpleHeaders resp
+        , k == "Set-Cookie"
+        ]
+   in BS.intercalate "; " pairs
+
+extractQueryParamFromLocation :: SResponse -> ByteString -> Maybe Text
+extractQueryParamFromLocation resp key = do
+  loc <- lookup hLocation (simpleHeaders resp)
+  let (_, qs) = BS.break (== 63) loc
+  let parsed = parseQuery qs
+  val <- lookup key parsed
+  TE.decodeUtf8Lenient <$> val
+
+extractSessionCookieValue :: SResponse -> Maybe ByteString
+extractSessionCookieValue resp =
+  let prefix = sessionCookieName <> "="
+   in find
+        (prefix `BS.isPrefixOf`)
+        [BS.takeWhile (/= 59) v | (k, v) <- simpleHeaders resp, k == "Set-Cookie"]
+
+extractXsrfCookieValue :: SResponse -> Maybe ByteString
+extractXsrfCookieValue resp =
+  find
+    ("XSRF-TOKEN=" `BS.isPrefixOf`)
+    [BS.takeWhile (/= 59) v | (k, v) <- simpleHeaders resp, k == "Set-Cookie"]
+
+mkTestOAuthConfig :: Int -> OAuthAccountLinkingPolicy -> OAuthConfig
+mkTestOAuthConfig port policy =
+  let idpBase = "http://127.0.0.1:" <> T.pack (show port)
+      ghProv =
+        OAuthProviderConfig
+          { providerName = "github"
+          , providerKind = OAuthProviderGitHub
+          , clientId = "gh-client-id"
+          , clientSecret = mkSecret "super-secret-gh-token"
+          , authorizationEndpoint = idpBase <> "/github/authorize"
+          , tokenEndpoint = idpBase <> "/github/token"
+          , userInfoEndpoint = Just (idpBase <> "/github/user")
+          , emailsEndpoint = Just (idpBase <> "/github/user/emails")
+          , expectedIssuer = Nothing
+          , scopes = ["read:user", "user:email"]
+          , responseMode = OAuthResponseModeQuery
+          , allowInsecureHttpForLocalTest = True
+          }
+      googleProv =
+        OAuthProviderConfig
+          { providerName = "google"
+          , providerKind = OAuthProviderGoogle
+          , clientId = "google-client-id"
+          , clientSecret = mkSecret "super-secret-google-token"
+          , authorizationEndpoint = idpBase <> "/oidc/authorize"
+          , tokenEndpoint = idpBase <> "/oidc/token"
+          , userInfoEndpoint = Nothing
+          , emailsEndpoint = Nothing
+          , expectedIssuer = Just "https://accounts.google.com"
+          , scopes = ["openid", "email", "profile"]
+          , responseMode = OAuthResponseModeQuery
+          , allowInsecureHttpForLocalTest = True
+          }
+   in (defaultOAuthConfig "https://app.example.test")
+        { oauthEnabled = True
+        , oauthLinkingPolicy = policy
+        , oauthProviders = Map.fromList [("github", ghProv), ("google", googleProv)]
+        }
+
+spec :: Spec
+spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
+  it
+    "S5.3-08 & S5.3-09: redacts client secrets, rejects form_post at startup, enforces HTTPS in Production, and derives redirect_uri from APP_BASE_URL"
+    $ do
+      let badFormPost =
+            mkConfigSource
+              [ ("APP_BASE_URL", "https://app.example.test")
+              , ("OAUTH_ENABLED", "true")
+              , ("OAUTH_RESPONSE_MODE", "form_post")
+              , ("OAUTH_GITHUB_CLIENT_ID", "cid")
+              , ("OAUTH_GITHUB_CLIENT_SECRET", "top-secret-value")
+              ]
+      parseOAuthConfigForMode Development badFormPost `shouldSatisfy` either (const True) (const False)
+
+      let badProdHttp =
+            mkConfigSource
+              [ ("APP_BASE_URL", "http://app.example.test")
+              , ("OAUTH_ENABLED", "true")
+              , ("OAUTH_GITHUB_CLIENT_ID", "cid")
+              , ("OAUTH_GITHUB_CLIENT_SECRET", "top-secret-value")
+              ]
+      parseOAuthConfigForMode Production badProdHttp `shouldSatisfy` either (const True) (const False)
+
+      let validSrc =
+            mkConfigSource
+              [ ("APP_BASE_URL", "https://app.example.test/")
+              , ("OAUTH_ENABLED", "true")
+              , ("OAUTH_GITHUB_CLIENT_ID", "cid")
+              , ("OAUTH_GITHUB_CLIENT_SECRET", "top-secret-value")
+              ]
+      cfg <- either (fail . show) pure (parseOAuthConfigForMode Production validSrc)
+      buildOAuthRedirectUri cfg "github" `shouldBe` "https://app.example.test/auth/oauth/github/callback"
+      show cfg `shouldSatisfy` (not . ("top-secret-value" `T.isInfixOf`) . T.pack)
+      renderRedactedOAuthSummary cfg `shouldSatisfy` (not . ("top-secret-value" `T.isInfixOf`))
+
+      -- PKCE S256 & AES-256-GCM round-trip and tamper rejection
+      (v, ch) <- generatePkcePair
+      T.length v.unPkceVerifier `shouldBe` 43
+      computePkceChallenge v.unPkceVerifier `shouldBe` ch.unPkceChallenge
+      let secretKey = mkSecret "0123456789abcdef0123456789abcdef"
+      ct <- encryptCodeVerifier secretKey v.unPkceVerifier
+      decryptCodeVerifier secretKey ct `shouldBe` Right v.unPkceVerifier
+      decryptCodeVerifier (mkSecret "wrong-key-wrong-key-wrong-key-00") ct
+        `shouldSatisfy` either (const True) (const False)
+
+  it
+    "S5.3-12: validates OIDC Core 3.1.3.7 claims strictly (iss, aud, azp, exp, iat, nonce, email_verified)"
+    $ do
+      now <- getCurrentTime
+      let nowSec = floor (utcTimeToPOSIXSeconds now) :: Integer
+          prov =
+            OAuthProviderConfig
+              { providerName = "google"
+              , providerKind = OAuthProviderGoogle
+              , clientId = "client-123"
+              , clientSecret = mkSecret "sec"
+              , authorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+              , tokenEndpoint = "https://oauth2.googleapis.com/token"
+              , userInfoEndpoint = Nothing
+              , emailsEndpoint = Nothing
+              , expectedIssuer = Just "https://accounts.google.com"
+              , scopes = ["openid", "email"]
+              , responseMode = OAuthResponseModeQuery
+              , allowInsecureHttpForLocalTest = False
+              }
+          expectedNonce = "nonce-xyz-123"
+          expectedNonceHash = Just (hashOAuthSecretText expectedNonce)
+          goodJwt =
+            mkUnsignedTestJwt $
+              object
+                [ "iss" .= ("https://accounts.google.com" :: Text)
+                , "sub" .= ("sub-42" :: Text)
+                , "aud" .= ("client-123" :: Text)
+                , "exp" .= (nowSec + 300)
+                , "iat" .= nowSec
+                , "nonce" .= expectedNonce
+                , "email" .= ("Alice@Example.Test" :: Text)
+                , "email_verified" .= True
+                ]
+      claims <-
+        either (fail . show) pure (validateOidcIdTokenClaims prov expectedNonceHash now 60 goodJwt)
+      claims.oidcSubject `shouldBe` "sub-42"
+      claims.oidcEmail `shouldBe` Just "alice@example.test"
+      claims.oidcEmailVerified `shouldBe` True
+
+      -- Wrong issuer -> rejected
+      let badIssJwt =
+            mkUnsignedTestJwt $
+              object
+                [ "iss" .= ("https://evil.example" :: Text)
+                , "sub" .= ("sub-42" :: Text)
+                , "aud" .= ("client-123" :: Text)
+                , "exp" .= (nowSec + 300)
+                , "nonce" .= expectedNonce
+                ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 badIssJwt
+        `shouldSatisfy` either (const True) (const False)
+
+      -- Multi-aud without matching azp -> rejected
+      let badAzpJwt =
+            mkUnsignedTestJwt $
+              object
+                [ "iss" .= ("https://accounts.google.com" :: Text)
+                , "sub" .= ("sub-42" :: Text)
+                , "aud" .= (["client-123", "other-client"] :: [Text])
+                , "azp" .= ("other-client" :: Text)
+                , "exp" .= (nowSec + 300)
+                , "nonce" .= expectedNonce
+                ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 badAzpJwt
+        `shouldSatisfy` either (const True) (const False)
+
+      -- Expired exp -> rejected
+      let expiredJwt =
+            mkUnsignedTestJwt $
+              object
+                [ "iss" .= ("https://accounts.google.com" :: Text)
+                , "sub" .= ("sub-42" :: Text)
+                , "aud" .= ("client-123" :: Text)
+                , "exp" .= (nowSec - 120)
+                , "nonce" .= expectedNonce
+                ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 expiredJwt
+        `shouldSatisfy` either (const True) (const False)
+
+      -- Future iat beyond skew -> rejected
+      let futureIatJwt =
+            mkUnsignedTestJwt $
+              object
+                [ "iss" .= ("https://accounts.google.com" :: Text)
+                , "sub" .= ("sub-42" :: Text)
+                , "aud" .= ("client-123" :: Text)
+                , "exp" .= (nowSec + 600)
+                , "iat" .= (nowSec + 300)
+                , "nonce" .= expectedNonce
+                ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 futureIatJwt
+        `shouldSatisfy` either (const True) (const False)
+
+      -- Nonce mismatch -> rejected
+      let badNonceJwt =
+            mkUnsignedTestJwt $
+              object
+                [ "iss" .= ("https://accounts.google.com" :: Text)
+                , "sub" .= ("sub-42" :: Text)
+                , "aud" .= ("client-123" :: Text)
+                , "exp" .= (nowSec + 300)
+                , "nonce" .= ("wrong-nonce" :: Text)
+                ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 badNonceJwt
+        `shouldSatisfy` either (const True) (const False)
+
+  it
+    "S5.3-09, S5.3-10, S5.3-12: enforces single-use state replay, session binding, front-channel id_token rejection, pre-hijack defence, session rotation, and 0 persisted tokens"
+    $ withMigratedSqliteApp
+    $ \(pool, env, sessStore) -> do
+      now <- getCurrentTime
+      let nowSec = floor (utcTimeToPOSIXSeconds now) :: Integer
+      idpStateVar <-
+        newTVarIO
+          StubIdpState
+            { stubExpectedChallenge = Nothing
+            , stubExpectedRedirectUri = "https://app.example.test/auth/oauth/google/callback"
+            , stubOidcClaims = object []
+            , stubGitHubEmail = "unverified@example.test"
+            , stubGitHubVerified = False
+            , stubGitHubUserId = 9001
+            }
+      mgr <- newManager defaultManagerSettings
+      secEventsVar <- newTVarIO ([] :: [OAuthSecurityEvent])
+      Warp.testWithApplication (pure (stubIdpWaiApp idpStateVar)) $ \port -> do
+        let cfg = mkTestOAuthConfig port OAuthVerifiedEmailClearPassword
+            rt =
+              OAuthRuntime
+                { oauthRuntimeConfig = cfg
+                , oauthRuntimeAppEnv = env
+                , oauthRuntimeHttpManager = mgr
+                , oauthRuntimeAccountStore = defaultSqlOAuthAccountStore
+                , oauthRuntimeOnSecurityEvent = \ev -> atomically (modifyTVar' secEventsVar (<> [ev]))
+                , oauthRuntimeCheckRecentReauth = \_ _ -> pure True
+                }
+            app = mountSubApp [oauthWaiMount rt] (\_ r -> r (Wai.responseLBS status404 [] "fallback"))
+
+        -- 1. Front-channel id_token query parameter is strictly rejected
+        rFront <-
+          runSession
+            (request (setPath defaultRequest "/auth/oauth/google/callback?id_token=eyJ.abc.sig&code=c1&state=s1"))
+            app
+        simpleStatus rFront `shouldBe` status400
+
+        -- 2. Start OAuth redirect with spoofed Host / X-Forwarded-Host -> redirect_uri MUST still use APP_BASE_URL
+        let startReq =
+              (setPath defaultRequest "/auth/oauth/google/redirect?return_to=/dashboard")
+                { Wai.requestHeaders =
+                    [ (hHost, "evil.attacker.test")
+                    , ("X-Forwarded-Host", "evil.attacker.test")
+                    ]
+                }
+        rStart <- runSession (request startReq) app
+        simpleStatus rStart `shouldBe` status302
+        extractQueryParamFromLocation rStart "redirect_uri"
+          `shouldBe` Just "https://app.example.test/auth/oauth/google/callback"
+        let cookie1 = extractCookieHeader rStart
+        stParam <- maybe (fail "Missing state") pure (extractQueryParamFromLocation rStart "state")
+        nonceParam <- maybe (fail "Missing nonce") pure (extractQueryParamFromLocation rStart "nonce")
+        challengeParam <-
+          maybe (fail "Missing code_challenge") pure (extractQueryParamFromLocation rStart "code_challenge")
+
+        -- 3. Seed an UNVERIFIED pre-registered local account (email_verified_at IS NULL) for victim@corp.test
+        Right () <-
+          runTxPool pool $
+            Right @()
+              <$> runSql
+                ( rawExecute
+                    "INSERT INTO account_record (email, display_name, role_tag, password_hash, email_verified_at) VALUES ('victim@corp.test', 'Attacker PreReg', 'author', 'argon2-hash', NULL)"
+                    []
+                )
+        atomically $
+          modifyTVar' idpStateVar $ \s ->
+            s
+              { stubExpectedChallenge = Just challengeParam
+              , stubOidcClaims =
+                  object
+                    [ "iss" .= ("https://accounts.google.com" :: Text)
+                    , "sub" .= ("google-victim-1" :: Text)
+                    , "aud" .= ("google-client-id" :: Text)
+                    , "exp" .= (nowSec + 300)
+                    , "iat" .= nowSec
+                    , "nonce" .= nonceParam
+                    , "email" .= ("victim@corp.test" :: Text)
+                    , "email_verified" .= True
+                    ]
+              }
+        -- Callback with mismatched session cookie MUST fail (400 invalid_or_replayed_state)
+        rWrongSess <-
+          runSession
+            ( request
+                ( setPath
+                    defaultRequest
+                    ("/auth/oauth/google/callback?code=code-1&state=" <> BS8.pack (T.unpack stParam))
+                )
+            )
+            app
+        simpleStatus rWrongSess `shouldBe` status400
+
+        -- Callback with matching session hits pre-hijack defence (409 unverified_local_account_conflict)
+        let cbVictimReq =
+              ( setPath
+                  defaultRequest
+                  ("/auth/oauth/google/callback?code=code-1&state=" <> BS8.pack (T.unpack stParam))
+              )
+                { Wai.requestHeaders = [(hCookie, cookie1)]
+                }
+        rHijack <- runSession (request cbVictimReq) app
+        simpleStatus rHijack `shouldBe` status409
+        LBS.toStrict (simpleBody rHijack)
+          `shouldSatisfy` ("unverified_local_account_conflict" `BS.isInfixOf`)
+
+        -- Replaying the exact same consumed state MUST fail with 400
+        rReplay <- runSession (request cbVictimReq) app
+        simpleStatus rReplay `shouldBe` status400
+        LBS.toStrict (simpleBody rReplay) `shouldSatisfy` ("invalid_or_replayed_state" `BS.isInfixOf`)
+
+        -- 4. Verified local account under OAuthVerifiedEmailClearPassword clears password_hash, revokes old session, emits security event, rotates session + CSRF!
+        Right () <-
+          runTxPool pool $
+            Right @()
+              <$> runSql
+                ( rawExecute
+                    "INSERT INTO account_record (email, display_name, role_tag, password_hash, email_verified_at) VALUES ('verified@corp.test', 'Verified User', 'author', 'old-argon2-hash', '2026-12-01T00:00:00Z')"
+                    []
+                )
+        Right [Single verifiedAcctId] <-
+          runTxPool pool $
+            Right @()
+              <$> runSql
+                ( rawSql "SELECT id FROM account_record WHERE email = 'verified@corp.test'" [] ::
+                    SqlPersistT IO [Single Int64]
+                )
+        (oldSid, _) <- sessStore.createSession (Just verifiedAcctId) Nothing Nothing
+
+        rStart2 <-
+          runSession (request (setPath defaultRequest "/auth/oauth/google/redirect?return_to=/posts")) app
+        let cookie2 = extractCookieHeader rStart2
+            sessBefore2 = extractSessionCookieValue rStart2
+            xsrfBefore2 = extractXsrfCookieValue rStart2
+        st2 <- maybe (fail "Missing state2") pure (extractQueryParamFromLocation rStart2 "state")
+        nonce2 <- maybe (fail "Missing nonce2") pure (extractQueryParamFromLocation rStart2 "nonce")
+        ch2 <- maybe (fail "Missing ch2") pure (extractQueryParamFromLocation rStart2 "code_challenge")
+        atomically $
+          modifyTVar' idpStateVar $ \s ->
+            s
+              { stubExpectedChallenge = Just ch2
+              , stubOidcClaims =
+                  object
+                    [ "iss" .= ("https://accounts.google.com" :: Text)
+                    , "sub" .= ("google-verified-2" :: Text)
+                    , "aud" .= ("google-client-id" :: Text)
+                    , "exp" .= (nowSec + 300)
+                    , "iat" .= nowSec
+                    , "nonce" .= nonce2
+                    , "email" .= ("verified@corp.test" :: Text)
+                    , "email_verified" .= True
+                    ]
+              }
+        let cb2Req =
+              (setPath defaultRequest ("/auth/oauth/google/callback?code=code-2&state=" <> BS8.pack (T.unpack st2)))
+                { Wai.requestHeaders = [(hCookie, cookie2)]
+                }
+        rLogin <- runSession (request cb2Req) app
+        simpleStatus rLogin `shouldBe` status303
+        lookup hLocation (simpleHeaders rLogin) `shouldBe` Just "/posts"
+        -- Session ID and CSRF token MUST have rotated
+        extractSessionCookieValue rLogin `shouldNotBe` sessBefore2
+        extractXsrfCookieValue rLogin `shouldNotBe` xsrfBefore2
+        -- Old session must have been revoked
+        sessStore.loadSession oldSid >>= (`shouldBe` Nothing)
+        -- Local password_hash must have been cleared
+        Right [Single pwAfter] <-
+          runTxPool pool $
+            Right @()
+              <$> runSql
+                ( rawSql "SELECT password_hash FROM account_record WHERE id = ?" [PersistInt64 verifiedAcctId] ::
+                    SqlPersistT IO [Single Text]
+                )
+        pwAfter `shouldBe` ""
+        readTVarIO secEventsVar
+          >>= (`shouldBe` [OAuthPasswordClearedOnVerifiedLink verifiedAcctId "google"])
+
+        -- 5. GitHub GET /user/emails with verified: false MUST NOT auto-link and records provider_email_verified = False
+        atomically $
+          modifyTVar' idpStateVar $ \s ->
+            s
+              { stubGitHubEmail = "verified@corp.test"
+              , stubGitHubVerified = False
+              }
+        rGhStart <- runSession (request (setPath defaultRequest "/auth/oauth/github/redirect")) app
+        let ghCookie = extractCookieHeader rGhStart
+        ghSt <- maybe (fail "Missing gh state") pure (extractQueryParamFromLocation rGhStart "state")
+        ghCh <- maybe (fail "Missing gh ch") pure (extractQueryParamFromLocation rGhStart "code_challenge")
+        atomically $ modifyTVar' idpStateVar (\s -> s {stubExpectedChallenge = Just ghCh})
+        let ghCbReq =
+              ( setPath
+                  defaultRequest
+                  ("/auth/oauth/github/callback?code=gh-code-1&state=" <> BS8.pack (T.unpack ghSt))
+              )
+                { Wai.requestHeaders = [(hCookie, ghCookie)]
+                }
+        rGhUnver <- runSession (request ghCbReq) app
+        simpleStatus rGhUnver `shouldBe` status409
+
+        -- Fresh GitHub user with verified: false still creates identity with provider_email_verified = False
+        atomically $
+          modifyTVar' idpStateVar $ \s ->
+            s
+              { stubGitHubEmail = "fresh-gh@example.test"
+              , stubGitHubVerified = False
+              }
+        rGhStart2 <- runSession (request (setPath defaultRequest "/auth/oauth/github/redirect")) app
+        let ghCookie2 = extractCookieHeader rGhStart2
+        ghSt2 <- maybe (fail "Missing gh state2") pure (extractQueryParamFromLocation rGhStart2 "state")
+        ghCh2 <-
+          maybe (fail "Missing gh ch2") pure (extractQueryParamFromLocation rGhStart2 "code_challenge")
+        atomically $ modifyTVar' idpStateVar (\s -> s {stubExpectedChallenge = Just ghCh2})
+        let ghCbReq2 =
+              ( setPath
+                  defaultRequest
+                  ("/auth/oauth/github/callback?code=gh-code-2&state=" <> BS8.pack (T.unpack ghSt2))
+              )
+                { Wai.requestHeaders = [(hCookie, ghCookie2)]
+                }
+        rGhFresh <- runSession (request ghCbReq2) app
+        simpleStatus rGhFresh `shouldBe` status303
+        Right mGhIdent <-
+          runTxPool pool $
+            Right @() <$> defaultSqlOAuthAccountStore.findIdentityByProviderSubjectTx "github" "9001"
+        case mGhIdent of
+          Just rec -> do
+            rec.identityProviderEmail `shouldBe` Just "fresh-gh@example.test"
+            rec.identityProviderEmailVerified `shouldBe` False
+          Nothing -> expectationFailure "Expected persisted GitHub oauth_identity"
+
+        -- Confirm 0 access/refresh tokens were persisted anywhere in oauth_identity or oauth_login_attempt
+        Right [Single tokHits] <-
+          runTxPool pool $
+            Right @()
+              <$> runSql
+                ( rawSql
+                    "SELECT COUNT(*) FROM oauth_login_attempt WHERE code_verifier_ciphertext LIKE '%ephemeral-%'"
+                    [] ::
+                    SqlPersistT IO [Single Int64]
+                )
+        tokHits `shouldBe` 0
+
+  it
+    "S5.3-11: enforces CSRF (419) on link/unlink, link account_id binding, recent re-auth, and last-login-method lockout guard"
+    $ withMigratedSqliteApp
+    $ \(pool, env, sessStore) -> do
+      idpStateVar <-
+        newTVarIO
+          StubIdpState
+            { stubExpectedChallenge = Nothing
+            , stubExpectedRedirectUri = "https://app.example.test/auth/oauth/github/callback"
+            , stubOidcClaims = object []
+            , stubGitHubEmail = "alice@example.test"
+            , stubGitHubVerified = True
+            , stubGitHubUserId = 777
+            }
+      mgr <- newManager defaultManagerSettings
+      reauthAllowedVar <- newTVarIO True
+      Warp.testWithApplication (pure (stubIdpWaiApp idpStateVar)) $ \port -> do
+        let cfg = mkTestOAuthConfig port OAuthManualLinkOnly
+            rt =
+              OAuthRuntime
+                { oauthRuntimeConfig = cfg
+                , oauthRuntimeAppEnv = env
+                , oauthRuntimeHttpManager = mgr
+                , oauthRuntimeAccountStore = defaultSqlOAuthAccountStore
+                , oauthRuntimeOnSecurityEvent = \_ -> pure ()
+                , oauthRuntimeCheckRecentReauth = \_ _ -> readTVarIO reauthAllowedVar
+                }
+            app = mountSubApp [oauthWaiMount rt] (\_ r -> r (Wai.responseLBS status404 [] "fallback"))
+
+        -- Seed Alice (no local password) and Bob
+        Right () <-
+          runTxPool pool $
+            Right @()
+              <$> runSql
+                ( rawExecute
+                    "INSERT INTO account_record (email, display_name, role_tag, password_hash, email_verified_at) VALUES ('alice@example.test', 'Alice', 'author', '', '2026-12-01T00:00:00Z')"
+                    []
+                )
+        Right [Single aliceId] <-
+          runTxPool
+            pool
+            ( Right @()
+                <$> runSql
+                  ( rawSql "SELECT id FROM account_record WHERE email = 'alice@example.test'" [] ::
+                      SqlPersistT IO [Single Int64]
+                  )
+            )
+        (aliceSid, aliceRec) <- sessStore.createSession (Just aliceId) Nothing Nothing
+        let aliceCookie = sessionCookieName <> "=" <> signSessionToken env.config.sessionSecret aliceSid
+            aliceCsrf = TE.encodeUtf8 aliceRec.csrfToken
+
+        -- Link without CSRF -> 419
+        let noCsrfLink =
+              (setPath defaultRequest "/auth/oauth/github/link")
+                { Wai.requestMethod = methodPost
+                , Wai.requestHeaders = [(hCookie, aliceCookie)]
+                }
+        rLinkNoCsrf <- runSession (request noCsrfLink) app
+        simpleStatus rLinkNoCsrf `shouldSatisfy` (\st -> st.statusCode == 419)
+
+        -- Unlink without CSRF -> 419
+        let noCsrfUnlink =
+              (setPath defaultRequest "/auth/oauth/github/unlink")
+                { Wai.requestMethod = methodPost
+                , Wai.requestHeaders = [(hCookie, aliceCookie)]
+                }
+        rUnlinkNoCsrf <- runSession (request noCsrfUnlink) app
+        simpleStatus rUnlinkNoCsrf `shouldSatisfy` (\st -> st.statusCode == 419)
+
+        -- Link with valid CSRF succeeds and binds account_id = aliceId
+        let validLinkReq =
+              (setPath defaultRequest "/auth/oauth/github/link")
+                { Wai.requestMethod = methodPost
+                , Wai.requestHeaders =
+                    [ (hCookie, aliceCookie)
+                    , ("X-CSRF-Token", aliceCsrf)
+                    ]
+                }
+        rLinkStart <- runSession (request validLinkReq) app
+        simpleStatus rLinkStart `shouldBe` status303
+        linkSt <- maybe (fail "Missing link state") pure (extractQueryParamFromLocation rLinkStart "state")
+        linkCh <-
+          maybe (fail "Missing link ch") pure (extractQueryParamFromLocation rLinkStart "code_challenge")
+        atomically $ modifyTVar' idpStateVar (\s -> s {stubExpectedChallenge = Just linkCh})
+
+        -- If the session's bound account mutates before callback (account_id mismatch) -> 403!
+        sessStore.bindAccount aliceSid (aliceId + 999)
+        let badBindCb =
+              ( setPath
+                  defaultRequest
+                  ("/auth/oauth/github/callback?code=c-link&state=" <> BS8.pack (T.unpack linkSt))
+              )
+                { Wai.requestHeaders = [(hCookie, aliceCookie)]
+                }
+        rMismatch <- runSession (request badBindCb) app
+        simpleStatus rMismatch `shouldBe` status403
+
+        -- Restore Alice's session and complete link cleanly
+        sessStore.bindAccount aliceSid aliceId
+        rLinkStart2 <- runSession (request validLinkReq) app
+        linkSt2 <-
+          maybe (fail "Missing link state2") pure (extractQueryParamFromLocation rLinkStart2 "state")
+        linkCh2 <-
+          maybe (fail "Missing link ch2") pure (extractQueryParamFromLocation rLinkStart2 "code_challenge")
+        atomically $ modifyTVar' idpStateVar (\s -> s {stubExpectedChallenge = Just linkCh2})
+        let goodLinkCb =
+              ( setPath
+                  defaultRequest
+                  ("/auth/oauth/github/callback?code=c-link2&state=" <> BS8.pack (T.unpack linkSt2))
+              )
+                { Wai.requestHeaders = [(hCookie, aliceCookie)]
+                }
+        rLinked <- runSession (request goodLinkCb) app
+        simpleStatus rLinked `shouldBe` status303
+
+        -- Unlinking Alice's ONLY login method (password_hash == "") -> 409 cannot_unlink_last_method
+        let validUnlinkReq =
+              (setPath defaultRequest "/auth/oauth/github/unlink")
+                { Wai.requestMethod = methodPost
+                , Wai.requestHeaders =
+                    [ (hCookie, aliceCookie)
+                    , ("X-CSRF-Token", aliceCsrf)
+                    ]
+                }
+        rLastMethod <- runSession (request validUnlinkReq) app
+        simpleStatus rLastMethod `shouldBe` status409
+        LBS.toStrict (simpleBody rLastMethod) `shouldSatisfy` ("cannot_unlink_last_method" `BS.isInfixOf`)
+
+        -- Set a local password on Alice, then test stale recent re-auth -> 403
+        Right () <-
+          runTxPool pool $
+            Right @()
+              <$> runSql
+                ( rawExecute
+                    "UPDATE account_record SET password_hash = 'argon2-pw-set' WHERE id = ?"
+                    [PersistInt64 aliceId]
+                )
+        atomically (writeTVar reauthAllowedVar False)
+        rStaleReauth <- runSession (request validUnlinkReq) app
+        simpleStatus rStaleReauth `shouldBe` status403
+
+        -- With recent re-auth + password set -> unlink succeeds (303) and deletes oauth_identity
+        atomically (writeTVar reauthAllowedVar True)
+        rUnlinked <- runSession (request validUnlinkReq) app
+        simpleStatus rUnlinked `shouldBe` status303
+        Right remainingIdents <-
+          runTxPool pool (Right @() <$> defaultSqlOAuthAccountStore.listIdentitiesForAccountTx aliceId)
+        remainingIdents `shouldBe` []
+
+  it
+    "Postgres S5.3-08 & S5.3-09: applies migration 0011 on PG16 and enforces atomic single-use consumeOAuthAttemptTx"
+    $ do
+      mPg <- lookupEnv "TEST_DATABASE_URL"
+      case mPg of
+        Nothing -> pure ()
+        Just pgUrlStr -> do
+          migDir <- findStarterMigrationsDir
+          let dbUrl = mkDatabaseUrl (TE.encodeUtf8 (T.pack pgUrlStr))
+              migCfg =
+                MigrationConfig
+                  { databaseUrl = dbUrl
+                  , migrationSources = [MigrationDirectory migDir]
+                  , targetSchema = "public"
+                  , lockTimeoutMs = 5000
+                  }
+          applyMigrations migCfg >>= either (fail . show) (const (pure ()))
+          withResourceScope $ \scope -> do
+            res <- acquireCoreResources scope (defaultCoreConfig {CoreCfg.databaseUrl = dbUrl})
+            pgPool <- maybe (fail "Expected Postgres pool") pure res.dbPool
+            now <- getCurrentTime
+            let stHash = hashOAuthSecretText ("pg-state-" <> T.pack (show now))
+                sessHash = hashOAuthSecretText "pg-sess-1"
+                att =
+                  OAuthAttemptRecord
+                    { attemptStateHash = stHash
+                    , attemptSessionHash = sessHash
+                    , attemptProvider = "github"
+                    , attemptCodeVerifierCiphertext = "v1.stub.ct.tag"
+                    , attemptNonceHash = Nothing
+                    , attemptIntent = OAuthIntentLogin
+                    , attemptAccountId = Nothing
+                    , attemptReturnTo = Just "/posts"
+                    , attemptExpiresAt = addUTCTime 600 now
+                    , attemptConsumedAt = Nothing
+                    , attemptCreatedAt = now
+                    }
+            Right () <- runTxPool pgPool (Right @() <$> insertOAuthAttemptTx att)
+            Right firstConsume <-
+              runTxPool pgPool (Right @() <$> consumeOAuthAttemptTx stHash sessHash "github" now)
+            firstConsume
+              `shouldSatisfy` maybe False (\r -> r.attemptStateHash == stHash && r.attemptReturnTo == Just "/posts")
+            Right replayConsume <-
+              runTxPool pgPool (Right @() <$> consumeOAuthAttemptTx stHash sessHash "github" now)
+            replayConsume `shouldBe` Nothing

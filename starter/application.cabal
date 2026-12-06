@@ -36,6 +36,11 @@ flag with-redis
   default:     False
   manual:      True
 
+flag with-oauth
+  description: Enable optional haskavel-oauth integration via cabal.project.drivers
+  default:     False
+  manual:      True
+
 common shared-opts
   default-language: GHC2021
   default-extensions:
@@ -126,6 +131,9 @@ library
   if flag(with-redis)
     cpp-options:   -DWITH_REDIS_DRIVER
     build-depends: haskavel-driver-redis >= 0.2 && < 0.3
+  if flag(with-oauth)
+    cpp-options:   -DWITH_OAUTH_DRIVER
+    build-depends: haskavel-oauth >= 0.2 && < 0.3
 
 executable application
   import:         shared-opts
@@ -247,3 +255,7 @@ test-suite application-test
     cpp-options:   -DWITH_REDIS_DRIVER
     build-depends:
       , haskavel-driver-redis >= 0.2 && < 0.3
+  if flag(with-oauth)
+    cpp-options:   -DWITH_OAUTH_DRIVER
+    build-depends:
+      , haskavel-oauth >= 0.2 && < 0.3

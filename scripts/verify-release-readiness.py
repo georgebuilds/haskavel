@@ -22,6 +22,7 @@ FRAMEWORK_PACKAGES: tuple[dict[str, str], ...] = (
     {"name": "haskavel-driver-s3", "dir": "packages/haskavel-driver-s3", "plan": "drivers"},
     {"name": "haskavel-driver-smtp", "dir": "packages/haskavel-driver-smtp", "plan": "drivers"},
     {"name": "haskavel-driver-redis", "dir": "packages/haskavel-driver-redis", "plan": "drivers"},
+    {"name": "haskavel-oauth", "dir": "packages/haskavel-oauth", "plan": "drivers"},
 )
 
 EXPECTED_HOMEPAGE = "https://georgebuilds.github.io/haskavel/"

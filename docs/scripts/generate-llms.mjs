@@ -248,6 +248,12 @@ const SECTIONS = [
           'Stream-safe multiplexed SSE public and private channels aligned with Inertia 3.11 liveProps, fail-closed async AppM authorization, private session revocation, PostgreSQL 16 LISTEN/NOTIFY reconnect and Valkey Pub/Sub adapter, plus atomic TxM multi-channel notifications in migration 0010.',
       },
       {
+        rel: 'guide/oauth-social-login.md',
+        title: 'OAuth2 and OIDC social login',
+        description:
+          'Optional MIT PKCE OAuth2 and OIDC package (haskavel-oauth) isolated in cabal.project.drivers (+with-oauth) with migration 0011 single-use DB attempts, AES-256-GCM verifier encryption, pre-registration account-hijack defence, GitHub /user/emails verification, OIDC Core Section 3.1.3.7 trust, CSRF-protected link/unlink, and routes.ts flavour parity.',
+      },
+      {
         rel: 'guide/observability-and-health.md',
         title: 'Observability and health probes',
         description:
@@ -731,7 +737,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
     if (section.title === 'Reference') {
       const apiIndexUrl = new URL('api/index.html', siteUrl).href
       indexLines.push(
-        `- [Unified Haddock API Reference](${apiIndexUrl}): Cross-linked Haddock module documentation, type signatures, hyperlinked sources, and QuickJump index across all seven MIT framework packages (haskavel-core, haskavel-inertia, haskavel-test, haskavel-cli, haskavel-driver-s3, haskavel-driver-smtp, and haskavel-driver-redis).`,
+        `- [Unified Haddock API Reference](${apiIndexUrl}): Cross-linked Haddock module documentation, type signatures, hyperlinked sources, and QuickJump index across all eight MIT framework packages (haskavel-core, haskavel-inertia, haskavel-test, haskavel-cli, haskavel-driver-s3, haskavel-driver-smtp, haskavel-driver-redis, and haskavel-oauth).`,
       )
     }
     indexLines.push('')

@@ -4,6 +4,7 @@ module Config (
   compiledWithS3Driver,
   compiledWithSmtpDriver,
   compiledWithRedisDriver,
+  compiledWithOAuthDriver,
   StarterViteConfig (..),
   StorageDriverMode (..),
   StorageConfig (..),
@@ -77,6 +78,13 @@ compiledWithRedisDriver :: Bool
 compiledWithRedisDriver = True
 #else
 compiledWithRedisDriver = False
+#endif
+
+compiledWithOAuthDriver :: Bool
+#ifdef WITH_OAUTH_DRIVER
+compiledWithOAuthDriver = True
+#else
+compiledWithOAuthDriver = False
 #endif
 
 data StarterViteConfig = StarterViteConfig
@@ -433,7 +441,36 @@ decodeStarterConfig exts src =
                                | coreCfg.rateLimit.rateLimitDriver == RateLimitDriverExternal "redis"
                                ]
                 _ -> []
-         in s3Guard <> smtpGuard <> redisGuard
+            oauthGuard =
+              let oauthFlagEnabled =
+                    case src.lookupConfigKey "OAUTH_ENABLED" of
+                      Just (_, raw) -> T.toLower (T.strip raw) `elem` ["true", "1", "yes"]
+                      Nothing -> False
+                  oauthProviderKeys =
+                    [ k
+                    | k <- ["OAUTH_GITHUB_CLIENT_ID", "OAUTH_GOOGLE_CLIENT_ID", "OAUTH_OIDC_CLIENT_ID"]
+                    , Just (_, raw) <- [src.lookupConfigKey k]
+                    , not (T.null (T.strip raw))
+                    ]
+                  firstKey =
+                    case oauthProviderKeys of
+                      (k : _) -> k
+                      [] -> "OAUTH_ENABLED"
+               in if (oauthFlagEnabled || not (null oauthProviderKeys)) && not compiledWithOAuthDriver
+                    then
+                      let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey firstKey)
+                       in [ ConfigError
+                              { errKind = ExtensionConfigError
+                              , errKey = firstKey
+                              , errSource = srcKind
+                              , errExpected = "binary compiled with +with-oauth via cabal.project.drivers"
+                              , errMessage =
+                                  "OAuth social login requires a binary compiled with haskavel-oauth (build with --project-file=cabal.project.drivers and +with-oauth)"
+                              , errRedacted = False
+                              }
+                          ]
+                    else []
+         in s3Guard <> smtpGuard <> redisGuard <> oauthGuard
       appResult =
         case (coreResult, restResult) of
           (Right coreCfg, Right (sup, perPage, stCfg, viteCfg, devRt, expVer, graceMs))

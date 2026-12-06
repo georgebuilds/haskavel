@@ -1,0 +1,564 @@
+{- |
+Module      : Haskavel.OAuth.Config
+Description : Typed OAuth2 and OIDC provider configuration, startup validation, and secret redaction.
+License     : MIT
+
+Decodes OAuth2/OIDC configuration fail-closed with strict startup guards:
+@response_mode=form_post@ is rejected at startup (exit code 2), @redirect_uri@
+is derived strictly from @APP_BASE_URL@, and client secrets are wrapped in
+'Secret' and redacted from all diagnostic output.
+-}
+module Haskavel.OAuth.Config (
+  oauthDriverVersion,
+  OAuthProviderKind (..),
+  OAuthResponseMode (..),
+  OAuthAccountLinkingPolicy (..),
+  OAuthProviderConfig (..),
+  OAuthConfig (..),
+  defaultOAuthConfig,
+  isOAuthRequested,
+  parseOAuthConfig,
+  parseOAuthConfigForMode,
+  lookupOAuthProvider,
+  buildOAuthRedirectUri,
+  renderRedactedOAuthSummary,
+) where
+
+import Data.ByteString (ByteString)
+import Data.Char (isAsciiLower, isDigit)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Time (NominalDiffTime)
+import Haskavel.Config (
+  AppEnvMode (..),
+  ConfigError (..),
+  ConfigErrorKind (..),
+  ConfigSource (..),
+  ConfigSourceKind (..),
+ )
+import Haskavel.Config.Secret (Secret, mkSecret)
+import Text.Read (readMaybe)
+
+-- | Package version string synchronized with release checks.
+oauthDriverVersion :: Text
+oauthDriverVersion = "haskavel-oauth/0.2.0.0"
+
+data OAuthProviderKind
+  = OAuthProviderGitHub
+  | OAuthProviderGoogle
+  | OAuthProviderOidc
+  deriving stock (Eq, Ord, Show)
+
+data OAuthResponseMode
+  = OAuthResponseModeQuery
+  | OAuthResponseModeFormPost
+  deriving stock (Eq, Ord, Show)
+
+data OAuthAccountLinkingPolicy
+  = -- | Default: never auto-link on email match; authenticated user must initiate POST /auth/oauth/:provider/link.
+    OAuthManualLinkOnly
+  | -- | Opt-in: auto-link ONLY when both local account email_verified_at IS NOT NULL and provider email_verified == True; clears local password_hash and revokes old sessions.
+    OAuthVerifiedEmailClearPassword
+  | -- | Opt-in: require explicit local password re-authentication before linking a verified-email match.
+    OAuthVerifiedEmailRequireReauth
+  deriving stock (Eq, Ord, Show)
+
+data OAuthProviderConfig = OAuthProviderConfig
+  { providerName :: !Text
+  , providerKind :: !OAuthProviderKind
+  , clientId :: !Text
+  , clientSecret :: !(Secret ByteString)
+  , authorizationEndpoint :: !Text
+  , tokenEndpoint :: !Text
+  , userInfoEndpoint :: !(Maybe Text)
+  , emailsEndpoint :: !(Maybe Text)
+  , expectedIssuer :: !(Maybe Text)
+  , scopes :: ![Text]
+  , responseMode :: !OAuthResponseMode
+  , allowInsecureHttpForLocalTest :: !Bool
+  }
+
+instance Show OAuthProviderConfig where
+  show p =
+    "OAuthProviderConfig {providerName = "
+      <> show p.providerName
+      <> ", providerKind = "
+      <> show p.providerKind
+      <> ", clientId = "
+      <> show p.clientId
+      <> ", clientSecret = <redacted>"
+      <> ", authorizationEndpoint = "
+      <> show p.authorizationEndpoint
+      <> ", tokenEndpoint = "
+      <> show p.tokenEndpoint
+      <> ", userInfoEndpoint = "
+      <> show p.userInfoEndpoint
+      <> ", emailsEndpoint = "
+      <> show p.emailsEndpoint
+      <> ", expectedIssuer = "
+      <> show p.expectedIssuer
+      <> ", scopes = "
+      <> show p.scopes
+      <> ", responseMode = "
+      <> show p.responseMode
+      <> ", allowInsecureHttpForLocalTest = "
+      <> show p.allowInsecureHttpForLocalTest
+      <> "}"
+
+data OAuthConfig = OAuthConfig
+  { oauthEnabled :: !Bool
+  , oauthAppBaseUrl :: !Text
+  , oauthProviders :: !(Map Text OAuthProviderConfig)
+  , oauthLinkingPolicy :: !OAuthAccountLinkingPolicy
+  , oauthAttemptTtlSeconds :: !NominalDiffTime
+  , oauthRecentAuthWindowSeconds :: !NominalDiffTime
+  , oauthClockSkewSeconds :: !NominalDiffTime
+  , oauthMountPath :: ![Text]
+  , oauthPostLoginRedirect :: !Text
+  , oauthPostLinkRedirect :: !Text
+  , oauthPostUnlinkRedirect :: !Text
+  , oauthErrorRedirect :: !Text
+  }
+  deriving stock (Show)
+
+defaultOAuthConfig :: Text -> OAuthConfig
+defaultOAuthConfig appBaseUrl =
+  OAuthConfig
+    { oauthEnabled = False
+    , oauthAppBaseUrl = stripTrailingSlash (T.strip appBaseUrl)
+    , oauthProviders = Map.empty
+    , oauthLinkingPolicy = OAuthManualLinkOnly
+    , oauthAttemptTtlSeconds = 600
+    , oauthRecentAuthWindowSeconds = 900
+    , oauthClockSkewSeconds = 60
+    , oauthMountPath = ["auth", "oauth"]
+    , oauthPostLoginRedirect = "/"
+    , oauthPostLinkRedirect = "/settings/security"
+    , oauthPostUnlinkRedirect = "/settings/security"
+    , oauthErrorRedirect = "/login"
+    }
+
+stripTrailingSlash :: Text -> Text
+stripTrailingSlash t =
+  case T.unsnoc t of
+    Just (prefix, '/') -> stripTrailingSlash prefix
+    _ -> t
+
+-- | Returns True when any OAuth configuration environment variable is enabled or populated.
+isOAuthRequested :: ConfigSource -> Bool
+isOAuthRequested src =
+  let enabledFlag =
+        case src.lookupConfigKey "OAUTH_ENABLED" of
+          Just (_, raw) -> T.toLower (T.strip raw) `elem` ["true", "1", "yes"]
+          Nothing -> False
+      hasAnyProviderKey =
+        any
+          (isJust . src.lookupConfigKey)
+          [ "OAUTH_GITHUB_CLIENT_ID"
+          , "OAUTH_GOOGLE_CLIENT_ID"
+          , "OAUTH_OIDC_CLIENT_ID"
+          ]
+   in enabledFlag || hasAnyProviderKey
+
+-- | Looks up a configured provider by lowercase slug.
+lookupOAuthProvider :: Text -> OAuthConfig -> Maybe OAuthProviderConfig
+lookupOAuthProvider slug cfg = Map.lookup (T.toLower (T.strip slug)) cfg.oauthProviders
+
+{- | Constructs the callback @redirect_uri@ strictly from the configured
+@APP_BASE_URL@ and provider slug (never from incoming HTTP Host or forwarded headers).
+-}
+buildOAuthRedirectUri :: OAuthConfig -> Text -> Text
+buildOAuthRedirectUri cfg providerSlug =
+  let base = stripTrailingSlash (T.strip cfg.oauthAppBaseUrl)
+      mountSegs = T.intercalate "/" cfg.oauthMountPath
+      cleanSlug = T.toLower (T.strip providerSlug)
+   in base <> "/" <> mountSegs <> "/" <> cleanSlug <> "/callback"
+
+parseOAuthConfig :: ConfigSource -> Either [ConfigError] OAuthConfig
+parseOAuthConfig src =
+  let mode =
+        case src.lookupConfigKey "APP_ENV" of
+          Just (_, raw) ->
+            case T.toLower (T.strip raw) of
+              "production" -> Production
+              "prod" -> Production
+              "test" -> Test
+              _ -> Development
+          Nothing -> Development
+   in parseOAuthConfigForMode mode src
+
+parseOAuthConfigForMode :: AppEnvMode -> ConfigSource -> Either [ConfigError] OAuthConfig
+parseOAuthConfigForMode mode src =
+  let requested = isOAuthRequested src
+      baseUrl =
+        case src.lookupConfigKey "APP_BASE_URL" of
+          Just (_, raw) | not (T.null (T.strip raw)) -> stripTrailingSlash (T.strip raw)
+          _ -> "http://127.0.0.1:3000"
+      baseUrlErrs =
+        if requested && not (isValidBaseUrl mode baseUrl)
+          then
+            [ ConfigError
+                { errKind = InvalidEnvValue
+                , errKey = "APP_BASE_URL"
+                , errSource = maybe SourceDefault fst (src.lookupConfigKey "APP_BASE_URL")
+                , errExpected =
+                    if mode == Production
+                      then "https:// absolute origin"
+                      else "http:// or https:// absolute origin"
+                , errMessage =
+                    "APP_BASE_URL must be an absolute "
+                      <> (if mode == Production then "https://" else "http(s)://")
+                      <> " origin when OAuth is enabled"
+                , errRedacted = False
+                }
+            ]
+          else []
+      eResponseMode = parseResponseMode src "OAUTH_RESPONSE_MODE"
+      eLinkingPolicy = parseLinkingPolicy src
+      eAttemptTtl = parsePositiveSeconds src "OAUTH_ATTEMPT_TTL_SECONDS" 600 60 1800
+      eRecentWindow = parsePositiveSeconds src "OAUTH_RECENT_AUTH_WINDOW_SECONDS" 900 60 86400
+      eGh = parseGitHubProvider mode src
+      eGoogle = parseGoogleProvider mode src
+      eOidc = parseGenericOidcProvider mode src
+   in if not requested
+        then case eResponseMode of
+          Left errs -> Left errs
+          Right _ -> Right (defaultOAuthConfig baseUrl)
+        else
+          let errs =
+                baseUrlErrs
+                  <> either id (const []) eResponseMode
+                  <> either id (const []) eLinkingPolicy
+                  <> either id (const []) eAttemptTtl
+                  <> either id (const []) eRecentWindow
+                  <> either id (const []) eGh
+                  <> either id (const []) eGoogle
+                  <> either id (const []) eOidc
+           in case (errs, eLinkingPolicy, eAttemptTtl, eRecentWindow, eGh, eGoogle, eOidc) of
+                ([], Right policy, Right ttl, Right recentWin, Right mGh, Right mGoogle, Right mOidc) ->
+                  let providers =
+                        Map.fromList
+                          [ (p.providerName, p)
+                          | Just p <- [mGh, mGoogle, mOidc]
+                          ]
+                   in if Map.null providers
+                        then
+                          Left
+                            [ ConfigError
+                                { errKind = MissingEnvVar
+                                , errKey = "OAUTH_ENABLED"
+                                , errSource = maybe SourceProcessEnv fst (src.lookupConfigKey "OAUTH_ENABLED")
+                                , errExpected =
+                                    "at least one configured provider (OAUTH_GITHUB_CLIENT_ID, OAUTH_GOOGLE_CLIENT_ID, or OAUTH_OIDC_CLIENT_ID)"
+                                , errMessage = "OAUTH_ENABLED=true requires at least one configured OAuth provider"
+                                , errRedacted = False
+                                }
+                            ]
+                        else
+                          Right
+                            (defaultOAuthConfig baseUrl)
+                              { oauthEnabled = True
+                              , oauthProviders = providers
+                              , oauthLinkingPolicy = policy
+                              , oauthAttemptTtlSeconds = ttl
+                              , oauthRecentAuthWindowSeconds = recentWin
+                              }
+                _ -> Left errs
+
+isValidBaseUrl :: AppEnvMode -> Text -> Bool
+isValidBaseUrl mode u =
+  let lower = T.toLower u
+   in if mode == Production
+        then "https://" `T.isPrefixOf` lower && T.length u > 8
+        else ("https://" `T.isPrefixOf` lower || "http://" `T.isPrefixOf` lower) && T.length u > 7
+
+parseResponseMode :: ConfigSource -> Text -> Either [ConfigError] OAuthResponseMode
+parseResponseMode src key =
+  case src.lookupConfigKey key of
+    Nothing -> Right OAuthResponseModeQuery
+    Just (kind, raw) ->
+      case T.toLower (T.strip raw) of
+        "" -> Right OAuthResponseModeQuery
+        "query" -> Right OAuthResponseModeQuery
+        "form_post" ->
+          Left
+            [ ConfigError
+                { errKind = InvalidEnvValue
+                , errKey = key
+                , errSource = kind
+                , errExpected = "query (form_post is rejected in v1 to preserve SameSite=Lax session cookies)"
+                , errMessage =
+                    key <> "=form_post is unsupported in Haskavel OAuth v1; configure response_mode=query"
+                , errRedacted = False
+                }
+            ]
+        other ->
+          Left
+            [ ConfigError
+                { errKind = InvalidEnvValue
+                , errKey = key
+                , errSource = kind
+                , errExpected = "query"
+                , errMessage = "Unsupported " <> key <> ": " <> T.pack (show other)
+                , errRedacted = False
+                }
+            ]
+
+parseLinkingPolicy :: ConfigSource -> Either [ConfigError] OAuthAccountLinkingPolicy
+parseLinkingPolicy src =
+  case src.lookupConfigKey "OAUTH_LINKING_POLICY" of
+    Nothing -> Right OAuthManualLinkOnly
+    Just (kind, raw) ->
+      case T.toLower (T.strip raw) of
+        "" -> Right OAuthManualLinkOnly
+        "manual_only" -> Right OAuthManualLinkOnly
+        "verified_email_clear_password" -> Right OAuthVerifiedEmailClearPassword
+        "verified_email_require_reauth" -> Right OAuthVerifiedEmailRequireReauth
+        other ->
+          Left
+            [ ConfigError
+                { errKind = InvalidEnvValue
+                , errKey = "OAUTH_LINKING_POLICY"
+                , errSource = kind
+                , errExpected = "manual_only | verified_email_clear_password | verified_email_require_reauth"
+                , errMessage = "Unsupported OAUTH_LINKING_POLICY: " <> T.pack (show other)
+                , errRedacted = False
+                }
+            ]
+
+parsePositiveSeconds ::
+  ConfigSource ->
+  Text ->
+  Int ->
+  Int ->
+  Int ->
+  Either [ConfigError] NominalDiffTime
+parsePositiveSeconds src key defVal minVal maxVal =
+  case src.lookupConfigKey key of
+    Nothing -> Right (fromIntegral defVal)
+    Just (kind, raw) ->
+      case readMaybe @Int (T.unpack (T.strip raw)) of
+        Just n | n >= minVal && n <= maxVal -> Right (fromIntegral n)
+        _ ->
+          Left
+            [ ConfigError
+                { errKind = InvalidEnvValue
+                , errKey = key
+                , errSource = kind
+                , errExpected =
+                    "integer seconds between " <> T.pack (show minVal) <> " and " <> T.pack (show maxVal)
+                , errMessage = "Invalid " <> key <> ": " <> T.pack (show raw)
+                , errRedacted = False
+                }
+            ]
+
+parseRequiredSecret :: ConfigSource -> Text -> Either [ConfigError] (Secret ByteString)
+parseRequiredSecret src key =
+  case src.lookupConfigKey key of
+    Just (_, raw) | not (T.null (T.strip raw)) -> Right (mkSecret (TE.encodeUtf8 (T.strip raw)))
+    mFound ->
+      Left
+        [ ConfigError
+            { errKind = MissingEnvVar
+            , errKey = key
+            , errSource = maybe SourceProcessEnv fst mFound
+            , errExpected = "non-empty client secret"
+            , errMessage = key <> " is required when provider client ID is configured"
+            , errRedacted = True
+            }
+        ]
+
+validateEndpointHttps :: AppEnvMode -> ConfigSource -> Text -> Text -> Either [ConfigError] Text
+validateEndpointHttps mode src key url =
+  let clean = T.strip url
+      lower = T.toLower clean
+      ok =
+        if mode == Production
+          then "https://" `T.isPrefixOf` lower && T.length clean > 8
+          else ("https://" `T.isPrefixOf` lower || "http://" `T.isPrefixOf` lower) && T.length clean > 7
+   in if ok
+        then Right clean
+        else
+          Left
+            [ ConfigError
+                { errKind = InvalidEnvValue
+                , errKey = key
+                , errSource = maybe SourceDefault fst (src.lookupConfigKey key)
+                , errExpected = if mode == Production then "https:// URL" else "http:// or https:// URL"
+                , errMessage = key <> " must use HTTPS" <> if mode == Production then " in Production" else ""
+                , errRedacted = False
+                }
+            ]
+
+parseGitHubProvider ::
+  AppEnvMode -> ConfigSource -> Either [ConfigError] (Maybe OAuthProviderConfig)
+parseGitHubProvider mode src =
+  case src.lookupConfigKey "OAUTH_GITHUB_CLIENT_ID" of
+    Nothing -> Right Nothing
+    Just (_, rawId)
+      | T.null (T.strip rawId) -> Right Nothing
+      | otherwise -> do
+          secret <- parseRequiredSecret src "OAUTH_GITHUB_CLIENT_SECRET"
+          respMode <- parseResponseMode src "OAUTH_GITHUB_RESPONSE_MODE"
+          let authEp =
+                maybe
+                  "https://github.com/login/oauth/authorize"
+                  (T.strip . snd)
+                  (src.lookupConfigKey "OAUTH_GITHUB_AUTH_URL")
+              tokEp =
+                maybe
+                  "https://github.com/login/oauth/access_token"
+                  (T.strip . snd)
+                  (src.lookupConfigKey "OAUTH_GITHUB_TOKEN_URL")
+              userEp = maybe "https://api.github.com/user" (T.strip . snd) (src.lookupConfigKey "OAUTH_GITHUB_USER_URL")
+              emailEp =
+                maybe
+                  "https://api.github.com/user/emails"
+                  (T.strip . snd)
+                  (src.lookupConfigKey "OAUTH_GITHUB_EMAILS_URL")
+          vAuth <- validateEndpointHttps mode src "OAUTH_GITHUB_AUTH_URL" authEp
+          vTok <- validateEndpointHttps mode src "OAUTH_GITHUB_TOKEN_URL" tokEp
+          vUser <- validateEndpointHttps mode src "OAUTH_GITHUB_USER_URL" userEp
+          vEmail <- validateEndpointHttps mode src "OAUTH_GITHUB_EMAILS_URL" emailEp
+          Right $
+            Just
+              OAuthProviderConfig
+                { providerName = "github"
+                , providerKind = OAuthProviderGitHub
+                , clientId = T.strip rawId
+                , clientSecret = secret
+                , authorizationEndpoint = vAuth
+                , tokenEndpoint = vTok
+                , userInfoEndpoint = Just vUser
+                , emailsEndpoint = Just vEmail
+                , expectedIssuer = Nothing
+                , scopes = ["read:user", "user:email"]
+                , responseMode = respMode
+                , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
+                }
+
+parseGoogleProvider ::
+  AppEnvMode -> ConfigSource -> Either [ConfigError] (Maybe OAuthProviderConfig)
+parseGoogleProvider mode src =
+  case src.lookupConfigKey "OAUTH_GOOGLE_CLIENT_ID" of
+    Nothing -> Right Nothing
+    Just (_, rawId)
+      | T.null (T.strip rawId) -> Right Nothing
+      | otherwise -> do
+          secret <- parseRequiredSecret src "OAUTH_GOOGLE_CLIENT_SECRET"
+          respMode <- parseResponseMode src "OAUTH_GOOGLE_RESPONSE_MODE"
+          let authEp =
+                maybe
+                  "https://accounts.google.com/o/oauth2/v2/auth"
+                  (T.strip . snd)
+                  (src.lookupConfigKey "OAUTH_GOOGLE_AUTH_URL")
+              tokEp =
+                maybe
+                  "https://oauth2.googleapis.com/token"
+                  (T.strip . snd)
+                  (src.lookupConfigKey "OAUTH_GOOGLE_TOKEN_URL")
+              iss = maybe "https://accounts.google.com" (T.strip . snd) (src.lookupConfigKey "OAUTH_GOOGLE_ISSUER")
+          vAuth <- validateEndpointHttps mode src "OAUTH_GOOGLE_AUTH_URL" authEp
+          vTok <- validateEndpointHttps mode src "OAUTH_GOOGLE_TOKEN_URL" tokEp
+          Right $
+            Just
+              OAuthProviderConfig
+                { providerName = "google"
+                , providerKind = OAuthProviderGoogle
+                , clientId = T.strip rawId
+                , clientSecret = secret
+                , authorizationEndpoint = vAuth
+                , tokenEndpoint = vTok
+                , userInfoEndpoint = Nothing
+                , emailsEndpoint = Nothing
+                , expectedIssuer = Just iss
+                , scopes = ["openid", "email", "profile"]
+                , responseMode = respMode
+                , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
+                }
+
+parseGenericOidcProvider ::
+  AppEnvMode -> ConfigSource -> Either [ConfigError] (Maybe OAuthProviderConfig)
+parseGenericOidcProvider mode src =
+  case src.lookupConfigKey "OAUTH_OIDC_CLIENT_ID" of
+    Nothing -> Right Nothing
+    Just (_, rawId)
+      | T.null (T.strip rawId) -> Right Nothing
+      | otherwise -> do
+          secret <- parseRequiredSecret src "OAUTH_OIDC_CLIENT_SECRET"
+          respMode <- parseResponseMode src "OAUTH_OIDC_RESPONSE_MODE"
+          let slug =
+                case src.lookupConfigKey "OAUTH_OIDC_PROVIDER_NAME" of
+                  Just (_, s) | not (T.null (T.strip s)) -> T.toLower (T.strip s)
+                  _ -> "oidc"
+          if not (isValidProviderSlug slug)
+            then
+              Left
+                [ ConfigError
+                    { errKind = InvalidEnvValue
+                    , errKey = "OAUTH_OIDC_PROVIDER_NAME"
+                    , errSource = maybe SourceDefault fst (src.lookupConfigKey "OAUTH_OIDC_PROVIDER_NAME")
+                    , errExpected = "lowercase alphanumeric/hyphen slug"
+                    , errMessage = "Invalid OAUTH_OIDC_PROVIDER_NAME: " <> T.pack (show slug)
+                    , errRedacted = False
+                    }
+                ]
+            else do
+              authEp <- requireEnvText src "OAUTH_OIDC_AUTH_URL"
+              tokEp <- requireEnvText src "OAUTH_OIDC_TOKEN_URL"
+              iss <- requireEnvText src "OAUTH_OIDC_ISSUER"
+              vAuth <- validateEndpointHttps mode src "OAUTH_OIDC_AUTH_URL" authEp
+              vTok <- validateEndpointHttps mode src "OAUTH_OIDC_TOKEN_URL" tokEp
+              Right $
+                Just
+                  OAuthProviderConfig
+                    { providerName = slug
+                    , providerKind = OAuthProviderOidc
+                    , clientId = T.strip rawId
+                    , clientSecret = secret
+                    , authorizationEndpoint = vAuth
+                    , tokenEndpoint = vTok
+                    , userInfoEndpoint = Nothing
+                    , emailsEndpoint = Nothing
+                    , expectedIssuer = Just iss
+                    , scopes = ["openid", "email", "profile"]
+                    , responseMode = respMode
+                    , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
+                    }
+
+requireEnvText :: ConfigSource -> Text -> Either [ConfigError] Text
+requireEnvText src key =
+  case src.lookupConfigKey key of
+    Just (_, raw) | not (T.null (T.strip raw)) -> Right (T.strip raw)
+    mFound ->
+      Left
+        [ ConfigError
+            { errKind = MissingEnvVar
+            , errKey = key
+            , errSource = maybe SourceProcessEnv fst mFound
+            , errExpected = "non-empty value"
+            , errMessage = key <> " is required for generic OIDC provider"
+            , errRedacted = False
+            }
+        ]
+
+isValidProviderSlug :: Text -> Bool
+isValidProviderSlug t =
+  not (T.null t)
+    && T.length t <= 32
+    && T.all (\c -> isAsciiLower c || isDigit c || c == '-') t
+
+renderRedactedOAuthSummary :: OAuthConfig -> Text
+renderRedactedOAuthSummary cfg =
+  T.intercalate
+    " | "
+    [ "oauth_enabled=" <> if cfg.oauthEnabled then "true" else "false"
+    , "providers=" <> T.intercalate "," (Map.keys cfg.oauthProviders)
+    , "linking_policy=" <> T.pack (show cfg.oauthLinkingPolicy)
+    , "app_base_url=" <> cfg.oauthAppBaseUrl
+    , "secrets=<redacted>"
+    ]

@@ -224,6 +224,7 @@ canonicalMigrationFiles =
   , "0008_add_job_queue_correlation_and_lease_idx.sql"
   , "0009_create_scheduler_cache_and_rate_limits.sql"
   , "0010_create_notifications.sql"
+  , "0011_create_oauth_identities.sql"
   ]
 
 copyStarterMigrations :: [FilePath] -> FilePath -> IO ()

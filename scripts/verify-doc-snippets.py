@@ -49,6 +49,7 @@ FRAMEWORK_LIBS = (
     "haskavel-driver-s3",
     "haskavel-driver-smtp",
     "haskavel-driver-redis",
+    "haskavel-oauth",
 )
 
 

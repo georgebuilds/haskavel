@@ -5,6 +5,7 @@ module Application (
   withS3DriverEnabled,
   withSmtpDriverEnabled,
   withRedisDriverEnabled,
+  withOAuthDriverEnabled,
   allStarterEntityDefs,
   starterExtensionList,
   starterRegistry,
@@ -50,6 +51,7 @@ import Config (
   StarterConfig (..),
   StorageConfig (..),
   StorageDriverMode (..),
+  compiledWithOAuthDriver,
   compiledWithRedisDriver,
   compiledWithS3Driver,
   compiledWithSmtpDriver,
@@ -285,6 +287,15 @@ import Haskavel.Web.Session (SessionConfig (..))
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (hFlush, stderr)
 #endif
+#ifdef WITH_OAUTH_DRIVER
+import Haskavel.OAuth (
+  OAuthConfig (..),
+  defaultOAuthRuntime,
+  oauthExtension,
+  oauthWaiMount,
+  parseOAuthConfigForMode,
+ )
+#endif
 
 withS3DriverEnabled :: Bool
 withS3DriverEnabled = compiledWithS3Driver
@@ -294,6 +305,9 @@ withSmtpDriverEnabled = compiledWithSmtpDriver
 
 withRedisDriverEnabled :: Bool
 withRedisDriverEnabled = compiledWithRedisDriver
+
+withOAuthDriverEnabled :: Bool
+withOAuthDriverEnabled = compiledWithOAuthDriver
 
 allStarterEntityDefs :: [EntityDef]
 allStarterEntityDefs = Accounts.entityDefs <> Publishing.entityDefs <> Attachments.entityDefs
@@ -319,8 +333,15 @@ redisExtensionEntries = [redisExtension]
 redisExtensionEntries = []
 #endif
 
+oauthExtensionEntries :: [Extension]
+#ifdef WITH_OAUTH_DRIVER
+oauthExtensionEntries = [oauthExtension]
+#else
+oauthExtensionEntries = []
+#endif
+
 starterExtensionList :: [Extension]
-starterExtensionList = s3ExtensionEntries <> smtpExtensionEntries <> redisExtensionEntries
+starterExtensionList = s3ExtensionEntries <> smtpExtensionEntries <> redisExtensionEntries <> oauthExtensionEntries
 
 starterRegistry :: Either [ExtensionError] ExtensionRegistry
 starterRegistry = composeExtensions starterExtensionList
@@ -1289,13 +1310,28 @@ mkStarterWaiAppFromConfigWithProbes env cfg extraProbes = do
           , uploadPolicy = storageConfigToUploadPolicy cfg.storage
           }
       nonBuildMounts = filter (\m -> m.mountPrefix /= ["build"]) (starterAppMountsForEnv env)
+  oauthMounts <- buildStarterOAuthMounts env
   buildWaiApplicationWithReadinessProbes
     env
     viewRt
     (const (pure KM.empty))
     extraProbes
     starterExtensionList
-    nonBuildMounts
+    (nonBuildMounts <> oauthMounts)
+
+buildStarterOAuthMounts :: AppEnv -> IO [MountedWai]
+#ifdef WITH_OAUTH_DRIVER
+buildStarterOAuthMounts env = do
+  eSrc <- loadConfigSource Nothing
+  case eSrc >>= parseOAuthConfigForMode env.config.appEnv of
+    Right oauthCfg
+      | oauthCfg.oauthEnabled -> do
+          oauthRt <- defaultOAuthRuntime oauthCfg env
+          pure [oauthWaiMount oauthRt]
+    _ -> pure []
+#else
+buildStarterOAuthMounts _ = pure []
+#endif
 
 starterDevHooks :: DevHooks
 starterDevHooks =

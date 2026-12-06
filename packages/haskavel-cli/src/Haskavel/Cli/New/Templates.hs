@@ -36,6 +36,7 @@ staticStarterFiles =
   , ("database/migrations/0008_add_job_queue_correlation_and_lease_idx.sql", tpl_57)
   , ("database/migrations/0009_create_scheduler_cache_and_rate_limits.sql", tpl_58)
   , ("database/migrations/0010_create_notifications.sql", tpl_64)
+  , ("database/migrations/0011_create_oauth_identities.sql", tpl_66)
   , ("database/migrations/sqlite/0001_create_accounts_and_posts.sql", tpl_49)
   , ("database/migrations/sqlite/0002_create_job_queue.sql", tpl_50)
   , ("database/migrations/sqlite/0003_add_post_subtitle_and_editor_fk.sql", tpl_51)
@@ -46,6 +47,7 @@ staticStarterFiles =
   , ("database/migrations/sqlite/0008_add_job_queue_correlation_and_lease_idx.sql", tpl_61)
   , ("database/migrations/sqlite/0009_create_scheduler_cache_and_rate_limits.sql", tpl_62)
   , ("database/migrations/sqlite/0010_create_notifications.sql", tpl_65)
+  , ("database/migrations/sqlite/0011_create_oauth_identities.sql", tpl_67)
   , ("database/seeders/Database/Seeders/Starter.hs", tpl_23)
   , ("resources/css/app.css", tpl_24)
   , ("resources/js/app.ts", tpl_25)
@@ -5401,4 +5403,82 @@ tpl_65 =
     , "CREATE INDEX idx_notification_record_read_at"
     , "  ON notification_record (read_at)"
     , "  WHERE read_at IS NOT NULL;"
+    ]
+
+tpl_66 :: Text
+tpl_66 =
+  T.unlines
+    [ "-- 0011_create_oauth_identities.sql"
+    , "-- OAuth2 / OIDC linked account identities and single-use PKCE/state/nonce login attempts."
+    , ""
+    , "CREATE TABLE oauth_identity ("
+    , "  id BIGSERIAL PRIMARY KEY,"
+    , "  account_id BIGINT NOT NULL REFERENCES account_record(id) ON DELETE CASCADE,"
+    , "  provider TEXT NOT NULL,"
+    , "  provider_subject TEXT NOT NULL,"
+    , "  provider_email TEXT NULL,"
+    , "  provider_email_verified BOOLEAN NOT NULL DEFAULT FALSE,"
+    , "  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+    , "  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+    , "  UNIQUE (provider, provider_subject)"
+    , ");"
+    , ""
+    , "CREATE INDEX idx_oauth_identity_account"
+    , "  ON oauth_identity (account_id, provider);"
+    , ""
+    , "CREATE TABLE oauth_login_attempt ("
+    , "  state_hash TEXT PRIMARY KEY,"
+    , "  session_hash TEXT NOT NULL,"
+    , "  provider TEXT NOT NULL,"
+    , "  code_verifier_ciphertext TEXT NOT NULL,"
+    , "  nonce_hash TEXT NULL,"
+    , "  intent TEXT NOT NULL CHECK (intent IN ('login', 'link')),"
+    , "  account_id BIGINT NULL REFERENCES account_record(id) ON DELETE CASCADE,"
+    , "  return_to TEXT NULL,"
+    , "  expires_at TIMESTAMPTZ NOT NULL,"
+    , "  consumed_at TIMESTAMPTZ NULL,"
+    , "  created_at TIMESTAMPTZ NOT NULL DEFAULT now()"
+    , ");"
+    , ""
+    , "CREATE INDEX oauth_login_attempt_expires_idx"
+    , "  ON oauth_login_attempt (expires_at);"
+    ]
+
+tpl_67 :: Text
+tpl_67 =
+  T.unlines
+    [ "-- 0011_create_oauth_identities.sql (SQLite 3 companion)"
+    , "-- OAuth2 / OIDC linked account identities and single-use PKCE/state/nonce login attempts."
+    , ""
+    , "CREATE TABLE oauth_identity ("
+    , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    , "  account_id INTEGER NOT NULL REFERENCES account_record(id) ON DELETE CASCADE,"
+    , "  provider TEXT NOT NULL,"
+    , "  provider_subject TEXT NOT NULL,"
+    , "  provider_email TEXT NULL,"
+    , "  provider_email_verified INTEGER NOT NULL DEFAULT 0 CHECK (provider_email_verified IN (0, 1)),"
+    , "  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),"
+    , "  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),"
+    , "  UNIQUE (provider, provider_subject)"
+    , ");"
+    , ""
+    , "CREATE INDEX idx_oauth_identity_account"
+    , "  ON oauth_identity (account_id, provider);"
+    , ""
+    , "CREATE TABLE oauth_login_attempt ("
+    , "  state_hash TEXT PRIMARY KEY,"
+    , "  session_hash TEXT NOT NULL,"
+    , "  provider TEXT NOT NULL,"
+    , "  code_verifier_ciphertext TEXT NOT NULL,"
+    , "  nonce_hash TEXT NULL,"
+    , "  intent TEXT NOT NULL CHECK (intent IN ('login', 'link')),"
+    , "  account_id INTEGER NULL REFERENCES account_record(id) ON DELETE CASCADE,"
+    , "  return_to TEXT NULL,"
+    , "  expires_at TEXT NOT NULL,"
+    , "  consumed_at TEXT NULL,"
+    , "  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+    , ");"
+    , ""
+    , "CREATE INDEX oauth_login_attempt_expires_idx"
+    , "  ON oauth_login_attempt (expires_at);"
     ]

@@ -20,6 +20,7 @@ FRAMEWORK_PACKAGES: tuple[tuple[str, str], ...] = (
     ("haskavel-driver-s3", "packages/haskavel-driver-s3"),
     ("haskavel-driver-smtp", "packages/haskavel-driver-smtp"),
     ("haskavel-driver-redis", "packages/haskavel-driver-redis"),
+    ("haskavel-oauth", "packages/haskavel-oauth"),
 )
 
 CORE_SUBDIRS: tuple[str, ...] = (

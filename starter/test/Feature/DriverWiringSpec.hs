@@ -7,6 +7,7 @@ import Application (
   acquireStarterWorkerAppEnvWithSource,
   starterExtensions,
   starterRegistry,
+  withOAuthDriverEnabled,
   withRedisDriverEnabled,
   withS3DriverEnabled,
   withSmtpDriverEnabled,
@@ -288,7 +289,10 @@ spec = do
     it
       "DRV-U03 / DRV-U04: enforces fail-fast guard on default build and clean local/capture boot on drivers build"
       $ do
-        if not withS3DriverEnabled && not withSmtpDriverEnabled && not withRedisDriverEnabled
+        if not withS3DriverEnabled
+          && not withSmtpDriverEnabled
+          && not withRedisDriverEnabled
+          && not withOAuthDriverEnabled
           then do
             let srcAll =
                   configSourceFromList
@@ -298,6 +302,7 @@ spec = do
                            , ("CACHE_DRIVER", "redis")
                            , ("SESSION_DRIVER", "redis")
                            , ("RATE_LIMIT_DRIVER", "redis")
+                           , ("OAUTH_ENABLED", "true")
                            ]
                     )
             case decodeStarterConfig starterExtensions srcAll of
@@ -309,6 +314,7 @@ spec = do
                 pairs `shouldSatisfy` (("CACHE_DRIVER", ExtensionConfigError) `elem`)
                 pairs `shouldSatisfy` (("SESSION_DRIVER", ExtensionConfigError) `elem`)
                 pairs `shouldSatisfy` (("RATE_LIMIT_DRIVER", ExtensionConfigError) `elem`)
+                pairs `shouldSatisfy` (("OAUTH_ENABLED", ExtensionConfigError) `elem`)
                 all (\e -> "cabal.project.drivers" `T.isInfixOf` e.errMessage) errs `shouldBe` True
 
             mExe <- findExecutable "application"
@@ -325,6 +331,7 @@ spec = do
                               , ("CACHE_DRIVER", "redis")
                               , ("SESSION_DRIVER", "redis")
                               , ("RATE_LIMIT_DRIVER", "redis")
+                              , ("OAUTH_ENABLED", "true")
                               ]
                         }
                 (rc, _out, errOut) <- readCreateProcessWithExitCode cp ""
@@ -332,12 +339,13 @@ spec = do
                 errOut `shouldSatisfy` ("ExtensionConfigError" `isInfixOf`)
                 errOut `shouldSatisfy` ("cabal.project.drivers" `isInfixOf`)
                 errOut `shouldSatisfy` ("+with-redis" `isInfixOf`)
+                errOut `shouldSatisfy` ("+with-oauth" `isInfixOf`)
           else do
             case starterRegistry of
               Left errs -> expectationFailure (show errs)
               Right reg ->
                 map (.extName) (registryExtensions reg)
-                  `shouldBe` ["driver-s3", "driver-smtp", "driver-redis"]
+                  `shouldBe` ["driver-s3", "driver-smtp", "driver-redis", "oauth"]
 
             let localCaptureSrc =
                   configSourceFromList
