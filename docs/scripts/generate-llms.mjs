@@ -254,6 +254,12 @@ const SECTIONS = [
           'Using haskavel new, dev, tinker, make:* generators, route:list, contract:generate, migrate*, and skills:check.',
       },
       {
+        rel: 'guide/upgrading.md',
+        title: 'Upgrading and dependency pins',
+        description:
+          'Step-by-step playbook for upgrading Haskavel releases, bumping Hackage index-state while preserving 195/195 freeze parity, verifying migrations and schema drift, and regenerating TypeScript contracts.',
+      },
+      {
         rel: 'guide/stage-0-walkthrough.md',
         title: 'Stage 0 spike walkthrough (archived)',
         description:
@@ -311,6 +317,12 @@ const SECTIONS = [
         title: 'Package map',
         description:
           'Workspace Cabal packages, versions, licenses, exposed modules, and plan audit policy.',
+      },
+      {
+        rel: 'reference/compatibility.md',
+        title: 'Compatibility and PVP policy',
+        description:
+          'Tested GHC, Cabal, HLS, Fourmolu, PostgreSQL, SQLite, Node, Vite, and OS support matrix, strict Haskell PVP guarantees enforced by check-pvp.py, vendored smtp-mail distribution policy, and release-tag workflows.',
       },
       {
         rel: 'reference/configuration.md',
@@ -372,10 +384,24 @@ function readWorkspaceContext() {
     /\r\n/g,
     '\n',
   )
+  const driversFreezeText = readFileSync(
+    join(REPO_ROOT, 'cabal.project.drivers.freeze'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
   const ciText = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(
     /\r\n/g,
     '\n',
   )
+  const starterLock = JSON.parse(
+    readFileSync(join(REPO_ROOT, 'starter/package-lock.json'), 'utf8'),
+  )
+  const pvpManifest = JSON.parse(
+    readFileSync(join(DOCS_DIR, 'reference/pvp-manifest.json'), 'utf8'),
+  )
+  const coreCabalText = readFileSync(
+    join(REPO_ROOT, 'packages/haskavel-core/haskavel-core.cabal'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
 
   const compiler = extractOrThrow(cabalText, /^with-compiler:[ \t]*(\S+)/m, 'with-compiler')
   const indexState = extractOrThrow(cabalText, /^index-state:[ \t]*(\S+)/m, 'index-state')
@@ -396,6 +422,31 @@ function readWorkspaceContext() {
     'fourmolu version',
   )
   const freezeConstraintCount = (freezeText.match(/any\.[\w-]+ ==/g) ?? []).length
+  const driversFreezeCount = (driversFreezeText.match(/any\.[\w-]+ ==/g) ?? []).length
+  const persistentSqlite = extractOrThrow(
+    freezeText,
+    /any\.persistent-sqlite ==([0-9.]+)/,
+    'persistent-sqlite pin',
+  )
+  const releaseVersion = extractOrThrow(
+    coreCabalText,
+    /^version:[ \t]*(\S+)/m,
+    'haskavel-core version',
+  )
+  const hls = pvpManifest?.toolchain?.hls
+  if (!hls) {
+    throw new Error('generate-llms: expected toolchain.hls in docs/reference/pvp-manifest.json')
+  }
+  const lockVer = (key) => {
+    const v = starterLock?.packages?.[key]?.version
+    if (!v) throw new Error(`generate-llms: expected ${key} in starter/package-lock.json`)
+    return v
+  }
+  const vite = lockVer('node_modules/vite')
+  const vue = lockVer('node_modules/vue')
+  const inertiaVue3 = lockVer('node_modules/@inertiajs/vue3')
+  const typescript = lockVer('node_modules/typescript')
+  const vueTsc = lockVer('node_modules/vue-tsc')
 
   const parsePackageDirs = (src) => {
     const block = src.match(/^packages:[ \t]*\n((?:[ \t]+\S+[ \t]*\n)+)/m)?.[1] ?? ''
@@ -443,10 +494,22 @@ function readWorkspaceContext() {
     compiler,
     indexState,
     cabalVersion,
+    hls,
     postgres,
+    sqlite: '3',
+    persistentSqlite,
     nodeVersion,
     fourmoluVersion,
     freezeConstraintCount,
+    driversFreezeCount,
+    vite,
+    viteMajor: vite.split('.')[0],
+    vue,
+    inertiaVue3,
+    typescript,
+    vueTsc,
+    releaseVersion,
+    releaseTag: `v${releaseVersion}`,
     packages,
   }
 }
@@ -525,8 +588,23 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
   const replacements = new Map([
     ['{{ pins.ghc }}', ctx.ghc],
     ['{{ pins.cabal }}', ctx.cabalVersion],
+    ['{{ pins.hls }}', ctx.hls],
+    ['{{ pins.fourmolu }}', ctx.fourmoluVersion],
+    ['{{ pins.indexState }}', ctx.indexState],
+    ['{{ pins.defaultFreezeCount }}', String(ctx.freezeConstraintCount)],
+    ['{{ pins.driversFreezeCount }}', String(ctx.driversFreezeCount)],
     ['{{ pins.postgres }}', ctx.postgres],
+    ['{{ pins.sqlite }}', ctx.sqlite],
+    ['{{ pins.persistentSqlite }}', ctx.persistentSqlite],
     ['{{ pins.node }}', ctx.nodeVersion],
+    ['{{ pins.vite }}', ctx.vite],
+    ['{{ pins.viteMajor }}', ctx.viteMajor],
+    ['{{ pins.vue }}', ctx.vue],
+    ['{{ pins.inertiaVue3 }}', ctx.inertiaVue3],
+    ['{{ pins.typescript }}', ctx.typescript],
+    ['{{ pins.vueTsc }}', ctx.vueTsc],
+    ['{{ pins.releaseVersion }}', ctx.releaseVersion],
+    ['{{ pins.releaseTag }}', ctx.releaseTag],
     ['{{ workspace.indexState }}', ctx.indexState],
     ['{{ workspace.fourmoluVersion }}', ctx.fourmoluVersion],
     ['{{ data.compiler }}', ctx.compiler],

@@ -30,6 +30,7 @@ const REQUIRED_PAGES = [
   'guide/deployment-and-operations.html',
   'guide/frontend-and-views.html',
   'guide/cli-and-dev-workflow.html',
+  'guide/upgrading.html',
   'guide/stage-0-walkthrough.html',
   'tutorial/index.html',
   'tutorial/01-setup-and-migrations.html',
@@ -57,6 +58,7 @@ const REQUIRED_PAGES = [
   'reference/laravel-to-haskell.html',
   'reference/glossary.html',
   'reference/packages.html',
+  'reference/compatibility.html',
   'reference/configuration.html',
   'reference/cli.html',
   'reference/error-handling.html',
@@ -89,6 +91,10 @@ const REQUIRED_SEARCH_TERMS = [
   'readyzWaiApp',
   'GHCRTS',
   'entrypoint.sh',
+  'check-pvp.py',
+  'check-release-plan.py',
+  'index-state',
+  'CHANGELOG.md',
 ]
 
 function walkHtml(dir, out = []) {

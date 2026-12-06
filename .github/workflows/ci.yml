@@ -660,4 +660,38 @@ jobs:
             -e SMTP_TLS_MODE=plain \
             -e SMTP_DEFAULT_FROM=noreply@haskavel.local \
             haskavel:drivers cli mail:smtp-check --json \
-            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['reachable'] is True"
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['tlsMode']=='plain'"
+
+  release-pvp-check:
+    name: PVP metadata, sdist, and release plan check (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
+
+      - name: Verify PVP bounds, Hackage metadata, API baseline, cabal check, and sdist tarballs
+        run: python3 scripts/check-pvp.py --json-out /tmp/pvp-report.json
+
+      - name: Build haskavel CLI and verify v0.1.0.0 release plan parity
+        run: |
+          cabal build exe:haskavel
+          CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
+          python3 scripts/check-release-plan.py --cli-bin "$CLI_BIN" --json-out /tmp/release-plan-report.json
+
+      - name: Verify freeze parity between default and optional drivers plans
+        run: python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze

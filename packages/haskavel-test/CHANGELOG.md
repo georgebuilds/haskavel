@@ -1,0 +1,7 @@
+# Revision history for haskavel-test
+
+## 0.1.0.0 -- 2026-12-06
+
+* Initial public-beta release of `haskavel-test` (10 exposed modules under `Haskavel.Test.*`).
+* Provides in-process WAI, Inertia, security, mail, queue, observability, and contract test helpers, controllable `Clock` and capturing fakes, compile-fail test runners, rollback/isolated PostgreSQL and SQLite test harnesses, `assertMaxQueries` N+1 ceilings, and fixture factories.
+* See the repository root changelog for the full cross-package release summary: https://github.com/georgebuilds/haskavel/blob/main/CHANGELOG.md
