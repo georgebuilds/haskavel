@@ -38,7 +38,7 @@ pkg-config --modversion libpq zlib openssl
 ```
 
 ::: info Benign macOS Homebrew linker warnings
-On macOS, `ld` may warn that Homebrew `libpq` or `zlib` bottles were built for a slightly newer macOS SDK minor version than the running kernel. This warning was recorded in Stage 0 Gate 5 and does not break linking or test execution.
+On macOS, `ld` may warn that Homebrew `libpq` or `zlib` bottles were built for a slightly newer macOS SDK minor version than the running kernel. This warning was recorded during initial toolchain qualification and does not break linking or test execution.
 :::
 
 ## PostgreSQL 16 setup and test database connection errors

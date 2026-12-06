@@ -4,7 +4,7 @@ module Haskavel.Test.Database (
   TestDbConfig (..),
   defaultTestDbConfig,
 
-  -- * Empty isolated schema (Square 1.5 migration & drift seam)
+  -- * Empty isolated schema (migration and schema-drift testing)
   withEmptyTestSchema,
 
   -- * Multi-connection migrated isolated test runner

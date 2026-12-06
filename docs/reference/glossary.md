@@ -78,7 +78,7 @@ A GHC runtime store (`foreign-store` package) that persists a pointer across GHC
 ## H
 
 ### `Hamlet`
-The compile-time HTML templating language from the `shakespeare` package, paired with `blaze-html` and selected by Stage 0 Gate 3 over `ihp-hsx` for server-rendered forms, the Inertia v3 root document, and HTML/plain-text emails without importing Yesod. See [Stage 0 benchmarks](/reference/stage-0-benchmarks#gate-3-template-engine-scorecard-square-0-5).
+The compile-time HTML templating language from the `shakespeare` package, paired with `blaze-html` and selected by the template benchmark over `ihp-hsx` for server-rendered forms, the Inertia v3 root document, and HTML/plain-text emails without importing Yesod. See [Stage 0 benchmarks](/reference/stage-0-benchmarks#gate-3-template-engine-scorecard-square-0-5).
 
 ## I
 

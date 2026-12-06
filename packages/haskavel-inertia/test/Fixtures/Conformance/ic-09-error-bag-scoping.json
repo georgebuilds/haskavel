@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-09",
+  "title": "X-Inertia-Error-Bag scopes validation errors and rejects unsafe bag headers cleanly",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "bootstrap-session",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200
+    },
+    {
+      "name": "invalid-post-with-valid-error-bag",
+      "method": "POST",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true",
+        "X-Inertia-Error-Bag": "createPost"
+      },
+      "body": "{\"title\":\"   \"}",
+      "expectStatus": 303,
+      "expectHeaders": {
+        "Location": "/demo"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "follow-up-get-receives-scoped-bag",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.errors.createPost.title": "Title is required."
+      },
+      "forbidJsonPaths": [
+        "props.errors.title"
+      ]
+    },
+    {
+      "name": "next-get-clears-scoped-bag",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "forbidJsonPaths": [
+        "props.errors.createPost",
+        "props.errors.title"
+      ]
+    },
+    {
+      "name": "invalid-post-with-unsafe-error-bag",
+      "method": "POST",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true",
+        "X-Inertia-Error-Bag": "../bad bag!"
+      },
+      "body": "{\"title\":\"\"}",
+      "expectStatus": 303,
+      "expectHeaders": {
+        "Location": "/demo"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "follow-up-get-falls-back-to-unscoped-errors",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.errors.title": "Title is required."
+      }
+    }
+  ]
+}

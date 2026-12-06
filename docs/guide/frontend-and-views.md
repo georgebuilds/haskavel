@@ -19,9 +19,11 @@ The workspace keeps frontend tooling strictly separated from the reusable Haskel
 - `packages/haskavel-core/src/Haskavel/Views.hs` and `Haskavel.Views.Vite` use generic Shakespeare `Render r` functions over Servant links and do not import `Yesod`, `RenderRoute`, or `WidgetFor`.
 - `starter/app/Views/` accepts pure view-model records only and does not import `Models.*`, `Database.Persist`, or `Haskavel.Data.Tx`.
 
-## Stage 1 Inertia v3 protocol matrix
+## Stage 1 Inertia v3 protocol summary
 
-Haskavel publishes an explicit protocol matrix for the Stage 1 baseline in `Haskavel.Inertia` and `Haskavel.Inertia.Protocol`:
+For the canonical `v0.1` capability table (Supported, Experimental, and Unavailable) backed 1:1 by the sixteen client-independent conformance fixtures (`IC-01` through `IC-16`), see the [Inertia v3 feature matrix](/reference/inertia-matrix).
+
+Haskavel ships the core Inertia v3 protocol in `Haskavel.Inertia` and `Haskavel.Inertia.Protocol`:
 
 | Capability | Stage 1 status | Wire behavior |
 | --- | --- | --- |
@@ -32,7 +34,7 @@ Haskavel publishes an explicit protocol matrix for the Stage 1 baseline in `Hask
 | Shared props, PRG redirects, and error bags | Shipped | Merges `SharedProps` (`auth`, `flash`, `errors`, `csrfToken`), responds to mutations with `303 See Other`, scopes errors under `X-Inertia-Error-Bag` when present, and clears flash and error bags after one hop. |
 | CSRF enforcement and error pages | Shipped | Validates `X-XSRF-TOKEN` in constant time (`419 Page Expired` on mismatch) and renders `Errors/Status` on `404`, `403`, and `419` responses. |
 | Multipart file uploads | Shipped | `BrowserMultipartPost` streams multipart uploads through `Haskavel.Storage.Upload`, magic-byte verification, and CSRF validation (see [File uploads and local storage](/guide/uploads-and-storage)). |
-| Deferred props, merge props, history encryption, and JS SSR | Deferred to Stages 4.3 and 5.3 | The envelope emits `clearHistory: false` and `encryptHistory: false` today. |
+| Deferred props, merge props, history encryption, and JS SSR | Unavailable (Planned Stage 5) | See the [Inertia v3 feature matrix](/reference/inertia-matrix) (`IC-15` and `IC-16`): envelopes deterministically emit `clearHistory: false` and `encryptHistory: false` without emitting fake deferred/merge keys or requiring a JS SSR runtime. |
 
 ## Vue 3 starter and typed contracts
 

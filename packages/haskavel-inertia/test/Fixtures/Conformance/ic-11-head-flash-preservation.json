@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-11",
+  "title": "HEAD returns empty body without consuming pending one-shot flash on page and error routes",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "bootstrap-session",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200
+    },
+    {
+      "name": "prime-flash-via-post",
+      "method": "POST",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true"
+      },
+      "body": "{\"title\":\"Valid\"}",
+      "expectStatus": 303,
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "head-html-preserves-flash-and-empty-body",
+      "method": "HEAD",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {},
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHeaders": [
+        "X-Inertia"
+      ],
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "head-inertia-preserves-flash-and-empty-body",
+      "method": "HEAD",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "subsequent-get-still-receives-flash",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.flash.success": "Saved!"
+      }
+    },
+    {
+      "name": "head-missing-returns-404-empty-body",
+      "method": "HEAD",
+      "path": "/missing",
+      "headers": {
+        "X-Inertia": "true"
+      },
+      "body": "",
+      "expectStatus": 404,
+      "expectHeaders": {
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectBodyEmpty": true
+    }
+  ]
+}

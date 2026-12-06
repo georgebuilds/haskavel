@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-16",
+  "title": "History encryption stays false, client-mount HTML needs zero JS SSR runtime, and header edge probes behave cleanly",
+  "category": "unavailable-probe",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "client-mount-root-shell-without-ssr",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHeaders": [
+        "X-Inertia"
+      ],
+      "expectHtmlSubstrings": [
+        "<div id=\"app\"></div>",
+        "<script type=\"application/json\" data-page=\"app\">"
+      ],
+      "extractScriptPageJson": true,
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectEnvelopeKeysAbsent": [
+        "deferredProps",
+        "mergeProps",
+        "prependProps",
+        "deepMergeProps",
+        "matchPropsOn",
+        "onceProps"
+      ]
+    },
+    {
+      "name": "prefetch-header-stateless-read",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "Purpose": "prefetch"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      }
+    },
+    {
+      "name": "non-true-x-inertia-falls-back-to-html",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {
+        "X-Inertia": "false"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHeaders": [
+        "X-Inertia"
+      ],
+      "expectHtmlSubstrings": [
+        "<div id=\"app\"></div>",
+        "<script type=\"application/json\" data-page=\"app\">"
+      ],
+      "extractScriptPageJson": true,
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      }
+    }
+  ]
+}

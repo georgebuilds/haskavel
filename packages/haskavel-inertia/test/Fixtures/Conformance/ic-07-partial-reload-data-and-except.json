@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-07",
+  "title": "Combined Partial-Data and Partial-Except preserves reserved shared keys",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "bootstrap-session",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200
+    },
+    {
+      "name": "partial-reload-data-then-except",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Partial-Component": "Demo/Show",
+        "X-Inertia-Partial-Data": "title,summary",
+        "X-Inertia-Partial-Except": "summary,auth,flash,errors,csrfToken"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "title",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectPropsAbsent": [
+        "summary",
+        "secondary"
+      ]
+    }
+  ]
+}

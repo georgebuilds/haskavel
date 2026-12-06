@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-06",
+  "title": "POST, PUT, PATCH, and DELETE mutations return 303 See Other with one-shot flash delivery",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "bootstrap-session",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200
+    },
+    {
+      "name": "post-returns-303",
+      "method": "POST",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true"
+      },
+      "body": "{\"title\":\"Created\"}",
+      "expectStatus": 303,
+      "expectHeaders": {
+        "Location": "/demo"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "get-consumes-post-flash",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.flash.success": "Saved!"
+      }
+    },
+    {
+      "name": "second-get-clears-post-flash",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.flash.success": null
+      }
+    },
+    {
+      "name": "put-returns-303",
+      "method": "PUT",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true"
+      },
+      "body": "{\"title\":\"Replaced\"}",
+      "expectStatus": 303,
+      "expectHeaders": {
+        "Location": "/demo"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "get-consumes-put-flash",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.flash.success": "Updated!"
+      }
+    },
+    {
+      "name": "patch-returns-303",
+      "method": "PATCH",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true"
+      },
+      "body": "{\"title\":\"Patched\"}",
+      "expectStatus": 303,
+      "expectHeaders": {
+        "Location": "/demo"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "get-consumes-patch-flash",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.flash.success": "Patched!"
+      }
+    },
+    {
+      "name": "delete-returns-303",
+      "method": "DELETE",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "X-Inertia": "true"
+      },
+      "body": "",
+      "expectStatus": 303,
+      "expectHeaders": {
+        "Location": "/demo"
+      },
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "get-consumes-delete-flash",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.flash.success": "Deleted!"
+      }
+    },
+    {
+      "name": "second-get-clears-delete-flash",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectJsonPaths": {
+        "props.flash.success": null
+      }
+    }
+  ]
+}

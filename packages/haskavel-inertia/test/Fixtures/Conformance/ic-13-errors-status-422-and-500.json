@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-13",
+  "title": "422 Production redaction, 500 Errors/Status rendering, and secret-audit guard blocking",
+  "category": "supported",
+  "appEnvMode": "production",
+  "principalMode": "authenticated",
+  "enableSecretAudit": true,
+  "steps": [
+    {
+      "name": "bootstrap-session",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200
+    },
+    {
+      "name": "malformed-post-production-422-inertia",
+      "method": "POST",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Inertia": "true"
+      },
+      "body": "{\"title\": 12345}",
+      "expectStatus": 422,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHtmlSubstrings": [
+        "expected Text",
+        "parsing Text failed"
+      ],
+      "expectEnvelope": {
+        "component": "Errors/Status",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.status": 422,
+        "props.message": "Invalid request payload."
+      }
+    },
+    {
+      "name": "malformed-post-production-422-non-inertia",
+      "method": "POST",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": 12345}",
+      "expectStatus": 422,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "forbidHtmlSubstrings": [
+        "expected Text",
+        "parsing Text failed"
+      ],
+      "expectJsonPaths": {
+        "error": "Invalid request payload."
+      }
+    },
+    {
+      "name": "server-error-500-html-mode",
+      "method": "GET",
+      "path": "/server-error",
+      "headers": {},
+      "body": "",
+      "expectStatus": 500,
+      "expectHeaders": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHeaders": [
+        "X-Inertia"
+      ],
+      "extractScriptPageJson": true,
+      "expectEnvelope": {
+        "component": "Errors/Status",
+        "url": "/server-error",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.status": 500,
+        "props.message": "Internal Server Error"
+      }
+    },
+    {
+      "name": "server-error-500-inertia-json-mode",
+      "method": "GET",
+      "path": "/server-error",
+      "headers": {
+        "X-Inertia": "true"
+      },
+      "body": "",
+      "expectStatus": 500,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Errors/Status",
+        "url": "/server-error",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.status": 500,
+        "props.message": "Internal Server Error"
+      }
+    },
+    {
+      "name": "secret-leak-blocked-inertia-mode",
+      "method": "GET",
+      "path": "/secret-leak",
+      "headers": {
+        "X-Inertia": "true"
+      },
+      "body": "",
+      "expectStatus": 500,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHtmlSubstrings": [
+        "conformance-canary-secret-value-999999"
+      ],
+      "expectJsonPaths": {
+        "error": "Secret leakage guard triggered."
+      }
+    },
+    {
+      "name": "secret-leak-blocked-html-mode",
+      "method": "GET",
+      "path": "/secret-leak",
+      "headers": {},
+      "body": "",
+      "expectStatus": 500,
+      "expectHeaders": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectHtmlSubstrings": [
+        "Internal Server Error: secret leakage guard triggered."
+      ],
+      "forbidHtmlSubstrings": [
+        "conformance-canary-secret-value-999999"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-12",
+  "title": "404 and 409 ServerError responses render Errors/Status in both HTML and Inertia JSON modes",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "missing-html-mode",
+      "method": "GET",
+      "path": "/missing",
+      "headers": {},
+      "body": "",
+      "expectStatus": 404,
+      "expectHeaders": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHeaders": [
+        "X-Inertia"
+      ],
+      "extractScriptPageJson": true,
+      "expectEnvelope": {
+        "component": "Errors/Status",
+        "url": "/missing",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.status": 404,
+        "props.message": "Item not found"
+      }
+    },
+    {
+      "name": "missing-inertia-json-mode",
+      "method": "GET",
+      "path": "/missing",
+      "headers": {
+        "X-Inertia": "true"
+      },
+      "body": "",
+      "expectStatus": 404,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Errors/Status",
+        "url": "/missing",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.status": 404,
+        "props.message": "Item not found"
+      }
+    },
+    {
+      "name": "conflict-html-mode",
+      "method": "GET",
+      "path": "/conflict",
+      "headers": {},
+      "body": "",
+      "expectStatus": 409,
+      "expectHeaders": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHeaders": [
+        "X-Inertia"
+      ],
+      "extractScriptPageJson": true,
+      "expectEnvelope": {
+        "component": "Errors/Status",
+        "url": "/conflict",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.status": 409,
+        "props.message": "Already published."
+      }
+    },
+    {
+      "name": "conflict-inertia-json-mode",
+      "method": "GET",
+      "path": "/conflict",
+      "headers": {
+        "X-Inertia": "true"
+      },
+      "body": "",
+      "expectStatus": 409,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Errors/Status",
+        "url": "/conflict",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectJsonPaths": {
+        "props.status": 409,
+        "props.message": "Already published."
+      }
+    }
+  ]
+}

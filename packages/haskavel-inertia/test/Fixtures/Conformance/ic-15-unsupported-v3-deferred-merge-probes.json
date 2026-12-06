@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-15",
+  "title": "Unsupported deferred, merge, and once-prop headers return standard 200 envelopes without fabricated keys",
+  "category": "unavailable-probe",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "probe-deferred-merge-once-headers",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Reset": "items",
+        "X-Inertia-Except-Once-Props": "roles"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectEnvelopeKeysAbsent": [
+        "deferredProps",
+        "mergeProps",
+        "prependProps",
+        "deepMergeProps",
+        "matchPropsOn",
+        "onceProps"
+      ],
+      "expectPropsPresent": [
+        "title",
+        "summary",
+        "secondary",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ]
+    }
+  ]
+}

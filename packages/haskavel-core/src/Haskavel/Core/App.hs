@@ -655,7 +655,7 @@ acquireCoreResources scope cfg = do
       , assetVersion = cfg.assetVersion
       }
 
-{- | Servant hoisting seams consumed directly by Square 1.3 routing and Inertia.
+{- | Servant hoisting seams consumed directly by routing and Inertia adapters.
 Catches ONLY synchronous AppHttpError; SomeAsyncException propagates untouched.
 -}
 hoistAppMToHandler :: AppEnv -> AppM a -> Handler a
