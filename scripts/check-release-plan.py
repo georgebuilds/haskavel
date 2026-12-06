@@ -19,6 +19,7 @@ FRAMEWORK_PACKAGES: tuple[tuple[str, str], ...] = (
     ("haskavel-cli", "packages/haskavel-cli"),
     ("haskavel-driver-s3", "packages/haskavel-driver-s3"),
     ("haskavel-driver-smtp", "packages/haskavel-driver-smtp"),
+    ("haskavel-driver-redis", "packages/haskavel-driver-redis"),
 )
 
 CORE_SUBDIRS: tuple[str, ...] = (
@@ -262,8 +263,14 @@ def main() -> int:
     smtp_hs = (repo_root / "packages/haskavel-driver-smtp/src/Haskavel/Driver/Smtp.hs").read_text(
         encoding="utf-8"
     )
+    redis_hs = (
+        repo_root / "packages/haskavel-driver-redis/src/Haskavel/Driver/Redis/Config.hs"
+    ).read_text(encoding="utf-8")
     s3_ver = extract_or_fail(s3_hs, r'^s3DriverVersion\s*=\s*"([^"]+)"', "s3DriverVersion")
     smtp_ver = extract_or_fail(smtp_hs, r'^smtpDriverVersion\s*=\s*"([^"]+)"', "smtpDriverVersion")
+    redis_ver = extract_or_fail(
+        redis_hs, r'^redisDriverVersion\s*=\s*"([^"]+)"', "redisDriverVersion"
+    )
     if s3_ver != f"haskavel-driver-s3/{release_version}":
         errors.append(
             f"s3DriverVersion is {s3_ver!r}, expected 'haskavel-driver-s3/{release_version}'"
@@ -271,6 +278,10 @@ def main() -> int:
     if smtp_ver != f"haskavel-driver-smtp/{release_version}":
         errors.append(
             f"smtpDriverVersion is {smtp_ver!r}, expected 'haskavel-driver-smtp/{release_version}'"
+        )
+    if redis_ver != f"haskavel-driver-redis/{release_version}":
+        errors.append(
+            f"redisDriverVersion is {redis_ver!r}, expected 'haskavel-driver-redis/{release_version}'"
         )
 
     # 3. Verify toolchain pins across cabal.project, freeze files, CI, Dockerfile, pvp-manifest, getting-started
@@ -395,7 +406,7 @@ def main() -> int:
         args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
     print(
-        f"Release plan ({release_tag}): {len(pkg_versions)}/7 packages aligned at {release_version}, "
+        f"Release plan ({release_tag}): {len(pkg_versions)}/{len(FRAMEWORK_PACKAGES) + 1} packages aligned at {release_version}, "
         f"freeze parity {len(shared_keys)}/{len(default_pins)} ({len(freeze_mismatches)} mismatches), "
         f"tagPresent: {str(tag_present).lower()} ({report['tagMode']})"
     )

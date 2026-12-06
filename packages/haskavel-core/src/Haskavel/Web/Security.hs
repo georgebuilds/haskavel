@@ -90,6 +90,7 @@ import Network.HTTP.Types (
   mkStatus,
   parseSimpleQuery,
   status413,
+  statusCode,
   urlDecode,
  )
 import Network.Socket (
@@ -790,8 +791,9 @@ withSecurityHeaders secHdrs isAuthed app req respond =
             . addDefaultHeader hXFrameOptions secHdrs.frameOptions
             . addDefaultHeader hReferrerPolicy secHdrs.referrerPolicy
             $ hdrs
+    let respCode = statusCode (Wai.responseStatus resp)
     authed <-
-      if isHtmlOrInertia respHdrs || setsSessionCookie respHdrs
+      if respCode < 500 && (isHtmlOrInertia respHdrs || setsSessionCookie respHdrs)
         then isAuthed req
         else pure False
     let transformHeaders hdrs =

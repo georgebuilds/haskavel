@@ -526,7 +526,7 @@ spec = describe "Haskavel.Config (C-01..C-06)" $ do
             configSourceFromList
               [ ("SCHEDULER_TICK_SECONDS", "0")
               , ("SCHEDULER_LEASE_SECONDS", "2")
-              , ("CACHE_DRIVER", "redis")
+              , ("CACHE_DRIVER", "memcached")
               , ("CACHE_DEFAULT_TTL_SECONDS", "0")
               , ("RATE_LIMIT_DRIVER", "memcached")
               , ("RATE_LIMIT_API_MAX_REQUESTS", "0")

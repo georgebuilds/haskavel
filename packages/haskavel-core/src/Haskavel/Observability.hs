@@ -53,6 +53,7 @@ module Haskavel.Observability (
   checkDatabaseReadiness,
   readyzWaiApp,
   readyzWaiAppWithProbe,
+  readyzWaiAppWithProbes,
 ) where
 
 import Control.Concurrent.STM (atomically, newTVarIO, readTVarIO, stateTVar, writeTVar)
@@ -92,6 +93,7 @@ import Haskavel.Services (
   logWithCorrelation,
  )
 import Haskavel.Web.Security (SecretAuditConfig (..))
+import Haskavel.Web.Session (SessionStoreUnavailable (..))
 import Network.HTTP.Types (
   Header,
   HeaderName,
@@ -741,6 +743,40 @@ withRequestObservabilityMiddleware rt app req respond = do
       pure rr
     Left ex
       | isAsyncException ex -> throwIO ex
+      | Just (SessionStoreUnavailable reason) <- fromException ex -> do
+          let tags =
+                Map.fromList
+                  [ ("method", methodTxt)
+                  , ("status", "503")
+                  ]
+          rt.obsMetrics.recordMetric httpRequestsTotalMetric tags (MetricCounter 1)
+          rt.obsMetrics.recordMetric httpRequestDurationMsMetric tags (MetricDurationMs durMs)
+          logWithCorrelation
+            rt.obsClock
+            rt.obsLogger
+            LogWarn
+            corr
+            "http.session_store.unavailable"
+            ( Map.fromList
+                [ ("durationMs", toJSON durMs)
+                , ("method", toJSON methodTxt)
+                , ("path", toJSON pathTxt)
+                , ("reason", toJSON (scrubSecretsText rt.obsSecretAudit reason))
+                , ("status", toJSON (503 :: Int))
+                ]
+            )
+          alreadyResponded <- atomicModifyIORef' respondedRef (\b -> (True, b))
+          if alreadyResponded
+            then throwIO ex
+            else do
+              let rawResp = renderSessionUnavailableResponse req reqId
+                  resp503 =
+                    attachObservabilityResponseHeaders
+                      rt.obsConfig.obsTracingEnabled
+                      reqId
+                      mSpanCtx
+                      rawResp
+              respond resp503
       | otherwise -> do
           errRef <- mkErrorReferenceId
           let scrubbedEx = scrubSecretsText rt.obsSecretAudit (T.pack (show ex))
@@ -782,6 +818,57 @@ withRequestObservabilityMiddleware rt app req respond = do
                       mSpanCtx
                       rawErrResp
               respond errResp
+
+renderSessionUnavailableResponse :: Wai.Request -> Text -> Wai.Response
+renderSessionUnavailableResponse req reqId =
+  let reqHdrs = Wai.requestHeaders req
+      isInertia = lookup "X-Inertia" reqHdrs == Just "true"
+      isApiPath =
+        case Wai.pathInfo req of
+          ("api" : _) -> True
+          _ -> False
+      acceptsJson = maybe False ("application/json" `BS.isInfixOf`) (lookup hAccept reqHdrs)
+      commonHeaders =
+        [ (hXRequestId, TE.encodeUtf8 reqId)
+        , (hCacheControl, "no-store")
+        , ("Retry-After", "5")
+        ]
+      jsonBody =
+        encode $
+          object
+            [ "error" .= ("Session store temporarily unavailable. Please retry shortly." :: Text)
+            , "requestId" .= reqId
+            ]
+   in if isInertia
+        then
+          Wai.responseLBS
+            status503
+            ( (hContentType, "application/json; charset=utf-8")
+                : (hVary, "X-Inertia, Accept")
+                : commonHeaders
+            )
+            jsonBody
+        else
+          if isApiPath || acceptsJson
+            then
+              Wai.responseLBS
+                status503
+                ((hContentType, "application/json; charset=utf-8") : commonHeaders)
+                jsonBody
+            else
+              Wai.responseLBS
+                status503
+                ((hContentType, "text/html; charset=utf-8") : commonHeaders)
+                ( renderHtml $
+                    H.docTypeHtml $ do
+                      H.head $ do
+                        H.meta H.! A.charset "utf-8"
+                        H.title "503 Service Unavailable"
+                      H.body $
+                        H.main H.! H.customAttribute "role" "alert" $ do
+                          H.h1 "503 Service Unavailable"
+                          H.p "Session storage is temporarily unavailable. Please retry shortly."
+                )
 
 -- * Liveness and readiness probes
 
@@ -944,3 +1031,83 @@ readyzWaiAppWithProbe cfg shutdownHandle runProbe req respond = do
                 , readinessChecks = ReadinessCheck {checkShutdown = "accepting", checkDatabase = reason}
                 , readinessLatencyMs = Nothing
                 }
+
+{- | Multi-probe readiness WAI application extending 'readyzWaiAppWithProbe'
+without altering 'ReadinessCheck'. Always checks 'isShuttingDown' before running
+any probe, runs every named probe catching synchronous exceptions as
+@"unreachable"@, returns @200 ready@ only when all probes succeed, and emits
+@503 not_ready@ when any probe fails.
+-}
+readyzWaiAppWithProbes ::
+  ObservabilityConfig ->
+  ShutdownHandle ->
+  [(Text, IO (Either Text Double))] ->
+  Wai.Application
+readyzWaiAppWithProbes cfg shutdownHandle probes req respond = do
+  let isHead = Wai.requestMethod req == methodHead
+      mkResp st payload =
+        Wai.responseLBS
+          st
+          [ (hContentType, "application/json; charset=utf-8")
+          , (hCacheControl, "no-store")
+          ]
+          (if isHead then LBS.empty else encode payload)
+  shutting <- isShuttingDown shutdownHandle
+  if shutting
+    then do
+      let checksMap :: Map Text Text
+          checksMap =
+            Map.fromList $
+              ("shutdown", "draining") : [(name, "skipped") | (name, _) <- probes]
+      respond $
+        mkResp
+          status503
+          ( object
+              [ "checks" .= checksMap
+              , "service" .= cfg.obsServiceName
+              , "status" .= healthStatusText HealthDraining
+              ]
+          )
+    else do
+      results <-
+        mapM
+          ( \(name, probeAction) -> do
+              outcome <- try @SomeException probeAction
+              case outcome of
+                Left ex
+                  | isAsyncException ex -> throwIO ex
+                  | otherwise -> pure (name, Left ("unreachable" :: Text))
+                Right res -> pure (name, res)
+          )
+          probes
+      let checksMap :: Map Text Text
+          checksMap =
+            Map.fromList $
+              ("shutdown", "accepting")
+                : [ (name, either id (const "ok") res)
+                  | (name, res) <- results
+                  ]
+          allOk = all (\(_, res) -> either (const False) (const True) res) results
+          totalLatencyMs = sum [lat | (_, Right lat) <- results]
+      if allOk
+        then
+          respond $
+            mkResp
+              status200
+              ( object
+                  [ "checks" .= checksMap
+                  , "latencyMs" .= totalLatencyMs
+                  , "service" .= cfg.obsServiceName
+                  , "status" .= healthStatusText HealthReady
+                  ]
+              )
+        else
+          respond $
+            mkResp
+              status503
+              ( object
+                  [ "checks" .= checksMap
+                  , "service" .= cfg.obsServiceName
+                  , "status" .= healthStatusText HealthNotReady
+                  ]
+              )

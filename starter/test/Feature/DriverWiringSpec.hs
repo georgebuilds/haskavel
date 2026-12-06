@@ -7,6 +7,7 @@ import Application (
   acquireStarterWorkerAppEnvWithSource,
   starterExtensions,
   starterRegistry,
+  withRedisDriverEnabled,
   withS3DriverEnabled,
   withSmtpDriverEnabled,
  )
@@ -31,7 +32,7 @@ import System.Exit (ExitCode (..))
 import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
-#if defined(WITH_S3_DRIVER) || defined(WITH_SMTP_DRIVER)
+#if defined(WITH_S3_DRIVER) || defined(WITH_SMTP_DRIVER) || defined(WITH_REDIS_DRIVER)
 import Haskavel.Config.Secret (mkSecret)
 import Haskavel.Core.App (AppEnv (..), runAppM)
 import Haskavel.Core.App qualified as CoreApp
@@ -40,6 +41,19 @@ import Haskavel.Test (TestDbEnv (..), defaultSqliteTestConfig, withSqliteTestDb)
 import Network.HTTP.Types (status200)
 import System.Environment (lookupEnv)
 import Test.Hspec (runIO)
+#endif
+
+#ifdef WITH_REDIS_DRIVER
+import Application (deleteAccountAndRevokeSessions)
+import Haskavel.Config (AppEnvMode (Test))
+import Haskavel.Driver.Redis (
+  RedisConfig (..),
+  acquireRedisConn,
+  parseRedisConfigForMode,
+  redisSessionStore,
+ )
+import Haskavel.Web.Session (SessionStore (..), defaultSessionConfig)
+import Test.Hspec (shouldReturn)
 #endif
 
 #ifdef WITH_S3_DRIVER
@@ -264,17 +278,27 @@ spec = do
     it
       "DRV-U03 / DRV-U04: enforces fail-fast guard on default build and clean local/capture boot on drivers build"
       $ do
-        if not withS3DriverEnabled && not withSmtpDriverEnabled
+        if not withS3DriverEnabled && not withSmtpDriverEnabled && not withRedisDriverEnabled
           then do
-            let srcBoth =
+            let srcAll =
                   configSourceFromList
-                    (baseTestEnv <> [("STORAGE_DRIVER", "s3"), ("MAIL_DRIVER", "smtp")])
-            case decodeStarterConfig starterExtensions srcBoth of
+                    ( baseTestEnv
+                        <> [ ("STORAGE_DRIVER", "s3")
+                           , ("MAIL_DRIVER", "smtp")
+                           , ("CACHE_DRIVER", "redis")
+                           , ("SESSION_DRIVER", "redis")
+                           , ("RATE_LIMIT_DRIVER", "redis")
+                           ]
+                    )
+            case decodeStarterConfig starterExtensions srcAll of
               Right _ -> expectationFailure "Expected ExtensionConfigError on default build"
               Left errs -> do
                 let pairs = [(e.errKey, e.errKind) | e <- errs]
                 pairs `shouldSatisfy` (("STORAGE_DRIVER", ExtensionConfigError) `elem`)
                 pairs `shouldSatisfy` (("MAIL_DRIVER", ExtensionConfigError) `elem`)
+                pairs `shouldSatisfy` (("CACHE_DRIVER", ExtensionConfigError) `elem`)
+                pairs `shouldSatisfy` (("SESSION_DRIVER", ExtensionConfigError) `elem`)
+                pairs `shouldSatisfy` (("RATE_LIMIT_DRIVER", ExtensionConfigError) `elem`)
                 all (\e -> "cabal.project.drivers" `T.isInfixOf` e.errMessage) errs `shouldBe` True
 
             mExe <- findExecutable "application"
@@ -288,17 +312,22 @@ spec = do
                               [ ("APP_ENV", "development")
                               , ("STORAGE_DRIVER", "s3")
                               , ("MAIL_DRIVER", "smtp")
+                              , ("CACHE_DRIVER", "redis")
+                              , ("SESSION_DRIVER", "redis")
+                              , ("RATE_LIMIT_DRIVER", "redis")
                               ]
                         }
                 (rc, _out, errOut) <- readCreateProcessWithExitCode cp ""
                 rc `shouldBe` ExitFailure 2
                 errOut `shouldSatisfy` ("ExtensionConfigError" `isInfixOf`)
                 errOut `shouldSatisfy` ("cabal.project.drivers" `isInfixOf`)
+                errOut `shouldSatisfy` ("+with-redis" `isInfixOf`)
           else do
             case starterRegistry of
               Left errs -> expectationFailure (show errs)
               Right reg ->
-                map (.extName) (registryExtensions reg) `shouldBe` ["driver-s3", "driver-smtp"]
+                map (.extName) (registryExtensions reg)
+                  `shouldBe` ["driver-s3", "driver-smtp", "driver-redis"]
 
             let localCaptureSrc =
                   configSourceFromList
@@ -552,4 +581,54 @@ spec = do
                       unless (not (T.unpack secretPass `isInfixOf` rendered)) $
                         expectationFailure "SMTP password leaked into job_queue.last_error"
     _ -> pure ()
+#endif
+
+#ifdef WITH_REDIS_DRIVER
+  mValkeyUrl <- runIO (lookupEnv "VALKEY_URL")
+  case mValkeyUrl of
+    Nothing -> pure ()
+    Just rawValkeyUrl -> describe "Feature.DriverWiringSpec live Valkey account deletion revocation (S5.2-09)" $ do
+      it "S5.2-09: deleting an account revokes all of its active Redis sessions immediately" $ do
+        let redisSrc =
+              configSourceFromList
+                [ ("REDIS_URL", T.pack rawValkeyUrl)
+                , ("REDIS_KEY_PREFIX", "starter_acct_del:")
+                ]
+        redisCfg <- either (fail . show) pure (parseRedisConfigForMode Test redisSrc)
+        sqliteCfg <- defaultSqliteTestConfig
+        withSqliteTestDb sqliteCfg $ \tenv ->
+          withResourceScope $ \scope -> do
+            conn <- acquireRedisConn scope redisCfg
+            let rSess = redisSessionStore conn redisCfg.redisKeyPrefix tenv.appEnv.clock defaultSessionConfig
+                setEnvSessionStore :: AppEnv -> SessionStore -> AppEnv
+                setEnvSessionStore e s = e {sessionStore = s}
+                envWithRedis = setEnvSessionStore tenv.appEnv rSess
+            acctKey <-
+              either (fail . T.unpack) pure
+                =<< runAppM
+                  envWithRedis
+                  ( transaction $
+                      Right @Text
+                        <$> runSql
+                          ( insert
+                              AccountRecord
+                                { accountRecordEmail = "redis-delete-account@example.test"
+                                , accountRecordDisplayName = "Redis Delete Account"
+                                , accountRecordRoleTag = "author"
+                                , accountRecordPasswordHash = emptyPasswordHash
+                                , accountRecordEmailVerifiedAt = Just sampleTime
+                                , accountRecordCreatedAt = sampleTime
+                                , accountRecordUpdatedAt = sampleTime
+                                }
+                          )
+                  )
+            let acctInt = fromSqlKey acctKey
+            (sid1, _) <- rSess.createSession (Just acctInt) Nothing Nothing
+            (sid2, _) <- rSess.createSession (Just acctInt) Nothing Nothing
+            rSess.loadSession sid1 >>= (`shouldSatisfy` (/= Nothing))
+            rSess.loadSession sid2 >>= (`shouldSatisfy` (/= Nothing))
+            delRes <- deleteAccountAndRevokeSessions envWithRedis acctKey
+            delRes `shouldBe` Right 2
+            rSess.loadSession sid1 `shouldReturn` Nothing
+            rSess.loadSession sid2 `shouldReturn` Nothing
 #endif

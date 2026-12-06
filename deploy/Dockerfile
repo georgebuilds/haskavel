@@ -61,6 +61,7 @@ COPY packages/haskavel-test/haskavel-test.cabal packages/haskavel-test/
 COPY packages/haskavel-cli/haskavel-cli.cabal packages/haskavel-cli/
 COPY packages/haskavel-driver-s3/haskavel-driver-s3.cabal packages/haskavel-driver-s3/
 COPY packages/haskavel-driver-smtp/haskavel-driver-smtp.cabal packages/haskavel-driver-smtp/
+COPY packages/haskavel-driver-redis/haskavel-driver-redis.cabal packages/haskavel-driver-redis/
 COPY vendor/smtp-mail-0.3.0.0 vendor/smtp-mail-0.3.0.0
 COPY starter/application.cabal starter/
 
@@ -105,6 +106,9 @@ package haskavel-driver-s3
   optimization: 1
   ghc-options: -Werror +RTS -A64m -n2m -RTS
 package haskavel-driver-smtp
+  optimization: 1
+  ghc-options: -Werror +RTS -A64m -n2m -RTS
+package haskavel-driver-redis
   optimization: 1
   ghc-options: -Werror +RTS -A64m -n2m -RTS
 package application

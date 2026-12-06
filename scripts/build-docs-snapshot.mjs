@@ -19,6 +19,7 @@ const FRAMEWORK_CABAL_FILES = [
   'packages/haskavel-cli/haskavel-cli.cabal',
   'packages/haskavel-driver-s3/haskavel-driver-s3.cabal',
   'packages/haskavel-driver-smtp/haskavel-driver-smtp.cabal',
+  'packages/haskavel-driver-redis/haskavel-driver-redis.cabal',
 ]
 
 function countHtmlFiles(dir, excludedSubdirs = new Set()) {
@@ -91,7 +92,7 @@ for (const relCabal of FRAMEWORK_CABAL_FILES) {
 }
 
 console.log(
-  `Verified docs/versions.json (schemaVersion=${manifest.schemaVersion}, packageVersion=${manifest.packageVersion} across ${FRAMEWORK_CABAL_FILES.length}/6 framework packages)`,
+  `Verified docs/versions.json (schemaVersion=${manifest.schemaVersion}, packageVersion=${manifest.packageVersion} across ${FRAMEWORK_CABAL_FILES.length}/${FRAMEWORK_CABAL_FILES.length} framework packages)`,
 )
 
 // 1. Build latest site at /haskavel/

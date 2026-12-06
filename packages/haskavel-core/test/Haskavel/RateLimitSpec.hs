@@ -162,6 +162,7 @@ spec = describe "Haskavel.RateLimit (RL-02..RL-06 unit)" $ do
               , apiWindowSeconds = 60
               , webMaxRequests = 1
               , webWindowSeconds = 60
+              , rateLimitFailClosed = False
               }
           keyFn = clientIpRateLimitKey False []
           rules = [defaultApiRateLimitRule rlCfg keyFn, defaultWebRateLimitRule rlCfg keyFn]

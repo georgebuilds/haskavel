@@ -31,6 +31,11 @@ flag with-smtp
   default:     False
   manual:      True
 
+flag with-redis
+  description: Enable optional haskavel-driver-redis integration via cabal.project.drivers
+  default:     False
+  manual:      True
+
 common shared-opts
   default-language: GHC2021
   default-extensions:
@@ -118,6 +123,9 @@ library
   if flag(with-smtp)
     cpp-options:   -DWITH_SMTP_DRIVER
     build-depends: haskavel-driver-smtp >= 0.2 && < 0.3
+  if flag(with-redis)
+    cpp-options:   -DWITH_REDIS_DRIVER
+    build-depends: haskavel-driver-redis >= 0.2 && < 0.3
 
 executable application
   import:         shared-opts
@@ -234,3 +242,7 @@ test-suite application-test
     build-depends:
       , haskavel-driver-smtp >= 0.2 && < 0.3
       , http-client          >= 0.7 && < 0.8
+  if flag(with-redis)
+    cpp-options:   -DWITH_REDIS_DRIVER
+    build-depends:
+      , haskavel-driver-redis >= 0.2 && < 0.3

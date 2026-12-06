@@ -28,6 +28,7 @@ FRAMEWORK_PACKAGES: tuple[dict[str, Any], ...] = (
         "plan": "drivers",
         "vendoredDependencies": ["vendor/smtp-mail-0.3.0.0"],
     },
+    {"name": "haskavel-driver-redis", "dir": "packages/haskavel-driver-redis", "plan": "drivers"},
 )
 
 ALL_CHECK_DIRS: tuple[str, ...] = (
@@ -37,6 +38,7 @@ ALL_CHECK_DIRS: tuple[str, ...] = (
     "packages/haskavel-cli",
     "packages/haskavel-driver-s3",
     "packages/haskavel-driver-smtp",
+    "packages/haskavel-driver-redis",
     "starter",
 )
 
@@ -1385,7 +1387,7 @@ def main() -> int:
         args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
     print(
-        f"PVP check: {len(manifest_packages)}/6 packages, {total_exposed_modules} exposed modules, "
+        f"PVP check: {len(manifest_packages)}/{len(FRAMEWORK_PACKAGES)} packages, {total_exposed_modules} exposed modules, "
         f"{total_bounds_checked} dependency bounds verified"
     )
     if not args.skip_cabal_check:

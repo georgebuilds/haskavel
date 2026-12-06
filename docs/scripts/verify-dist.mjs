@@ -20,6 +20,7 @@ const MIT_API_PACKAGES = [
   'haskavel-cli',
   'haskavel-driver-s3',
   'haskavel-driver-smtp',
+  'haskavel-driver-redis',
 ]
 
 const REQUIRED_PAGES = [
@@ -43,6 +44,7 @@ const REQUIRED_PAGES = [
   'guide/queues-and-jobs.html',
   'guide/scheduling-cache-and-rate-limits.html',
   'guide/production-drivers.html',
+  'guide/redis-valkey-drivers.html',
   'guide/observability-and-health.html',
   'guide/deployment-and-operations.html',
   'guide/operator-diagnostics.html',
@@ -92,6 +94,7 @@ const REQUIRED_PAGES = [
 
 const POST_V01_PAGES = new Set([
   'guide/react-inertia.html',
+  'guide/redis-valkey-drivers.html',
   'tutorial/react-variant.html',
 ])
 
@@ -133,6 +136,8 @@ const REQUIRED_SEARCH_TERMS = [
   'OB-TIME',
   'usePatchForm',
   'renderReactRefreshPreamble',
+  'redisSessionStore',
+  'readyzWaiAppWithProbes',
 ]
 
 const UMBRELLA_BRAND_RE = /\b(?:Caravel|GeorgeBuilds framework family)\b/i
@@ -295,6 +300,11 @@ if (!skipApi) {
       rel: 'api/haskavel-driver-s3/src/Haskavel.Driver.S3.html',
       needle: '../../haskavel-core/src/',
       label: 'haskavel-driver-s3/src -> ../../haskavel-core/src/',
+    },
+    {
+      rel: 'api/haskavel-driver-redis/Haskavel-Driver-Redis-Session.html',
+      needle: '../haskavel-core/',
+      label: 'haskavel-driver-redis -> ../haskavel-core/',
     },
     {
       rel: 'api/haskavel-core/Haskavel-Prelude.html',

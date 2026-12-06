@@ -16,8 +16,8 @@
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 38,
-      "trackedWildcardTypes": 210,
-      "surfaceSha256": "4ba3392f8ff5a5769291b881f92f8c5084eb24cf35bfa46563599bfd14af5304",
+      "trackedWildcardTypes": 211,
+      "surfaceSha256": "3cd3d1db93e04bee4e98b0004c9b07b5535fe267bb355f038dae6ba2e9f3f1d0",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -614,6 +614,7 @@
           "parseTraceparent",
           "readyzWaiApp",
           "readyzWaiAppWithProbe",
+          "readyzWaiAppWithProbes",
           "renderProductionErrorResponse",
           "runWithSpan",
           "sanitizeOrMintRequestId",
@@ -676,7 +677,8 @@
           "newLocalMemoryRateLimiter",
           "postgresRateLimiter",
           "principalOrIpRateLimitKey",
-          "withRateLimitMiddleware"
+          "withRateLimitMiddleware",
+          "withRateLimitMiddlewareWithPolicy"
         ],
         "Haskavel.Routing": [
           "GRouteInventory (..)",
@@ -890,6 +892,7 @@
           "SessionId (..)",
           "SessionRecord (..)",
           "SessionStore (..)",
+          "SessionStoreUnavailable (..)",
           "bindHandleAccount",
           "checkRequestCsrf",
           "checkRequestOrFormCsrf",
@@ -1096,6 +1099,10 @@
             {
               "constructor": "SharedPostgres",
               "arity": 0
+            },
+            {
+              "constructor": "SharedExternal",
+              "arity": 1
             }
           ],
           "CacheError": [
@@ -1177,6 +1184,10 @@
             {
               "constructor": "CacheDriverPostgres",
               "arity": 0
+            },
+            {
+              "constructor": "CacheDriverExternal",
+              "arity": 1
             }
           ],
           "ConfigError": [
@@ -1362,7 +1373,8 @@
                 "apiMaxRequests",
                 "apiWindowSeconds",
                 "webMaxRequests",
-                "webWindowSeconds"
+                "webWindowSeconds",
+                "rateLimitFailClosed"
               ]
             }
           ],
@@ -1374,6 +1386,10 @@
             {
               "constructor": "RateLimitDriverPostgres",
               "arity": 0
+            },
+            {
+              "constructor": "RateLimitDriverExternal",
+              "arity": 1
             }
           ],
           "ScheduleConfig": [
@@ -1408,6 +1424,10 @@
             {
               "constructor": "SessionDriverMemory",
               "arity": 0
+            },
+            {
+              "constructor": "SessionDriverExternal",
+              "arity": 1
             }
           ]
         },
@@ -3832,6 +3852,14 @@
                 "pruneExpiredSessions"
               ]
             }
+          ],
+          "SessionStoreUnavailable": [
+            {
+              "constructor": "SessionStoreUnavailable",
+              "fields": [
+                "sessionUnavailableReason"
+              ]
+            }
           ]
         }
       }
@@ -5099,6 +5127,184 @@
             {
               "constructor": "SmtpPlainDevOnly",
               "arity": 0
+            }
+          ]
+        }
+      }
+    },
+    "haskavel-driver-redis": {
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
+      "license": "MIT",
+      "plan": "drivers",
+      "exposedModuleCount": 7,
+      "trackedWildcardTypes": 6,
+      "surfaceSha256": "c107af1cf088d86d306debdf2e01749bef17b6ab208e560c2de6031f55966c69",
+      "modules": {
+        "Haskavel.Driver.Redis": [
+          "module Haskavel.Driver.Redis.Cache",
+          "module Haskavel.Driver.Redis.Config",
+          "module Haskavel.Driver.Redis.Extension",
+          "module Haskavel.Driver.Redis.PubSub",
+          "module Haskavel.Driver.Redis.RateLimit",
+          "module Haskavel.Driver.Redis.Session"
+        ],
+        "Haskavel.Driver.Redis.Cache": [
+          "redisCacheFullKey",
+          "redisCacheStore",
+          "redisCacheStoreWithObs"
+        ],
+        "Haskavel.Driver.Redis.Config": [
+          "RedisConfig (..)",
+          "RedisConn (..)",
+          "RedisDriverError (..)",
+          "RedisErrorKind (..)",
+          "RedisKeyPrefix",
+          "RedisUrl",
+          "acquireRedisConn",
+          "assertSingleShardTopology",
+          "buildHedisConnectInfo",
+          "buildRedisTlsParams",
+          "closeRedisConn",
+          "connectRedisConn",
+          "defaultRedisKeyPrefix",
+          "exposeRedisUrl",
+          "isRedisDriverRequested",
+          "mkRedisKeyPrefix",
+          "mkRedisUrl",
+          "parseRedisConfig",
+          "parseRedisConfigForMode",
+          "redactRedisSecrets",
+          "redactRedisUrl",
+          "redisDriverVersion",
+          "runRedisWithTimeout",
+          "unRedisKeyPrefix"
+        ],
+        "Haskavel.Driver.Redis.Extension": [
+          "RedisCheckReport (..)",
+          "checkRedisConnectivity",
+          "checkRedisReadiness",
+          "redisExtension",
+          "redisExtensionWithConfig"
+        ],
+        "Haskavel.Driver.Redis.PubSub": [
+          "RedisPubSubConn (..)",
+          "acquireRedisPubSubConn",
+          "closeRedisPubSubConn",
+          "psubscribePrefix",
+          "publishChannel",
+          "redisBroadcastChannelName",
+          "redisBroadcastPattern",
+          "waitPubSubReady"
+        ],
+        "Haskavel.Driver.Redis.RateLimit": [
+          "redisRateLimitFullKey",
+          "redisRateLimiter"
+        ],
+        "Haskavel.Driver.Redis.Session": [
+          "redisAccountSessionsKey",
+          "redisSessionHashKey",
+          "redisSessionStore"
+        ]
+      },
+      "typeShapes": {
+        "Haskavel.Driver.Redis.Config": {
+          "RedisConfig": [
+            {
+              "constructor": "RedisConfig",
+              "fields": [
+                "redisUrl",
+                "redisSchemeTls",
+                "redisHost",
+                "redisPort",
+                "redisUsername",
+                "redisPassword",
+                "redisDatabase",
+                "redisCaFile",
+                "redisKeyPrefix",
+                "redisMaxConnections",
+                "redisConnectTimeoutMs",
+                "redisCommandTimeoutMs",
+                "redisAllowInsecurePlaintext"
+              ]
+            }
+          ],
+          "RedisConn": [
+            {
+              "constructor": "RedisConn",
+              "fields": [
+                "redisRawConn",
+                "redisConfig"
+              ]
+            }
+          ],
+          "RedisDriverError": [
+            {
+              "constructor": "RedisDriverError",
+              "fields": [
+                "redisErrKind",
+                "redisErrHost",
+                "redisErrPort",
+                "redisErrMessage"
+              ]
+            }
+          ],
+          "RedisErrorKind": [
+            {
+              "constructor": "RedisConnectionError",
+              "arity": 0
+            },
+            {
+              "constructor": "RedisTlsError",
+              "arity": 0
+            },
+            {
+              "constructor": "RedisAuthError",
+              "arity": 0
+            },
+            {
+              "constructor": "RedisTimeoutError",
+              "arity": 0
+            },
+            {
+              "constructor": "RedisProtocolError",
+              "arity": 0
+            },
+            {
+              "constructor": "RedisClusterUnsupported",
+              "arity": 0
+            }
+          ]
+        },
+        "Haskavel.Driver.Redis.Extension": {
+          "RedisCheckReport": [
+            {
+              "constructor": "RedisCheckReport",
+              "fields": [
+                "checkHost",
+                "checkPort",
+                "checkTls",
+                "checkKeyPrefix",
+                "checkDatabase",
+                "checkPingOk",
+                "checkRoundTripOk",
+                "checkLatencyMs"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Driver.Redis.PubSub": {
+          "RedisPubSubConn": [
+            {
+              "constructor": "RedisPubSubConn",
+              "fields": [
+                "pubSubRawConn",
+                "pubSubController",
+                "pubSubWorker",
+                "pubSubReadyVar",
+                "pubSubClosedVar",
+                "pubSubConfig"
+              ]
             }
           ]
         }

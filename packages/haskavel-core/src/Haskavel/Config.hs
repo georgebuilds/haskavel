@@ -654,6 +654,7 @@ data PoolConfig = PoolConfig
 data SessionDriver
   = SessionDriverPostgres
   | SessionDriverMemory
+  | SessionDriverExternal !Text
   deriving stock (Eq, Show)
 
 data AuthConfig = AuthConfig
@@ -773,6 +774,7 @@ defaultScheduleConfig mode dialect =
 data CacheDriverMode
   = CacheDriverMemory
   | CacheDriverPostgres
+  | CacheDriverExternal !Text
   deriving stock (Eq, Show)
 
 data CacheConfig = CacheConfig
@@ -791,6 +793,7 @@ defaultCacheConfig mode =
 data RateLimitDriverMode
   = RateLimitDriverMemory
   | RateLimitDriverPostgres
+  | RateLimitDriverExternal !Text
   deriving stock (Eq, Show)
 
 data RateLimitConfig = RateLimitConfig
@@ -799,6 +802,7 @@ data RateLimitConfig = RateLimitConfig
   , apiWindowSeconds :: !NominalDiffTime
   , webMaxRequests :: !Int
   , webWindowSeconds :: !NominalDiffTime
+  , rateLimitFailClosed :: !Bool
   }
   deriving stock (Eq, Show)
 
@@ -810,6 +814,7 @@ defaultRateLimitConfig mode =
     , apiWindowSeconds = 60
     , webMaxRequests = 120
     , webWindowSeconds = 60
+    , rateLimitFailClosed = False
     }
 
 data ObservabilityConfig = ObservabilityConfig
@@ -1720,6 +1725,7 @@ decodeSessionDriver mode fallback = EnvReader $ \src ->
     Just (kind, raw) ->
       case T.toLower (T.strip raw) of
         "postgres" -> Right SessionDriverPostgres
+        "redis" -> Right (SessionDriverExternal "redis")
         "memory"
           | mode == Production ->
               Left
@@ -1727,8 +1733,8 @@ decodeSessionDriver mode fallback = EnvReader $ \src ->
                     UnsafeProductionDefault
                     "SESSION_DRIVER"
                     kind
-                    "postgres in Production"
-                    "SESSION_DRIVER=memory is not allowed in Production; use postgres"
+                    "postgres or redis in Production"
+                    "SESSION_DRIVER=memory is not allowed in Production; use postgres or redis"
                     False
                 )
           | otherwise -> Right SessionDriverMemory
@@ -1738,7 +1744,7 @@ decodeSessionDriver mode fallback = EnvReader $ \src ->
                 InvalidEnvValue
                 "SESSION_DRIVER"
                 kind
-                "postgres | memory"
+                "postgres | memory | redis"
                 ("Unknown SESSION_DRIVER value: " <> T.pack (show other))
                 False
             )
@@ -2293,6 +2299,7 @@ decodeCacheDriver mode allowLocalInProd fallback = EnvReader $ \src ->
     Just (kind, raw) ->
       case T.toLower (T.strip raw) of
         "postgres" -> Right CacheDriverPostgres
+        "redis" -> Right (CacheDriverExternal "redis")
         "memory"
           | mode == Production && not allowLocalInProd ->
               Left
@@ -2300,7 +2307,7 @@ decodeCacheDriver mode allowLocalInProd fallback = EnvReader $ \src ->
                     UnsafeProductionDefault
                     "CACHE_DRIVER"
                     kind
-                    "postgres in Production (or set ALLOW_LOCAL_STATE_IN_PRODUCTION=true for single-instance deploys)"
+                    "postgres or redis in Production (or set ALLOW_LOCAL_STATE_IN_PRODUCTION=true for single-instance deploys)"
                     "CACHE_DRIVER=memory is process-local and forbidden in Production unless ALLOW_LOCAL_STATE_IN_PRODUCTION=true"
                     False
                 )
@@ -2311,7 +2318,7 @@ decodeCacheDriver mode allowLocalInProd fallback = EnvReader $ \src ->
                 InvalidEnvValue
                 "CACHE_DRIVER"
                 kind
-                "memory | postgres"
+                "memory | postgres | redis"
                 ("Unknown CACHE_DRIVER value: " <> T.pack (show other))
                 False
             )
@@ -2325,6 +2332,7 @@ decodeRateLimitConfig mode allowLocalInProd =
         <*> decodeBoundedSeconds "RATE_LIMIT_API_WINDOW_SECONDS" 1 86400 d.apiWindowSeconds
         <*> decodeBoundedInt "RATE_LIMIT_WEB_MAX_REQUESTS" 1 100000 d.webMaxRequests
         <*> decodeBoundedSeconds "RATE_LIMIT_WEB_WINDOW_SECONDS" 1 86400 d.webWindowSeconds
+        <*> defBool "RATE_LIMIT_FAIL_CLOSED" d.rateLimitFailClosed
 
 decodeRateLimitDriver ::
   AppEnvMode -> Bool -> RateLimitDriverMode -> EnvReader RateLimitDriverMode
@@ -2334,6 +2342,7 @@ decodeRateLimitDriver mode allowLocalInProd fallback = EnvReader $ \src ->
     Just (kind, raw) ->
       case T.toLower (T.strip raw) of
         "postgres" -> Right RateLimitDriverPostgres
+        "redis" -> Right (RateLimitDriverExternal "redis")
         "memory"
           | mode == Production && not allowLocalInProd ->
               Left
@@ -2341,7 +2350,7 @@ decodeRateLimitDriver mode allowLocalInProd fallback = EnvReader $ \src ->
                     UnsafeProductionDefault
                     "RATE_LIMIT_DRIVER"
                     kind
-                    "postgres in Production (or set ALLOW_LOCAL_STATE_IN_PRODUCTION=true for single-instance deploys)"
+                    "postgres or redis in Production (or set ALLOW_LOCAL_STATE_IN_PRODUCTION=true for single-instance deploys)"
                     "RATE_LIMIT_DRIVER=memory is process-local and forbidden in Production unless ALLOW_LOCAL_STATE_IN_PRODUCTION=true"
                     False
                 )
@@ -2352,7 +2361,7 @@ decodeRateLimitDriver mode allowLocalInProd fallback = EnvReader $ \src ->
                 InvalidEnvValue
                 "RATE_LIMIT_DRIVER"
                 kind
-                "memory | postgres"
+                "memory | postgres | redis"
                 ("Unknown RATE_LIMIT_DRIVER value: " <> T.pack (show other))
                 False
             )
@@ -2485,6 +2494,7 @@ computeConfigFingerprint cfg =
           , BS8.pack (show cfg.rateLimit.apiWindowSeconds)
           , BS8.pack (show cfg.rateLimit.webMaxRequests)
           , BS8.pack (show cfg.rateLimit.webWindowSeconds)
+          , BS8.pack (show cfg.rateLimit.rateLimitFailClosed)
           , BS8.pack (show cfg.allowLocalStateInProduction)
           , TE.encodeUtf8 cfg.observability.obsServiceName
           , BS8.pack (show cfg.observability.obsRequestLogs)
@@ -2577,6 +2587,7 @@ renderRedactedSummary cfg =
         <> T.pack (show cfg.rateLimit.webMaxRequests)
         <> "/"
         <> T.pack (show cfg.rateLimit.webWindowSeconds)
+    , "  rateLimitFailCl: " <> T.pack (show cfg.rateLimit.rateLimitFailClosed)
     , "  allowLocalProd:  " <> T.pack (show cfg.allowLocalStateInProduction)
     , "  obsServiceName:  " <> cfg.observability.obsServiceName
     , "  obsRequestLogs:  " <> T.pack (show cfg.observability.obsRequestLogs)
