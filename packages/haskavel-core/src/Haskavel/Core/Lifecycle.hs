@@ -24,6 +24,7 @@ module Haskavel.Core.Lifecycle (
   withMaxRequestBody,
   withMaxRequestBodyPolicy,
   installShutdownHandlers,
+  installShutdownHandlersWithDrainGrace,
   runServerWithGracefulShutdown,
   BoundedRunner,
   newBoundedRunner,
@@ -61,7 +62,7 @@ import Control.Exception (
   uninterruptibleMask_,
  )
 import Control.Monad (void)
-import Data.Aeson (encode, object, (.=))
+import Data.Aeson (encode, object, toJSON, (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
@@ -497,10 +498,44 @@ trackInFlightMiddleware :: ShutdownHandle -> Wai.Middleware
 trackInFlightMiddleware = trackInFlightMiddlewareWithBypass (const False)
 
 installShutdownHandlers :: ShutdownHandle -> Logger -> IO ()
-installShutdownHandlers handle logger = do
-  let onSignal sigName = do
-        logInfo logger Nothing ("Received " <> sigName <> ", initiating graceful shutdown")
-        requestShutdown handle
+installShutdownHandlers = installShutdownHandlersWithDrainGrace 0
+
+{- | Installs SIGINT and SIGTERM handlers with an optional readiness drain grace window.
+When @grace > 0@, the first signal immediately calls 'markDraining' so @GET /readyz@
+flips to @503 draining@ while the Warp socket stays open for probes and active
+connections, then closes the listener once @grace@ elapses.
+-}
+installShutdownHandlersWithDrainGrace :: NominalDiffTime -> ShutdownHandle -> Logger -> IO ()
+installShutdownHandlersWithDrainGrace grace handle logger = do
+  scheduledVar <- newTVarIO False
+  let onSignal sigName =
+        if grace <= 0
+          then do
+            logInfo logger Nothing ("Received " <> sigName <> ", initiating graceful shutdown")
+            requestShutdown handle
+          else do
+            markDraining handle
+            shouldSchedule <- atomically $ do
+              already <- readTVar scheduledVar
+              if already
+                then pure False
+                else do
+                  writeTVar scheduledVar True
+                  pure True
+            if shouldSchedule
+              then do
+                logWithLevel
+                  logger
+                  LogInfo
+                  Nothing
+                  ("Received " <> sigName <> ", marking draining before closing listener")
+                  (Map.singleton "readinessGraceSeconds" (toJSON (realToFrac grace :: Double)))
+                void $
+                  async $ do
+                    delayNominalDiffTime grace
+                    requestShutdown handle
+              else
+                logInfo logger Nothing ("Received duplicate " <> sigName <> " while draining")
   void $ installHandler sigINT (Catch (onSignal "SIGINT")) Nothing
   void $ installHandler sigTERM (Catch (onSignal "SIGTERM")) Nothing
 

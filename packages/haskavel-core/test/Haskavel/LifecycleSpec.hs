@@ -27,6 +27,7 @@ import Haskavel.Core.Lifecycle (
   currentInFlightCount,
   drainInFlight,
   installShutdownHandlers,
+  installShutdownHandlersWithDrainGrace,
   isShuttingDown,
   mapConcurrentlyBounded,
   newBoundedRunner,
@@ -491,3 +492,70 @@ spec = describe "Haskavel.Core.Lifecycle (L-01..L-08)" $ do
                 expectationFailure ("Expected connection closed or 503, got: " <> show (TE.decodeUtf8Lenient body))
       )
       `finally` restoreSignals
+
+  it
+    "L-08b: installShutdownHandlersWithDrainGrace flips /readyz to 503 while keeping /healthz 200 during grace window"
+    $ do
+      port <- findFreePort
+      let serverCfg =
+            ServerConfig
+              { host = "127.0.0.1"
+              , port = port
+              , requestTimeout = 5
+              , maxRequestBodyBytes = 1048576
+              , gracefulShutdownTimeout = 5
+              , trustProxyHeaders = False
+              , trustedProxyCidrs = []
+              }
+      oldTerm <- installHandler sigTERM Default Nothing
+      oldInt <- installHandler sigINT Default Nothing
+      let restoreSignals = do
+            _ <- installHandler sigTERM oldTerm Nothing
+            _ <- installHandler sigINT oldInt Nothing
+            pure ()
+      ( do
+          handle <- newShutdownHandle
+          let probeApp :: Wai.Application
+              probeApp req respond =
+                case Wai.pathInfo req of
+                  ["healthz"] ->
+                    respond (Wai.responseLBS status200 [(hContentType, "application/json")] "{\"status\":\"ok\"}")
+                  ["readyz"] -> do
+                    draining <- isShuttingDown handle
+                    if draining
+                      then
+                        respond
+                          (Wai.responseLBS status503 [(hContentType, "application/json")] "{\"status\":\"draining\"}")
+                      else
+                        respond
+                          (Wai.responseLBS status200 [(hContentType, "application/json")] "{\"status\":\"ready\"}")
+                  _ ->
+                    respond (Wai.responseLBS status200 [] "ok")
+          serverAsync <- async $ do
+            installShutdownHandlersWithDrainGrace 0.4 handle noopLogger
+            runServerWithGracefulShutdown serverCfg handle noopLogger probeApp
+
+          waitForServerReady port 80
+          rReadyBefore <- httpGetRaw port "/readyz"
+          either (fail . show) (`shouldSatisfy` ("200 OK" `BS.isInfixOf`)) rReadyBefore
+
+          pid <- getProcessID
+          signalProcess sigTERM pid
+          threadDelay 60_000
+
+          -- During the 400ms grace window, /readyz returns 503 draining while /healthz remains 200
+          rReadyDuring <- httpGetRaw port "/readyz"
+          either (fail . show) (`shouldSatisfy` ("503" `BS.isInfixOf`)) rReadyDuring
+          either (fail . show) (`shouldSatisfy` ("draining" `BS.isInfixOf`)) rReadyDuring
+
+          rHealthDuring <- httpGetRaw port "/healthz"
+          either (fail . show) (`shouldSatisfy` ("200 OK" `BS.isInfixOf`)) rHealthDuring
+
+          rNormalDuring <- httpGetRaw port "/other"
+          either (fail . show) (`shouldSatisfy` ("503" `BS.isInfixOf`)) rNormalDuring
+
+          -- Duplicate SIGTERM during grace window does not crash or prevent clean exit
+          signalProcess sigTERM pid
+          wait serverAsync
+        )
+        `finally` restoreSignals

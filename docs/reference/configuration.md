@@ -152,6 +152,19 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 | `UPLOAD_MAX_REQUEST_BYTES` | bytes | `10485760` (`10 MiB`) | Positive 64-bit integer `>= UPLOAD_MAX_FILE_BYTES` |
 | `VITE_MANIFEST_PATH` | path | `public/build/manifest.json` | Non-blank path to the Vite production manifest |
 | `VITE_BUILD_DIR` | path | `public/build` | Non-blank directory served by `viteStaticAssetsMount` at `/build` |
+| `SHUTDOWN_READINESS_GRACE_MS` | milliseconds | `0` (`1500` in Compose) | Non-negative integer (`>= 0`); keeps `/healthz=200` and `/readyz=503 draining` after `SIGTERM` before closing the Warp listen socket |
+
+## Container runtime defaults
+
+`deploy/Dockerfile` bakes production-safe runtime environment defaults into the slim image (all overridable per deployment):
+
+| Key | Container default | Purpose |
+| --- | --- | --- |
+| `APP_ENV` | `production` | Enables strict production config guards and 500 redaction |
+| `HTTP_HOST` / `PORT` | `0.0.0.0` / `3000` | Binds the container listener on port `3000` |
+| `VITE_MANIFEST_PATH` / `VITE_BUILD_DIR` | `/app/public/build/manifest.json` / `/app/public/build` | Serves compiled Vite 6 assets bundled from the frontend builder stage |
+| `STORAGE_LOCAL_ROOT` | `/app/storage/app` | Writable non-root local storage root owned by UID `10001` |
+| `GHCRTS` | `-N -T -Iw60 -A32m` | Container-aware capabilities, RTS stats, 60 s idle GC, and 32 MiB nursery |
 
 ## Dev server keys
 

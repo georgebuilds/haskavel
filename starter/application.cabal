@@ -168,6 +168,7 @@ test-suite application-test
     Feature.ManualOverrideSpec
     Feature.MigrationRunnerSpec
     Feature.ObservabilitySpec
+    Feature.OperationalChaosSpec
     Feature.QualityRegressionSpec
     Feature.QueueWorkerSpec
     Feature.RoutingAndMountSpec

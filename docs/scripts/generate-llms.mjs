@@ -236,6 +236,12 @@ const SECTIONS = [
           'Correlated 7-field JSON logging across HTTP and background workers, strict W3C traceparent parsing, vendor-neutral Tracer and MetricsSink hooks, redacted HTTP 500 ErrorReferenceId responses, /healthz and /readyz probes with shutdown bypass, and Haskavel.Test.Observability.',
       },
       {
+        rel: 'guide/deployment-and-operations.md',
+        title: 'Deployment and operations',
+        description:
+          'Multi-stage non-root deploy/Dockerfile (default and optional drivers variants), entrypoint.sh PID-1 role dispatch, PostgreSQL 16 Compose topology, GHCRTS tuning, SHUTDOWN_READINESS_GRACE_MS zero-downtime rollouts, automated chaos drills, and RSS/GC profiling.',
+      },
+      {
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:
@@ -563,7 +569,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Haskavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell (pre-1.0 alpha; pinned GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}). Features zero-Docker SQLite dev with PostgreSQL ${ctx.postgres} parity, typed Servant NamedRoutes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection TxM transactions, SQL-first migrations, accounts and sessions, applicative validation with 3-state Patch, route policies, streaming uploads, typed mail capture, and durable background workers. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell (pre-1.0 alpha; pinned GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}). Features zero-Docker SQLite dev with PostgreSQL ${ctx.postgres} parity, typed Servant NamedRoutes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection TxM transactions, SQL-first migrations, accounts and sessions, applicative validation with 3-state Patch, route policies, streaming uploads, typed mail capture, durable background workers, scheduling, cache, shared rate limiting, observability and health probes, opt-in S3/SMTP drivers, and non-root containerized deployment. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',

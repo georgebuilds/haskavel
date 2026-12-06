@@ -27,6 +27,7 @@ const REQUIRED_PAGES = [
   'guide/scheduling-cache-and-rate-limits.html',
   'guide/production-drivers.html',
   'guide/observability-and-health.html',
+  'guide/deployment-and-operations.html',
   'guide/frontend-and-views.html',
   'guide/cli-and-dev-workflow.html',
   'guide/stage-0-walkthrough.html',
@@ -86,6 +87,8 @@ const REQUIRED_SEARCH_TERMS = [
   'parseTraceparent',
   'ErrorReferenceId',
   'readyzWaiApp',
+  'GHCRTS',
+  'entrypoint.sh',
 ]
 
 function walkHtml(dir, out = []) {

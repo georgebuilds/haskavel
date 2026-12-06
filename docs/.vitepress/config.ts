@@ -67,6 +67,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Scheduling, cache, and rate limits', link: '/guide/scheduling-cache-and-rate-limits' },
     { text: 'Production drivers (S3 & SMTP)', link: '/guide/production-drivers' },
     { text: 'Observability and health probes', link: '/guide/observability-and-health' },
+    { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Stage 0 spike walkthrough', link: '/guide/stage-0-walkthrough' },
@@ -112,7 +113,7 @@ const mainSidebar: DefaultTheme.SidebarItem[] = [
 export default defineConfig({
   title: 'Haskavel',
   description:
-    'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 contracts, single-connection transactions, SQL-first migrations, durable queues, scheduling, cache, shared rate limiting, and opt-in S3/SMTP drivers.',
+    'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 contracts, single-connection transactions, SQL-first migrations, durable queues, scheduling, cache, shared rate limiting, observability and health probes, opt-in S3/SMTP drivers, and containerized deployment.',
   lang: 'en-US',
   base,
   ignoreDeadLinks: false,
@@ -133,7 +134,7 @@ export default defineConfig({
         '@type': 'SoftwareSourceCode',
         name: 'Haskavel',
         description:
-          'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell with typed Servant routes, Inertia v3 + Vue 3 and Hamlet/HTMX frontends, single-connection SQL transactions, durable PostgreSQL 16 queues, scheduling, typed cache, shared rate limiting, and opt-in S3 and SMTP drivers.',
+          'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell with typed Servant routes, Inertia v3 + Vue 3 and Hamlet/HTMX frontends, single-connection SQL transactions, durable PostgreSQL 16 queues, scheduling, typed cache, shared rate limiting, observability and health probes, opt-in S3 and SMTP drivers, and non-root containerized deployment.',
         url: siteUrl.href,
         codeRepository: 'https://github.com/georgebuilds/haskavel',
         programmingLanguage: ['Haskell', 'TypeScript', 'SQL'],
