@@ -1,7 +1,7 @@
 module Feature.AuthFeatureSpec (spec) where
 
 import Application (allStarterEntityDefs, mkStarterWaiAppWithViews)
-import Control.Concurrent.Async (concurrently)
+import Control.Concurrent.Async (concurrently, mapConcurrently_)
 import Control.Monad (replicateM_)
 import Data.Aeson (Value (..), eitherDecode, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
@@ -99,7 +99,16 @@ import Network.Wai.Test (
  )
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
-import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldNotBe, shouldSatisfy)
+import Test.Hspec (
+  Spec,
+  describe,
+  expectationFailure,
+  it,
+  parallel,
+  shouldBe,
+  shouldNotBe,
+  shouldSatisfy,
+ )
 
 sendReq :: Wai.Application -> ByteString -> ByteString -> [Header] -> LazyByteString -> IO SResponse
 sendReq app method path hdrs body =
@@ -205,27 +214,27 @@ resolveRepoRoot = do
 
 spec :: Spec
 spec = do
-  describe "Feature.AuthFeatureSpec (AU-02, Domain.Accounts, Views.Auth boundary)" $ do
+  parallel $ describe "Feature.AuthFeatureSpec (AU-02, Domain.Accounts, Views.Auth boundary)" $ do
     it "AU-02: rejects PasswordHash and OpaqueToken under ToJSON and HasContract with custom TypeErrors" $ do
       root <- resolveRepoRoot
-      assertGhcCompileFails
-        GhcFixtureSpec
-          { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/PasswordHashToJsonFail.hs"
-          , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
-          , ghcExpectedSubstrings = ["PasswordHash values cannot be serialized via ToJSON"]
-          }
-      assertGhcCompileFails
-        GhcFixtureSpec
-          { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/PasswordHashContractFail.hs"
-          , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
-          , ghcExpectedSubstrings = ["Cannot use `PasswordHash` as a Laravel Haskell contract"]
-          }
-      assertGhcCompileFails
-        GhcFixtureSpec
-          { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/OpaqueTokenToJsonFail.hs"
-          , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
-          , ghcExpectedSubstrings = ["OpaqueToken values cannot be serialized via ToJSON"]
-          }
+      mapConcurrently_
+        assertGhcCompileFails
+        [ GhcFixtureSpec
+            { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/PasswordHashToJsonFail.hs"
+            , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
+            , ghcExpectedSubstrings = ["PasswordHash values cannot be serialized via ToJSON"]
+            }
+        , GhcFixtureSpec
+            { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/PasswordHashContractFail.hs"
+            , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
+            , ghcExpectedSubstrings = ["Cannot use `PasswordHash` as a Laravel Haskell contract"]
+            }
+        , GhcFixtureSpec
+            { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/OpaqueTokenToJsonFail.hs"
+            , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
+            , ghcExpectedSubstrings = ["OpaqueToken values cannot be serialized via ToJSON"]
+            }
+        ]
 
     it "validates Domain.Accounts smart constructors, redacts PlainPassword, and blocks open redirects" $ do
       fmap unEmailAddress (mkEmailAddress "  Ada.Lovelace@Example.TEST  ")

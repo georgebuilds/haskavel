@@ -42,7 +42,7 @@ import Models.Publishing (EntityField (..), PostRecord (..), PostRecordId, loadD
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
 import System.Timeout (timeout)
-import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
+import Test.Hspec (Spec, describe, expectationFailure, it, parallel, shouldBe, shouldSatisfy)
 
 resolveStarterDir :: IO FilePath
 resolveStarterDir = do
@@ -80,7 +80,7 @@ seedAccountAndDraftPost tenv = do
 
 spec :: Spec
 spec = do
-  describe "Feature.TransactionSpec pure and compile-fail (TX-10, TX-CF)" $ do
+  parallel $ describe "Feature.TransactionSpec pure and compile-fail (TX-10, TX-CF)" $ do
     it "TX-10: throws MissingDatabasePool when AppEnv.dbPool is Nothing" $ do
       (env, _) <- mkTestAppEnv
       res <- try @TxInfrastructureError (runAppM env (transaction (pure (Right () :: Either Text ()))))

@@ -6,18 +6,23 @@ module Laravel.Test.CompileFail (
   assertTscCompileFails,
 ) where
 
+import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
 import Data.Aeson (object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (for_)
 import Data.List (isInfixOf)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
 import System.Directory (canonicalizePath, doesFileExist)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
-import System.IO.Temp (withSystemTempDirectory)
+import System.IO (hClose, hPutStr)
+import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
+import System.IO.Unsafe (unsafePerformIO)
 import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
 import Test.Hspec (Expectation, expectationFailure)
 
@@ -74,6 +79,65 @@ findCabalProjectRoot startDir = go startDir
           let parent = takeDirectory dir
            in if parent == dir then pure startDir else go parent
 
+data ResolvedGhcEnv = ResolvedGhcEnv
+  { resolvedGhcBin :: !FilePath
+  , resolvedEnvText :: !String
+  }
+
+{-# NOINLINE ghcEnvCache #-}
+ghcEnvCache :: MVar (Map (FilePath, [String]) (Maybe ResolvedGhcEnv))
+ghcEnvCache = unsafePerformIO (newMVar Map.empty)
+
+resolveGhcEnv :: FilePath -> [String] -> IO (Maybe ResolvedGhcEnv)
+resolveGhcEnv projectRoot overlayArgs =
+  modifyMVar ghcEnvCache $ \cache ->
+    case Map.lookup cacheKey cache of
+      Just cached -> pure (cache, cached)
+      Nothing -> do
+        resolved <- probeGhcEnv projectRoot overlayArgs
+        pure (Map.insert cacheKey resolved cache, resolved)
+  where
+    cacheKey = (projectRoot, overlayArgs)
+
+probeGhcEnv :: FilePath -> [String] -> IO (Maybe ResolvedGhcEnv)
+probeGhcEnv projectRoot overlayArgs = do
+  let probeScript =
+        "GHC_BIN=$(command -v ghc) && [ -n \"$GHC_BIN\" ] && [ -n \"${GHC_ENVIRONMENT:-}\" ] && [ -f \"$GHC_ENVIRONMENT\" ] && printf '%s\\n' \"$GHC_BIN\" && cat \"$GHC_ENVIRONMENT\""
+      cabalArgs = ["exec", "-v0"] <> overlayArgs <> ["--", "sh", "-c", probeScript]
+      cp = (proc "cabal" cabalArgs) {cwd = Just projectRoot}
+  (exitCode, outStr, _) <- readCreateProcessWithExitCode cp ""
+  pure $
+    case exitCode of
+      ExitSuccess ->
+        case lines outStr of
+          (ghcBin : rest)
+            | not (null ghcBin) && not (null rest) ->
+                Just
+                  ResolvedGhcEnv
+                    { resolvedGhcBin = ghcBin
+                    , resolvedEnvText = unlines rest
+                    }
+          _ -> Nothing
+      ExitFailure _ -> Nothing
+
+runGhcCompileCheck :: FilePath -> [String] -> [String] -> IO (ExitCode, String, String)
+runGhcCompileCheck projectRoot overlayArgs ghcArgs = do
+  mResolved <- resolveGhcEnv projectRoot overlayArgs
+  case mResolved of
+    Just resolved ->
+      withSystemTempFile "lh-ghc-env" $ \envPath envHandle -> do
+        hPutStr envHandle resolved.resolvedEnvText
+        hClose envHandle
+        let cp =
+              (proc resolved.resolvedGhcBin ("-package-env" : envPath : ghcArgs))
+                { cwd = Just projectRoot
+                }
+        readCreateProcessWithExitCode cp ""
+    Nothing -> do
+      let cabalArgs = ["exec", "-v0"] <> overlayArgs <> ["--", "ghc"] <> ghcArgs
+          cp = (proc "cabal" cabalArgs) {cwd = Just projectRoot}
+      readCreateProcessWithExitCode cp ""
+
 {- | Invokes GHC with -fno-code on an isolated negative fixture and verifies non-zero exit
 plus every expected diagnostic substring.
 -}
@@ -82,19 +146,14 @@ assertGhcCompileFails spec = do
   absFixture <- canonicalizePath spec.ghcFixturePath
   projectRoot <- findCabalProjectRoot (takeDirectory absFixture)
   overlayArgs <- detectCabalOverlayArgs
-  let cabalArgs =
-        ["exec", "-v0"]
-          <> overlayArgs
-          <> [ "--"
-             , "ghc"
-             , "-fno-code"
-             , "-fno-diagnostics-show-caret"
-             ]
+  let ghcArgs =
+        [ "-fno-code"
+        , "-fno-diagnostics-show-caret"
+        ]
           <> sharedGhcExtensions
           <> spec.ghcExtraArgs
           <> [absFixture]
-      cp = (proc "cabal" cabalArgs) {cwd = Just projectRoot}
-  (exitCode, outStr, errStr) <- readCreateProcessWithExitCode cp ""
+  (exitCode, outStr, errStr) <- runGhcCompileCheck projectRoot overlayArgs ghcArgs
   let combined = T.pack (outStr <> "\n" <> errStr)
   case exitCode of
     ExitSuccess ->

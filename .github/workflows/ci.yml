@@ -18,38 +18,22 @@ jobs:
       matrix:
         os: [macos-15, ubuntu-24.04]
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install pkgconf libpq zlib openssl@3
-          echo "$(brew --prefix libpq)/bin" >> "$GITHUB_PATH"
-          echo "PKG_CONFIG_PATH=$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
-
-      - name: Install native C dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
-
-      - name: Setup GHC and Cabal via GHCup
-        uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ${{ matrix.os }}
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
-
-      - name: Cache Cabal store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle/cache
-          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
-          restore-keys: |
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+          store-cache-profile: default
+          store-cache-mode: read-write
+          save-toolchain-caches: "true"
+          restore-dist-cache: "true"
+          save-dist-cache: "true"
 
       - name: Check all six Cabal package descriptions
         run: |
@@ -63,13 +47,11 @@ jobs:
             (cd "$pkg" && cabal check)
           done
 
-      - name: Update Hackage index and build default packages with -Werror
-        run: |
-          cabal update
-          cabal build all --ghc-options="-Werror"
+      - name: Build default packages with -Werror
+        run: cabal build all
 
       - name: Setup Node 22 and install starter frontend dependencies for compile-fail checks
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -91,32 +73,26 @@ jobs:
     name: Optional drivers overlay (ubuntu-24.04)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
-
-      - name: Setup GHC and Cabal via GHCup
-        uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
-
-      - name: Cache Cabal store (drivers)
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.setup-haskell.outputs.cabal-store }}
-          key: cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze') }}
-          restore-keys: |
-            cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+          project-local-file: cabal.project.drivers.local
+          store-cache-profile: drivers
+          store-cache-mode: read-write
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "true"
 
       - name: Setup Node 22 for starter compile-fail checks
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -127,8 +103,7 @@ jobs:
 
       - name: Build and test optional drivers graph
         run: |
-          cabal update
-          cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --ghc-options="-Werror"
+          cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
           cabal test laravel-hs-driver-s3-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
       - name: Audit drivers plan.json and freeze-file version parity
@@ -162,38 +137,29 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev postgresql-client
-
-      - name: Setup GHC and Cabal via GHCup
-        uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
-
-      - name: Cache Cabal store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle/cache
-          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
-          restore-keys: |
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+          extra-apt-packages: postgresql-client
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
 
       - name: Build workspace and starter CLI with -Werror
-        run: |
-          cabal update
-          cabal build all --ghc-options="-Werror"
+        run: cabal build all
 
       - name: Setup Node 22 for starter compile-fail checks
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -203,8 +169,7 @@ jobs:
         run: npm --prefix starter ci
 
       - name: Run full PostgreSQL data, migration (M-01..M-11), and schema-drift (D-01..D-05) suites
-        run: |
-          cabal test all --test-show-details=direct
+        run: cabal test all --test-show-details=direct
 
       - name: Verify live CLI migration, status JSON, draft non-execution, and drift gate on fresh DB
         working-directory: starter
@@ -232,40 +197,31 @@ jobs:
     name: Frontend Contracts, Vue Typecheck, and Vite Build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
-
-      - uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
 
-      - name: Cache Cabal store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle/cache
-          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
-          restore-keys: |
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: starter/package-lock.json
 
       - name: Verify generated TS contracts have zero drift
-        run: |
-          cabal update
-          cabal run -v0 exe:starter-cli -- contract:generate --check
+        run: cabal run -v0 exe:starter-cli -- contract:generate --check
 
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
@@ -283,7 +239,7 @@ jobs:
     name: Fourmolu formatting check
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Fourmolu 0.17.0.0
         run: |
@@ -300,33 +256,28 @@ jobs:
     name: CLI, Scaffold, Generators, and Starter Skills
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies (Linux)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
-
-      - uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
 
-      - name: Cache Cabal store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle/cache
-          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
-          restore-keys: |
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
 
       - name: Install Fourmolu 0.17.0.0
         run: |
@@ -336,8 +287,7 @@ jobs:
 
       - name: Build CLI and run laravel-hs-cli-test
         run: |
-          cabal update
-          cabal build all --ghc-options="-Werror"
+          cabal build exe:laravel-hs test:laravel-hs-cli-test exe:starter-cli
           cabal test laravel-hs-cli-test --test-show-details=direct
 
       - name: Verify starter CLI JSON hygiene and skills
@@ -355,6 +305,21 @@ jobs:
           TMP_APP="$(mktemp -d)/smoke-blog"
           "$CLI_BIN" new "$TMP_APP" --framework-path "$REPO_ROOT" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['packageName']=='smoke-blog' and d['database']=='sqlite'"
           cd "$TMP_APP"
+          cat <<'EOF' > cabal.project.local
+          jobs: $ncpus
+          semaphore: True
+
+          package laravel-hs-core
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          package laravel-hs-inertia
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          package laravel-hs-test
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          package laravel-hs-cli
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          package smoke-blog
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          EOF
           "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['summary']['appliedCount']==0 and d['summary']['pendingCount']==5"
           test ! -f database/database.sqlite
           "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['appliedCount']==5"
@@ -378,11 +343,33 @@ jobs:
           txt = txt.replace("    Views.Posts\n", "    Http.Controllers.Comments\n    Http.Requests.StoreComment\n    Jobs.SendCommentDigest\n    Views.Posts\n", 1)
           p.write_text(txt)
           '
-          cabal build all --ghc-options="-Werror"
-          cabal test smoke-blog-test --test-show-details=direct
-          "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1"
-          "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['upToDate'] is True"
-          "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['findingCount']==0"
-          npm install --no-audit --no-fund
-          npm run typecheck
-          npm run build
+          FRONTEND_LOG="$(mktemp)"
+          (
+            set -euo pipefail
+            npm install --no-audit --no-fund --prefer-offline
+            npm run typecheck
+            npm run build
+          ) >"$FRONTEND_LOG" 2>&1 &
+          FRONTEND_PID=$!
+
+          CABAL_RC=0
+          (
+            set -euo pipefail
+            cabal build smoke-blog:libs smoke-blog:exes smoke-blog:tests
+            cabal test smoke-blog-test --test-show-details=direct
+            "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1"
+            "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['upToDate'] is True"
+            "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['findingCount']==0"
+          ) || CABAL_RC=$?
+
+          FRONTEND_RC=0
+          wait "$FRONTEND_PID" || FRONTEND_RC=$?
+          echo "::group::smoke-blog frontend (npm install, typecheck, vite build)"
+          cat "$FRONTEND_LOG"
+          echo "::endgroup::"
+          rm -f "$FRONTEND_LOG"
+
+          if [ "$CABAL_RC" -ne 0 ] || [ "$FRONTEND_RC" -ne 0 ]; then
+            echo "smoke-blog verification failed (cabal_rc=$CABAL_RC, frontend_rc=$FRONTEND_RC)" >&2
+            exit 1
+          fi
