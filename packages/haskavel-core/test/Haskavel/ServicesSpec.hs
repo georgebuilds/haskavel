@@ -3,7 +3,8 @@ module Haskavel.ServicesSpec (spec) where
 import Control.Concurrent (newEmptyMVar, putMVar, takeMVar)
 import Control.Concurrent.Async (AsyncCancelled, async, cancel, waitCatch)
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
-import Control.Exception (fromException)
+import Control.Exception (IOException, fromException, try)
+import Data.Aeson (Value (String))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
@@ -251,3 +252,42 @@ spec = describe "Haskavel.Services" $ do
     let secret = mkSecret ("top-secret-token" :: String)
     show secret `shouldBe` "<REDACTED>"
     exposeSecret secret `shouldBe` "top-secret-token"
+
+  it "L-07: logCaptureMailer rejects header injection and redacts sensitive query params in subject" $ do
+    capturedLogs <- newTVarIO ([] :: [LogEntry])
+    let capturingLogger =
+          Logger
+            { minLogLevel = LogInfo
+            , writeLog = \entry -> atomically (modifyTVar' capturedLogs (<> [entry]))
+            }
+        mailer = logCaptureMailer capturingLogger
+        poisoned =
+          MailMessage
+            { mailTo = ["victim@example.test\r\nBcc: evil@example.test"]
+            , mailFrom = Just "noreply@example.test"
+            , mailSubject = "Hi"
+            , mailHtmlBody = "<p>Hi</p>"
+            , mailTextBody = "Hi"
+            , mailIdempotencyKey = Nothing
+            }
+    res <- try @IOException (mailer.sendMail poisoned)
+    res `shouldSatisfy` (\r -> case r of Left _ -> True; Right _ -> False)
+    readTVarIO capturedLogs >>= (`shouldBe` [])
+
+    mailer.sendMail
+      MailMessage
+        { mailTo = ["ada@example.test"]
+        , mailFrom = Just "noreply@example.test"
+        , mailSubject = "Reset https://app.example.test/reset?token=secret123&keep=ok"
+        , mailHtmlBody = "<p>Reset</p>"
+        , mailTextBody = "Reset"
+        , mailIdempotencyKey = Just "key?sig=abc"
+        }
+    entries <- readTVarIO capturedLogs
+    case entries of
+      [e] -> do
+        Map.lookup "subject" e.logFields
+          `shouldBe` Just (String "Reset https://app.example.test/reset?token=<REDACTED>&keep=ok")
+        Map.lookup "idempotencyKey" e.logFields
+          `shouldBe` Just (String "key?sig=<REDACTED>")
+      other -> expectationFailure ("Expected 1 log entry, got: " <> show (length other))

@@ -176,6 +176,9 @@ for (const file of htmlFiles) {
   if (/<meta\b[^>]*name=["']keywords["']/i.test(html)) {
     errors.push(`${relFile}: must not emit <meta name="keywords">`)
   }
+  if (html.includes('src/Laravel/')) {
+    errors.push(`${relFile}: contains stale src/Laravel/ path (expected src/Haskavel/)`)
+  }
   if (
     !html.includes('analytics.georgebuilds.com/') ||
     !/setSiteId["'],\s*["']8["']/.test(html)
@@ -346,6 +349,9 @@ if (existsSync(llmsFullPath)) {
   }
   if (/\{\{\s*(?:pins|workspace|data|pkg|mod|exe|suite)\./.test(llmsFullText)) {
     errors.push('llms-full.txt: contains unresolved Vue template interpolation')
+  }
+  if (llmsFullText.includes('src/Laravel/')) {
+    errors.push('llms-full.txt: contains stale src/Laravel/ path (expected src/Haskavel/)')
   }
 }
 

@@ -32,6 +32,7 @@ import Haskavel.Data (
   batchLoadHasMany,
   constraintToConflict,
   defaultCursorParams,
+  defaultOffsetParams,
   deriveCursorSigningKey,
   getOrNotFound,
   notScope,
@@ -77,6 +78,7 @@ import Models.Publishing (
   listPostsOffset,
   loadAuthorsForPosts,
   postsByAuthorScope,
+  postsSearchTitleScope,
   postsWithMinWordBudgetScope,
   postsWithStatusScope,
   publishedPostsScope,
@@ -275,6 +277,48 @@ spec = describe "Postgres: Feature.DataLayerSpec (D1.4-01..D1.4-10)" $ do
       page3.hasNextPage `shouldBe` False
       page3.hasPrevPage `shouldBe` True
       length page3.items `shouldBe` 1
+
+      -- M-05: huge offsetPage must not overflow signed Int into negative SQL OFFSET
+      pageHuge <-
+        runAppM tenv.appEnv . transaction_ $
+          listPostsOffset
+            []
+            OffsetParams
+              { offsetPage = 1_000_000_000_000_000_000
+              , offsetPerPage = 20
+              , offsetMaxPerPage = 20
+              }
+      pageHuge.items `shouldBe` []
+      pageHuge.totalCount `shouldBe` 7
+      pageHuge.hasNextPage `shouldBe` False
+
+  it "L-09: postsSearchTitleScope escapes SQL LIKE wildcards (%, _, \\)" $
+    withIsolatedTestDb 2 $ \tenv -> do
+      Entity authorKey _ <- runAppM tenv.appEnv . transaction_ $ createOne 1 (accountFactory baseTime)
+      _ <-
+        runAppM tenv.appEnv . transaction_ $ do
+          _ <-
+            createOne
+              1
+              ( withOverride
+                  (\p -> p {postRecordTitle = "Plain Article Title"})
+                  (draftPostFactory authorKey baseTime)
+              )
+          _ <-
+            createOne
+              2
+              (withOverride (\p -> p {postRecordTitle = "100% Real Deal"}) (draftPostFactory authorKey baseTime))
+          _ <-
+            createOne
+              3
+              (withOverride (\p -> p {postRecordTitle = "snake_case_title"}) (draftPostFactory authorKey baseTime))
+          pure ()
+      pctPage <-
+        runAppM tenv.appEnv . transaction_ $ listPostsOffset [postsSearchTitleScope "%"] defaultOffsetParams
+      map (postRecordTitle . entityVal) pctPage.items `shouldBe` ["100% Real Deal"]
+      underPage <-
+        runAppM tenv.appEnv . transaction_ $ listPostsOffset [postsSearchTitleScope "_"] defaultOffsetParams
+      map (postRecordTitle . entityVal) underPage.items `shouldBe` ["snake_case_title"]
 
   it "D1.4-05: composes Esqueleto QueryScope combinators cleanly inside direct queries" $
     withIsolatedTestDb 2 $ \tenv -> do

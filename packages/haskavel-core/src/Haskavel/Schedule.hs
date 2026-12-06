@@ -34,10 +34,13 @@ module Haskavel.Schedule (
   expireStaleTaskLeasesPg,
 ) where
 
+import Control.Concurrent.Async (Async, async, cancel, poll, wait)
+import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO)
 import Control.Exception (
   Exception,
   SomeAsyncException,
   SomeException,
+  finally,
   fromException,
   mask,
   throwIO,
@@ -50,10 +53,14 @@ import Data.Aeson (Value, toJSON)
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.Char (isDigit, isSpace, ord, toLower)
+import Data.Foldable (traverse_)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Int (Int32, Int64)
 import Data.IntSet (IntSet)
 import Data.IntSet qualified as IntSet
+import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isNothing)
 import Data.Pool (Pool, destroyResource, putResource, takeResource, withResource)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -390,21 +397,93 @@ requirePgPool env =
         Nothing -> throwIO ScheduleMissingDbPool
         Just pool -> pure pool
 
+tryPgAdvisoryLock :: PG.Connection -> Int32 -> Either Int32 Text -> IO Bool
+tryPgAdvisoryLock conn classId objKey = do
+  rows <-
+    case objKey of
+      Left objId ->
+        PG.query
+          conn
+          "SELECT pg_try_advisory_lock(?::int4, ?::int4)"
+          (classId, objId) ::
+          IO [Only Bool]
+      Right keyTxt ->
+        PG.query
+          conn
+          "SELECT pg_try_advisory_lock(?::int4, hashtext(?::text))"
+          (classId, keyTxt) ::
+          IO [Only Bool]
+  pure $
+    case rows of
+      [Only True] -> True
+      _ -> False
+
+unlockPgAdvisoryLock :: PG.Connection -> Int32 -> Either Int32 Text -> IO Bool
+unlockPgAdvisoryLock conn classId objKey = do
+  rows <-
+    case objKey of
+      Left objId ->
+        PG.query
+          conn
+          "SELECT pg_advisory_unlock(?::int4, ?::int4)"
+          (classId, objId) ::
+          IO [Only Bool]
+      Right keyTxt ->
+        PG.query
+          conn
+          "SELECT pg_advisory_unlock(?::int4, hashtext(?::text))"
+          (classId, keyTxt) ::
+          IO [Only Bool]
+  pure $
+    case rows of
+      [Only True] -> True
+      _ -> False
+
+{- | Acquires and unlocks a session-level advisory lock on an already-checked-out
+PostgreSQL connection so nested locks do not check out a second pool connection.
+Marks @poisonedRef@ if unlocking fails so the outer 'withPgAdvisoryLock' destroys
+the connection via 'destroyResource' instead of returning a locked session to the pool.
+-}
+withPgAdvisoryLockOnConn ::
+  PG.Connection ->
+  IORef Bool ->
+  Int32 ->
+  Either Int32 Text ->
+  IO a ->
+  IO a ->
+  IO a
+withPgAdvisoryLockOnConn conn poisonedRef classId objKey onContended onAcquired =
+  mask $ \restore -> do
+    lockRes <- try @SomeException (tryPgAdvisoryLock conn classId objKey)
+    case lockRes of
+      Left ex -> do
+        uninterruptibleMask_ (writeIORef poisonedRef True)
+        throwIO ex
+      Right False -> restore onContended
+      Right True -> do
+        actionRes <- try @SomeException (restore onAcquired)
+        unlockRes <- uninterruptibleMask_ (try @SomeException (unlockPgAdvisoryLock conn classId objKey))
+        case unlockRes of
+          Right True -> pure ()
+          _ -> uninterruptibleMask_ (writeIORef poisonedRef True)
+        either throwIO pure actionRes
+
 {- | Checks out a dedicated PostgreSQL connection to hold a session-level two-key
-advisory lock for the duration of an action. If unlocking fails or throws, the
-connection is destroyed via 'destroyResource' so a locked session never returns
-to the pool.
+advisory lock for the duration of an action. If unlocking fails or throws, or if
+a nested lock marks @poisonedRef@, the connection is destroyed via
+'destroyResource' so a locked session never returns to the pool.
 -}
 withPgAdvisoryLock ::
   Pool SqlBackend ->
   Int32 ->
   Either Int32 Text ->
   IO a ->
-  (PG.Connection -> IO a) ->
+  (PG.Connection -> IORef Bool -> IO a) ->
   IO a
 withPgAdvisoryLock pool classId objKey onContended onAcquired =
   mask $ \restore -> do
     (backend, localPool) <- takeResource pool
+    poisonedRef <- newIORef False
     handleRes <- try @SomeException (resolveTxBackendHandle backend)
     case handleRes of
       Left ex -> do
@@ -414,7 +493,7 @@ withPgAdvisoryLock pool classId objKey onContended onAcquired =
         uninterruptibleMask_ (putResource localPool backend)
         throwIO (ScheduleSqliteDistributedUnsupported sqliteSchedulerGuardMsg)
       Right (TxPostgres conn) -> do
-        lockRes <- try @SomeException (tryLock conn)
+        lockRes <- try @SomeException (tryPgAdvisoryLock conn classId objKey)
         case lockRes of
           Left ex -> do
             uninterruptibleMask_ (destroyResource pool localPool backend)
@@ -423,55 +502,14 @@ withPgAdvisoryLock pool classId objKey onContended onAcquired =
             uninterruptibleMask_ (putResource localPool backend)
             restore onContended
           Right True -> do
-            actionRes <- try @SomeException (restore (onAcquired conn))
-            unlockRes <- uninterruptibleMask_ (try @SomeException (unlock conn))
+            actionRes <- try @SomeException (restore (onAcquired conn poisonedRef))
+            unlockRes <- uninterruptibleMask_ (try @SomeException (unlockPgAdvisoryLock conn classId objKey))
+            poisoned <- uninterruptibleMask_ (readIORef poisonedRef)
             uninterruptibleMask_ $
               case unlockRes of
-                Right True -> putResource localPool backend
+                Right True | not poisoned -> putResource localPool backend
                 _ -> destroyResource pool localPool backend
             either throwIO pure actionRes
-  where
-    tryLock :: PG.Connection -> IO Bool
-    tryLock conn = do
-      rows <-
-        case objKey of
-          Left objId ->
-            PG.query
-              conn
-              "SELECT pg_try_advisory_lock(?::int4, ?::int4)"
-              (classId, objId) ::
-              IO [Only Bool]
-          Right keyTxt ->
-            PG.query
-              conn
-              "SELECT pg_try_advisory_lock(?::int4, hashtext(?::text))"
-              (classId, keyTxt) ::
-              IO [Only Bool]
-      pure $
-        case rows of
-          [Only True] -> True
-          _ -> False
-
-    unlock :: PG.Connection -> IO Bool
-    unlock conn = do
-      rows <-
-        case objKey of
-          Left objId ->
-            PG.query
-              conn
-              "SELECT pg_advisory_unlock(?::int4, ?::int4)"
-              (classId, objId) ::
-              IO [Only Bool]
-          Right keyTxt ->
-            PG.query
-              conn
-              "SELECT pg_advisory_unlock(?::int4, hashtext(?::text))"
-              (classId, keyTxt) ::
-              IO [Only Bool]
-      pure $
-        case rows of
-          [Only True] -> True
-          _ -> False
 
 {- | Sweeps abandoned @running@ or @running_concurrent@ rows whose lease expired,
 marking them @timed_out@ so @idx_scheduled_task_run_active@ is released for
@@ -519,7 +557,15 @@ expireStaleTaskLeasesOnConn env conn now = do
   pure (fromIntegral (length expiredRows))
 
 runDueTasksOnce :: AppEnv -> ScheduleExecutionMode -> ScheduleRegistry -> IO ScheduleTickSummary
-runDueTasksOnce env mode reg =
+runDueTasksOnce env mode reg = runDueTasksOnceInternal env mode reg Nothing
+
+runDueTasksOnceInternal ::
+  AppEnv ->
+  ScheduleExecutionMode ->
+  ScheduleRegistry ->
+  Maybe (TVar [Async ()]) ->
+  IO ScheduleTickSummary
+runDueTasksOnceInternal env mode reg mBgAllowOverlapVar =
   case mode of
     ScheduleLocalDevOnly -> do
       when (env.config.appEnv == Production) $
@@ -531,7 +577,7 @@ runDueTasksOnce env mode reg =
       workerNode <- mkSchedulerWorkerNode
       let scheduledFor = floorToMinute now
           dueTasks = filter (\t -> isDueAt t.taskCron scheduledFor) (listScheduledTasks reg)
-      outcomes <- traverse (runTaskLocal env workerNode now scheduledFor) dueTasks
+      outcomes <- traverse (runTaskLocal env workerNode scheduledFor) dueTasks
       pure
         ScheduleTickSummary
           { tickEvaluatedAt = now
@@ -544,35 +590,69 @@ runDueTasksOnce env mode reg =
       now <- env.clock.nowUtc
       workerNode <- mkSchedulerWorkerNode
       let scheduledFor = floorToMinute now
-          dueTasks = filter (\t -> isDueAt t.taskCron scheduledFor) (listScheduledTasks reg)
-      withPgAdvisoryLock
-        pool
-        schedulerLeadershipLockClassId
-        (Left schedulerLeadershipLockObjId)
-        ( pure
+          indexedDueTasks =
+            zip [0 :: Int ..] (filter (\t -> isDueAt t.taskCron scheduledFor) (listScheduledTasks reg))
+          skipTasks = [(i, t) | (i, t) <- indexedDueTasks, t.taskOverlapPolicy == SkipIfRunning]
+          allowTasks = [(i, t) | (i, t) <- indexedDueTasks, t.taskOverlapPolicy == AllowOverlap]
+      leadershipRes <-
+        withPgAdvisoryLock
+          pool
+          schedulerLeadershipLockClassId
+          (Left schedulerLeadershipLockObjId)
+          (pure Nothing)
+          ( \leaderConn poisonedRef -> do
+              void (expireStaleTaskLeasesOnConn env leaderConn now)
+              skipOutcomes <-
+                traverse
+                  ( \(idx, task) -> do
+                      out <- runSkipTaskOnLeaderConn env leaderConn poisonedRef workerNode scheduledFor task
+                      pure (idx, out)
+                  )
+                  skipTasks
+              pure (Just skipOutcomes)
+          )
+      case leadershipRes of
+        Nothing ->
+          pure
             ScheduleTickSummary
               { tickEvaluatedAt = now
               , tickMode = ScheduleDistributedPostgres
               , tickAcquiredLeadership = False
               , tickOutcomes = []
               }
-        )
-        ( \leaderConn -> do
-            void (expireStaleTaskLeasesOnConn env leaderConn now)
-            outcomes <- traverse (runTaskDistributed env pool workerNode now scheduledFor) dueTasks
-            pure
-              ScheduleTickSummary
-                { tickEvaluatedAt = now
-                , tickMode = ScheduleDistributedPostgres
-                , tickAcquiredLeadership = True
-                , tickOutcomes = outcomes
-                }
-        )
+        Just skipOutcomes -> do
+          -- Execute AllowOverlap tasks after releasing schedulerLeadershipLockClassId
+          -- so long-running concurrent tasks do not block subsequent minute ticks.
+          allowOutcomes <-
+            case mBgAllowOverlapVar of
+              Nothing ->
+                traverse
+                  ( \(idx, task) -> do
+                      out <- runAllowOverlapTaskPg env pool workerNode scheduledFor task
+                      pure (idx, out)
+                  )
+                  allowTasks
+              Just bgVar ->
+                traverse
+                  ( \(idx, task) -> do
+                      out <- spawnAllowOverlapTaskPg env pool bgVar workerNode scheduledFor task
+                      pure (idx, out)
+                  )
+                  allowTasks
+          let orderedOutcomes = map snd (sortOn fst (skipOutcomes <> allowOutcomes))
+          pure
+            ScheduleTickSummary
+              { tickEvaluatedAt = now
+              , tickMode = ScheduleDistributedPostgres
+              , tickAcquiredLeadership = True
+              , tickOutcomes = orderedOutcomes
+              }
 
 runTaskLocal ::
-  AppEnv -> Text -> UTCTime -> UTCTime -> ScheduledTask -> IO ScheduleRunOutcome
-runTaskLocal env workerNode now scheduledFor task = do
+  AppEnv -> Text -> UTCTime -> ScheduledTask -> IO ScheduleRunOutcome
+runTaskLocal env workerNode scheduledFor task = do
   corrId <- mkScheduleCorrelationId
+  startedAt <- env.clock.nowUtc
   let leaseSecs = max 1 task.taskLeaseSeconds
       ctx =
         ScheduledTaskContext
@@ -580,7 +660,7 @@ runTaskLocal env workerNode now scheduledFor task = do
           , schedScheduledFor = scheduledFor
           , schedCorrelationId = corrId
           , schedWorkerNode = workerNode
-          , schedLeaseExpiresAt = addUTCTime leaseSecs now
+          , schedLeaseExpiresAt = addUTCTime leaseSecs startedAt
           }
   (status, durationMs) <- executeTaskAction env task ctx leaseSecs
   pure
@@ -592,58 +672,186 @@ runTaskLocal env workerNode now scheduledFor task = do
       , outcomeDurationMs = durationMs
       }
 
-runTaskDistributed ::
-  AppEnv -> Pool SqlBackend -> Text -> UTCTime -> UTCTime -> ScheduledTask -> IO ScheduleRunOutcome
-runTaskDistributed env pool workerNode now scheduledFor task = do
+runSkipTaskOnLeaderConn ::
+  AppEnv ->
+  PG.Connection ->
+  IORef Bool ->
+  Text ->
+  UTCTime ->
+  ScheduledTask ->
+  IO ScheduleRunOutcome
+runSkipTaskOnLeaderConn env leaderConn poisonedRef workerNode scheduledFor task = do
   corrId <- mkScheduleCorrelationId
   let leaseSecs = max 1 task.taskLeaseSeconds
-      leaseExpiresAt = addUTCTime leaseSecs now
-      ctx =
-        ScheduledTaskContext
-          { schedTaskName = task.taskName
-          , schedScheduledFor = scheduledFor
-          , schedCorrelationId = corrId
-          , schedWorkerNode = workerNode
-          , schedLeaseExpiresAt = leaseExpiresAt
-          }
-  case task.taskOverlapPolicy of
-    SkipIfRunning ->
-      withPgAdvisoryLock
-        pool
-        schedulerOverlapLockClassId
-        (Right task.taskName)
-        ( do
-            logTaskEvent env Nothing LogInfo ctx "scheduler.task.skipped_overlap" Map.empty
-            pure
-              ScheduleRunOutcome
-                { outcomeTaskName = task.taskName
-                , outcomeScheduledFor = scheduledFor
-                , outcomeCorrelationId = corrId
-                , outcomeStatus = RunSkippedOverlap
-                , outcomeDurationMs = 0
+  withPgAdvisoryLockOnConn
+    leaderConn
+    poisonedRef
+    schedulerOverlapLockClassId
+    (Right task.taskName)
+    ( do
+        startedAt <- env.clock.nowUtc
+        let skippedCtx =
+              ScheduledTaskContext
+                { schedTaskName = task.taskName
+                , schedScheduledFor = scheduledFor
+                , schedCorrelationId = corrId
+                , schedWorkerNode = workerNode
+                , schedLeaseExpiresAt = addUTCTime leaseSecs startedAt
                 }
-        )
-        ( \lockConn ->
-            claimAndExecutePg env lockConn task ctx "running" True leaseSecs
-        )
-    AllowOverlap ->
-      withResource pool $ \backend -> do
-        handle <- resolveTxBackendHandle backend
-        case handle of
-          TxSqlite -> throwIO (ScheduleSqliteDistributedUnsupported sqliteSchedulerGuardMsg)
-          TxPostgres conn ->
-            claimAndExecutePg env conn task ctx "running_concurrent" False leaseSecs
+        logTaskEvent env Nothing LogInfo skippedCtx "scheduler.task.skipped_overlap" Map.empty
+        pure
+          ScheduleRunOutcome
+            { outcomeTaskName = task.taskName
+            , outcomeScheduledFor = scheduledFor
+            , outcomeCorrelationId = corrId
+            , outcomeStatus = RunSkippedOverlap
+            , outcomeDurationMs = 0
+            }
+    )
+    (claimAndExecutePg env leaderConn workerNode scheduledFor corrId task "running" True leaseSecs)
+
+runAllowOverlapTaskPg ::
+  AppEnv -> Pool SqlBackend -> Text -> UTCTime -> ScheduledTask -> IO ScheduleRunOutcome
+runAllowOverlapTaskPg env pool workerNode scheduledFor task = do
+  corrId <- mkScheduleCorrelationId
+  let leaseSecs = max 1 task.taskLeaseSeconds
+  claimed <- claimAllowOverlapRowPg env pool workerNode scheduledFor corrId task leaseSecs
+  case claimed of
+    Left skippedOutcome -> pure skippedOutcome
+    Right (runId, ctx) -> finishAllowOverlapTaskPg env pool runId task ctx leaseSecs
+
+spawnAllowOverlapTaskPg ::
+  AppEnv ->
+  Pool SqlBackend ->
+  TVar [Async ()] ->
+  Text ->
+  UTCTime ->
+  ScheduledTask ->
+  IO ScheduleRunOutcome
+spawnAllowOverlapTaskPg env pool bgVar workerNode scheduledFor task = do
+  corrId <- mkScheduleCorrelationId
+  let leaseSecs = max 1 task.taskLeaseSeconds
+  claimed <- claimAllowOverlapRowPg env pool workerNode scheduledFor corrId task leaseSecs
+  case claimed of
+    Left skippedOutcome -> pure skippedOutcome
+    Right (runId, ctx) -> do
+      worker <-
+        async (void (finishAllowOverlapTaskPg env pool runId task ctx leaseSecs))
+      atomically (modifyTVar' bgVar (worker :))
+      pure
+        ScheduleRunOutcome
+          { outcomeTaskName = task.taskName
+          , outcomeScheduledFor = scheduledFor
+          , outcomeCorrelationId = corrId
+          , outcomeStatus = RunSucceeded
+          , outcomeDurationMs = 0
+          }
+
+claimAllowOverlapRowPg ::
+  AppEnv ->
+  Pool SqlBackend ->
+  Text ->
+  UTCTime ->
+  Text ->
+  ScheduledTask ->
+  NominalDiffTime ->
+  IO (Either ScheduleRunOutcome (Int64, ScheduledTaskContext))
+claimAllowOverlapRowPg env pool workerNode scheduledFor corrId task leaseSecs =
+  withResource pool $ \backend -> do
+    handle <- resolveTxBackendHandle backend
+    case handle of
+      TxSqlite -> throwIO (ScheduleSqliteDistributedUnsupported sqliteSchedulerGuardMsg)
+      TxPostgres conn -> do
+        startedAt <- env.clock.nowUtc
+        let ctx =
+              ScheduledTaskContext
+                { schedTaskName = task.taskName
+                , schedScheduledFor = scheduledFor
+                , schedCorrelationId = corrId
+                , schedWorkerNode = workerNode
+                , schedLeaseExpiresAt = addUTCTime leaseSecs startedAt
+                }
+        inserted <-
+          PG.query
+            conn
+            "INSERT INTO scheduled_task_run \
+            \(task_name, scheduled_for, status, worker_node, correlation_id, started_at, lease_expires_at) \
+            \VALUES (?, ?, ?, ?, ?, ?, ?) \
+            \ON CONFLICT (task_name, scheduled_for) DO NOTHING \
+            \RETURNING id"
+            ( ctx.schedTaskName
+            , ctx.schedScheduledFor
+            , "running_concurrent" :: Text
+            , ctx.schedWorkerNode
+            , ctx.schedCorrelationId
+            , startedAt
+            , ctx.schedLeaseExpiresAt
+            ) ::
+            IO [Only Int64]
+        case inserted of
+          [] -> do
+            logTaskEvent env Nothing LogInfo ctx "scheduler.task.skipped_already_ran" Map.empty
+            pure
+              ( Left
+                  ScheduleRunOutcome
+                    { outcomeTaskName = ctx.schedTaskName
+                    , outcomeScheduledFor = ctx.schedScheduledFor
+                    , outcomeCorrelationId = ctx.schedCorrelationId
+                    , outcomeStatus = RunSkippedAlreadyRan
+                    , outcomeDurationMs = 0
+                    }
+              )
+          (Only runId : _) -> pure (Right (runId, ctx))
+
+finishAllowOverlapTaskPg ::
+  AppEnv ->
+  Pool SqlBackend ->
+  Int64 ->
+  ScheduledTask ->
+  ScheduledTaskContext ->
+  NominalDiffTime ->
+  IO ScheduleRunOutcome
+finishAllowOverlapTaskPg env pool runId task ctx leaseSecs = do
+  let updateWithPool status finishedAt durationMs =
+        withResource pool $ \backend -> do
+          handle <- resolveTxBackendHandle backend
+          case handle of
+            TxSqlite -> pure ()
+            TxPostgres conn -> updateRunStatusPg conn runId status finishedAt durationMs
+  (status, durationMs) <-
+    executeTaskAction env task ctx leaseSecs
+      `onAsyncFinalize` ( \ex -> do
+                            finishedAt <- env.clock.nowUtc
+                            void $
+                              try @SomeException $
+                                updateWithPool
+                                  (RunFailed ("Cancelled: " <> T.pack (show ex)))
+                                  finishedAt
+                                  0
+                        )
+  finishedAt <- env.clock.nowUtc
+  updateWithPool status finishedAt durationMs
+  pure
+    ScheduleRunOutcome
+      { outcomeTaskName = ctx.schedTaskName
+      , outcomeScheduledFor = ctx.schedScheduledFor
+      , outcomeCorrelationId = ctx.schedCorrelationId
+      , outcomeStatus = status
+      , outcomeDurationMs = durationMs
+      }
 
 claimAndExecutePg ::
   AppEnv ->
   PG.Connection ->
+  Text ->
+  UTCTime ->
+  Text ->
   ScheduledTask ->
-  ScheduledTaskContext ->
   Text ->
   Bool ->
   NominalDiffTime ->
   IO ScheduleRunOutcome
-claimAndExecutePg env conn task ctx initialStatus checkActiveOnConflict leaseSecs = do
+claimAndExecutePg env conn workerNode scheduledFor corrId task initialStatus checkActiveOnConflict leaseSecs = do
   let insertSql =
         if checkActiveOnConflict
           then
@@ -659,6 +867,14 @@ claimAndExecutePg env conn task ctx initialStatus checkActiveOnConflict leaseSec
             \ON CONFLICT (task_name, scheduled_for) DO NOTHING \
             \RETURNING id"
   startedAt <- env.clock.nowUtc
+  let ctx =
+        ScheduledTaskContext
+          { schedTaskName = task.taskName
+          , schedScheduledFor = scheduledFor
+          , schedCorrelationId = corrId
+          , schedWorkerNode = workerNode
+          , schedLeaseExpiresAt = addUTCTime leaseSecs startedAt
+          }
   inserted <-
     PG.query
       conn
@@ -856,12 +1072,31 @@ task cleanly and releasing advisory locks before returning.
 runSchedulerLoop :: AppEnv -> NominalDiffTime -> ScheduleRegistry -> IO SchedulerLoopSummary
 runSchedulerLoop env tickSeconds reg = do
   _ <- requirePgPool env
+  bgTasksVar <- newTVarIO ([] :: [Async ()])
   let tickMicros :: Int
       tickMicros =
         let raw :: Integer
             raw = ceiling (toRational (max 0.05 tickSeconds) * 1_000_000)
          in fromInteger (max 1 (min (toInteger (maxBound :: Int)) raw))
+      pruneCompletedBg = do
+        workers <- readTVarIO bgTasksVar
+        stillRunning <-
+          fmap concat $
+            traverse
+              ( \w -> do
+                  st <- poll w
+                  pure [w | isNothing st]
+              )
+              workers
+        atomically $ modifyTVar' bgTasksVar (\cur -> stillRunning <> filter (`notElem` workers) cur)
+      drainBgTasks = do
+        workers <- readTVarIO bgTasksVar
+        drainRes <- raceWithDeadline 30 (traverse_ (try @SomeException . wait) workers)
+        case drainRes of
+          Just () -> pure ()
+          Nothing -> traverse_ cancel workers
       go !ticks !executed = do
+        pruneCompletedBg
         shutting <- isShuttingDown env.shutdown
         if shutting
           then
@@ -873,7 +1108,8 @@ runSchedulerLoop env tickSeconds reg = do
                 , loopDrainedCleanly = True
                 }
           else do
-            tickRes <- try @SomeException (runDueTasksOnce env ScheduleDistributedPostgres reg)
+            tickRes <-
+              try @SomeException (runDueTasksOnceInternal env ScheduleDistributedPostgres reg (Just bgTasksVar))
             (nextTicks, nextExecuted) <-
               case tickRes of
                 Left ex
@@ -902,7 +1138,7 @@ runSchedulerLoop env tickSeconds reg = do
                     , loopDrainedCleanly = True
                     }
               else go nextTicks nextExecuted
-  go 0 0
+  go 0 0 `finally` drainBgTasks
   where
     didExecute outcome =
       case outcome.outcomeStatus of

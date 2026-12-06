@@ -32,13 +32,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
-RUN curl --proto '=https' --tlsv1.2 -sSf https://get-ghcup.haskell.org | \
-    BOOTSTRAP_HASKELL_NONINTERACTIVE=1 \
-    BOOTSTRAP_HASKELL_GHC_VERSION="${GHC_VERSION}" \
-    BOOTSTRAP_HASKELL_CABAL_VERSION="${CABAL_VERSION}" \
-    BOOTSTRAP_HASKELL_INSTALL_NO_STACK=1 \
-    BOOTSTRAP_HASKELL_INSTALL_NO_HLS=1 \
-    sh
+ARG GHCUP_VERSION=0.1.50.2
+ARG GHCUP_SHA256_X86_64=ff6288df9758211372d8242fe830d8e6be6a8365d9406f1c9bde144b7e744143
+ARG GHCUP_SHA256_AARCH64=a8f86745eb2381ca19f4ebd17652957c2e404dad8f7bb2bdfd62feab9fcf8ddd
+
+RUN set -eu; \
+    arch="$(uname -m)"; \
+    case "${arch}" in \
+      x86_64) ghcup_arch="x86_64"; ghcup_sha="${GHCUP_SHA256_X86_64}" ;; \
+      aarch64) ghcup_arch="aarch64"; ghcup_sha="${GHCUP_SHA256_AARCH64}" ;; \
+      *) echo "Unsupported architecture: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /opt/.ghcup/bin; \
+    curl --proto '=https' --tlsv1.2 -fsSL \
+      "https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/${ghcup_arch}-linux-ghcup-${GHCUP_VERSION}" \
+      -o /opt/.ghcup/bin/ghcup; \
+    echo "${ghcup_sha}  /opt/.ghcup/bin/ghcup" | sha256sum -c -; \
+    chmod 0755 /opt/.ghcup/bin/ghcup; \
+    ghcup --no-verbose install ghc "${GHC_VERSION}" --set; \
+    ghcup --no-verbose install cabal "${CABAL_VERSION}" --set
 
 WORKDIR /build
 COPY cabal.project cabal.project.freeze cabal.project.drivers cabal.project.drivers.freeze ./

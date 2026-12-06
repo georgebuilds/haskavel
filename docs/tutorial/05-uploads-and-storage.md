@@ -13,8 +13,8 @@ Complete [Chapter 4: Policies and browser security](/tutorial/04-policies-and-se
 ## Files touched
 
 - `starter/database/migrations/0007_create_post_attachments.sql` (and `starter/database/migrations/sqlite/0007_create_post_attachments.sql`)
-- `packages/haskavel-core/src/Laravel/Services.hs` (`Storage`, `storagePutStream`, `storageGetStream`, `localDiskStorage`, `ObjectKey`)
-- `packages/haskavel-core/src/Laravel/Storage/Upload.hs` (`UploadPolicy`, `defaultAttachmentUploadPolicy`, `parseStreamingUpload`, `validateMimeAndMagic`, `generateObjectKey`, `contentDispositionAttachment`)
+- `packages/haskavel-core/src/Haskavel/Services.hs` (`Storage`, `storagePutStream`, `storageGetStream`, `localDiskStorage`, `ObjectKey`)
+- `packages/haskavel-core/src/Haskavel/Storage/Upload.hs` (`UploadPolicy`, `defaultAttachmentUploadPolicy`, `parseStreamingUpload`, `validateMimeAndMagic`, `generateObjectKey`, `contentDispositionAttachment`)
 - `starter/app/Models/Attachments.hs`, `starter/app/Policies/Attachment.hs`, `starter/app/Actions/Attachments.hs`, `starter/app/Http/Requests/Attachment.hs`, and `starter/app/Http/Controllers/Attachments.hs`
 - `starter/resources/js/components/AttachmentPanel.vue` and `starter/resources/views/partials/attachments.hamlet`
 

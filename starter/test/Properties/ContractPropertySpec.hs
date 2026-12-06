@@ -10,6 +10,7 @@ import Data.Time (Day, UTCTime (..), fromGregorian, secondsToDiffTime)
 import Domain.Posts (PostId (..), PostStatus (..), UserId (..))
 import Haskavel.Contract (
   Patch (..),
+  TsType (..),
   ValueContract (..),
   decodeContract,
   encodeContract,
@@ -21,7 +22,7 @@ import Haskavel.Contract (
   safeIntContract,
   textContract,
  )
-import Haskavel.Contract.TypeScript (normalizeDecls)
+import Haskavel.Contract.TypeScript (normalizeDecls, renderTsType)
 import Haskavel.Test (assertContractRoundTrip)
 import Http.Requests.StorePost (PostDto (..), UpdatePostInput (..), starterExtraDecls)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -111,7 +112,6 @@ genUpdatePostInput =
     <*> genSafeText
     <*> genPatch genSafeText
     <*> genPatch genDay
-    <*> genPostStatus
     <*> genInt64WithBoundaries
     <*> genInt64WithBoundaries
     <*> genPatch genSafeText
@@ -171,6 +171,14 @@ spec = describe "Properties.ContractPropertySpec (S1.3-12)" $ do
       `shouldSatisfy` either (const True) (const False)
     parseEither safeIntContract.vcDecode (Number (-9007199254740992))
       `shouldSatisfy` either (const True) (const False)
+
+  it "M-04: renderTsType emits valid ReadonlyArray<...> for nullable, nested, and union arrays" $ do
+    renderTsType (TsArray TsString) `shouldBe` "readonly string[]"
+    renderTsType (TsArray (TsNullable TsString)) `shouldBe` "ReadonlyArray<string | null>"
+    renderTsType (TsArray (TsArray TsString)) `shouldBe` "ReadonlyArray<readonly string[]>"
+    renderTsType (TsArray (TsArray (TsNullable TsNumber)))
+      `shouldBe` "ReadonlyArray<ReadonlyArray<number | null>>"
+    renderTsType (TsArray (TsNamed "Draft | Published")) `shouldBe` "ReadonlyArray<Draft | Published>"
 
   it "optField omits Nothing and rejects explicit null" $ do
     let optVc = objectContract "OptBox" (optField "note" id textContract)

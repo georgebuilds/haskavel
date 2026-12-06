@@ -6,7 +6,6 @@ export const invalidUndefinedPatch: UpdatePostInput = {
   slug: "valid-slug",
   title: "Valid title",
   subtitle: undefined,
-  status: { tag: "Draft" },
   wordBudget: "1000",
   expectedVersion: "1",
 };
@@ -15,7 +14,6 @@ export const invalidUndefinedPatch: UpdatePostInput = {
 export const invalidNumericBudget: UpdatePostInput = {
   slug: "valid-slug",
   title: "Valid title",
-  status: { tag: "Draft" },
   wordBudget: 1000,
   expectedVersion: "1",
 };

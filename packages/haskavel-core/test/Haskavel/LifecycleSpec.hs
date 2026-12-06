@@ -246,6 +246,16 @@ spec = describe "Haskavel.Core.Lifecycle (L-01..L-08)" $ do
       simpleStatus fixedResp `shouldBe` status413
       readIORef handlerRanRef >>= (`shouldBe` False)
 
+      -- Case 1b: 2^64 Content-Length must not wrap around to 0; rejects with 413
+      let overflowFixedReq =
+            defaultRequest
+              { Wai.requestHeaders = [(hContentLength, "18446744073709551616")]
+              , Wai.requestBodyLength = Wai.ChunkedBody
+              }
+      overflowResp <- runSession (request overflowFixedReq) mw
+      simpleStatus overflowResp `shouldBe` status413
+      readIORef handlerRanRef >>= (`shouldBe` False)
+
       -- Case 2: Chunked body exceeding 16 bytes (without Content-Length)
       chunksRef <- newIORef (["1234567890", "abcdefghij"] :: [ByteString])
       let nextChunk =

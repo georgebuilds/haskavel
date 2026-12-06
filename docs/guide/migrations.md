@@ -17,7 +17,7 @@ The HTTP server, `haskavel dev`, and `Haskavel.Core.App` do not run migrations, 
 | `Haskavel.Data.Migrations` | `haskavel-core` | Discovers files from every source, verifies SHA-256 history, takes the advisory lock, runs SQL with precise error locations, records dirty markers, and computes the schema fingerprint. |
 | `Haskavel.Data.SchemaCheck` | `haskavel-core` | Reads the live PostgreSQL or SQLite catalog, compares it with your Persistent `EntityDef` list, and renders draft SQL without executing it. |
 | `Haskavel.Cli.Migrate` | `haskavel-cli` | Builds the `migrate`, `migrate:status`, `migrate:check-drift`, and `migrate:draft` commands with flags, JSON output, and exit codes. |
-| `starter/database/migrations/` | `starter` | The application's reviewed SQL files (`0001` through `0007`, with SQLite companions under `sqlite/`). |
+| `starter/database/migrations/` | `starter` | The application's reviewed SQL files (`0001` through `0009`, with SQLite companions under `sqlite/`). |
 | `starter/cmd/CliMain.hs` | `starter` | Binds the starter configuration, extension registry, and `allStarterEntityDefs` to the commands. |
 
 Neither `haskavel-core` nor `haskavel-cli` depends on `starter/`. Your own application wires the same builders in the same way (see [Wiring the commands into your application](#wiring-the-commands-into-your-application)).
@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 `origin` records where each file came from, such as `directory:database/migrations` or `embedded:source-2`. History tables created by the Stage 0 spike do not have this column; `migrate` adds it with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` under the lock before it reads history, and the read-only `migrate:status` reports the default origin until then.
 
-`schema_migrations`, `job_queue`, `job_outbox`, `auth_session`, `auth_token`, and `login_attempt` are framework-owned tables. Drift checks ignore them (see `frameworkOwnedTables`).
+`schema_migrations`, `job_queue`, `job_outbox`, `auth_session`, `auth_token`, `login_attempt`, `scheduled_task_run`, `app_cache_entry`, and `rate_limit_bucket` are framework-owned tables. Drift checks ignore them (see `frameworkOwnedTables`).
 
 ## Running the commands
 
@@ -158,7 +158,7 @@ With `--json`, stdout receives exactly one JSON document followed by a newline, 
 
 ```json [migrate]
 {
-  "appliedCount": 7,
+  "appliedCount": 9,
   "appliedFiles": [
     "0001_create_accounts_and_posts.sql",
     "0002_create_job_queue.sql",
@@ -166,7 +166,9 @@ With `--json`, stdout receives exactly one JSON document followed by a newline, 
     "0004_posts_published_idx_concurrent.sql",
     "0005_create_auth_sessions_and_tokens.sql",
     "0006_add_post_slug_and_version.sql",
-    "0007_create_post_attachments.sql"
+    "0007_create_post_attachments.sql",
+    "0008_add_job_queue_correlation_and_lease_idx.sql",
+    "0009_create_scheduler_cache_and_rate_limits.sql"
   ],
   "databaseSchema": "public",
   "lockWaitMs": 1,
@@ -196,7 +198,7 @@ With `--json`, stdout receives exactly one JSON document followed by a newline, 
   "schemaFingerprint": "sha256:17bdb2b15e0b9ebb039e3c29c99f7493e2e09aeaffe425d0fc0cc18c12a0e177",
   "schemaVersion": 1,
   "summary": {
-    "appliedCount": 7,
+    "appliedCount": 9,
     "checksumMismatchCount": 0,
     "dirtyCount": 0,
     "pendingCount": 0
@@ -370,7 +372,7 @@ All sources share one version space. The runner sorts files from every directory
 | `MissingForeignKeyConstraint` | A reference field or `Foreign` declaration does not have a matching foreign key. |
 | `ForeignKeyDeleteRuleMismatch` | The foreign key exists but its `ON DELETE` rule differs from the model's `OnDeleteCascade`, `OnDeleteSetNull`, and so on. |
 
-Tables listed in `frameworkOwnedTables` (`schema_migrations`, `job_queue`, `job_outbox`, `auth_session`, `auth_token`, and `login_attempt`) are ignored. An application can ignore more tables through `extraFrameworkTables` in `MigrateCliConfig`.
+Tables listed in `frameworkOwnedTables` (`schema_migrations`, `job_queue`, `job_outbox`, `auth_session`, `auth_token`, `login_attempt`, `scheduled_task_run`, `app_cache_entry`, and `rate_limit_bucket`) are ignored. An application can ignore more tables through `extraFrameworkTables` in `MigrateCliConfig`.
 
 ## Drafting SQL from your models
 
@@ -399,7 +401,7 @@ Persistent's metadata covers less than PostgreSQL's DDL, so the draft follows fi
 
 With `--write`, the command saves the draft as a new file in the migrations directory and reports the path in `writtenPath`:
 
-- If the directory does not contain 14-digit timestamp files and `--timestamp` is not set, the file gets the next sequential number (`0008_add_post_tags.sql` after `0007`).
+- If the directory does not contain 14-digit timestamp files and `--timestamp` is not set, the file gets the next sequential number (`0010_add_post_tags.sql` after `0009`).
 - Otherwise the file gets the current UTC time as `YYYYMMDDHHMMSS_<slug>.sql`, moved past the newest existing timestamp if necessary so it always sorts last.
 - The command refuses to overwrite an existing file, and it also refuses when a migration with the same slug already exists in the directory. Both cases exit `1` with `MigrationFileExists`.
 - When the schema already matches the models, nothing is written and `writtenPath` is `null`.
@@ -470,4 +472,4 @@ cabal test application-test --test-show-details=direct --test-option='--match=Po
 
 Every PostgreSQL-dependent group has `Postgres` in its name, so `--test-option='--skip=Postgres'` runs the remaining suites without a database.
 
-In CI, the `postgres-integration` job runs `cabal test all` against a `postgres:16` service container and then checks the CLI on a fresh database: `migrate:draft` proposes changes without creating tables, `migrate` applies seven files (`0001..0007`), `migrate:status` reports seven applied and zero pending, `migrate:check-drift` reports zero findings, `migrate:draft` reports `hasChanges: false`, and an unmapped canary table makes `migrate:check-drift` exit `4`. Add the same `migrate:check-drift --json` step to your own pipeline to block pull requests whose models and migrations disagree.
+In CI, the `postgres-integration` job runs `cabal test all` against a `postgres:16` service container and then checks the CLI on a fresh database: `migrate:draft` proposes changes without creating tables, `migrate` applies nine files (`0001..0009`), `migrate:status` reports nine applied and zero pending, `migrate:check-drift` reports zero findings, `migrate:draft` reports `hasChanges: false`, and an unmapped canary table makes `migrate:check-drift` exit `4`. Add the same `migrate:check-drift --json` step to your own pipeline to block pull requests whose models and migrations disagree.

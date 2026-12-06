@@ -391,16 +391,23 @@ paginateOffset params extraFilter orderFn = do
   let safeMax = max 1 params.offsetMaxPerPage
       safePerPage = max 1 (min safeMax params.offsetPerPage)
       safePage = max 1 params.offsetPage
-      offsetVal = fromIntegral ((safePage - 1) * safePerPage) :: Int64
+      rawOffset :: Integer
+      rawOffset = toInteger (safePage - 1) * toInteger safePerPage
+      offsetVal :: Int64
+      offsetVal = fromIntegral (min (toInteger (maxBound :: Int64)) (max 0 rawOffset))
   mCount <- runSql . selectOne $ do
     row <- from $ table @r
     extraFilter row
     pure (countRows :: SqlExpr (Value Int64))
   let total = maybe 0 unValue mCount
+      pages :: Int
       pages =
         if total <= 0
           then 0
-          else fromIntegral ((total + fromIntegral safePerPage - 1) `div` fromIntegral safePerPage)
+          else
+            let rawPages :: Integer
+                rawPages = (toInteger total + toInteger safePerPage - 1) `div` toInteger safePerPage
+             in fromIntegral (min (toInteger (maxBound :: Int)) rawPages)
   pageItems <- runSqlStrictList . select $ do
     row <- from $ table @r
     extraFilter row

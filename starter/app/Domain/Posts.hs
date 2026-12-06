@@ -403,7 +403,6 @@ data ValidatedPostPatch = ValidatedPostPatch
   , validTitle :: !PostTitle
   , validSubtitle :: !(Patch PostSubtitle)
   , validEmbargoDate :: !(Patch Day)
-  , validStatus :: !PostStatus
   , validWordBudget :: !WordBudget
   , validExpectedVersion :: !ExpectedVersion
   , validBody :: !(Patch Text)

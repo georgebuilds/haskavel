@@ -298,11 +298,20 @@ withMaxRequestBody maxBytes app req respond =
 
 checkDeclaredBodyLength :: Wai.Request -> Maybe Int64
 checkDeclaredBodyLength r =
-  case lookup hContentLength (Wai.requestHeaders r) >>= readMaybe @Int64 . BS8.unpack of
-    Just n -> Just n
-    Nothing ->
+  case lookup hContentLength (Wai.requestHeaders r) of
+    Just rawHeader ->
+      case readMaybe @Integer (BS8.unpack rawHeader) of
+        Just n
+          | n < 0 -> fallbackKnownLength
+          | n > toInteger (maxBound :: Int64) -> Just maxBound
+          | otherwise -> Just (fromIntegral n)
+        Nothing -> fallbackKnownLength
+    Nothing -> fallbackKnownLength
+  where
+    fallbackKnownLength =
       case Wai.requestBodyLength r of
-        Wai.KnownLength w -> Just (fromIntegral w)
+        Wai.KnownLength w ->
+          Just (fromIntegral (min (toInteger (maxBound :: Int64)) (toInteger w)))
         Wai.ChunkedBody -> Nothing
 
 readBoundedChunks :: Int64 -> IO ByteString -> IO (Maybe [ByteString])

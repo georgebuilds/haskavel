@@ -14,7 +14,6 @@ data UpdatePostInput = UpdatePostInput
   { title :: !Text
   , subtitle :: !(Patch Text)
   , embargoDate :: !(Patch Day)
-  , status :: !PostStatus
   , wordBudget :: !Int64
   }
   deriving stock (Eq, Show)
@@ -27,7 +26,6 @@ instance HasContract UpdatePostInput where
         <$> reqField "title" (.title) textContract
         <*> patchField "subtitle" (.subtitle) textContract
         <*> patchField "embargoDate" (.embargoDate) isoDateContract
-        <*> reqField "status" (.status) postStatusContract
         <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
 ```
 
@@ -42,7 +40,6 @@ export interface UpdatePostInput {
   readonly title: string;
   readonly subtitle?: string | null;
   readonly embargoDate?: IsoDate | null;
-  readonly status: PostStatus;
   readonly wordBudget: DecimalIntString;
 }
 ```

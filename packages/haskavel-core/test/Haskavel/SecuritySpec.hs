@@ -9,7 +9,7 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Haskavel.Config (AppEnvMode (..), CoreConfig (..), defaultCoreConfig)
+import Haskavel.Config (AppEnvMode (..), CoreConfig (..), ServerConfig (..), defaultCoreConfig)
 import Haskavel.Config.Secret (mkDatabaseUrl, mkSecret)
 import Haskavel.Services (LogEntry (..), LogLevel (..), Logger (..), systemClock)
 import Haskavel.Web.Security (
@@ -21,6 +21,7 @@ import Haskavel.Web.Security (
   ProxyResolution (..),
   SecretAuditConfig (..),
   SecretLeakFinding (..),
+  SecurityHeadersConfig (..),
   assertNoSecretLeak,
   defaultBrowserSecurityConfig,
   defaultSecretAuditConfig,
@@ -29,6 +30,7 @@ import Haskavel.Web.Security (
   extractMultipartCsrfToken,
   extractUrlEncodedCsrfToken,
   ipMatchesCidr,
+  isRequestSessionAuthenticated,
   parseCidr,
   parseTrustedProxyCidrs,
   resolveProxyContext,
@@ -43,9 +45,12 @@ import Haskavel.Web.Session (
   SessionStore (..),
   defaultSessionConfig,
   newInMemorySessionStore,
+  resolveSessionLazy,
+  rotateHandleSession,
   sessionCookieName,
   sessionSetCookieHeaders,
   signSessionToken,
+  withRequestSessionMemoization,
  )
 import Network.HTTP.Types (
   hContentLength,
@@ -629,3 +634,143 @@ spec = describe "Haskavel.Web.Security (S-02..S-08, R-01)" $ do
           app
       simpleStatus rGood `shouldBe` status200
       simpleBody rGood `shouldBe` LBS.fromStrict (TE.encodeUtf8 rec.csrfToken)
+
+  it
+    "L-06: matches multipart _token only on exact Content-Disposition name boundaries and bounds form buffering"
+    $ do
+      let boundary = "----SpecBoundary123"
+          multipartBody =
+            BS.concat
+              [ "------SpecBoundary123\r\n"
+              , "Content-Disposition: form-data; name=_token_extra\r\n\r\n"
+              , "wrong-prefix-token\r\n"
+              , "------SpecBoundary123\r\n"
+              , "Content-Disposition: form-data; name=\"_token\"\r\n\r\n"
+              , "real-csrf-token\r\n"
+              , "------SpecBoundary123--\r\n"
+              ]
+      extractMultipartCsrfToken boundary multipartBody `shouldBe` Just "real-csrf-token"
+
+      let prefixOnlyBody =
+            BS.concat
+              [ "------SpecBoundary123\r\n"
+              , "Content-Disposition: form-data; name=_token_extra\r\n\r\n"
+              , "wrong-prefix-token\r\n"
+              , "------SpecBoundary123--\r\n"
+              ]
+      extractMultipartCsrfToken boundary prefixOnlyBody `shouldBe` Nothing
+
+      -- Standalone verifyBrowserCsrfMiddleware rejects oversized URL-encoded body with 413
+      store <- newInMemorySessionStore systemClock defaultSessionConfig
+      let secKey = mkSecret "csrf-bodycap-spec-secret-key-at-least-32-bytes-long!"
+          cfg =
+            defaultCoreConfig
+              { sessionSecret = secKey
+              , server = defaultCoreConfig.server {maxRequestBodyBytes = 32}
+              }
+          noopLog = Logger {minLogLevel = LogError, writeLog = \_ -> pure ()}
+      (sid, _rec) <- store.createSession Nothing Nothing Nothing
+      let cookieHdr = sessionCookieName <> "=" <> signSessionToken secKey sid
+          secCfg = defaultBrowserSecurityConfig cfg [] store noopLog (const (pure False))
+          app = verifyBrowserCsrfMiddleware secCfg (\_ respond -> respond (Wai.responseLBS status200 [] "ok"))
+      rBig <-
+        runSession
+          ( srequest
+              SRequest
+                { simpleRequest =
+                    (setPath defaultRequest "/posts")
+                      { Wai.requestMethod = methodPost
+                      , Wai.requestHeaders =
+                          [ (hCookie, cookieHdr)
+                          , (hOrigin, "http://127.0.0.1:3000")
+                          , (hContentType, "application/x-www-form-urlencoded")
+                          ]
+                      }
+                , simpleRequestBody = LBS.fromStrict ("_token=" <> BS.replicate 64 0x61)
+                }
+          )
+          app
+      simpleStatus rBig `shouldBe` toEnum 413
+
+  it
+    "L-01: memoizes session lookup across middleware layers and adds HSTS and post-login Cache-Control"
+    $ do
+      baseStore <- newInMemorySessionStore systemClock defaultSessionConfig
+      loadCountRef <- newIORef (0 :: Int)
+      let countingStore =
+            baseStore
+              { loadSession = \sid -> do
+                  n <- readIORef loadCountRef
+                  writeIORef loadCountRef (n + 1)
+                  baseStore.loadSession sid
+              }
+          secKey = mkSecret "memo-session-spec-secret-key-at-least-32-bytes-long!"
+          cfg = defaultCoreConfig {sessionSecret = secKey}
+          noopLog = Logger {minLogLevel = LogError, writeLog = \_ -> pure ()}
+      (sid, rec) <- countingStore.createSession (Just 42) Nothing Nothing
+      let cookieHdr = sessionCookieName <> "=" <> signSessionToken secKey sid
+          secCfg =
+            ( defaultBrowserSecurityConfig
+                cfg
+                []
+                countingStore
+                noopLog
+                (isRequestSessionAuthenticated cfg countingStore)
+            )
+              { securityHeaders =
+                  defaultSecurityHeadersConfig
+                    { strictTransportSecurity = Just "max-age=31536000; includeSubDomains"
+                    }
+              }
+          handlerApp req respond = do
+            (sh, _) <- resolveSessionLazy countingStore secKey defaultSessionConfig Nothing req
+            _ <- pure sh
+            respond (Wai.responseLBS status200 [(hContentType, "text/html; charset=utf-8")] "<p>ok</p>")
+          stack =
+            withRequestSessionMemoization
+              . withSecurityHeaders secCfg.securityHeaders secCfg.isRequestAuthed
+              . verifyBrowserCsrfMiddleware secCfg
+              $ handlerApp
+      resp <-
+        runSession
+          ( srequest
+              SRequest
+                { simpleRequest =
+                    (setPath defaultRequest "/posts")
+                      { Wai.requestMethod = methodPost
+                      , Wai.requestHeaders =
+                          [ (hCookie, cookieHdr)
+                          , (hOrigin, "http://127.0.0.1:3000")
+                          , ("X-CSRF-Token", TE.encodeUtf8 rec.csrfToken)
+                          ]
+                      }
+                , simpleRequestBody = ""
+                }
+          )
+          stack
+      simpleStatus resp `shouldBe` status200
+      lookup "Strict-Transport-Security" (simpleHeaders resp)
+        `shouldBe` Just "max-age=31536000; includeSubDomains"
+      lookup "Cache-Control" (simpleHeaders resp) `shouldBe` Just "no-store, private"
+      -- CSRF + resolveSessionLazy + isRequestSessionAuthenticated share 1 store.loadSession call
+      readIORef loadCountRef >>= (`shouldBe` 1)
+
+      -- Direct login redirect (Set-Cookie + rotateHandleSession) receives Cache-Control: no-store, private
+      let loginHandler req respond = do
+            (sh, _) <- resolveSessionLazy countingStore secKey defaultSessionConfig Nothing req
+            _ <- rotateHandleSession sh (Just 99)
+            respond
+              ( Wai.responseLBS
+                  (toEnum 303)
+                  [("Set-Cookie", sessionCookieName <> "=new-token; Path=/; HttpOnly")]
+                  ""
+              )
+          loginStack =
+            withRequestSessionMemoization
+              . withSecurityHeaders defaultSecurityHeadersConfig (isRequestSessionAuthenticated cfg countingStore)
+              $ loginHandler
+      loginResp <-
+        runSession
+          (srequest SRequest {simpleRequest = setPath defaultRequest "/login", simpleRequestBody = ""})
+          loginStack
+      lookup "Cache-Control" (simpleHeaders loginResp) `shouldBe` Just "no-store, private"

@@ -10,6 +10,7 @@ import Haskavel.Auth.Throttle (
   ThrottleDecision (..),
   emailIpThrottleKey,
   inMemoryLoginThrottle,
+  inMemoryLoginThrottleBounded,
   ipThrottleKey,
  )
 import Haskavel.Services (Clock (..))
@@ -63,3 +64,21 @@ spec = describe "Haskavel.Auth.Throttle (AU-12 unit)" $ do
     replicateM_ 3 (throttle.recordLoginAttempt "ada@example.test" (Just "10.0.0.2") False)
     throttle.clearLoginFailures "ada@example.test" (Just "10.0.0.2")
     throttle.checkLoginThrottle "ada@example.test" (Just "10.0.0.2") >>= (`shouldBe` ThrottleAllowed)
+
+  it
+    "M-08: bounds inMemoryLoginThrottleBounded map size by sweeping expired and evicting stalest buckets"
+    $ do
+      let t0 = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 100)
+      clockVar <- newTVarIO t0
+      let clk = Clock {nowUtc = readTVarIO clockVar, monotonicNsec = pure 0}
+          advance secs = atomically (modifyTVar' clockVar (addUTCTime secs))
+          cfg = ThrottleConfig {maxEmailIpAttempts = 1, maxIpAttempts = 10, windowSeconds = 600}
+      throttle <- inMemoryLoginThrottleBounded clk cfg 2
+      -- Fail user1 at t=0 (creates ek1 + ik1 -> 2 entries)
+      throttle.recordLoginAttempt "u1@example.test" (Just "10.0.0.1") False
+      advance 10
+      -- Fail user2 at t=10 -> evicts stalest buckets from u1 so map never exceeds capacity 2
+      throttle.recordLoginAttempt "u2@example.test" (Just "10.0.0.2") False
+      throttle.checkLoginThrottle "u1@example.test" (Just "10.0.0.1") >>= (`shouldBe` ThrottleAllowed)
+      throttle.checkLoginThrottle "u2@example.test" (Just "10.0.0.2")
+        >>= (`shouldSatisfy` (\d -> case d of ThrottleBlocked _ -> True; ThrottleAllowed -> False))

@@ -12,8 +12,8 @@ Complete [Chapter 6: Typed mail and dev capture](/tutorial/06-typed-mail-and-cap
 
 ## Files touched
 
-- `packages/haskavel-test/src/Laravel/Test/Database.hs` (`withRollbackTxTest`, `withIsolatedDbTest`, `assertMaxQueries`, `assertQueryCount`)
-- `packages/haskavel-test/src/Laravel/Test/Mail.hs` and `packages/haskavel-test/src/Laravel/Test.hs` (`mkTestAppEnv`, `InMemoryStorage`, `FakeClock`, `CapturingLogger`)
+- `packages/haskavel-test/src/Haskavel/Test/Database.hs` (`withRollbackTxTest`, `withIsolatedDbTest`, `assertMaxQueries`, `assertQueryCount`)
+- `packages/haskavel-test/src/Haskavel/Test/Mail.hs` and `packages/haskavel-test/src/Haskavel/Test.hs` (`mkTestAppEnv`, `InMemoryStorage`, `FakeClock`, `CapturingLogger`)
 - `starter/test/Main.hs` and `starter/test/Fixtures/CompileFail/*`
 - `starter/package.json` (`npm run typecheck`, `npm run build`)
 

@@ -13,10 +13,10 @@ Complete [Chapter 1: Setup and migrations](/tutorial/01-setup-and-migrations) fi
 ## Files touched
 
 - `starter/database/migrations/0005_create_auth_sessions_and_tokens.sql` (and `starter/database/migrations/sqlite/0005_create_auth_sessions_and_tokens.sql`)
-- `packages/haskavel-core/src/Laravel/Auth/Password.hs` (`Haskavel.Auth.Password`)
-- `packages/haskavel-core/src/Laravel/Auth/Tokens.hs` (`Haskavel.Auth.Tokens`)
-- `packages/haskavel-core/src/Laravel/Auth/Throttle.hs` (`Haskavel.Auth.Throttle`)
-- `packages/haskavel-core/src/Laravel/Web/Session.hs` (`postgresSessionStore`, `newInMemorySessionStore`)
+- `packages/haskavel-core/src/Haskavel/Auth/Password.hs` (`Haskavel.Auth.Password`)
+- `packages/haskavel-core/src/Haskavel/Auth/Tokens.hs` (`Haskavel.Auth.Tokens`)
+- `packages/haskavel-core/src/Haskavel/Auth/Throttle.hs` (`Haskavel.Auth.Throttle`)
+- `packages/haskavel-core/src/Haskavel/Web/Session.hs` (`postgresSessionStore`, `newInMemorySessionStore`)
 - `starter/app/Domain/Accounts.hs`, `starter/app/Models/Accounts.hs`, `starter/app/Http/Requests/Auth.hs`, and `starter/app/Http/Controllers/Auth.hs`
 - `starter/resources/js/pages/Auth/{Login,Register,ForgotPassword,ResetPassword,VerifyEmail}.vue` and `starter/resources/views/auth/*.hamlet`
 

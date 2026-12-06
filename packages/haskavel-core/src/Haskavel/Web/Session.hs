@@ -41,6 +41,9 @@ module Haskavel.Web.Session (
   sessionSetCookieHeadersWithMaxAge,
   sessionSetCookieHeadersFromHandle,
   sessionSetCookieHeadersIfMaterialized,
+  withRequestSessionMemoization,
+  loadRequestSessionMemoized,
+  lookupRequestPostAuthState,
 ) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, stateTVar)
@@ -81,6 +84,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime, secondsToDiffTime)
+import Data.Vault.Lazy qualified as Vault
 import Database.Persist.Sql (
   Single (..),
   SqlBackend,
@@ -99,6 +103,7 @@ import Haskavel.Services (Clock (..))
 import Network.HTTP.Types (Header, hCookie, hUserAgent)
 import Network.HTTP.Types.URI (urlDecode)
 import Network.Wai qualified as Wai
+import System.IO.Unsafe (unsafePerformIO)
 import Web.Cookie (
   defaultSetCookie,
   parseCookies,
@@ -226,6 +231,73 @@ data ActiveSessionState = ActiveSessionState
   }
   deriving stock (Eq, Show)
 
+data RequestSessionCache = RequestSessionCache
+  { cachedInitialLookup :: !(IORef (Maybe (Maybe (SessionId, SessionRecord))))
+  , cachedPostAuthState :: !(IORef (Maybe Bool))
+  }
+
+{-# NOINLINE requestSessionCacheKey #-}
+requestSessionCacheKey :: Vault.Key RequestSessionCache
+requestSessionCacheKey = unsafePerformIO Vault.newKey
+
+{- | Installs a per-request session lookup cache into 'Wai.vault' so rate
+limiting, CSRF verification, request context creation, and security headers
+share a single session-store lookup per request without serving stale state
+after rotation or revocation.
+-}
+withRequestSessionMemoization :: Wai.Middleware
+withRequestSessionMemoization app req respond =
+  case Vault.lookup requestSessionCacheKey (Wai.vault req) of
+    Just _ -> app req respond
+    Nothing -> do
+      initRef <- newIORef Nothing
+      authRef <- newIORef Nothing
+      let cache =
+            RequestSessionCache
+              { cachedInitialLookup = initRef
+              , cachedPostAuthState = authRef
+              }
+          req' = req {Wai.vault = Vault.insert requestSessionCacheKey cache (Wai.vault req)}
+      app req' respond
+
+-- | Loads the signed request session at most once per request when 'withRequestSessionMemoization' is mounted.
+loadRequestSessionMemoized ::
+  SessionStore ->
+  Secret ByteString ->
+  Wai.Request ->
+  IO (Maybe (SessionId, SessionRecord))
+loadRequestSessionMemoized store secretKey req =
+  case Vault.lookup requestSessionCacheKey (Wai.vault req) of
+    Just cache -> do
+      cached <- readIORef cache.cachedInitialLookup
+      case cached of
+        Just res -> pure res
+        Nothing -> do
+          res <- loadFresh
+          writeIORef cache.cachedInitialLookup (Just res)
+          pure res
+    Nothing -> loadFresh
+  where
+    loadFresh = do
+      let cookies = maybe [] parseCookies (lookup hCookie (Wai.requestHeaders req))
+          mSid = lookup sessionCookieName cookies >>= verifySessionToken secretKey
+      case mSid of
+        Nothing -> pure Nothing
+        Just sid -> fmap (sid,) <$> store.loadSession sid
+
+-- | Reads the post-handler authentication state recorded by 'SessionHandle' mutations in this request.
+lookupRequestPostAuthState :: Wai.Request -> IO (Maybe Bool)
+lookupRequestPostAuthState req =
+  case Vault.lookup requestSessionCacheKey (Wai.vault req) of
+    Nothing -> pure Nothing
+    Just cache -> readIORef cache.cachedPostAuthState
+
+recordRequestSessionMutation :: Maybe RequestSessionCache -> Bool -> IO ()
+recordRequestSessionMutation Nothing _ = pure ()
+recordRequestSessionMutation (Just cache) isAuthed = do
+  writeIORef cache.cachedInitialLookup Nothing
+  writeIORef cache.cachedPostAuthState (Just isAuthed)
+
 data SessionHandle = SessionHandle
   { activeStateRef :: !(IORef ActiveSessionState)
   , store :: !SessionStore
@@ -234,6 +306,7 @@ data SessionHandle = SessionHandle
   , requestIp :: !(Maybe Text)
   , requestUserAgent :: !(Maybe Text)
   , sessionConfig :: !SessionConfig
+  , requestCache :: !(Maybe RequestSessionCache)
   }
 
 sessionCookieName, xsrfCookieName :: ByteString
@@ -859,16 +932,16 @@ resolveOrInitSession ::
   IO (SessionHandle, Text)
 resolveOrInitSession store secretKey cfg mClientIp req = do
   let hdrs = Wai.requestHeaders req
-      cookies = maybe [] parseCookies (lookup hCookie hdrs)
-      mSid = lookup sessionCookieName cookies >>= verifySessionToken secretKey
       mBag = lookup "X-Inertia-Error-Bag" hdrs >>= sanitizeErrorBag . TE.decodeUtf8Lenient
       mUa = fmap (T.take 512 . TE.decodeUtf8Lenient) (lookup hUserAgent hdrs)
-  existing <- case mSid of
-    Nothing -> pure Nothing
-    Just sid -> fmap (sid,) <$> store.loadSession sid
+      mCache = Vault.lookup requestSessionCacheKey (Wai.vault req)
+  existing <- loadRequestSessionMemoized store secretKey req
   (activeSid, rec) <- case existing of
     Just pair -> pure pair
     Nothing -> store.createSession Nothing mClientIp mUa
+  case mCache of
+    Just cache -> writeIORef cache.cachedPostAuthState (Just (maybe False (const True) rec.accountId))
+    Nothing -> pure ()
   stateRef <-
     newIORef
       ActiveSessionState
@@ -887,6 +960,7 @@ resolveOrInitSession store secretKey cfg mClientIp req = do
           , requestIp = mClientIp
           , requestUserAgent = mUa
           , sessionConfig = cfg
+          , requestCache = mCache
           }
   pure (handle, rec.csrfToken)
 
@@ -903,13 +977,10 @@ resolveSessionLazy ::
   IO (SessionHandle, Text)
 resolveSessionLazy store secretKey cfg mClientIp req = do
   let hdrs = Wai.requestHeaders req
-      cookies = maybe [] parseCookies (lookup hCookie hdrs)
-      mSid = lookup sessionCookieName cookies >>= verifySessionToken secretKey
       mBag = lookup "X-Inertia-Error-Bag" hdrs >>= sanitizeErrorBag . TE.decodeUtf8Lenient
       mUa = fmap (T.take 512 . TE.decodeUtf8Lenient) (lookup hUserAgent hdrs)
-  existing <- case mSid of
-    Nothing -> pure Nothing
-    Just sid -> fmap (sid,) <$> store.loadSession sid
+      mCache = Vault.lookup requestSessionCacheKey (Wai.vault req)
+  existing <- loadRequestSessionMemoized store secretKey req
   let initState =
         case existing of
           Just (activeSid, rec) ->
@@ -928,6 +999,9 @@ resolveSessionLazy store secretKey cfg mClientIp req = do
               , activeRevoked = False
               , activeMaterialized = False
               }
+  case mCache of
+    Just cache -> writeIORef cache.cachedPostAuthState (Just (maybe False (const True) initState.activeAccountId))
+    Nothing -> pure ()
   stateRef <- newIORef initState
   let handle =
         SessionHandle
@@ -938,6 +1012,7 @@ resolveSessionLazy store secretKey cfg mClientIp req = do
           , requestIp = mClientIp
           , requestUserAgent = mUa
           , sessionConfig = cfg
+          , requestCache = mCache
           }
   pure (handle, initState.activeCsrfToken)
 
@@ -981,6 +1056,7 @@ rotateHandleSession sh mAcct = do
           , activeMaterialized = True
           }
   writeIORef sh.activeStateRef nextState
+  recordRequestSessionMutation sh.requestCache (maybe False (const True) nextState.activeAccountId)
   pure nextState
 
 bindHandleAccount :: SessionHandle -> Int64 -> IO ()
@@ -988,6 +1064,7 @@ bindHandleAccount sh acctId = do
   st <- ensureSessionMaterialized sh
   sh.store.bindAccount st.activeSessionId acctId
   writeIORef sh.activeStateRef st {activeAccountId = Just acctId}
+  recordRequestSessionMutation sh.requestCache True
 
 revokeHandleSession :: SessionHandle -> IO ()
 revokeHandleSession sh = do
@@ -995,6 +1072,7 @@ revokeHandleSession sh = do
   when st.activeMaterialized $
     sh.store.revokeSession st.activeSessionId
   writeIORef sh.activeStateRef st {activeAccountId = Nothing, activeRevoked = True}
+  recordRequestSessionMutation sh.requestCache False
 
 revokeAccountSessionsFromHandle :: SessionHandle -> Int64 -> Maybe SessionId -> IO Int64
 revokeAccountSessionsFromHandle sh acctId mKeepSid =

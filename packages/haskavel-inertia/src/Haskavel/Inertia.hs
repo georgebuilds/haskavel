@@ -60,6 +60,7 @@ import GHC.Generics (C, D, Generic (..), K1 (..), M1 (..), S, (:*:) (..))
 import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
 import Haskavel.Auth (Principal)
 import Haskavel.Auth.Policy (Access)
+import Haskavel.Config (AppEnvMode (..))
 import Haskavel.Contract (
   HasContract,
   TsDecl,
@@ -159,7 +160,8 @@ redirectSeeOther :: Applicative m => Text -> m BrowserAction
 redirectSeeOther = pure . RedirectSeeOther
 
 data InertiaRuntime = InertiaRuntime
-  { assetVersion :: !Text
+  { appEnvMode :: !AppEnvMode
+  , assetVersion :: !Text
   , sessionHandle :: !SessionHandle
   , csrfToken :: !Text
   , principal :: !(Maybe Principal)
@@ -533,14 +535,18 @@ serveBrowserForm rt req handlerFn =
               else rawBody
       case decodeContract @req effectiveBody of
         Left err ->
-          if isInertiaRequest (Wai.requestHeaders replayReq)
-            then liftIO (renderInertiaError rt replayReq status422 (T.pack err))
-            else
-              pure $
-                Wai.responseLBS
-                  status422
-                  [(hContentType, "application/json; charset=utf-8")]
-                  (Aeson.encode (object ["error" .= T.pack err]))
+          let errMsg =
+                if rt.appEnvMode == Production
+                  then "Invalid request payload."
+                  else T.pack err
+           in if isInertiaRequest (Wai.requestHeaders replayReq)
+                then liftIO (renderInertiaError rt replayReq status422 errMsg)
+                else
+                  pure $
+                    Wai.responseLBS
+                      status422
+                      [(hContentType, "application/json; charset=utf-8")]
+                      (Aeson.encode (object ["error" .= errMsg]))
         Right decoded -> do
           RedirectSeeOther loc <- handlerFn decoded
           cookieHdrs <- liftIO (rtCookiesIO rt)

@@ -45,6 +45,7 @@ import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
+import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Map.Strict (Map)
@@ -211,7 +212,8 @@ checkAssetVersionConflict serverVersion req cookieHdrs =
   let method = Wai.requestMethod req
       isReadMethod = method == methodGet || method == methodHead
       hdrs = Wai.requestHeaders req
-      rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
+      safePathBytes = "/" <> BS8.dropWhile (== '/') (Wai.rawPathInfo req)
+      rawUrlBytes = safePathBytes <> Wai.rawQueryString req
    in if isReadMethod && isInertiaRequest hdrs && isAssetVersionMismatch serverVersion hdrs
         then
           Just $

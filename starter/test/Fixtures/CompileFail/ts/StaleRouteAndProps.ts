@@ -14,7 +14,6 @@ export const undefinedSubtitlePatch: UpdatePostInput = {
   slug: "broken-patch",
   title: "Broken patch",
   subtitle: undefined,
-  status: { tag: "Draft" },
   wordBudget: "100",
   expectedVersion: "1",
 };

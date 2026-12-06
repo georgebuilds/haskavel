@@ -142,7 +142,7 @@ data PostsWebRoutes mode = PostsWebRoutes
   , destroy :: mode :- Access 'VerifiedAccess :> Capture "post" PostId :> BrowserDelete
   , attachmentsStore ::
       mode
-        :- Access 'AuthenticatedAccess
+        :- Access 'VerifiedAccess
           :> Capture "post" PostId
           :> "attachments"
           :> BrowserMultipartPost
@@ -156,7 +156,7 @@ data PostsWebRoutes mode = PostsWebRoutes
           :> StreamDownload
   , attachmentsDestroy ::
       mode
-        :- Access 'AuthenticatedAccess
+        :- Access 'VerifiedAccess
           :> Capture "post" PostId
           :> "attachments"
           :> Capture "attachment" AttachmentId
@@ -184,13 +184,13 @@ data HtmlPostsWebRoutes mode = HtmlPostsWebRoutes
           :> Post '[HTML] HtmlResponse
   , attachmentsStore ::
       mode
-        :- Access 'AuthenticatedAccess
+        :- Access 'VerifiedAccess
           :> Capture "post" PostId
           :> "attachments"
           :> Post '[HTML] HtmlResponse
   , attachmentsDestroy ::
       mode
-        :- Access 'AuthenticatedAccess
+        :- Access 'VerifiedAccess
           :> Capture "post" PostId
           :> "attachments"
           :> Capture "attachment" AttachmentId

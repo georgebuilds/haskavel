@@ -28,7 +28,7 @@ Almost every function you write in a Haskavel application runs in one of three m
 Haskell offers many ways to structure effects: `mtl` type classes, free monads, effect libraries, or a plain `ReaderT` over `IO`. Haskavel picks the last one and gives it a name:
 
 ```haskell
--- packages/haskavel-core/src/Laravel/Core/App.hs
+-- packages/haskavel-core/src/Haskavel/Core/App.hs
 newtype AppM a = AppM {unAppM :: ReaderT AppEnv IO a}
   deriving newtype (Functor, Applicative, Monad, MonadIO, MonadReader AppEnv, MonadUnliftIO)
 
@@ -136,7 +136,7 @@ Inside `TxM`, prefer returning `Left` over throwing, because `transaction` rolls
 A shared pool is not the same thing as a shared transaction. If two queries each check out their own connection, they run in different transactions even inside one request. `TxM` makes the correct behavior the only behavior that compiles:
 
 ```haskell
--- packages/haskavel-core/src/Laravel/Data/Tx/Internal.hs
+-- packages/haskavel-core/src/Haskavel/Data/Tx/Internal.hs
 data TxEnv = TxEnv
   { sqlBackend :: !SqlBackend
   , backendHandle :: !TxBackendHandle

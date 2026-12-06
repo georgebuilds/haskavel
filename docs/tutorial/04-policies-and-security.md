@@ -12,8 +12,8 @@ Complete [Chapter 3: Validation, smart types, and Patch](/tutorial/03-validation
 
 ## Files touched
 
-- `packages/haskavel-core/src/Laravel/Auth/Policy.hs` (`Access`, `RouteAccessLevel`, `RequireDeclaredAccess`, `assertApiAccessDeclared`, `assertAllRoutesDeclareAccess`)
-- `packages/haskavel-core/src/Laravel/Web/Security.hs` (`withBrowserSecurityDefaults`, `verifyBrowserCsrfMiddleware`, `resolveProxyContext`, `effectiveSecureCookies`, `assertNoSecretLeak`)
+- `packages/haskavel-core/src/Haskavel/Auth/Policy.hs` (`Access`, `RouteAccessLevel`, `RequireDeclaredAccess`, `assertApiAccessDeclared`, `assertAllRoutesDeclareAccess`)
+- `packages/haskavel-core/src/Haskavel/Web/Security.hs` (`withBrowserSecurityDefaults`, `verifyBrowserCsrfMiddleware`, `resolveProxyContext`, `effectiveSecureCookies`, `assertNoSecretLeak`)
 - `starter/app/Routes/Web.hs` and `starter/app/Routes/Api.hs`
 - `starter/app/Policies/Post.hs` and `starter/app/Policies/Attachment.hs`
 - `starter/app/Actions/Posts.hs` (`createPostAction`, `updatePostAction`, `publishPostAction`, `deletePostAction`)

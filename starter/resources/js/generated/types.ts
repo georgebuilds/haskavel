@@ -184,7 +184,6 @@ export interface UpdatePostInput {
   readonly title: string;
   readonly subtitle?: string | null;
   readonly embargoDate?: IsoDate | null;
-  readonly status: PostStatus;
   readonly wordBudget: DecimalIntString;
   readonly expectedVersion: DecimalIntString;
   readonly body?: string | null;

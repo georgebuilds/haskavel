@@ -16,6 +16,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.Generics (Generic)
 import Haskavel.Auth (Principal (..), anonymousPrincipal)
+import Haskavel.Config (AppEnvMode (..))
 import Haskavel.Config.Secret (mkSecret)
 import Haskavel.Contract (HasContract (..), objectContract, reqField, textContract)
 import Haskavel.Inertia (
@@ -26,6 +27,7 @@ import Haskavel.Inertia (
   SharedFlash (..),
   SharedProps (..),
   SharedUser (..),
+  checkAssetVersionConflict,
   escapeJsonForScriptTag,
   filterPartialProps,
   hVary,
@@ -128,7 +130,10 @@ sendWai app method path hdrs body =
     app
 
 mkDemoApp :: IO Wai.Application
-mkDemoApp = do
+mkDemoApp = mkDemoAppWithMode Development
+
+mkDemoAppWithMode :: AppEnvMode -> IO Wai.Application
+mkDemoAppWithMode envMode = do
   store <- newInMemorySessionStore systemClock defaultSessionConfig
   let secretKey = mkSecret "inertia-protocol-spec-secret-key-at-least-32-bytes"
       principalVal =
@@ -146,7 +151,8 @@ mkDemoApp = do
     (sh, csrf) <- resolveOrInitSession store secretKey defaultSessionConfig Nothing req
     let rt =
           InertiaRuntime
-            { assetVersion = "vite-0123456789abcdef"
+            { appEnvMode = envMode
+            , assetVersion = "vite-0123456789abcdef"
             , sessionHandle = sh
             , csrfToken = csrf
             , principal = principalVal
@@ -431,7 +437,8 @@ spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
         defaultRequest
     let rt =
           InertiaRuntime
-            { assetVersion = "v1"
+            { appEnvMode = Development
+            , assetVersion = "v1"
             , sessionHandle = sh
             , csrfToken = csrf
             , principal = Nothing
@@ -547,3 +554,52 @@ spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
     lookup hVary (simpleHeaders r422) `shouldBe` Just varyInertiaAcceptValue
     obj422 <- decodeObj (simpleBody r422)
     KM.lookup "component" obj422 `shouldBe` Just (String "Errors/Status")
+
+  it
+    "L-05: hides raw Aeson parser errors in Production 422 and strips leading // in X-Inertia-Location"
+    $ do
+      prodApp <- mkDemoAppWithMode Production
+      rInit <- sendWai prodApp methodGet "/demo" [] ""
+      let setCookies = [v | (k, v) <- simpleHeaders rInit, k == "Set-Cookie"]
+          cookieVal =
+            case setCookies of
+              (c1 : c2 : _) ->
+                fst (T.breakOn ";" (TE.decodeUtf8Lenient c1))
+                  <> "; "
+                  <> fst (T.breakOn ";" (TE.decodeUtf8Lenient c2))
+              _ -> ""
+          xsrfVal =
+            case [v | v <- setCookies, "XSRF-TOKEN=" `T.isPrefixOf` TE.decodeUtf8Lenient v] of
+              (c : _) -> T.drop (T.length "XSRF-TOKEN=") (fst (T.breakOn ";" (TE.decodeUtf8Lenient c)))
+              [] -> ""
+
+      r422Prod <-
+        sendWai
+          prodApp
+          methodPost
+          "/demo"
+          [ (hCookie, TE.encodeUtf8 cookieVal)
+          , ("X-XSRF-TOKEN", TE.encodeUtf8 xsrfVal)
+          , (hContentType, "application/json")
+          ]
+          "{\"title\": 12345}"
+      simpleStatus r422Prod `shouldBe` status422
+      objProd <- decodeObj (simpleBody r422Prod)
+      KM.lookup "error" objProd `shouldBe` Just (String "Invalid request payload.")
+
+      -- Protocol-relative leading // in rawPathInfo collapses to single / in X-Inertia-Location
+      let evilReq =
+            defaultRequest
+              { Wai.requestMethod = methodGet
+              , Wai.rawPathInfo = "//evil.example/path"
+              , Wai.rawQueryString = "?next=1"
+              , Wai.requestHeaders =
+                  [ (hXInertia, "true")
+                  , (hXInertiaVersion, "stale-version")
+                  ]
+              }
+      case checkAssetVersionConflict "v2" evilReq [] of
+        Nothing -> expectationFailure "Expected 409 asset version conflict"
+        Just resp -> do
+          Wai.responseStatus resp `shouldBe` status409
+          lookup hXInertiaLocation (Wai.responseHeaders resp) `shouldBe` Just "/evil.example/path?next=1"

@@ -14,8 +14,9 @@ import qualified Data.ByteString.Base64 as B64  (encode)
 
 import Data.ByteString  (ByteString)
 import Data.List
-import qualified Data.ByteString       as B
 import qualified Data.ByteString.Char8 as B8    (unwords)
+import qualified Data.Text             as T
+import qualified Data.Text.Encoding    as TE
 
 type UserName = String
 type Password = String
@@ -33,11 +34,11 @@ instance Show AuthType where
               showMain LOGIN    = "LOGIN"
               showMain CRAM_MD5 = "CRAM-MD5"
 
-toAscii :: String -> ByteString
-toAscii = B.pack . map (toEnum.fromEnum)
+toUtf8 :: String -> ByteString
+toUtf8 = TE.encodeUtf8 . T.pack
 
 b64Encode :: String -> ByteString
-b64Encode = B64.encode . toAscii
+b64Encode = B64.encode . toUtf8
 
 hmacMD5 :: ByteString -> ByteString -> ByteString
 hmacMD5 text key =
@@ -54,9 +55,9 @@ cramMD5 :: String -> UserName -> Password -> ByteString
 cramMD5 challenge user pass =
     B64.encode $ B8.unwords [user', B16.encode (hmacMD5 challenge' pass')]
   where
-    challenge' = toAscii challenge
-    user'      = toAscii user
-    pass'      = toAscii pass
+    challenge' = toUtf8 challenge
+    user'      = toUtf8 user
+    pass'      = toUtf8 pass
 
 auth :: AuthType -> String -> UserName -> Password -> ByteString
 auth PLAIN    _ u p = encodePlain u p

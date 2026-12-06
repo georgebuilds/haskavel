@@ -1,9 +1,12 @@
 module Haskavel.Cli.DevSupervisorSpec (spec) where
 
+import Control.Concurrent.STM (newTVarIO)
 import Data.Aeson (Value (..), eitherDecode)
 import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy.Char8 qualified as BL8
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf)
 import Data.Text qualified as T
 import Haskavel.Cli.Dev (
@@ -17,10 +20,13 @@ import Haskavel.Cli.Dev (
   defaultDevOptions,
   initialSupervisorState,
   injectStaleBanner,
+  maxDevProxyBodyBytes,
+  outerGateApp,
   parseDevOptions,
   parseGhcDiagnostic,
   parseHostPortFromUrl,
   parseRecompiledModules,
+  readBoundedRequestBody,
   reloadHeaderValue,
   renderPausedErrorJson,
   renderPausedErrorPage,
@@ -31,6 +37,9 @@ import Haskavel.Core.Dev.BootStore (
   ReloadMode (..),
   ReloadStatus (..),
  )
+import Network.HTTP.Types (methodGet, methodPost, status404, status413)
+import Network.Wai qualified as Wai
+import Network.Wai.Internal (ResponseReceived (..))
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
 sampleDiag :: CompileDiagnostic
@@ -256,6 +265,80 @@ spec = describe "Haskavel.Cli.Dev (Supervisor)" $ do
     it "falls back to 127.0.0.1:<port> when Host header is absent" $ do
       let wire = buildProxyWireRequest 41234 "GET" "/__inner/stats" [] ""
       BS8.unpack wire `shouldSatisfy` ("Host: 127.0.0.1:41234\r\n" `isInfixOf`)
+
+  describe "L-04 outerGateApp hardening" $ do
+    it "blocks external requests to /__inner/gc and /__inner/stats with 404" $ do
+      stateVar <-
+        newTVarIO
+          initialSupervisorState
+            { reloadStatus = ServingCurrent 1 InitialBoot
+            , lastGoodGen = 1
+            , innerPort = 41234
+            }
+      inFlightVar <- newTVarIO (0 :: Int)
+      viteReadyVar <- newTVarIO False
+      let app = outerGateApp stateVar inFlightVar 1_000_000 viteReadyVar
+          callReq req = do
+            statusRef <- newIORef Nothing
+            _ <- app req $ \resp -> do
+              writeIORef statusRef (Just (Wai.responseStatus resp))
+              pure ResponseReceived
+            readIORef statusRef
+      stGc <-
+        callReq
+          Wai.defaultRequest
+            { Wai.requestMethod = methodPost
+            , Wai.pathInfo = ["__inner", "gc"]
+            , Wai.rawPathInfo = "/__inner/gc"
+            }
+      stStats <-
+        callReq
+          Wai.defaultRequest
+            { Wai.requestMethod = methodGet
+            , Wai.pathInfo = ["__inner", "stats"]
+            , Wai.rawPathInfo = "/__inner/stats"
+            }
+      stGc `shouldBe` Just status404
+      stStats `shouldBe` Just status404
+
+    it "rejects oversized proxy bodies with 413 Payload Too Large" $ do
+      stateVar <-
+        newTVarIO
+          initialSupervisorState
+            { reloadStatus = ServingCurrent 1 InitialBoot
+            , lastGoodGen = 1
+            , innerPort = 41234
+            }
+      inFlightVar <- newTVarIO (0 :: Int)
+      viteReadyVar <- newTVarIO False
+      let app = outerGateApp stateVar inFlightVar 1_000_000 viteReadyVar
+          oversizedReq =
+            Wai.defaultRequest
+              { Wai.requestMethod = methodPost
+              , Wai.pathInfo = ["posts"]
+              , Wai.rawPathInfo = "/posts"
+              , Wai.requestBodyLength = Wai.KnownLength (fromIntegral (maxDevProxyBodyBytes + 1))
+              }
+      statusRef <- newIORef Nothing
+      _ <- app oversizedReq $ \resp -> do
+        writeIORef statusRef (Just (Wai.responseStatus resp))
+        pure ResponseReceived
+      readIORef statusRef >>= (`shouldBe` Just status413)
+
+      -- Also verify streaming chunked body cap without KnownLength
+      sentRef <- newIORef False
+      let chunkedReq =
+            Wai.setRequestBodyChunks
+              ( do
+                  sent <- readIORef sentRef
+                  if sent
+                    then pure BS.empty
+                    else do
+                      writeIORef sentRef True
+                      pure (BS.replicate 32 0x61)
+              )
+              (Wai.defaultRequest {Wai.requestBodyLength = Wai.ChunkedBody})
+      readBoundedRequestBody 16 chunkedReq >>= (`shouldBe` Left ())
   where
     isLeftVal (Left _) = True
     isLeftVal (Right _) = False

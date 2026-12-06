@@ -58,8 +58,8 @@ Client IP resolution relies on `RequestContext.clientIp`, which honors `X-Forwar
 | Access level | Browser behavior (Inertia and `/html/*`) | JSON API behavior (`/api/*`) |
 | --- | --- | --- |
 | `GuestOnlyAccess` (`/login`, `/register`, `/forgot-password`, `/reset-password/:token`) | Authenticated users redirect `303 See Other` to `/posts` (or `/html/posts`). | Not applicable. |
-| `AuthenticatedAccess` (`/posts`, `/posts/:id/edit`, `/verify-email`, `/logout`, `/api/auth/me`, `/api/posts/:id`) | Unauthenticated requests store a sanitized relative `intendedUrl` (rejecting `//evil.test`, `https://evil.test`, backslashes, and control characters) and redirect `303 See Other` to `/login` (or `/html/login`). | Unauthenticated requests return HTTP `401 Unauthorized` JSON (`{"error":"Authentication required."}`) and do not emit a redirect. |
-| `VerifiedAccess` (`/posts/create`, `POST /posts`, `/html/posts/create`, `POST /html/posts`) | Signed-in users with `email_verified_at IS NULL` redirect `303 See Other` to `/verify-email` (or `/html/verify-email`). | Handled at controller/policy boundary. |
+| `AuthenticatedAccess` (`/posts`, `/html/posts`, `/verify-email`, `/logout`, `/api/auth/me`, `/api/posts/:id`) | Unauthenticated requests store a sanitized relative `intendedUrl` (rejecting `//evil.test`, `https://evil.test`, backslashes, and control characters) and redirect `303 See Other` to `/login` (or `/html/login`). | Unauthenticated requests return HTTP `401 Unauthorized` JSON (`{"error":"Authentication required."}`) and do not emit a redirect. |
+| `VerifiedAccess` (`/posts/create`, `POST /posts`, `/posts/:id/edit`, `PUT /posts/:id`, `DELETE /posts/:id`, `POST /posts/:id/attachments`, `DELETE /posts/:id/attachments/:attachment`, `/html/posts/create`, `/html/posts/:id/edit`, and their HTML mutation counterparts) | Signed-in users with `email_verified_at IS NULL` redirect `303 See Other` to `/verify-email` (or `/html/verify-email`). | Handled at controller/policy boundary. |
 
 ## Schema migration `0005` and starter flows
 

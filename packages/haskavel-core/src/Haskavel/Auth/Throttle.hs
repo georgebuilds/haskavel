@@ -6,15 +6,19 @@ module Haskavel.Auth.Throttle (
   emailIpThrottleKey,
   ipThrottleKey,
   postgresLoginThrottle,
+  defaultInMemoryThrottleMaxEntries,
   inMemoryLoginThrottle,
+  inMemoryLoginThrottleBounded,
 ) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO, stateTVar)
 import Control.Monad (void)
 import Control.Monad.Reader (runReaderT)
 import Data.Int (Int64)
+import Data.List (minimumBy)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Ord (comparing)
 import Data.Pool (Pool, withResource)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -232,8 +236,16 @@ postgresLoginThrottle pool clock cfg =
           pure (computeBucketDecision maxAllowed cfg.windowSeconds now cnt mOldest)
         _ -> pure ThrottleAllowed
 
+defaultInMemoryThrottleMaxEntries :: Int
+defaultInMemoryThrottleMaxEntries = 10_000
+
 inMemoryLoginThrottle :: Clock -> ThrottleConfig -> IO LoginThrottle
-inMemoryLoginThrottle clock cfg = do
+inMemoryLoginThrottle clock cfg =
+  inMemoryLoginThrottleBounded clock cfg defaultInMemoryThrottleMaxEntries
+
+inMemoryLoginThrottleBounded :: Clock -> ThrottleConfig -> Int -> IO LoginThrottle
+inMemoryLoginThrottleBounded clock cfg rawMaxEntries = do
+  let maxEntries = max 1 rawMaxEntries
   bucketsVar <- newTVarIO (Map.empty :: Map Text [UTCTime])
   pure
     LoginThrottle
@@ -257,15 +269,16 @@ inMemoryLoginThrottle clock cfg = do
           pure (combineDecisions emailDec ipDec)
       , recordLoginAttempt = \email mIp succeeded -> do
           now <- clock.nowUtc
-          let ek = emailIpThrottleKey email mIp
+          let windowStart = addUTCTime (negate cfg.windowSeconds) now
+              ek = emailIpThrottleKey email mIp
               ik = ipThrottleKey mIp
           atomically $
             modifyTVar' bucketsVar $ \m ->
               if succeeded
                 then Map.delete ek m
                 else
-                  Map.insertWith (<>) ik [now]
-                    . Map.insertWith (<>) ek [now]
+                  insertBounded maxEntries windowStart now ik
+                    . insertBounded maxEntries windowStart now ek
                     $ m
       , clearLoginFailures = \email mIp -> do
           let ek = emailIpThrottleKey email mIp
@@ -287,3 +300,35 @@ inMemoryLoginThrottle clock cfg = do
     oldestTime :: [UTCTime] -> Maybe UTCTime
     oldestTime [] = Nothing
     oldestTime (t : ts) = Just (foldl' min t ts)
+
+    newestTime :: UTCTime -> [UTCTime] -> UTCTime
+    newestTime fallback [] = fallback
+    newestTime _ (t : ts) = foldl' max t ts
+
+    sweepExpired :: UTCTime -> Map Text [UTCTime] -> Map Text [UTCTime]
+    sweepExpired windowStart =
+      Map.mapMaybe $ \ts ->
+        let kept = filter (>= windowStart) ts
+         in if null kept then Nothing else Just kept
+
+    insertBounded :: Int -> UTCTime -> UTCTime -> Text -> Map Text [UTCTime] -> Map Text [UTCTime]
+    insertBounded maxEntries windowStart now key m =
+      case Map.lookup key m of
+        Just existing ->
+          let active = filter (>= windowStart) existing
+           in Map.insert key (now : active) m
+        Nothing ->
+          let mReady =
+                if Map.size m < maxEntries
+                  then m
+                  else
+                    let swept = sweepExpired windowStart m
+                     in if Map.size swept < maxEntries
+                          then swept
+                          else case Map.toList swept of
+                            [] -> swept
+                            entries ->
+                              let (evictKey, _) =
+                                    minimumBy (comparing (\(_, ts) -> newestTime now ts)) entries
+                               in Map.delete evictKey swept
+           in Map.insert key [now] mReady

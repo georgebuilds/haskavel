@@ -315,7 +315,6 @@ data UpdatePostInput = UpdatePostInput
   , title :: !Text
   , subtitle :: !(Patch Text)
   , embargoDate :: !(Patch Day)
-  , status :: !PostStatus
   , wordBudget :: !Int64
   , expectedVersion :: !Int64
   , body :: !(Patch Text)
@@ -331,7 +330,6 @@ instance HasContract UpdatePostInput where
         <*> reqField "title" (.title) textContract
         <*> patchField "subtitle" (.subtitle) textContract
         <*> patchField "embargoDate" (.embargoDate) isoDateContract
-        <*> reqField "status" (.status) postStatusContract
         <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
         <*> reqField "expectedVersion" (.expectedVersion) int64DecimalContract
         <*> patchField "body" (.body) textContract
@@ -382,7 +380,6 @@ validateUpdatePost inp =
       (fromEitherField "subtitle" formatSubtitleError . mkPostSubtitle)
       inp.subtitle
     <*> VSuccess inp.embargoDate
-    <*> VSuccess inp.status
     <*> fromEitherField "wordBudget" formatWordBudgetError (mkWordBudget inp.wordBudget)
     <*> fromEitherField "expectedVersion" formatVersionError (mkExpectedVersion inp.expectedVersion)
     <*> VSuccess inp.body
@@ -403,19 +400,24 @@ parseOptionalIsoDay raw =
           Just d -> VSuccess (Just d)
           Nothing -> failField "embargoDate" "Embargo date must use YYYY-MM-DD format."
 
+parseBoundedInt64Text :: Text -> Maybe Int64
+parseBoundedInt64Text raw = do
+  n <- readMaybe @Integer (T.unpack (T.strip raw))
+  if n >= toInteger (minBound @Int64) && n <= toInteger (maxBound @Int64)
+    then Just (fromIntegral n)
+    else Nothing
+
 parseWordBudgetText :: Text -> Validation FieldErrors Int64
 parseWordBudgetText raw =
-  let trimmed = T.strip raw
-   in case readMaybe @Int64 (T.unpack trimmed) of
-        Just n -> VSuccess n
-        Nothing -> failField "wordBudget" "Word budget must be a valid integer."
+  case parseBoundedInt64Text raw of
+    Just n -> VSuccess n
+    Nothing -> failField "wordBudget" "Word budget must be a valid integer."
 
 parseExpectedVersionText :: Text -> Validation FieldErrors Int64
 parseExpectedVersionText raw =
-  let trimmed = T.strip raw
-   in case readMaybe @Int64 (T.unpack trimmed) of
-        Just n -> VSuccess n
-        Nothing -> failField "expectedVersion" "Expected version must be a valid integer."
+  case parseBoundedInt64Text raw of
+    Just n -> VSuccess n
+    Nothing -> failField "expectedVersion" "Expected version must be a valid integer."
 
 isClearFlag :: Maybe Text -> Bool
 isClearFlag mFlag =
@@ -517,8 +519,8 @@ decodeBodyPatch form =
         Just initB | initB == b -> Keep
         _ -> Set b
 
-decodeUpdatePostForm :: PostStatus -> Map Text Text -> Validation FieldErrors UpdatePostInput
-decodeUpdatePostForm currentStatus form =
+decodeUpdatePostForm :: Map Text Text -> Validation FieldErrors UpdatePostInput
+decodeUpdatePostForm form =
   let rawSlug = fromMaybe "" (Map.lookup "slug" form)
       rawTitle = fromMaybe "" (Map.lookup "title" form)
       rawBudget = fromMaybe "" (Map.lookup "wordBudget" form)
@@ -532,16 +534,14 @@ decodeUpdatePostForm currentStatus form =
         <*> VSuccess rawTitle
         <*> VSuccess subtitlePatch
         <*> embargoCheck
-        <*> VSuccess currentStatus
         <*> parseWordBudgetText rawBudget
         <*> parseExpectedVersionText rawVersion
         <*> VSuccess bodyPatch
 
 decodeAndValidateUpdatePostForm ::
-  PostStatus ->
   Map Text Text ->
   Validation FieldErrors ValidatedPostPatch
-decodeAndValidateUpdatePostForm currentStatus form =
+decodeAndValidateUpdatePostForm form =
   let rawSlug = fromMaybe "" (Map.lookup "slug" form)
       rawTitle = fromMaybe "" (Map.lookup "title" form)
       rawBudget = fromMaybe "" (Map.lookup "wordBudget" form)
@@ -566,7 +566,6 @@ decodeAndValidateUpdatePostForm currentStatus form =
           (fromEitherField "subtitle" formatSubtitleError . mkPostSubtitle)
           subtitlePatch
         <*> embargoCheck
-        <*> VSuccess currentStatus
         <*> budgetVal
         <*> versionVal
         <*> VSuccess bodyPatch

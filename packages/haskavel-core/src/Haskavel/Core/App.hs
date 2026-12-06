@@ -45,26 +45,27 @@ module Haskavel.Core.App (
   hoistWebMToHandler,
 ) where
 
-import Control.Exception (Exception, throwIO, try)
+import Control.Exception (Exception, onException, throwIO, try)
 import Control.Monad (when)
 import Control.Monad.Except (throwError)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.IO.Unlift (MonadUnliftIO)
-import Control.Monad.Logger (runNoLoggingT)
 import Control.Monad.Reader (MonadReader, ReaderT (..), ask, asks, runReaderT)
 import Data.Aeson (FromJSON, ToJSON, encode, object, (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
-import Data.Pool (Pool, destroyAllResources)
+import Data.Pool (Pool, defaultPoolConfig, destroyAllResources, newPool, setNumStripes)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Text.IO qualified as TIO
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime)
-import Database.Persist.Postgresql (createPostgresqlPool)
+import Database.Persist.Postgresql (openSimpleConn)
 import Database.Persist.Sql (SqlBackend)
+import Database.Persist.SqlBackend.Internal (connClose)
+import Database.PostgreSQL.Simple qualified as PG
 import Haskavel.Auth (Principal (..), isAuthenticated)
 import Haskavel.Auth.Password (
   Argon2Params (..),
@@ -120,6 +121,7 @@ import Haskavel.Observability (
   Tracer,
   newRootSpanContext,
   noopMetrics,
+  noopSpanContext,
   noopTracer,
   parseTraceparent,
   sanitizeOrMintRequestId,
@@ -492,7 +494,10 @@ mkRequestContextWith resolveSessionFn env req = do
   spanCtx <-
     case lookup "traceparent" (Wai.requestHeaders req) >>= parseTraceparent . TE.decodeUtf8Lenient of
       Just activeSpan -> pure activeSpan
-      Nothing -> newRootSpanContext True
+      Nothing ->
+        if env.config.observability.obsTracingEnabled
+          then newRootSpanContext True
+          else pure noopSpanContext
   now <- env.clock.nowUtc
   let hdrs = Wai.requestHeaders req
       deadline = addUTCTime env.config.server.requestTimeout now
@@ -514,6 +519,21 @@ mkRequestContextWith resolveSessionFn env req = do
       , rawRequest = req
       }
 
+createConfiguredPostgresPool :: ByteString -> PoolConfig -> IO (Pool SqlBackend)
+createConfiguredPostgresPool connBytes poolCfg = do
+  let effectiveMax = max 1 poolCfg.maxConnections
+      idleSecs = max 1.0 (realToFrac poolCfg.idleSeconds :: Double)
+      noLogFn _ _ _ _ = pure ()
+      createBackend = do
+        rawConn <- PG.connectPostgreSQL connBytes
+        openSimpleConn noLogFn rawConn `onException` PG.close rawConn
+      basePoolCfg = defaultPoolConfig createBackend connClose idleSecs effectiveMax
+      finalPoolCfg =
+        case poolCfg.stripeCount of
+          Just n -> setNumStripes (Just (max 1 n)) basePoolCfg
+          Nothing -> basePoolCfg
+  newPool finalPoolCfg
+
 -- | Acquire long-lived core process resources and register LIFO cleanups on ResourceScope.
 acquireCoreResources :: ResourceScope -> CoreConfig -> IO AppResources
 acquireCoreResources scope cfg = do
@@ -528,7 +548,7 @@ acquireCoreResources scope cfg = do
       "core.db-pool"
       ( case cfg.dbDialect of
           DbPostgres ->
-            runNoLoggingT (createPostgresqlPool (exposeDatabaseUrl cfg.databaseUrl) cfg.pool.maxConnections)
+            createConfiguredPostgresPool (exposeDatabaseUrl cfg.databaseUrl) cfg.pool
           DbSqlite -> do
             created <- ensureSqliteDatabaseFile cfg.databaseUrl
             when created $

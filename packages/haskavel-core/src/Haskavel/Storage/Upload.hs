@@ -237,6 +237,7 @@ sniffMimeFromHeader raw
   | zipSig `BS.isPrefixOf` raw = Just "application/zip"
   | isHtmlPrefix lowerTrimmed = Just "text/html"
   | isSvgPrefix lowerTrimmed = Just "image/svg+xml"
+  | isXmlPrefix lowerTrimmed = Just "application/xml"
   | isSafePlainText raw = Just "text/plain"
   | otherwise = Nothing
   where
@@ -261,10 +262,12 @@ sniffMimeFromHeader raw
     isHtmlPrefix bs =
       any
         (`BS.isPrefixOf` bs)
-        ["<!doctype", "<html", "<script", "<head", "<body", "<iframe"]
+        ["<!doctype", "<html", "<script", "<head", "<body", "<iframe", "<!--", "<img"]
     isSvgPrefix bs =
       "<svg" `BS.isPrefixOf` bs
         || ("<?xml" `BS.isPrefixOf` bs && "<svg" `BS.isInfixOf` bs)
+    isXmlPrefix bs =
+      "<?xml" `BS.isPrefixOf` bs
 
 isSafePlainText :: ByteString -> Bool
 isSafePlainText bs

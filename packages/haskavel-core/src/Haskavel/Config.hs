@@ -279,10 +279,19 @@ defPositiveInt key fallback = EnvReader $ \src ->
                     False
                 )
 
+readBoundedIntegral :: forall a. (Bounded a, Integral a) => Text -> Maybe a
+readBoundedIntegral raw = do
+  n <- readMaybe @Integer (T.unpack (T.strip raw))
+  let lo = toInteger (minBound @a)
+      hi = toInteger (maxBound @a)
+  if n >= lo && n <= hi
+    then Just (fromIntegral n)
+    else Nothing
+
 parseIntField :: Text -> ConfigSourceKind -> Text -> Either [ConfigError] Int
 parseIntField key kind raw =
   let trimmed = T.strip raw
-   in case readMaybe (T.unpack trimmed) of
+   in case readBoundedIntegral @Int trimmed of
         Just n -> Right n
         Nothing ->
           Left
@@ -324,7 +333,7 @@ defBytes key fallback = EnvReader $ \src ->
     Nothing -> Right fallback
     Just (kind, raw) ->
       let trimmed = T.strip raw
-       in case readMaybe @Int64 (T.unpack trimmed) of
+       in case readBoundedIntegral @Int64 trimmed of
             Just n | n > 0 -> Right n
             _ ->
               Left
@@ -870,6 +879,7 @@ knownPlaceholderSecrets :: [ByteString]
 knownPlaceholderSecrets =
   [ defaultDevSessionSecret
   , "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  , "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
   , "development-placeholder-secret"
   , "changeme"
   , "secret"
@@ -994,7 +1004,7 @@ decodeCoreFields mode = EnvReader $ \src ->
             , allowLocalStateInProduction = allowLocalProd
             , observability = obsCfg
             }
-   in runEnvReader src $
+   in case runEnvReader src $
         buildCore
           <$> EnvReader (const appNameRes)
           <*> decodeAppBaseUrl mode
@@ -1011,7 +1021,25 @@ decodeCoreFields mode = EnvReader $ \src ->
           <*> decodeCacheConfig mode effectiveAllowLocal
           <*> decodeRateLimitConfig mode effectiveAllowLocal
           <*> EnvReader (const allowLocalRes)
-          <*> decodeObservabilityConfig mode effectiveAppName
+          <*> decodeObservabilityConfig mode effectiveAppName of
+        Left errs -> Left errs
+        Right cfg
+          | cfg.schedule.schedulerDistributedLocks && cfg.pool.maxConnections < 2 ->
+              let srcKind =
+                    maybe
+                      SourceDefault
+                      (\(_, k, _) -> k)
+                      (lookupWithAlias src "DB_POOL_MAX_CONNECTIONS" "DB_POOL_MAX")
+               in Left
+                    ( mkErr
+                        InvalidEnvValue
+                        "DB_POOL_MAX_CONNECTIONS"
+                        srcKind
+                        "integer >= 2 when SCHEDULER_DISTRIBUTED_LOCKS=true"
+                        "SCHEDULER_DISTRIBUTED_LOCKS=true requires DB_POOL_MAX_CONNECTIONS >= 2 so the advisory-lock connection and scheduled task queries do not deadlock"
+                        False
+                    )
+          | otherwise -> Right cfg
 
 inferDialectForDefaults :: ConfigSource -> DbDialect
 inferDialectForDefaults src =
@@ -1264,7 +1292,7 @@ decodeMaxBodyBytes = EnvReader $ \src ->
     Nothing -> Right 1048576
     Just (kind, raw) ->
       let trimmed = T.strip raw
-       in case readMaybe @Int64 (T.unpack trimmed) of
+       in case readBoundedIntegral @Int64 trimmed of
             Just n | n >= 1024 -> Right n
             _ ->
               Left
@@ -1720,7 +1748,7 @@ decodeArgon2Memory mode fallback = EnvReader $ \src ->
   case src.lookupConfigKey "AUTH_ARGON2_MEMORY_KIB" of
     Nothing -> Right fallback
     Just (kind, raw) ->
-      case readMaybe @Word32 (T.unpack (T.strip raw)) of
+      case readBoundedIntegral @Word32 raw of
         Just n
           | n < 1024 ->
               Left
@@ -1759,7 +1787,7 @@ decodeArgon2Iterations mode fallback = EnvReader $ \src ->
   case src.lookupConfigKey "AUTH_ARGON2_ITERATIONS" of
     Nothing -> Right fallback
     Just (kind, raw) ->
-      case readMaybe @Word32 (T.unpack (T.strip raw)) of
+      case readBoundedIntegral @Word32 raw of
         Just n
           | n < 1 ->
               Left
@@ -1798,7 +1826,7 @@ decodeBoundedWord32 key lo hi fallback = EnvReader $ \src ->
   case src.lookupConfigKey key of
     Nothing -> Right fallback
     Just (kind, raw) ->
-      case readMaybe @Word32 (T.unpack (T.strip raw)) of
+      case readBoundedIntegral @Word32 raw of
         Just n | n >= lo && n <= hi -> Right n
         _ ->
           Left

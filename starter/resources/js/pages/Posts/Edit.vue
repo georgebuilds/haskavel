@@ -15,7 +15,6 @@ import { routes } from "../../generated/routes";
 interface PostRequiredFields extends Record<string, unknown> {
   slug: string;
   title: string;
-  status: PostStatus;
   wordBudget: DecimalIntString;
   expectedVersion: DecimalIntString;
 }
@@ -33,7 +32,6 @@ const form = usePatchForm<PostRequiredFields, PostPatchFields>(
   {
     slug: props.post.slug,
     title: props.post.title,
-    status: props.post.status,
     wordBudget: props.post.wordBudget,
     expectedVersion: props.post.version,
   },
@@ -80,7 +78,6 @@ function syncFromServer(): void {
     {
       slug: props.post.slug,
       title: props.post.title,
-      status: props.post.status,
       wordBudget: props.post.wordBudget,
       expectedVersion: props.post.version,
     },

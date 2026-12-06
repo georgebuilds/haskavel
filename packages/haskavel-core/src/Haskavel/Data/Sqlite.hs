@@ -26,7 +26,7 @@ import Control.Monad.Logger (Loc, LogLevel, LogSource)
 import Control.Monad.Reader (runReaderT)
 import Data.Char (isAlphaNum)
 import Data.Int (Int64)
-import Data.Pool (Pool, defaultPoolConfig, newPool)
+import Data.Pool (Pool, defaultPoolConfig, newPool, setNumStripes)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Database.Persist (PersistValue (..))
@@ -320,7 +320,12 @@ createConfiguredSqlitePoolWithLogger dbUrl poolCfg busyTimeoutMs logFn = do
         rawConn <- openConfiguredSqliteConn target busyTimeoutMs
         wrapConnectionInfo info rawConn logFn `onException` Sqlite.close rawConn
       destroyBackend = connClose
-  newPool (defaultPoolConfig createBackend destroyBackend idleSecs effectiveMax)
+      basePoolCfg = defaultPoolConfig createBackend destroyBackend idleSecs effectiveMax
+      finalPoolCfg =
+        case poolCfg.stripeCount of
+          Just n | not (isMemorySqliteTarget target) -> setNumStripes (Just (max 1 n)) basePoolCfg
+          _ -> basePoolCfg
+  newPool finalPoolCfg
 
 -- | Extracts SQLite error tag and detail from an escaped exception for CLI error handlers.
 classifySqliteQueryError :: SomeException -> Maybe (Text, Text)

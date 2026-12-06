@@ -4,7 +4,9 @@ module Haskavel.Driver.S3 (
   parseS3ConfigForMode,
   resolveS3ObjectName,
   normalizeEndpointForSsl,
+  validateS3PathStyle,
   buildConnectInfo,
+  redactS3SecretsFromText,
   newS3Storage,
   checkS3BucketReachable,
   s3Extension,
@@ -395,6 +397,53 @@ normalizeEndpointForSsl useSsl rawEndpoint =
               Nothing -> trimmed
    in (if useSsl then "https://" else "http://") <> withoutScheme
 
+extractEndpointHost :: Text -> Text
+extractEndpointHost normalizedEndpoint =
+  let withoutScheme =
+        case T.stripPrefix "https://" normalizedEndpoint of
+          Just rest -> rest
+          Nothing ->
+            case T.stripPrefix "http://" normalizedEndpoint of
+              Just rest -> rest
+              Nothing -> normalizedEndpoint
+      authority = T.takeWhile (\c -> c /= '/' && c /= '?') withoutScheme
+   in case T.uncons authority of
+        Just ('[', _) -> authority
+        _ -> fst (T.breakOn ":" authority)
+
+isAwsS3EndpointHost :: Text -> Bool
+isAwsS3EndpointHost host =
+  let lower = T.toLower (T.strip host)
+   in lower == "amazonaws.com" || ".amazonaws.com" `T.isSuffixOf` lower
+
+{- | Checks whether @S3_PATH_STYLE@ can be honored on the wire by @minio-hs 1.7.0@.
+@minio-hs@ uses virtual-hosted style for AWS @*.amazonaws.com@ endpoints with dot-free
+bucket names, and path style for all non-AWS endpoints (MinIO, Cloudflare R2, custom S3)
+or AWS buckets containing periods.
+-}
+validateS3PathStyle :: Text -> Text -> Bool -> Either Text ()
+validateS3PathStyle normalizedEndpoint bucket pathStyle =
+  let host = extractEndpointHost normalizedEndpoint
+      isAws = isAwsS3EndpointHost host
+      hasDots = "." `T.isInfixOf` bucket
+   in if not pathStyle && not isAws
+        then
+          Left
+            ( "S3_PATH_STYLE=false (virtual-hosted style) is only supported by minio-hs on AWS *.amazonaws.com endpoints; set S3_PATH_STYLE=true for "
+                <> host
+            )
+        else
+          if not pathStyle && isAws && hasDots
+            then
+              Left
+                "S3_PATH_STYLE=false cannot be used with bucket names containing periods on AWS S3; set S3_PATH_STYLE=true or use a dot-free bucket name"
+            else
+              if pathStyle && isAws && not hasDots
+                then
+                  Left
+                    "minio-hs uses virtual-hosted style for dot-free buckets on AWS *.amazonaws.com endpoints; set S3_PATH_STYLE=false"
+                else Right ()
+
 parseS3Config :: ConfigSource -> Either [ConfigError] S3Config
 parseS3Config src = parseS3ConfigForMode (inferAppEnvMode src) src
 
@@ -410,7 +459,10 @@ parseS3ConfigForMode mode src =
           Nothing -> Right Nothing
           Just (kind, raw) -> (\b -> Just (b, kind)) <$> parseBoolText "S3_USE_SSL" kind raw
       eAllowInsecure = parseOptBool "S3_ALLOW_INSECURE_HTTP" False src
-      ePathStyle = parseOptBool "S3_PATH_STYLE" True src
+      eExplicitPathStyle =
+        case src.lookupConfigKey "S3_PATH_STYLE" of
+          Nothing -> Right Nothing
+          Just (kind, raw) -> (\b -> Just (b, kind)) <$> parseBoolText "S3_PATH_STYLE" kind raw
       ePrefix = parseKeyPrefix src
       fieldErrs =
         toListErr eEndpoint
@@ -420,7 +472,7 @@ parseS3ConfigForMode mode src =
           <> toListErr eSecret
           <> toListErr eExplicitSsl
           <> toListErr eAllowInsecure
-          <> toListErr ePathStyle
+          <> toListErr eExplicitPathStyle
           <> toListErr ePrefix
       effectiveUseSsl =
         case (eExplicitSsl, eEndpoint) of
@@ -448,8 +500,33 @@ parseS3ConfigForMode mode src =
                         False
                     ]
           _ -> []
-      allErrs = fieldErrs <> prodGuardErrs
-   in case (eEndpoint, eRegion, eBucket, eAccess, eSecret, eExplicitSsl, eAllowInsecure, ePathStyle, ePrefix) of
+      pathStyleErrs =
+        case (eEndpoint, eBucket, effectiveUseSsl, eExplicitPathStyle) of
+          (Right (endpoint, _, _), Right bucket, Just useSsl, Right (Just (explicitStyle, kind))) ->
+            let normEp = normalizeEndpointForSsl useSsl endpoint
+             in case validateS3PathStyle normEp bucket explicitStyle of
+                  Right () -> []
+                  Left errMsg ->
+                    [ mkS3Err
+                        InvalidEnvValue
+                        "S3_PATH_STYLE"
+                        kind
+                        "true for non-AWS endpoints or dotted AWS buckets; false for dot-free AWS *.amazonaws.com buckets"
+                        errMsg
+                        False
+                    ]
+          _ -> []
+      allErrs = fieldErrs <> prodGuardErrs <> pathStyleErrs
+   in case ( eEndpoint
+           , eRegion
+           , eBucket
+           , eAccess
+           , eSecret
+           , eExplicitSsl
+           , eAllowInsecure
+           , eExplicitPathStyle
+           , ePrefix
+           ) of
         ( Right (endpoint, schemeSsl, _)
           , Right region
           , Right bucket
@@ -457,12 +534,15 @@ parseS3ConfigForMode mode src =
           , Right secretKey
           , Right mExplicitSsl
           , Right _
-          , Right (pathStyle, _)
+          , Right mExplicitPathStyle
           , Right mPrefix
           )
             | null allErrs ->
                 let useSsl = maybe schemeSsl fst mExplicitSsl
                     normalizedEndpoint = normalizeEndpointForSsl useSsl endpoint
+                    host = extractEndpointHost normalizedEndpoint
+                    defaultPathStyle = not (isAwsS3EndpointHost host) || "." `T.isInfixOf` bucket
+                    pathStyle = maybe defaultPathStyle fst mExplicitPathStyle
                  in Right
                       S3Config
                         { s3Endpoint = normalizedEndpoint
@@ -486,6 +566,11 @@ resolveS3ObjectName cfg key =
     Nothing -> unObjectKey key
     Just prefix -> prefix <> "/" <> unObjectKey key
 
+redactS3SecretsFromText :: S3Config -> Text -> Text
+redactS3SecretsFromText cfg txt =
+  let scrub needle s = if T.null needle then s else T.replace needle "<REDACTED>" s
+   in scrub (exposeSecret cfg.s3SecretKey) (scrub (exposeSecret cfg.s3AccessKey) txt)
+
 buildConnectInfo :: S3Config -> ConnectInfo
 buildConnectInfo cfg =
   let creds =
@@ -495,6 +580,8 @@ buildConnectInfo cfg =
           , cvSessionToken = Nothing
           }
       endpoint = normalizeEndpointForSsl cfg.s3UseSsl cfg.s3Endpoint
+      -- Keep cfg.s3PathStyle aligned with minio-hs addressing rules (validated by validateS3PathStyle).
+      _ = cfg.s3PathStyle
       baseConn = fromString (T.unpack endpoint)
    in setCreds creds (setRegion cfg.s3Region baseConn)
 
@@ -507,15 +594,16 @@ isNotFoundMinioErr err =
       responseStatus resp == status404
     _ -> False
 
-renderMinioErr :: MinioErr -> Text
-renderMinioErr err =
-  case err of
-    MErrService NoSuchKey -> "S3 object not found (NoSuchKey)"
-    MErrService NoSuchBucket -> "S3 bucket not found (NoSuchBucket)"
-    MErrService svcErr -> "S3 service error: " <> T.pack (show svcErr)
-    MErrHTTP httpErr -> "S3 HTTP error: " <> T.pack (show httpErr)
-    MErrIO ioErr -> "S3 IO error: " <> T.pack (show ioErr)
-    MErrValidation valErr -> "S3 validation error: " <> T.pack (show valErr)
+renderMinioErr :: S3Config -> MinioErr -> Text
+renderMinioErr cfg err =
+  redactS3SecretsFromText cfg $
+    case err of
+      MErrService NoSuchKey -> "S3 object not found (NoSuchKey)"
+      MErrService NoSuchBucket -> "S3 bucket not found (NoSuchBucket)"
+      MErrService svcErr -> "S3 service error: " <> T.pack (show svcErr)
+      MErrHTTP httpErr -> "S3 HTTP error: " <> T.pack (show httpErr)
+      MErrIO ioErr -> "S3 IO error: " <> T.pack (show ioErr)
+      MErrValidation valErr -> "S3 validation error: " <> T.pack (show valErr)
 
 emptySha256Hex :: Text
 emptySha256Hex =
@@ -539,7 +627,7 @@ s3PutStreamImpl conn cfg key maxBytes nextChunk
       case firstRes of
         Left ex
           | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-          | otherwise -> pure (Left (StorageBackendError (T.pack (show ex))))
+          | otherwise -> pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
         Right firstChunk
           | BS.null firstChunk -> do
               emptyUpload <-
@@ -550,9 +638,9 @@ s3PutStreamImpl conn cfg key maxBytes nextChunk
               case emptyUpload of
                 Left ex
                   | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-                  | otherwise -> pure (Left (StorageBackendError (T.pack (show ex))))
+                  | otherwise -> pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
                 Right (Left minioErr) ->
-                  pure (Left (StorageBackendError (renderMinioErr minioErr)))
+                  pure (Left (StorageBackendError (renderMinioErr cfg minioErr)))
                 Right (Right ()) ->
                   pure
                     ( Right
@@ -603,10 +691,10 @@ s3PutStreamImpl conn cfg key maxBytes nextChunk
                       pure (Left (StorageLimitExceeded lim))
                   | otherwise -> do
                       void $ try @SomeException (runMinioWith conn (removeIncompleteUpload cfg.s3Bucket s3Key))
-                      pure (Left (StorageBackendError (T.pack (show ex))))
+                      pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
                 Right (Left minioErr) -> do
                   void $ try @SomeException (runMinioWith conn (removeIncompleteUpload cfg.s3Bucket s3Key))
-                  pure (Left (StorageBackendError (renderMinioErr minioErr)))
+                  pure (Left (StorageBackendError (renderMinioErr cfg minioErr)))
                 Right (Right ()) -> do
                   (totalBytes, finalCtx) <- readIORef stateRef
                   let hexDigest = TE.decodeUtf8Lenient (convertToBase Base16 (hashFinalize finalCtx))
@@ -621,6 +709,10 @@ s3PutStreamImpl conn cfg key maxBytes nextChunk
 
 newS3Storage :: ResourceScope -> S3Config -> IO Storage
 newS3Storage scope cfg = do
+  let normalizedEndpoint = normalizeEndpointForSsl cfg.s3UseSsl cfg.s3Endpoint
+  case validateS3PathStyle normalizedEndpoint cfg.s3Bucket cfg.s3PathStyle of
+    Left errMsg -> ioError (userError (T.unpack errMsg))
+    Right () -> pure ()
   mgr <- newTlsManager
   conn <- mkMinioConn (buildConnectInfo cfg) mgr
   registerCleanup scope "driver-s3.storage" (conn `seq` pure ())
@@ -636,8 +728,8 @@ newS3Storage scope cfg = do
           case res of
             Left ex
               | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-              | otherwise -> pure (Left (StorageBackendError (T.pack (show ex))))
-            Right (Left minioErr) -> pure (Left (StorageBackendError (renderMinioErr minioErr)))
+              | otherwise -> pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
+            Right (Left minioErr) -> pure (Left (StorageBackendError (renderMinioErr cfg minioErr)))
             Right (Right ()) -> pure (Right ())
       , storagePutStream = s3PutStreamImpl conn cfg
       , storageGet = \key -> do
@@ -650,10 +742,10 @@ newS3Storage scope cfg = do
           case res of
             Left ex
               | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-              | otherwise -> pure (Left (StorageBackendError (T.pack (show ex))))
+              | otherwise -> pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
             Right (Left err)
               | isNotFoundMinioErr err -> pure (Left (ObjectNotFound key))
-              | otherwise -> pure (Left (StorageBackendError (renderMinioErr err)))
+              | otherwise -> pure (Left (StorageBackendError (renderMinioErr cfg err)))
             Right (Right bytes) -> pure (Right bytes)
       , storageGetStream = \key consume -> do
           let s3Key = resolveS3ObjectName cfg key
@@ -663,10 +755,10 @@ newS3Storage scope cfg = do
           case statRes of
             Left ex
               | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-              | otherwise -> pure (Left (StorageBackendError (T.pack (show ex))))
+              | otherwise -> pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
             Right (Left err)
               | isNotFoundMinioErr err -> pure (Left (ObjectNotFound key))
-              | otherwise -> pure (Left (StorageBackendError (renderMinioErr err)))
+              | otherwise -> pure (Left (StorageBackendError (renderMinioErr cfg err)))
             Right (Right _) -> do
               let streamingBody :: Wai.StreamingBody
                   streamingBody sendChunk flush = do
@@ -677,7 +769,7 @@ newS3Storage scope cfg = do
                           gorObjectStream objResp
                             .| C.mapM_C (\chunk -> liftIO (sendChunk (Builder.byteString chunk) >> flush))
                     case streamRes of
-                      Left minioErr -> throwIO (S3StreamReadException (renderMinioErr minioErr))
+                      Left minioErr -> throwIO (S3StreamReadException (renderMinioErr cfg minioErr))
                       Right () -> flush
               Right <$> consume streamingBody
       , storageDelete = \key -> do
@@ -688,10 +780,10 @@ newS3Storage scope cfg = do
           case res of
             Left ex
               | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-              | otherwise -> pure (Left (StorageBackendError (T.pack (show ex))))
+              | otherwise -> pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
             Right (Left err)
               | isNotFoundMinioErr err -> pure (Right ())
-              | otherwise -> pure (Left (StorageBackendError (renderMinioErr err)))
+              | otherwise -> pure (Left (StorageBackendError (renderMinioErr cfg err)))
             Right (Right ()) -> pure (Right ())
       , storageExists = \key -> do
           let s3Key = resolveS3ObjectName cfg key
@@ -701,29 +793,33 @@ newS3Storage scope cfg = do
           case res of
             Left ex
               | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-              | otherwise -> pure (Left (StorageBackendError (T.pack (show ex))))
+              | otherwise -> pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
             Right (Left err)
               | isNotFoundMinioErr err -> pure (Right False)
-              | otherwise -> pure (Left (StorageBackendError (renderMinioErr err)))
+              | otherwise -> pure (Left (StorageBackendError (renderMinioErr cfg err)))
             Right (Right _) -> pure (Right True)
       }
 
 checkS3BucketReachable :: NominalDiffTime -> S3Config -> IO (Either Text Bool)
 checkS3BucketReachable timeout cfg = do
-  let probe = do
-        mgr <- newTlsManager
-        conn <- mkMinioConn (buildConnectInfo cfg) mgr
-        runMinioWith conn (bucketExists cfg.s3Bucket)
-  res <- try @SomeException (raceWithDeadline timeout probe)
-  case res of
-    Left ex
-      | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-      | otherwise -> pure (Left (T.pack (show ex)))
-    Right Nothing ->
-      pure (Left ("S3 connectivity probe exceeded timeout of " <> T.pack (show timeout)))
-    Right (Just (Left (MErrService NoSuchBucket))) -> pure (Right False)
-    Right (Just (Left minioErr)) -> pure (Left (renderMinioErr minioErr))
-    Right (Just (Right exists)) -> pure (Right exists)
+  let normalizedEndpoint = normalizeEndpointForSsl cfg.s3UseSsl cfg.s3Endpoint
+  case validateS3PathStyle normalizedEndpoint cfg.s3Bucket cfg.s3PathStyle of
+    Left errMsg -> pure (Left errMsg)
+    Right () -> do
+      let probe = do
+            mgr <- newTlsManager
+            conn <- mkMinioConn (buildConnectInfo cfg) mgr
+            runMinioWith conn (bucketExists cfg.s3Bucket)
+      res <- try @SomeException (raceWithDeadline timeout probe)
+      case res of
+        Left ex
+          | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+          | otherwise -> pure (Left (redactS3SecretsFromText cfg (T.pack (show ex))))
+        Right Nothing ->
+          pure (Left ("S3 connectivity probe exceeded timeout of " <> T.pack (show timeout)))
+        Right (Just (Left (MErrService NoSuchBucket))) -> pure (Right False)
+        Right (Just (Left minioErr)) -> pure (Left (renderMinioErr cfg minioErr))
+        Right (Just (Right exists)) -> pure (Right exists)
 
 encodeCanonicalValue :: Value -> Encoding
 encodeCanonicalValue val =
