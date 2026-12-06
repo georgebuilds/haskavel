@@ -6,9 +6,9 @@
 
 An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.
 
-Haskavel pairs familiar full-stack web ergonomics with static guarantees from GHC: cycle-free Servant named routes, one contract definition driving both Aeson JSON codecs and generated TypeScript declarations, single-connection database transactions, dual SQLite and PostgreSQL 16 support, durable background job workers, and a supervised GHCi + Vite development server.
+Haskavel pairs familiar full-stack web ergonomics with static guarantees from GHC: cycle-free Servant named routes, one contract definition driving both Aeson JSON codecs and generated TypeScript declarations, single-connection database transactions, dual SQLite and PostgreSQL 16 support, durable background job workers, overlap-safe scheduling, typed caching, shared rate limiting, opt-in S3 and SMTP drivers, and a supervised GHCi + Vite development server.
 
-> **Pre-1.0 status:** Haskavel is in active early development. Core runtime, routing, contracts, migrations, authentication, validation, authorization policies, browser security defaults, file uploads and local storage, typed mail with local capture, durable PostgreSQL 16 background job queues, and the Inertia/Vue 3 + Hamlet starter are working and tested, while scheduled jobs and optional production drivers remain under active construction.
+> **Pre-1.0 status:** Haskavel is in active early development. Core runtime, routing, contracts, migrations, authentication, validation, authorization policies, browser security defaults, file uploads and local storage, typed mail with local capture, durable PostgreSQL 16 background job queues, overlap-safe scheduling, typed cache, shared HTTP/API rate limiting, opt-in streaming S3 and SMTP production drivers, and the Inertia/Vue 3 + Hamlet starter are working and tested, while observability/tracing, health probes, and container deployment packaging remain under active construction.
 >
 > **Documentation:** [https://georgebuilds.github.io/haskavel/](https://georgebuilds.github.io/haskavel/)
 
@@ -27,7 +27,7 @@ Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold fr
 
 ## What is included
 
-- **Multi-package architecture:** `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, an isolated optional `haskavel-driver-s3` overlay, and the `starter` reference application. The default build plan does not pull in cloud SDKs or copyleft dependencies.
+- **Multi-package architecture:** `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, isolated optional `haskavel-driver-s3` and `haskavel-driver-smtp` overlays, and the `starter` reference application. The default build plan does not pull in cloud SDKs, SMTP libraries, or copyleft dependencies.
 - **Typed configuration and lifecycle:** Applicative environment loading, redacted `Secret` and `DatabaseUrl` wrappers with compile-time serialization guards, LIFO `ResourceScope` cleanup, request timeouts, body size limits, and graceful `SIGTERM` draining.
 - **Routes and shared Haskell/TypeScript contracts:** Servant `NamedRoutes` decoupled from controllers, deterministic `contract:generate` emitting `scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json` with a CI `--check` mode, and `route:list --json`.
 - **Two complete frontend paths:** An Inertia v3 server adapter paired with Vite 6, Vue 3 (`<script setup lang="ts">`), and `usePatchForm`, alongside a server-rendered Hamlet + HTMX companion path.
@@ -38,17 +38,20 @@ Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold fr
 - **Streaming file uploads and local storage:** Non-buffering multipart uploads with MIME allowlist and magic-byte verification, atomic temporary-file staging with incremental SHA-256 hashing, server-generated CSPRNG object keys with compile-time `ToJSON` and `HasContract` guards, compensating cleanup outside `TxM`, authorized chunked downloads with RFC 5987 headers, and an in-memory storage fake with fault injection.
 - **Typed mail and local capture:** Compile-time `Mailable` templates using Hamlet HTML and Shakespeare plain text, fail-closed CRLF and NUL header validation, atomic `storage/mail-capture/` output with query-token log redaction, a development-only sandboxed `/_dev/mail` inbox preview, transactional handoff via `job_queue` or post-commit dispatch (enforced outside `TxM` at compile time), and scoped `Haskavel.Test.Mail` assertions.
 - **Durable PostgreSQL 16 background queues:** Versioned `JobDefinition` contracts, atomic `TxM` `enqueueJobTx` with idempotency deduplication, `SKIP LOCKED` workers with heartbeat leases, crash recovery, graceful `SIGTERM` drain, `queue:work` / `queue:failed` / `queue:retry` CLI commands, and `Haskavel.Test.Jobs` assertions.
-- **Unified CLI and developer loop:** `haskavel new`, `dev` (supervising GHCi reloads and Vite 6 with clean shutdown), `tinker` (`cabal repl`), `route:list`, `migrate*`, `queue:*`, `contract:generate`, `skills:check`, and `make:*` generators.
+- **Overlap-safe scheduler, typed cache, and shared rate limits:** 5-field POSIX cron scheduling (`Haskavel.Schedule`) coordinated over PostgreSQL 16 advisory locks with lease-expiry takeover and `schedule:list` / `schedule:run` / `schedule:work` CLI commands, a typed JSON cache (`Haskavel.Cache`) with `Clock`-driven TTLs and `cache:prune`, and shared atomic HTTP/API fixed-window rate limiting (`Haskavel.RateLimit`) emitting `429` with `Retry-After` and `X-RateLimit-*` headers.
+- **Opt-in production drivers (S3 and SMTP):** Streaming S3 and MinIO object storage (`packages/haskavel-driver-s3`) and MIT-licensed STARTTLS/TLS mail delivery (`packages/haskavel-driver-smtp`) isolated strictly under `cabal.project.drivers`, with fail-fast default-build guards and `storage:s3-status` / `storage:s3-check` and `mail:smtp-status` / `mail:smtp-check` CLI probes.
+- **Unified CLI and developer loop:** `haskavel new`, `dev` (supervising GHCi reloads and Vite 6 with clean shutdown), `tinker` (`cabal repl`), `route:list`, `migrate*`, `queue:*`, `schedule:*`, `cache:prune`, `storage:s3-*`, `mail:smtp-*`, `contract:generate`, `skills:check`, and `make:*` generators.
 
 ## Repository layout
 
 | Path | Description |
 | --- | --- |
-| `packages/haskavel-core` | Core runtime (`AppM`, `WebM`, `TxM`), config, sessions, auth primitives, validation, migrations, schema checks, queues, routing, and TypeScript contract codegen |
+| `packages/haskavel-core` | Core runtime (`AppM`, `WebM`, `TxM`), config, sessions, auth primitives, validation, migrations, schema checks, queues, scheduler, cache, rate limiting, routing, and TypeScript contract codegen |
 | `packages/haskavel-inertia` | Framework-agnostic Inertia v3 server protocol adapter and page registry |
 | `packages/haskavel-test` | SQLite and PostgreSQL test database fixtures, query-count assertions, fakes, and compile-fail test helpers |
-| `packages/haskavel-cli` | Standalone `haskavel` CLI (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `route:list`, `make:*`) |
-| `packages/haskavel-driver-s3` | Optional S3 storage driver isolated under `cabal.project.drivers` |
+| `packages/haskavel-cli` | Standalone `haskavel` CLI (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `schedule:*`, `cache:prune`, `storage:s3-*`, `mail:smtp-*`, `route:list`, `make:*`) |
+| `packages/haskavel-driver-s3` | Optional streaming S3/MinIO storage driver isolated under `cabal.project.drivers` |
+| `packages/haskavel-driver-smtp` | Optional MIT STARTTLS/TLS SMTP mail driver isolated under `cabal.project.drivers` |
 | `starter/` | Reference full-stack application (`app/`, `database/migrations/`, `resources/js/`, `resources/views/`, `test/`) |
 | `docs/` | VitePress documentation site |
 
