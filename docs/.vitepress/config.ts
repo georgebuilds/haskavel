@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, type DefaultTheme } from 'vitepress'
 import { generateLlmsFiles } from '../scripts/generate-llms.mjs'
 
@@ -127,6 +128,18 @@ export default defineConfig({
   base,
   outDir,
   ignoreDeadLinks: [/^\/haskavel\/api\//, /^\/haskavel\/v0\.1\//],
+  vite: {
+    resolve: {
+      alias: [
+        {
+          find: /^.*\/VPNavBarTitle\.vue$/,
+          replacement: fileURLToPath(
+            new URL('./theme/VPNavBarTitle.vue', import.meta.url),
+          ),
+        },
+      ],
+    },
+  },
   markdown: { theme: { light: 'github-light-high-contrast', dark: 'github-dark' } },
   ...(isSnapshot ? {} : { sitemap: { hostname: siteUrl.href } }),
   buildEnd(siteConfig) {
