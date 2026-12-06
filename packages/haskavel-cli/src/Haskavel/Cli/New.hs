@@ -689,7 +689,7 @@ renderPackageJson pkgName =
     , "    \"@vitejs/plugin-vue\": \"^5.2.1\","
     , "    \"typescript\": \"^5.7.2\","
     , "    \"vite\": \"^6.0.5\","
-    , "    \"vue-tsc\": \"^2.2.0\""
+    , "    \"vue-tsc\": \"^3.4.0\""
     , "  }"
     , "}"
     ]

@@ -15,7 +15,7 @@ Initial public-beta baseline release covering all six MIT-licensed framework lib
 - GHC `9.10.3` (`base == 4.20.2.0`), `cabal-install` `3.16.1.0`, Haskell Language Server `2.14.0.0`, and Fourmolu `0.17.0.0`.
 - Hackage `index-state: 2026-12-04T01:29:38Z` with `195` frozen constraints in `cabal.project.freeze` and `231` frozen constraints in `cabal.project.drivers.freeze` (`195/195` shared parity).
 - PostgreSQL `16` (`postgres:16`) for staging, CI, and production, alongside zero-Docker SQLite `3` (`persistent-sqlite == 2.13.3.1`) for local development.
-- Node.js `22` (LTS), Vite `6` (`6.4.6`), Vue `3.5` (`3.5.47`), `@inertiajs/vue3` `3.11.0`, TypeScript `5.9.3`, and `vue-tsc` `2.2.12`.
+- Node.js `22` (LTS), Vite `6` (`6.4.6`), Vue `3.5` (`3.5.47`), `@inertiajs/vue3` `3.11.0`, TypeScript `5.9.3`, and `vue-tsc` `3.4.0`.
 - Tier 1 CI-tested platforms: macOS `15` (`arm64`), Ubuntu `24.04` (`x86_64`), and Debian `bookworm-slim` runtime containers.
 
 ### Added
