@@ -20,7 +20,7 @@ module Views.Auth (
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
-import Laravel.Views (
+import Haskavel.Views (
   FieldSpec (..),
   FlashBanner,
   PageLayout (..),

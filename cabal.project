@@ -1,8 +1,8 @@
 packages:
-  packages/laravel-hs-core
-  packages/laravel-hs-inertia
-  packages/laravel-hs-test
-  packages/laravel-hs-cli
+  packages/haskavel-core
+  packages/haskavel-inertia
+  packages/haskavel-test
+  packages/haskavel-cli
   starter
 
 with-compiler: ghc-9.10.3
@@ -12,16 +12,16 @@ tests: True
 benchmarks: False
 optimization: 1
 
-package laravel-hs-core
+package haskavel-core
   optimization: False
 
-package laravel-hs-inertia
+package haskavel-inertia
   optimization: False
 
-package laravel-hs-test
+package haskavel-test
   optimization: False
 
-package laravel-hs-cli
+package haskavel-cli
   optimization: False
 
 package application

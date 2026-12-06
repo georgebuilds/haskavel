@@ -2,9 +2,9 @@ module Main (main) where
 
 import Application (acquireStarterAppEnv, mkStarterWaiAppFromConfig, starterExtensions)
 import Config (loadStarterConfigOrExit)
-import Laravel.Config (CoreConfig (..))
-import Laravel.Core.App (AppEnv (..))
-import Laravel.Core.Lifecycle (
+import Haskavel.Config (CoreConfig (..))
+import Haskavel.Core.App (AppEnv (..))
+import Haskavel.Core.Lifecycle (
   installShutdownHandlers,
   runServerWithGracefulShutdown,
   withResourceScope,

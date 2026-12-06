@@ -76,19 +76,12 @@ import Domain.Posts (
   unWordBudget,
  )
 import Factories.Publishing (accountFactory, draftPostFactory)
-import Http.Controllers.Posts (defaultStarterViewRuntime)
-import Http.Requests.StorePost (
-  UpdatePostInput (..),
-  decodeHtmlPatchDay,
-  decodeHtmlPatchText,
-  validateUpdatePost,
- )
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Config (CoreConfig (..), PoolConfig (..), defaultCoreConfig)
-import Laravel.Config.Secret (mkDatabaseUrl)
-import Laravel.Contract (Patch (..))
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Config (CoreConfig (..), PoolConfig (..), defaultCoreConfig)
+import Haskavel.Config.Secret (mkDatabaseUrl)
+import Haskavel.Contract (Patch (..))
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (
   applyPatchUpdate,
   applyPatchValue,
   runSql,
@@ -96,19 +89,19 @@ import Laravel.Data (
   transaction_,
   tryConstraint,
  )
-import Laravel.Data.Migrations (
+import Haskavel.Data.Migrations (
   MigrationConfig (..),
   MigrationSource (..),
   applyMigrations,
   defaultMigrationConfig,
   withMigrationConnection,
  )
-import Laravel.Data.SchemaCheck (checkSchemaDrift)
-import Laravel.Data.Sqlite (createConfiguredSqlitePool, defaultSqliteBusyTimeoutMs)
-import Laravel.Data.Tx (runTxPool)
-import Laravel.Inertia (hXInertia)
-import Laravel.Services (Clock (..))
-import Laravel.Test (
+import Haskavel.Data.SchemaCheck (checkSchemaDrift)
+import Haskavel.Data.Sqlite (createConfiguredSqlitePool, defaultSqliteBusyTimeoutMs)
+import Haskavel.Data.Tx (runTxPool)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Services (Clock (..))
+import Haskavel.Test (
   InertiaPageSnapshot (..),
   QueryRecord (..),
   TestDbEnv (..),
@@ -132,13 +125,20 @@ import Laravel.Test (
   withIsolatedTestDb,
   withSqliteTestDb,
  )
-import Laravel.Validation (
+import Haskavel.Validation (
   ConstraintRule (..),
   Validation (..),
   allFieldErrors,
   firstFieldErrors,
   mapConstraintToFieldErrors,
   singletonFieldError,
+ )
+import Http.Controllers.Posts (defaultStarterViewRuntime)
+import Http.Requests.StorePost (
+  UpdatePostInput (..),
+  decodeHtmlPatchDay,
+  decodeHtmlPatchText,
+  validateUpdatePost,
  )
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Models.Publishing (

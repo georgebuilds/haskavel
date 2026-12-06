@@ -45,7 +45,7 @@ import Database.Persist (EntityDef, Unique, delete, entityDef, get, insert)
 import Database.Persist.Sql (EntityField, Key, toSqlKey)
 import Database.Persist.TH (mkPersistWith, persistLowerCase, share, sqlSettings)
 import Domain.Posts (PostId (..))
-import Laravel.Data (TxM, batchLoadHasMany, runSql, runSqlStrictList)
+import Haskavel.Data (TxM, batchLoadHasMany, runSql, runSqlStrictList)
 import Models.Accounts (AccountRecord, AccountRecordId)
 import Models.Publishing (PostRecord, PostRecordId)
 

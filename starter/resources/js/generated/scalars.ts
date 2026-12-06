@@ -1,5 +1,5 @@
-// Generated in resources/js/generated/scalars.ts by `laravel-hs contract:generate`
-// DO NOT EDIT MANUALLY. Source of truth: Laravel.Contract.TypeScript.
+// Generated in resources/js/generated/scalars.ts by `haskavel contract:generate`
+// DO NOT EDIT MANUALLY. Source of truth: Haskavel.Contract.TypeScript.
 
 export type IsoDate = string;
 export type Rfc3339Utc = string;

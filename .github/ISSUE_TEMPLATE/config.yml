@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Documentation
-    url: https://georgebuilds.github.io/laravel-haskell/
+    url: https://georgebuilds.github.io/haskavel/
     about: Browse guides, the team publishing tutorial, and reference docs.
   - name: Security Vulnerability Report
-    url: https://github.com/georgebuilds/laravel-haskell/security/advisories/new
+    url: https://github.com/georgebuilds/haskavel/security/advisories/new
     about: Report security vulnerabilities privately through GitHub Security Advisories.

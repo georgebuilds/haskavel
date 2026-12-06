@@ -10,11 +10,9 @@ import Data.Proxy (Proxy (..))
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Domain.Posts (PostId (..))
-import Http.Requests.Auth (authExtraDecls)
-import Http.Requests.StorePost (PostEditProps, PostsIndexProps, starterExtraDecls)
-import Laravel.Contract.TypeScript (GeneratedFiles (..), generateAllContractFiles)
-import Laravel.Extension (Extension (..), emptyExtension)
-import Laravel.Inertia (
+import Haskavel.Contract.TypeScript (GeneratedFiles (..), generateAllContractFiles)
+import Haskavel.Extension (Extension (..), emptyExtension)
+import Haskavel.Inertia (
   Page,
   PageEntry (..),
   PageRegistry (..),
@@ -25,7 +23,7 @@ import Laravel.Inertia (
   pageRegistryPropsNames,
   registerPage,
  )
-import Laravel.Routing (
+import Haskavel.Routing (
   QueryParamKind (..),
   QueryParamMeta (..),
   RouteMeta (..),
@@ -38,7 +36,9 @@ import Laravel.Routing (
   routeUri,
   validateMountedPrefixes,
  )
-import Laravel.Test (assertGeneratedFilesFresh, mkTestAppEnv)
+import Haskavel.Test (assertGeneratedFilesFresh, mkTestAppEnv)
+import Http.Requests.Auth (authExtraDecls)
+import Http.Requests.StorePost (PostEditProps, PostsIndexProps, starterExtraDecls)
 import Network.HTTP.Types (hContentType, methodGet, status200)
 import Network.Wai qualified as Wai
 import Network.Wai.Test (

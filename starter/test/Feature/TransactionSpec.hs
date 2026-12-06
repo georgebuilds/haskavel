@@ -13,9 +13,9 @@ import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
 import Domain.Posts (DomainPost (..), PostId (..), PostStatus (..), PublishError (..), UserId (..))
 import Factories.Publishing (accountFactory, draftPostFactory)
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Core.App (runAppM)
-import Laravel.Data (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Core.App (runAppM)
+import Haskavel.Data (
   DbConstraintError (..),
   TxInfrastructureError (..),
   runSql,
@@ -26,8 +26,8 @@ import Laravel.Data (
   withSavepoint,
   withTxPgConn,
  )
-import Laravel.Data.Tx.Internal (runTxPoolWithCommit, unsafeLiftTxSyncIO)
-import Laravel.Test (
+import Haskavel.Data.Tx.Internal (runTxPoolWithCommit, unsafeLiftTxSyncIO)
+import Haskavel.Test (
   GhcFixtureSpec (..),
   TestDbEnv (..),
   assertGhcCompileFails,
@@ -54,9 +54,9 @@ txCompileFailPkgArgs =
   [ "-package"
   , "application"
   , "-package"
-  , "laravel-hs-core"
+  , "haskavel-core"
   , "-package"
-  , "laravel-hs-test"
+  , "haskavel-test"
   , "-package"
   , "text"
   ]

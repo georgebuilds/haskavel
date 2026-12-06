@@ -2,13 +2,13 @@
 
 ## Supported versions
 
-Laravel Haskell is currently in pre-1.0 development. Security fixes are applied to the `main` branch.
+Haskavel is currently in pre-1.0 development. Security fixes are applied to the `main` branch.
 
 ## Reporting a vulnerability
 
 Please do not open public GitHub issues for security vulnerabilities.
 
-Instead, report vulnerabilities privately through [GitHub Security Advisories](https://github.com/georgebuilds/laravel-haskell/security/advisories/new). Include:
+Instead, report vulnerabilities privately through [GitHub Security Advisories](https://github.com/georgebuilds/haskavel/security/advisories/new). Include:
 
 - A clear description of the vulnerability and affected package or module.
 - Reproduction steps or a minimal proof of concept.

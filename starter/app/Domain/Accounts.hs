@@ -26,14 +26,14 @@ import Data.Char (isAsciiLower, isControl, isDigit, isSpace)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Laravel.Validation (
+import Haskavel.Validation (
   ConstraintRule,
   FieldErrors,
   Validation,
   fromEitherField,
   uniqueConstraintRule,
  )
-import Laravel.Web.Session (sanitizeSafeRelativeUrl)
+import Haskavel.Web.Session (sanitizeSafeRelativeUrl)
 
 newtype EmailAddress = EmailAddress {unEmailAddress :: Text}
   deriving stock (Eq, Ord, Show)

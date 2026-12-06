@@ -25,18 +25,13 @@ import Database.Persist.Sql (fromSqlKey, rawExecute)
 import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
 import Domain.Posts (PostId (..))
-import Jobs.NotifyPostPublished (
-  NotifyPostPublishedPayload (..),
-  notifyPostPublishedJob,
-  notifyPostPublishedJobType,
- )
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Config (CoreConfig (..))
-import Laravel.Config.Secret (exposeDatabaseUrl)
-import Laravel.Core.App (AppEnv (..))
-import Laravel.Data.Tx (runSql, runTxPool)
-import Laravel.Data.Tx.Internal (TxBackendHandle (..), resolveTxBackendHandle)
-import Laravel.Jobs (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Config (CoreConfig (..))
+import Haskavel.Config.Secret (exposeDatabaseUrl)
+import Haskavel.Core.App (AppEnv (..))
+import Haskavel.Data.Tx (runSql, runTxPool)
+import Haskavel.Data.Tx.Internal (TxBackendHandle (..), resolveTxBackendHandle)
+import Haskavel.Jobs (
   BackoffPolicy (..),
   ClaimedJob (..),
   EnqueueOptions (..),
@@ -61,8 +56,8 @@ import Laravel.Jobs (
   renewJobLeasePg,
   runWorkerOnce,
  )
-import Laravel.Services (LogEntry (..))
-import Laravel.Test (
+import Haskavel.Services (LogEntry (..))
+import Haskavel.Test (
   SqliteTestConfig (..),
   SqliteTestTarget (..),
   TestDbConfig (..),
@@ -83,6 +78,11 @@ import Laravel.Test (
   runWorkerOnceForTest,
   withIsolatedDbTest,
   withSqliteTestDb,
+ )
+import Jobs.NotifyPostPublished (
+  NotifyPostPublishedPayload (..),
+  notifyPostPublishedJob,
+  notifyPostPublishedJobType,
  )
 import Models.Accounts (AccountRecord (..), AccountRecordId)
 import Models.Publishing (PostRecord (..), PostRecordId)
@@ -136,7 +136,7 @@ s3DriverTestEnv :: [(String, String)]
 s3DriverTestEnv =
   [ ("S3_ENDPOINT", "http://127.0.0.1:9000")
   , ("S3_REGION", "us-east-1")
-  , ("S3_BUCKET", "laravel-hs-dev")
+  , ("S3_BUCKET", "haskavel-dev")
   , ("S3_ACCESS_KEY_ID", "minioadmin")
   , ("S3_SECRET_ACCESS_KEY", "minioadmin")
   ]
@@ -205,7 +205,7 @@ spec = do
       baseCfg <- defaultSqliteTestConfig
       let fileCfg = baseCfg {sqliteTarget = SqliteTempFile}
       withSqliteTestDb fileCfg $ \tenv -> do
-        -- Enqueue succeeds on SQLite and Laravel.Test.Jobs helpers inspect the row cleanly
+        -- Enqueue succeeds on SQLite and Haskavel.Test.Jobs helpers inspect the row cleanly
         enqRes <-
           runTxPool tenv.dbPool $
             enqueueJobTx
@@ -434,7 +434,7 @@ spec = do
           here <- getCurrentDirectory
           baseEnv <- getEnvironment
           let overrides = dbUrlEnvFor tenv
-              dropped = ["LARAVEL_ENV_FILE"] <> map fst overrides
+              dropped = ["HASKAVEL_ENV_FILE"] <> map fst overrides
               childEnv = overrides <> [kv | kv@(k, _) <- baseEnv, k `notElem` dropped]
           (_, mOut, mErr, ph) <-
             createProcess
@@ -791,7 +791,7 @@ spec = do
             here <- getCurrentDirectory
             baseEnv <- getEnvironment
             let overrides = dbUrlEnvFor tenv
-                dropped = ["LARAVEL_ENV_FILE"] <> map fst overrides
+                dropped = ["HASKAVEL_ENV_FILE"] <> map fst overrides
                 childEnv = overrides <> [kv | kv@(k, _) <- baseEnv, k `notElem` dropped]
             (_, mOut, mErr, ph) <-
               createProcess

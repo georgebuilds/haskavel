@@ -1,17 +1,17 @@
 {- | Shared helpers for the PostgreSQL migration and schema-drift probes
 (Feature.MigrationRunnerSpec and Feature.SchemaDriftSpec).
 
-The helpers spawn the real @starter-cli@ and @laravel-hs@ executables (placed on PATH by
+The helpers spawn the real @starter-cli@ and @haskavel@ executables (placed on PATH by
 the test suite's build-tool-depends), copy the canonical starter migrations into
 disposable directories so probes can tamper with files safely, and run raw SQL inside the
-isolated schema created by 'Laravel.Test.Database.withEmptyTestSchema'.
+isolated schema created by 'Haskavel.Test.Database.withEmptyTestSchema'.
 -}
 module Support.MigrationHarness (
   -- * Process execution
   CliResult (..),
   runStarterCli,
   runStarterCliIn,
-  runLaravelHsDelegated,
+  runHaskavelDelegated,
   runProcessCapture,
   stdoutJson,
 
@@ -53,8 +53,8 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Database.PostgreSQL.Simple qualified as PG
 import Database.PostgreSQL.Simple.Types (Query (..))
-import Laravel.Config.Secret (exposeDatabaseUrl)
-import Laravel.Data.Migrations (
+import Haskavel.Config.Secret (exposeDatabaseUrl)
+import Haskavel.Data.Migrations (
   MigrationConfig (..),
   MigrationSource (..),
   withMigrationConnection,
@@ -92,7 +92,7 @@ so neither pipe can fill up and block the child.
 runProcessCapture :: FilePath -> [String] -> [(String, String)] -> Maybe FilePath -> IO CliResult
 runProcessCapture bin args overrides mCwd = do
   baseEnv <- getEnvironment
-  let dropped = ["LARAVEL_ENV_FILE"] <> map fst overrides
+  let dropped = ["HASKAVEL_ENV_FILE"] <> map fst overrides
       env' = overrides <> [kv | kv@(k, _) <- baseEnv, k `notElem` dropped]
   (_, mOut, mErr, ph) <-
     createProcess
@@ -136,17 +136,17 @@ runStarterCliIn dir cfg args = do
   bin <- requireExecutable "starter-cli"
   runProcessCapture bin args (databaseEnv cfg) (Just dir)
 
-{- | Runs the top-level @laravel-hs@ binary with @--project@ pointing at the starter, using a
+{- | Runs the top-level @haskavel@ binary with @--project@ pointing at the starter, using a
 stub @cabal@ on PATH whose @build@ succeeds and whose @list-bin@ prints the real
-@starter-cli@ path. This exercises laravel-hs project discovery and verbatim exit-code
+@starter-cli@ path. This exercises haskavel project discovery and verbatim exit-code
 delegation without invoking a nested Cabal build inside the test suite.
 -}
-runLaravelHsDelegated :: MigrationConfig -> [String] -> IO CliResult
-runLaravelHsDelegated cfg args = do
-  laravelHs <- requireExecutable "laravel-hs"
+runHaskavelDelegated :: MigrationConfig -> [String] -> IO CliResult
+runHaskavelDelegated cfg args = do
+  haskavelExe <- requireExecutable "haskavel"
   starterCli <- requireExecutable "starter-cli" >>= makeAbsolute
   projectDir <- getCurrentDirectory
-  withSystemTempDirectory "laravel-hs-cabal-stub" $ \stubDir -> do
+  withSystemTempDirectory "haskavel-cabal-stub" $ \stubDir -> do
     let stub = stubDir </> "cabal"
     writeFile
       stub
@@ -163,7 +163,7 @@ runLaravelHsDelegated cfg args = do
     baseEnv <- getEnvironment
     let path = stubDir <> maybe "" (":" <>) (lookup "PATH" baseEnv)
     runProcessCapture
-      laravelHs
+      haskavelExe
       (["--project", projectDir] <> args)
       (databaseEnv cfg <> [("PATH", path), ("STARTER_CLI_BIN", starterCli)])
       (Just projectDir)
@@ -232,13 +232,13 @@ copyStarterMigrations names dest = do
 -- | Runs an action with a disposable directory containing copies of the named migrations.
 withMigrationsCopy :: [FilePath] -> (FilePath -> IO a) -> IO a
 withMigrationsCopy names action =
-  withSystemTempDirectory "laravel-hs-migrations" $ \dir -> do
+  withSystemTempDirectory "haskavel-migrations" $ \dir -> do
     copyStarterMigrations names dir
     action dir
 
 -- | Runs an action with an empty disposable directory.
 withMigrationsDir :: (FilePath -> IO a) -> IO a
-withMigrationsDir = withSystemTempDirectory "laravel-hs-migrations"
+withMigrationsDir = withSystemTempDirectory "haskavel-migrations"
 
 -- | Rebinds a test configuration to a single migrations directory.
 withDirConfig :: MigrationConfig -> FilePath -> MigrationConfig

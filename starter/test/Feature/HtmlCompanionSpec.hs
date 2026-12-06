@@ -9,18 +9,17 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Database.Persist (insert)
-import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Config (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Config (
   ConfigError (..),
   ConfigErrorKind (..),
   CoreConfig (..),
   configSourceFromList,
  )
-import Laravel.Core.App (AppEnv (..), runAppM, sessionConfigFromCore)
-import Laravel.Data (runSql, transaction_)
-import Laravel.Services (Clock (..))
-import Laravel.Test (
+import Haskavel.Core.App (AppEnv (..), runAppM, sessionConfigFromCore)
+import Haskavel.Data (runSql, transaction_)
+import Haskavel.Services (Clock (..))
+import Haskavel.Test (
   TestDbEnv (..),
   actingAsPrincipal,
   assertHtmlContains,
@@ -32,8 +31,9 @@ import Laravel.Test (
   withHtmxHeaders,
   withIsolatedTestDb,
  )
-import Laravel.Views (hHxRedirect)
-import Laravel.Web.Session (putFlashSuccess, resolveOrInitSession)
+import Haskavel.Views (hHxRedirect)
+import Haskavel.Web.Session (putFlashSuccess, resolveOrInitSession)
+import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Network.HTTP.Types (
   Header,
@@ -122,7 +122,7 @@ spec = do
         resp <- sendReq app methodGet "/html/posts/9007199254740993/edit" [(hCookie, authCookie)] ""
         simpleStatus resp `shouldBe` status200
         assertHtmlContains "data-marker=\"hamlet-runtime-v1\"" resp
-        assertHtmlContains "Laravel Haskell Starter Post" resp
+        assertHtmlContains "Haskavel Starter Post" resp
 
   describe "Feature.HtmlCompanionSpec Postgres (HT-01..HT-04, XSS-01..XSS-06)" $ do
     it "verifies HT-01..HT-04 full Hamlet layout, bare HTMX fragments, 422 validation, and HX-Redirect" $

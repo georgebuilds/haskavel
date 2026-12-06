@@ -18,9 +18,7 @@ import Data.Foldable (foldlM, for_)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
-import Http.Requests.Auth (authExtraDecls)
-import Http.Requests.StorePost (starterExtraDecls, starterManualContracts)
-import Laravel.Cli.Command (
+import Haskavel.Cli.Command (
   ContractGenConfig (..),
   MigrateCliConfig (..),
   QueueCliConfig (..),
@@ -33,24 +31,26 @@ import Laravel.Cli.Command (
   registerExtensionCommands,
   routeListCommand,
  )
-import Laravel.Config (CoreConfig (..), renderConfigErrors)
-import Laravel.Core.App (AppEnv)
-import Laravel.Core.Lifecycle (ResourceScope)
-import Laravel.Data.Migrations (
+import Haskavel.Config (CoreConfig (..), renderConfigErrors)
+import Haskavel.Core.App (AppEnv)
+import Haskavel.Core.Lifecycle (ResourceScope)
+import Haskavel.Data.Migrations (
   MigrationConfig (..),
   MigrationError (..),
   MigrationSource (..),
   defaultMigrationConfig,
   withExtensionMigrations,
  )
-import Laravel.Extension (Extension (..))
-import Laravel.Jobs (
+import Haskavel.Extension (Extension (..))
+import Haskavel.Jobs (
   JobContext (..),
   JobDefinition (..),
   JobError (..),
   JobRegistry,
   registerJob,
  )
+import Http.Requests.Auth (authExtraDecls)
+import Http.Requests.StorePost (starterExtraDecls, starterManualContracts)
 import Routes.Api (apiRouteInventory)
 import Routes.Web (starterPageRegistry, webRouteInventory)
 import System.Directory (doesFileExist)

@@ -23,10 +23,9 @@ import Domain.Accounts (
   sanitizeIntendedUrl,
   unEmailAddress,
  )
-import Http.Controllers.Posts (defaultStarterViewRuntime)
-import Laravel.Auth.Password (PasswordHasher (..))
-import Laravel.Auth.Tokens (generateOpaqueToken, hashOpaqueToken)
-import Laravel.Config (
+import Haskavel.Auth.Password (PasswordHasher (..))
+import Haskavel.Auth.Tokens (generateOpaqueToken, hashOpaqueToken)
+import Haskavel.Config (
   ConfigError (..),
   ConfigErrorKind (..),
   CoreConfig (..),
@@ -34,17 +33,17 @@ import Laravel.Config (
   decodeCoreConfig,
   runEnvReader,
  )
-import Laravel.Core.App (AppEnv (..), runAppM, sessionConfigFromCore)
-import Laravel.Data.SchemaCheck (checkSchemaDrift)
-import Laravel.Inertia (hXInertia)
-import Laravel.Mail (
+import Haskavel.Core.App (AppEnv (..), runAppM, sessionConfigFromCore)
+import Haskavel.Data.SchemaCheck (checkSchemaDrift)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Mail (
   Mailable (..),
   mkMailAddress,
   mkMailRenderContext,
   sendMailAfterCommit,
  )
-import Laravel.Services (Clock (..), MailMessage (..))
-import Laravel.Test (
+import Haskavel.Services (Clock (..), MailMessage (..))
+import Haskavel.Test (
   GhcFixtureSpec (..),
   InertiaPageSnapshot (..),
   TestDbEnv (..),
@@ -67,12 +66,13 @@ import Laravel.Test (
   withInertiaHeaders,
   withIsolatedTestDb,
  )
-import Laravel.Web.Session (
+import Haskavel.Web.Session (
   putIntendedUrl,
   resolveOrInitSession,
   sessionCookieName,
   sessionSetCookieHeadersFromHandle,
  )
+import Http.Controllers.Posts (defaultStarterViewRuntime)
 import Mail.Welcome (WelcomeMail (..))
 import Models.Accounts (AuthTokenPurpose (..), insertAccountTx, issueAuthTokenTx)
 import Network.HTTP.Types (
@@ -150,7 +150,7 @@ initGuestCookies app path = do
   r <- sendReq app methodGet path [] ""
   case extractCookiePair (simpleHeaders r) of
     (Just c, Just x) -> pure (c, x)
-    _ -> fail ("Expected guest lh_session and XSRF-TOKEN from " <> BS8.unpack path)
+    _ -> fail ("Expected guest haskavel_session and XSRF-TOKEN from " <> BS8.unpack path)
 
 registerViaInertia ::
   Wai.Application ->
@@ -220,18 +220,18 @@ spec = do
       mapConcurrently_
         assertGhcCompileFails
         [ GhcFixtureSpec
-            { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/PasswordHashToJsonFail.hs"
-            , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
+            { ghcFixturePath = root </> "packages/haskavel-core/test/CompileFail/PasswordHashToJsonFail.hs"
+            , ghcExtraArgs = ["-package", "haskavel-core", "-package", "bytestring"]
             , ghcExpectedSubstrings = ["PasswordHash values cannot be serialized via ToJSON"]
             }
         , GhcFixtureSpec
-            { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/PasswordHashContractFail.hs"
-            , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
-            , ghcExpectedSubstrings = ["Cannot use `PasswordHash` as a Laravel Haskell contract"]
+            { ghcFixturePath = root </> "packages/haskavel-core/test/CompileFail/PasswordHashContractFail.hs"
+            , ghcExtraArgs = ["-package", "haskavel-core", "-package", "bytestring"]
+            , ghcExpectedSubstrings = ["Cannot use `PasswordHash` as a Haskavel contract"]
             }
         , GhcFixtureSpec
-            { ghcFixturePath = root </> "packages/laravel-hs-core/test/CompileFail/OpaqueTokenToJsonFail.hs"
-            , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
+            { ghcFixturePath = root </> "packages/haskavel-core/test/CompileFail/OpaqueTokenToJsonFail.hs"
+            , ghcExtraArgs = ["-package", "haskavel-core", "-package", "bytestring"]
             , ghcExpectedSubstrings = ["OpaqueToken values cannot be serialized via ToJSON"]
             }
         ]
@@ -257,7 +257,7 @@ spec = do
       let srcTxt = TE.decodeUtf8Lenient srcBytes
       srcTxt `shouldSatisfy` (not . T.isInfixOf "Models.")
       srcTxt `shouldSatisfy` (not . T.isInfixOf "Database.Persist")
-      srcTxt `shouldSatisfy` (not . T.isInfixOf "Laravel.Data.Tx")
+      srcTxt `shouldSatisfy` (not . T.isInfixOf "Haskavel.Data.Tx")
       srcTxt `shouldSatisfy` (not . T.isInfixOf "Yesod")
 
   describe "Feature.AuthFeatureSpec Postgres (AU-03..AU-18)" $ do
@@ -514,7 +514,7 @@ spec = do
             ""
         assertInertiaRedirect "/login" rLogout
         let setCookies = [v | (k, v) <- simpleHeaders rLogout, k == "Set-Cookie"]
-        any (\c -> "lh_session=" `BS.isPrefixOf` c && "Max-Age=0" `BS.isInfixOf` c) setCookies
+        any (\c -> "haskavel_session=" `BS.isPrefixOf` c && "Max-Age=0" `BS.isInfixOf` c) setCookies
           `shouldBe` True
 
         rReplayAfterLogout <- sendReq appB methodGet "/posts" [(hCookie, authedCookie)] ""
@@ -535,7 +535,7 @@ spec = do
         rActive0 <- sendReq app methodGet "/api/auth/me" [(hCookie, regCookie)] ""
         simpleStatus rActive0 `shouldBe` status200
 
-        -- Tampered lh_session cookie is rejected (401)
+        -- Tampered haskavel_session cookie is rejected (401)
         let (sessPart, restCookie) = BS.breakSubstring ";" regCookie
             tamperedCookie = sessPart <> "TAMPER" <> restCookie
         rTampered <- sendReq app methodGet "/api/auth/me" [(hCookie, tamperedCookie)] ""

@@ -6,23 +6,23 @@ import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Domain.Posts (ExternalPermalink (..), externalPermalinkMeta)
-import Http.Requests.StorePost (starterExtraDecls, starterManualContracts)
-import Laravel.Cli.Command (ContractGenConfig (..), contractGenerateCommand)
-import Laravel.Contract (
+import Haskavel.Cli.Command (ContractGenConfig (..), contractGenerateCommand)
+import Haskavel.Contract (
   ManualContractMeta (..),
   SomeManualContract (..),
   TsDecl (..),
   decodeContract,
  )
-import Laravel.Contract.TypeScript (
+import Haskavel.Contract.TypeScript (
   ManualFixtureError (..),
   renderContractManifestJson,
   renderTypeScriptModule,
   verifyManualFixtures,
  )
-import Laravel.Extension (CliCommand (..))
-import Laravel.Inertia (emptyPageRegistry)
-import Laravel.Test (assertManualFixturesValid)
+import Haskavel.Extension (CliCommand (..))
+import Haskavel.Inertia (emptyPageRegistry)
+import Haskavel.Test (assertManualFixturesValid)
+import Http.Requests.StorePost (starterExtraDecls, starterManualContracts)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))

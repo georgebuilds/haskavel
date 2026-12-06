@@ -25,9 +25,9 @@ import Domain.Posts (
   unPostSubtitle,
   unPostTitle,
  )
-import Laravel.Core.App (AppEnv (..), AppM)
-import Laravel.Data (runSql, transaction)
-import Laravel.Jobs (
+import Haskavel.Core.App (AppEnv (..), AppM)
+import Haskavel.Data (runSql, transaction)
+import Haskavel.Jobs (
   EnqueueOptions (..),
   JobContext (..),
   JobDefinition (..),
@@ -37,13 +37,13 @@ import Laravel.Jobs (
   enqueueJobTx,
   mailSendJobDefinition,
  )
-import Laravel.Mail (
+import Haskavel.Mail (
   MailMessage (..),
   mkMailAddress,
   mkMailRenderContext,
   renderMailableChecked,
  )
-import Laravel.Services (LogLevel (..), logWithClock)
+import Haskavel.Services (LogLevel (..), logWithClock)
 import Mail.PostPublished (PostPublishedMail (..))
 import Models.Accounts (AccountRecord (..), loadAccountById)
 import Models.Publishing (loadDomainPost)

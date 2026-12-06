@@ -8,8 +8,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (Day, UTCTime (..), fromGregorian, secondsToDiffTime)
 import Domain.Posts (PostId (..), PostStatus (..), UserId (..))
-import Http.Requests.StorePost (PostDto (..), UpdatePostInput (..), starterExtraDecls)
-import Laravel.Contract (
+import Haskavel.Contract (
   Patch (..),
   ValueContract (..),
   decodeContract,
@@ -22,8 +21,9 @@ import Laravel.Contract (
   safeIntContract,
   textContract,
  )
-import Laravel.Contract.TypeScript (normalizeDecls)
-import Laravel.Test (assertContractRoundTrip)
+import Haskavel.Contract.TypeScript (normalizeDecls)
+import Haskavel.Test (assertContractRoundTrip)
+import Http.Requests.StorePost (PostDto (..), UpdatePostInput (..), starterExtraDecls)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 import Test.QuickCheck (
   Gen,

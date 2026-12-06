@@ -33,7 +33,7 @@ function submitLogout(): void {
     <header class="lh-topbar">
       <div class="lh-topbar-inner">
         <Link class="lh-brand" :href="routes.posts.index().url">
-          Laravel Haskell Editorial
+          Haskavel Editorial
         </Link>
         <nav class="lh-nav" aria-label="Primary">
           <template v-if="currentUser">

@@ -7,7 +7,7 @@ module Mail.Welcome (
 import Data.Int (Int64)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Laravel.Mail (
+import Haskavel.Mail (
   MailAddress,
   MailMessage (..),
   MailRenderContext (..),

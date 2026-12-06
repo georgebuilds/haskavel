@@ -75,8 +75,7 @@ import Domain.Posts (
   unWordBudget,
   userIdContract,
  )
-import Http.Requests.Attachment (AttachmentDto, AttachmentId)
-import Laravel.Contract (
+import Haskavel.Contract (
   HasContract (..),
   Patch (..),
   SomeManualContract (..),
@@ -95,13 +94,14 @@ import Laravel.Contract (
   safeIntContract,
   textContract,
  )
-import Laravel.Validation (
+import Haskavel.Validation (
   FieldErrors,
   Validation (..),
   failField,
   fromEitherField,
   validatePatch,
  )
+import Http.Requests.Attachment (AttachmentDto, AttachmentId)
 import Network.HTTP.Types.URI (parseSimpleQuery)
 import Text.Read (readMaybe)
 

@@ -1,10 +1,10 @@
 ---
-description: Understand why Laravel Haskell groups immutable Persistent entities by bounded context, composes Esqueleto QueryScope filters and batch loaders to eliminate N+1 queries, and uses SQL-first migrations with live catalog drift checks.
+description: Understand why Haskavel groups immutable Persistent entities by bounded context, composes Esqueleto QueryScope filters and batch loaders to eliminate N+1 queries, and uses SQL-first migrations with live catalog drift checks.
 ---
 
 # Cohesive models and Esqueleto scopes
 
-Active Record ORMs combine table mapping, lazy relation loading, validation, and database mutation onto one mutable object. That convenience makes it easy to trigger hidden N+1 queries and difficult to tell which code touches the database. Laravel Haskell separates data mapping, domain rules, and queries cleanly.
+Active Record ORMs combine table mapping, lazy relation loading, validation, and database mutation onto one mutable object. That convenience makes it easy to trigger hidden N+1 queries and difficult to tell which code touches the database. Haskavel separates data mapping, domain rules, and queries cleanly.
 
 ## Immutable records split by bounded context
 
@@ -26,15 +26,15 @@ Reading a field on a Haskell record never runs SQL. Instead, list pages compose 
 - **Signed cursor and bounded offset pagination**: `paginateCursor` signs keyset tokens with HMAC-SHA256 (`deriveCursorSigningKey`) in constant time so clients cannot tamper with cursor payloads; `paginateOffset` enforces safe page-size bounds.
 - **Explicit batch loaders**: `batchLoadEntitiesByKey` and `batchLoadHasMany` (for example `loadAuthorsForPosts`) fetch related rows in one `IN (...)` query and assemble explicit projection records (`PostWithAuthor`), making hidden N+1 queries structurally impossible.
 - **Strict list materialization**: `runSqlStrictList` evaluates every row before `transaction` releases the database connection back to the pool.
-- **Automated regression checks**: Wrap list queries in `assertMaxQueries` from `Laravel.Test.Database` to lock in constant query counts in CI.
+- **Automated regression checks**: Wrap list queries in `assertMaxQueries` from `Haskavel.Test.Database` to lock in constant query counts in CI.
 
 ## SQL-first migrations and catalog drift checks
 
 Instead of destructive ORM auto-migration, every schema change lives in a numbered SQL file under `database/migrations/` (with matching SQLite companions under `database/migrations/sqlite/`):
 
-- **Deterministic history**: `Laravel.Data.Migrations` applies `0001..0007` in version order, records SHA-256 checksums in `schema_migrations`, acquires an advisory lock on PostgreSQL (or file lock on SQLite) to prevent concurrent deployers from colliding, and supports `-- migrate:no-transaction` for PostgreSQL `CREATE INDEX CONCURRENTLY`.
-- **Live catalog drift verification**: `laravel-hs migrate:check-drift` inspects the live PostgreSQL or SQLite catalog against registered Persistent `EntityDef` declarations and exits `4` if a table, column, or nullability constraint drifts out of sync.
-- **Non-executing draft helper**: `laravel-hs migrate:draft` compares models against the live database to suggest draft DDL without executing it automatically.
+- **Deterministic history**: `Haskavel.Data.Migrations` applies `0001..0007` in version order, records SHA-256 checksums in `schema_migrations`, acquires an advisory lock on PostgreSQL (or file lock on SQLite) to prevent concurrent deployers from colliding, and supports `-- migrate:no-transaction` for PostgreSQL `CREATE INDEX CONCURRENTLY`.
+- **Live catalog drift verification**: `haskavel migrate:check-drift` inspects the live PostgreSQL or SQLite catalog against registered Persistent `EntityDef` declarations and exits `4` if a table, column, or nullability constraint drifts out of sync.
+- **Non-executing draft helper**: `haskavel migrate:draft` compares models against the live database to suggest draft DDL without executing it automatically.
 
 ## Deep-dive guides
 

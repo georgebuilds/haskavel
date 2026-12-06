@@ -9,8 +9,8 @@ import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
-import Laravel.Inertia (escapeJsonForScriptTag)
-import Laravel.Views (ViteConfig, ViteManifest, renderViteTags)
+import Haskavel.Inertia (escapeJsonForScriptTag)
+import Haskavel.Views (ViteConfig, ViteManifest, renderViteTags)
 import Text.Blaze.Html (preEscapedToHtml)
 import Text.Blaze.Html.Renderer.Utf8 (renderHtml)
 import Text.Hamlet (hamletFile)

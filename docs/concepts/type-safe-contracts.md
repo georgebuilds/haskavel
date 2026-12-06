@@ -4,7 +4,7 @@ description: How one HasContract instance drives Aeson encoding, decoding, and t
 
 # Type-safe contracts
 
-A Laravel application usually keeps three descriptions of the same payload: a PHP form request or API resource, a JSON shape on the wire, and a TypeScript interface someone wrote by hand. They drift. Laravel Haskell keeps one description, a `HasContract` instance, and derives the other two from it.
+A Laravel application usually keeps three descriptions of the same payload: a PHP form request or API resource, a JSON shape on the wire, and a TypeScript interface someone wrote by hand. They drift. Haskavel keeps one description, a `HasContract` instance, and derives the other two from it.
 
 ## One instance, three outputs
 
@@ -35,7 +35,7 @@ From that single definition:
 
 1. **Encoding.** `deriving ToJSON via ViaContract` serializes the record exactly as the contract describes.
 2. **Decoding.** `deriving FromJSON via ViaContract` parses with the same field rules, so a client cannot send a shape the server would not itself produce.
-3. **TypeScript.** `laravel-hs contract:generate` renders the declaration into `starter/resources/js/generated/types.ts`:
+3. **TypeScript.** `haskavel contract:generate` renders the declaration into `starter/resources/js/generated/types.ts`:
 
 ```ts
 export interface UpdatePostInput {
@@ -83,7 +83,7 @@ applyPatch (Set val) _ = Just val
 | `{"subtitle": null, ...}` | `Clear` | Subtitle becomes `Nothing` |
 | `{"subtitle": "New", ...}` | `Set "New"` | Subtitle becomes `Just "New"` |
 
-`Patch` is re-exported by `Laravel.Prelude` because it appears in so many request types.
+`Patch` is re-exported by `Haskavel.Prelude` because it appears in so many request types.
 
 ## Scalars that survive JavaScript
 

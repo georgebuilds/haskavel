@@ -75,32 +75,11 @@ import Domain.Posts (
   unPostTitle,
   unWordBudget,
  )
-import Http.Requests.Attachment (AttachmentDto (..))
-import Http.Requests.Auth (EmptyBody)
-import Http.Requests.StorePost (
-  CreatePostInput,
-  PaginationMetaDto (..),
-  PostCreateProps (..),
-  PostDto (..),
-  PostEditProps (..),
-  PostsIndexFiltersDto (..),
-  PostsIndexItemDto (..),
-  PostsIndexProps (..),
-  UpdatePostInput,
-  ValidatedCreatePost (..),
-  decodeAndValidateCreatePostForm,
-  decodeAndValidateUpdatePostForm,
-  parseUrlEncodedForm,
-  toPostDto,
-  updateInputToOldInput,
-  validateCreatePost,
-  validateUpdatePost,
- )
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Policy (PolicyError (..))
-import Laravel.Config (CoreConfig (..))
-import Laravel.Contract (Patch (..), ViaContract (..))
-import Laravel.Core.App (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Policy (PolicyError (..))
+import Haskavel.Config (CoreConfig (..))
+import Haskavel.Contract (Patch (..), ViaContract (..))
+import Haskavel.Core.App (
   AppEnv (..),
   AppHttpError (..),
   AppM,
@@ -122,7 +101,7 @@ import Laravel.Core.App (
   requireVerifiedBrowser,
   requireVerifiedWeb,
  )
-import Laravel.Data (
+import Haskavel.Data (
   OffsetPage (..),
   OffsetParams (..),
   applyPatchValue,
@@ -130,15 +109,15 @@ import Laravel.Data (
   runSql,
   transaction,
  )
-import Laravel.Inertia (BrowserAction, Page, page, redirectSeeOther)
-import Laravel.Services (Clock (..))
-import Laravel.Storage.Upload (UploadPolicy (..), defaultAttachmentUploadPolicy)
-import Laravel.Validation (
+import Haskavel.Inertia (BrowserAction, Page, page, redirectSeeOther)
+import Haskavel.Services (Clock (..))
+import Haskavel.Storage.Upload (UploadPolicy (..), defaultAttachmentUploadPolicy)
+import Haskavel.Validation (
   Validation (..),
   firstFieldErrors,
   singletonFieldError,
  )
-import Laravel.Views (
+import Haskavel.Views (
   FlashBanner (..),
   HtmlResponse (..),
   ViteConfig,
@@ -151,13 +130,34 @@ import Laravel.Views (
   renderHtmxOrLayout,
   renderNotFoundHtmlResponse,
  )
-import Laravel.Web.Security (effectiveSecureCookies)
-import Laravel.Web.Session (
+import Haskavel.Web.Security (effectiveSecureCookies)
+import Haskavel.Web.Session (
   FlashBag (..),
   checkRequestOrFormCsrf,
   peekFlashBag,
   popFlashBag,
   sessionSetCookieHeadersFromHandle,
+ )
+import Http.Requests.Attachment (AttachmentDto (..))
+import Http.Requests.Auth (EmptyBody)
+import Http.Requests.StorePost (
+  CreatePostInput,
+  PaginationMetaDto (..),
+  PostCreateProps (..),
+  PostDto (..),
+  PostEditProps (..),
+  PostsIndexFiltersDto (..),
+  PostsIndexItemDto (..),
+  PostsIndexProps (..),
+  UpdatePostInput,
+  ValidatedCreatePost (..),
+  decodeAndValidateCreatePostForm,
+  decodeAndValidateUpdatePostForm,
+  parseUrlEncodedForm,
+  toPostDto,
+  updateInputToOldInput,
+  validateCreatePost,
+  validateUpdatePost,
  )
 import Models.Accounts (AccountRecord (..))
 import Models.Publishing (
@@ -244,9 +244,9 @@ seedPostId = PostId 9007199254740993
 newStarterPostStore :: IO PostStore
 newStarterPostStore = do
   let seedTitle =
-        either (error . show) id (mkPostTitle "Laravel Haskell Starter Post")
+        either (error . show) id (mkPostTitle "Haskavel Starter Post")
       seedSlug =
-        either (error . show) id (mkPostSlug "laravel-haskell-starter-post")
+        either (error . show) id (mkPostSlug "haskavel-starter-post")
       seedSubtitle =
         either (error . show) id (mkPostSubtitle "Typed routing and contracts")
       seedBudget =

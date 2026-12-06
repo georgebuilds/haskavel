@@ -48,8 +48,8 @@ import Domain.Accounts (
   mkPlainPassword,
   unPlainPassword,
  )
-import Laravel.Auth (Principal (..))
-import Laravel.Contract (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Contract (
   HasContract (..),
   TsDecl,
   ViaContract (..),

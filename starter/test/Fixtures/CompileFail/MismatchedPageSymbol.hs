@@ -6,9 +6,9 @@ module MismatchedPageSymbol (brokenServer) where
 
 import Domain.Posts (PostId)
 import GHC.Generics (Generic)
+import Haskavel.Core.App (WebM)
+import Haskavel.Inertia (InertiaGet, Page)
 import Http.Requests.StorePost (PostEditProps)
-import Laravel.Core.App (WebM)
-import Laravel.Inertia (InertiaGet, Page)
 import Servant.API (Capture, (:-), (:>))
 import Servant.Server.Generic (AsServerT)
 

@@ -13,11 +13,11 @@ import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
 import Database.Persist.Sql (Single (..), SqlPersistT, rawSql)
 import Domain.Accounts (mkDisplayName, mkEmailAddress)
 import Domain.Posts (PostId (..))
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Config (AppEnvMode (..), CoreConfig (..), MailConfig (..), MailDriverMode (..))
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (TxM, runSql, transaction_)
-import Laravel.Mail (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Config (AppEnvMode (..), CoreConfig (..), MailConfig (..), MailDriverMode (..))
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (TxM, runSql, transaction_)
+import Haskavel.Mail (
   CapturedMailMeta (..),
   MailError (..),
   MailMessage (..),
@@ -36,7 +36,7 @@ import Laravel.Mail (
   sendMailAfterCommit,
   sendMailableM,
  )
-import Laravel.Test (
+import Haskavel.Test (
   TestDbEnv (..),
   TestHandles (..),
   assertCapturedMailMatches,
@@ -479,7 +479,7 @@ spec = do
         rProdDetail <- sendGet prodApp ("/_dev/mail/" <> TE.encodeUtf8 meta.captureId)
         simpleStatus rProdDetail `shouldBe` status404
 
-    it "MT-01..MT-03: exercises Laravel.Test.Mail scoped positive and negative assertions" $ do
+    it "MT-01..MT-03: exercises Haskavel.Test.Mail scoped positive and negative assertions" $ do
       (env, handles) <- mkTestAppEnv
       let cm = handles.capturingMailer
       ctx <- either (fail . show) pure (mkMailRenderContext env.config)
@@ -497,8 +497,8 @@ spec = do
         found <- findMailSentTo "alice@example.test" cm
         length found `shouldBe` 1
         msg <- assertMailSentTo "alice@example.test" cm
-        assertMailFrom "\"Laravel Haskell Test\" <noreply@example.test>" msg
-        assertMailSubject "Welcome to Laravel Haskell Test" msg
+        assertMailFrom "\"Haskavel Test\" <noreply@example.test>" msg
+        assertMailSubject "Welcome to Haskavel Test" msg
         assertMailSubjectContains "Welcome" msg
         assertMailHtmlContains "Hello Alice," msg
         assertMailHtmlNotContains "<script>" msg

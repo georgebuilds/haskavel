@@ -14,9 +14,9 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Database.PostgreSQL.Simple qualified as PG
 import Database.PostgreSQL.Simple.Types (Query (..))
-import Laravel.Cli.Migrate (migrationErrorExitCode)
-import Laravel.Config.Secret (exposeDatabaseUrl)
-import Laravel.Data.Migrations (
+import Haskavel.Cli.Migrate (migrationErrorExitCode)
+import Haskavel.Config.Secret (exposeDatabaseUrl)
+import Haskavel.Data.Migrations (
   MigrationConfig (..),
   MigrationError (..),
   MigrationRunReport (..),
@@ -30,9 +30,9 @@ import Laravel.Data.Migrations (
   withExtensionMigrations,
   withMigrationConnection,
  )
-import Laravel.Data.SchemaCheck (inspectCatalogSnapshot, modelWitness)
-import Laravel.Extension (Extension (..), composeExtensions, emptyExtension)
-import Laravel.Test.Database (defaultTestDbConfig, withEmptyTestSchema)
+import Haskavel.Data.SchemaCheck (inspectCatalogSnapshot, modelWitness)
+import Haskavel.Extension (Extension (..), composeExtensions, emptyExtension)
+import Haskavel.Test.Database (defaultTestDbConfig, withEmptyTestSchema)
 import Support.MigrationHarness
 import System.Directory (doesFileExist, listDirectory, removeFile)
 import System.Exit (ExitCode (..))
@@ -501,17 +501,17 @@ spec = describe "Postgres Feature.MigrationRunnerSpec (M-01..M-11)" $ do
       drift <- runStarterCli cfg (["migrate:check-drift", "--json"] <> schemaArgs cfg Nothing)
       expectExit ExitSuccess drift
 
-  describe "Postgres exe:laravel-hs migrate* delegation" $
+  describe "Postgres exe:haskavel migrate* delegation" $
     it "preserves exit codes 0, 1, 2, 3, and 4 verbatim with schemaVersion 1 JSON on stdout" $
       withFreshSchema $ \base -> withMigrationsCopy canonicalMigrationFiles $ \dir -> do
         let cfg = withDirConfig base dir
-        ok <- runLaravelHsDelegated cfg (["migrate", "--json"] <> schemaArgs cfg (Just dir))
+        ok <- runHaskavelDelegated cfg (["migrate", "--json"] <> schemaArgs cfg (Just dir))
         expectExit ExitSuccess ok
         ok.stderrBytes `shouldBe` ""
         okJson <- stdoutJson ok
         jsonInt ["schemaVersion"] okJson `shouldBe` Just 1
         jsonInt ["appliedCount"] okJson `shouldBe` Just 8
-        usage <- runLaravelHsDelegated cfg ["migrate", "--json", "--bogus"]
+        usage <- runHaskavelDelegated cfg ["migrate", "--json", "--bogus"]
         void (expectErrorJson (ExitFailure 1) "InvalidArguments" usage)
         bracket (PG.connectPostgreSQL (exposeDatabaseUrl cfg.databaseUrl)) PG.close $ \holder -> do
           void
@@ -522,19 +522,19 @@ spec = describe "Postgres Feature.MigrationRunnerSpec (M-01..M-11)" $ do
                 IO [PG.Only ()]
             )
           locked <-
-            runLaravelHsDelegated
+            runHaskavelDelegated
               cfg
               (["migrate", "--json", "--lock-timeout-ms", "40"] <> schemaArgs cfg (Just dir))
           void (expectErrorJson (ExitFailure 3) "AdvisoryLockTimeout" locked)
         execSql cfg "CREATE TABLE stray_delegation_table (id INT);"
-        drift <- runLaravelHsDelegated cfg (["migrate:check-drift", "--json"] <> schemaArgs cfg Nothing)
+        drift <- runHaskavelDelegated cfg (["migrate:check-drift", "--json"] <> schemaArgs cfg Nothing)
         expectExit (ExitFailure 4) drift
         dj <- stdoutJson drift
         jsonInt ["findingCount"] dj `shouldBe` Just 1
         BS.appendFile (dir </> "0001_create_accounts_and_posts.sql") "\n-- tampered\n"
-        tampered <- runLaravelHsDelegated cfg (["migrate:status", "--json"] <> schemaArgs cfg (Just dir))
+        tampered <- runHaskavelDelegated cfg (["migrate:status", "--json"] <> schemaArgs cfg (Just dir))
         void (expectErrorJson (ExitFailure 2) "MigrationChecksumMismatch" tampered)
-        listed <- runLaravelHsDelegated cfg ["list", "--json"]
+        listed <- runHaskavelDelegated cfg ["list", "--json"]
         expectExit ExitSuccess listed
         lj <- stdoutJson listed
         let projectNames =

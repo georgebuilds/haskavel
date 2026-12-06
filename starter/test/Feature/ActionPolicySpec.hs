@@ -26,20 +26,20 @@ import Domain.Posts (
   mkPostTitle,
   mkWordBudget,
  )
-import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..))
-import Laravel.Auth (Principal (..), anonymousPrincipal)
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Auth.Policy (PolicyError (..))
-import Laravel.Contract (Patch (..))
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (runSql, transaction_)
-import Laravel.Services (Clock (..))
-import Laravel.Test (
+import Haskavel.Auth (Principal (..), anonymousPrincipal)
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Auth.Policy (PolicyError (..))
+import Haskavel.Contract (Patch (..))
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (runSql, transaction_)
+import Haskavel.Services (Clock (..))
+import Haskavel.Test (
   TestDbEnv (..),
   defaultSqliteTestConfig,
   withIsolatedTestDb,
   withSqliteTestDb,
  )
+import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..))
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Models.Publishing (PostRecord (..), PostRecordId)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)

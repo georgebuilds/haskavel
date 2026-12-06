@@ -4,24 +4,24 @@ description: Ship interactive Vue 3 screens with Inertia v3 and server-rendered 
 
 # Frontend, Inertia, and views
 
-Laravel Haskell ships two supported Stage 1 browser presentation paths from one Haskell source of truth:
+Haskavel ships two supported Stage 1 browser presentation paths from one Haskell source of truth:
 
-1. **Inertia v3 with Vue 3 and TypeScript** under `/posts`, driven by the framework-agnostic server adapter in `packages/laravel-hs-inertia/` and Vite 6 in `starter/`.
-2. **Server-rendered Hamlet (`shakespeare`) and `blaze-html` with optional HTMX partials** under `/html/posts`, built on `Laravel.Views` in `packages/laravel-hs-core/` without importing the Yesod web framework.
+1. **Inertia v3 with Vue 3 and TypeScript** under `/posts`, driven by the framework-agnostic server adapter in `packages/haskavel-inertia/` and Vite 6 in `starter/`.
+2. **Server-rendered Hamlet (`shakespeare`) and `blaze-html` with optional HTMX partials** under `/html/posts`, built on `Haskavel.Views` in `packages/haskavel-core/` without importing the Yesod web framework.
 
-Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Laravel.Web.Session`), and PostgreSQL `TxM` queries (`Models.Publishing`).
+Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Haskavel.Web.Session`), and PostgreSQL `TxM` queries (`Models.Publishing`).
 
 ## Package boundaries
 
 The workspace keeps frontend tooling strictly separated from the reusable Haskell packages:
 
-- `packages/laravel-hs-inertia/` is MIT-licensed and does not depend on Vue, React, Node.js, `starter/`, `shakespeare`, `blaze-html`, or Template Haskell. Future starters (such as a React starter in Stage 5) can reuse this package without changing server code.
-- `packages/laravel-hs-core/src/Laravel/Views.hs` and `Laravel.Views.Vite` use generic Shakespeare `Render r` functions over Servant links and do not import `Yesod`, `RenderRoute`, or `WidgetFor`.
-- `starter/app/Views/` accepts pure view-model records only and does not import `Models.*`, `Database.Persist`, or `Laravel.Data.Tx`.
+- `packages/haskavel-inertia/` is MIT-licensed and does not depend on Vue, React, Node.js, `starter/`, `shakespeare`, `blaze-html`, or Template Haskell. Future starters (such as a React starter in Stage 5) can reuse this package without changing server code.
+- `packages/haskavel-core/src/Laravel/Views.hs` and `Haskavel.Views.Vite` use generic Shakespeare `Render r` functions over Servant links and do not import `Yesod`, `RenderRoute`, or `WidgetFor`.
+- `starter/app/Views/` accepts pure view-model records only and does not import `Models.*`, `Database.Persist`, or `Haskavel.Data.Tx`.
 
 ## Stage 1 Inertia v3 protocol matrix
 
-Laravel Haskell publishes an explicit protocol matrix for the Stage 1 baseline in `Laravel.Inertia` and `Laravel.Inertia.Protocol`:
+Haskavel publishes an explicit protocol matrix for the Stage 1 baseline in `Haskavel.Inertia` and `Haskavel.Inertia.Protocol`:
 
 | Capability | Stage 1 status | Wire behavior |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Laravel Haskell publishes an explicit protocol matrix for the Stage 1 baseline i
 | Partial reloads | Shipped | Applies `X-Inertia-Partial-Data` and `X-Inertia-Partial-Except` only when `X-Inertia-Partial-Component` matches, while preserving shared `auth`, `flash`, `errors`, and `csrfToken` keys. |
 | Shared props, PRG redirects, and error bags | Shipped | Merges `SharedProps` (`auth`, `flash`, `errors`, `csrfToken`), responds to mutations with `303 See Other`, scopes errors under `X-Inertia-Error-Bag` when present, and clears flash and error bags after one hop. |
 | CSRF enforcement and error pages | Shipped | Validates `X-XSRF-TOKEN` in constant time (`419 Page Expired` on mismatch) and renders `Errors/Status` on `404`, `403`, and `419` responses. |
-| Multipart file uploads | Shipped | `BrowserMultipartPost` streams multipart uploads through `Laravel.Storage.Upload`, magic-byte verification, and CSRF validation (see [File uploads and local storage](/guide/uploads-and-storage)). |
+| Multipart file uploads | Shipped | `BrowserMultipartPost` streams multipart uploads through `Haskavel.Storage.Upload`, magic-byte verification, and CSRF validation (see [File uploads and local storage](/guide/uploads-and-storage)). |
 | Deferred props, merge props, history encryption, and JS SSR | Deferred to Stages 4.3 and 5.3 | The envelope emits `clearHistory: false` and `encryptHistory: false` today. |
 
 ## Vue 3 starter and typed contracts
@@ -55,7 +55,7 @@ Because `vite build` transpiles TypeScript without type-checking Vue templates, 
 
 ## Vite 6 dev and production manifest wiring
 
-`Laravel.Views.Vite` (re-exported from `Laravel.Views`) manages both local Vite HMR and production manifest bundles:
+`Haskavel.Views.Vite` (re-exported from `Haskavel.Views`) manages both local Vite HMR and production manifest bundles:
 
 - **Development (`ViteDev`):** When `VITE_DEV_SERVER_URL` is active (default `http://127.0.0.1:5173` in `Development`), `renderViteTags` emits `/@vite/client` and the entry module script tag, and `assetVersion` defaults to `"dev"` so HMR updates modules without triggering `409` reloads.
 - **Production (`ViteProd`):** When `APP_ENV=production` (or `VITE_DEV_SERVER_URL` is empty), startup loads `VITE_MANIFEST_PATH` (`public/build/manifest.json`) strictly via `loadViteManifest`. Missing or invalid manifests fail startup fast with `ViteManifestError`. `renderViteTags` emits deduplicated `<link rel="stylesheet">`, `<link rel="modulepreload">`, and `<script type="module">` tags from the manifest.

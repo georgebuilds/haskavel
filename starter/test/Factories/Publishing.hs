@@ -8,8 +8,8 @@ module Factories.Publishing (
 
 import Data.Text qualified as T
 import Data.Time (UTCTime)
-import Laravel.Auth.Password (PasswordHash, emptyPasswordHash)
-import Laravel.Test (Factory, mkFactory)
+import Haskavel.Auth.Password (PasswordHash, emptyPasswordHash)
+import Haskavel.Test (Factory, mkFactory)
 import Models.Accounts (AccountRecord (..), AccountRecordId)
 import Models.Publishing (PostRecord (..))
 

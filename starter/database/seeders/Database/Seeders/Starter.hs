@@ -11,11 +11,11 @@ import Control.Monad.Reader (asks)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Database.Persist (Entity (..), getBy, insert, selectFirst, (==.))
-import Laravel.Auth.Password (PasswordHash, PasswordHasher (..), emptyPasswordHash)
-import Laravel.Core.App (AppEnv (..), AppM)
-import Laravel.Data (transaction_)
-import Laravel.Data.Tx (TxM, runSql)
-import Laravel.Services (Clock (..))
+import Haskavel.Auth.Password (PasswordHash, PasswordHasher (..), emptyPasswordHash)
+import Haskavel.Core.App (AppEnv (..), AppM)
+import Haskavel.Data (transaction_)
+import Haskavel.Data.Tx (TxM, runSql)
+import Haskavel.Services (Clock (..))
 import Models.Accounts (AccountRecord (..), Unique (UniqueAccountEmail))
 import Models.Publishing (EntityField (..), PostRecord (..))
 
@@ -29,7 +29,7 @@ data SeedSummary = SeedSummary
 
 -- | Development-only password seeded for editor@example.test and author@example.test.
 starterDevPassword :: Text
-starterDevPassword = "laravel-hs-dev-password"
+starterDevPassword = "haskavel-dev-password"
 
 -- | Backwards-compatible pure TxM seeder using emptyPasswordHash when no Argon2 hash is supplied.
 seedStarterData :: UTCTime -> TxM SeedSummary
@@ -46,8 +46,8 @@ seedStarterDataWithHash pwdHash now = do
     upsertPost
       authorKey
       (Just editorKey)
-      "welcome-to-laravel-haskell"
-      "Welcome to Laravel Haskell"
+      "welcome-to-haskavel"
+      "Welcome to Haskavel"
       "Published"
       (Just now)
   p2Ins <-

@@ -6,7 +6,7 @@ module Mail.VerifyEmail (
 
 import Data.Text (Text)
 import Data.Time (UTCTime)
-import Laravel.Mail (
+import Haskavel.Mail (
   MailAddress,
   MailMessage (..),
   MailRenderContext (..),

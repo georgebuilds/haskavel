@@ -88,25 +88,21 @@ runs:
         ghcup_base="${GHCUP_INSTALL_BASE_PREFIX:-$HOME}"
         echo "root=${ghcup_base%/}/.ghcup" >> "$GITHUB_OUTPUT"
 
-    - name: Cache GHC and Cabal toolchain
+    - name: Cache GHC toolchain
       id: ghcup-cache-rw
       if: inputs.save-toolchain-caches == 'true'
       uses: actions/cache@v6
       with:
-        path: |
-          ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
-          ${{ steps.ghcup-dir.outputs.root }}/cabal/${{ inputs.cabal-version }}
-        key: ghcup-v1-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-cabal-${{ inputs.cabal-version }}
+        path: ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
+        key: ghcup-v2-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}
 
-    - name: Restore GHC and Cabal toolchain
+    - name: Restore GHC toolchain
       id: ghcup-cache-ro
       if: inputs.save-toolchain-caches != 'true'
       uses: actions/cache/restore@v6
       with:
-        path: |
-          ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
-          ${{ steps.ghcup-dir.outputs.root }}/cabal/${{ inputs.cabal-version }}
-        key: ghcup-v1-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-cabal-${{ inputs.cabal-version }}
+        path: ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
+        key: ghcup-v2-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}
 
     - name: Setup GHC and Cabal via GHCup
       id: setup-haskell
@@ -170,17 +166,17 @@ runs:
         jobs: $ncpus
         semaphore: True
 
-        package laravel-hs-core
+        package haskavel-core
           ghc-options: -Werror +RTS -A64m -n2m -RTS
-        package laravel-hs-inertia
+        package haskavel-inertia
           ghc-options: -Werror +RTS -A64m -n2m -RTS
-        package laravel-hs-test
+        package haskavel-test
           ghc-options: -Werror +RTS -A64m -n2m -RTS
-        package laravel-hs-cli
+        package haskavel-cli
           ghc-options: -Werror +RTS -A64m -n2m -RTS
         package application
           ghc-options: -Werror +RTS -A64m -n2m -RTS
-        package laravel-hs-driver-s3
+        package haskavel-driver-s3
           ghc-options: -Werror +RTS -A64m -n2m -RTS
         EOF
 

@@ -1,20 +1,20 @@
 ---
-description: Stream multipart post attachments through Laravel.Storage.Upload and UploadPolicy, persist metadata with migration 0007, wire Vue 3 and Hamlet upload forms, serve authorized streaming downloads, and test with InMemoryStorage.
+description: Stream multipart post attachments through Haskavel.Storage.Upload and UploadPolicy, persist metadata with migration 0007, wire Vue 3 and Hamlet upload forms, serve authorized streaming downloads, and test with InMemoryStorage.
 ---
 
 # Chapter 5: File uploads and local storage
 
 ## Goal and prerequisites
 
-In this chapter you will apply migration `0007` (`post_attachment`), stream multipart uploads through `Laravel.Storage.Upload` and `UploadPolicy` with magic-byte verification and atomic `.part` staging, wire both Vue 3 (`AttachmentPanel.vue`) and Hamlet (`attachments.hamlet`) upload forms, serve authorized streaming downloads with cross-post IDOR protection, keep storage I/O strictly outside `TxM` with compensating cleanup, and test uploads purely in memory using `InMemoryStorage`.
+In this chapter you will apply migration `0007` (`post_attachment`), stream multipart uploads through `Haskavel.Storage.Upload` and `UploadPolicy` with magic-byte verification and atomic `.part` staging, wire both Vue 3 (`AttachmentPanel.vue`) and Hamlet (`attachments.hamlet`) upload forms, serve authorized streaming downloads with cross-post IDOR protection, keep storage I/O strictly outside `TxM` with compensating cleanup, and test uploads purely in memory using `InMemoryStorage`.
 
 Complete [Chapter 4: Policies and browser security](/tutorial/04-policies-and-security) before continuing.
 
 ## Files touched
 
 - `starter/database/migrations/0007_create_post_attachments.sql` (and `starter/database/migrations/sqlite/0007_create_post_attachments.sql`)
-- `packages/laravel-hs-core/src/Laravel/Services.hs` (`Storage`, `storagePutStream`, `storageGetStream`, `localDiskStorage`, `ObjectKey`)
-- `packages/laravel-hs-core/src/Laravel/Storage/Upload.hs` (`UploadPolicy`, `defaultAttachmentUploadPolicy`, `parseStreamingUpload`, `validateMimeAndMagic`, `generateObjectKey`, `contentDispositionAttachment`)
+- `packages/haskavel-core/src/Laravel/Services.hs` (`Storage`, `storagePutStream`, `storageGetStream`, `localDiskStorage`, `ObjectKey`)
+- `packages/haskavel-core/src/Laravel/Storage/Upload.hs` (`UploadPolicy`, `defaultAttachmentUploadPolicy`, `parseStreamingUpload`, `validateMimeAndMagic`, `generateObjectKey`, `contentDispositionAttachment`)
 - `starter/app/Models/Attachments.hs`, `starter/app/Policies/Attachment.hs`, `starter/app/Actions/Attachments.hs`, `starter/app/Http/Requests/Attachment.hs`, and `starter/app/Http/Controllers/Attachments.hs`
 - `starter/resources/js/components/AttachmentPanel.vue` and `starter/resources/views/partials/attachments.hamlet`
 
@@ -26,7 +26,7 @@ Migration `0007_create_post_attachments.sql` (and its SQLite companion) creates 
 
 ### 2. Enforce streaming storage and `UploadPolicy` checks
 
-`Laravel.Storage.Upload` validates every upload before committing bytes to permanent storage:
+`Haskavel.Storage.Upload` validates every upload before committing bytes to permanent storage:
 
 - **Per-route envelope (`starterBodyLimitOverrides`)**: Only `POST /posts/:post/attachments` and `POST /html/posts/:post/attachments` permit `UPLOAD_MAX_REQUEST_BYTES` (`10 MiB`); all other endpoints remain capped at `HTTP_MAX_BODY_BYTES` (`1 MiB`).
 - **Per-file policy (`UploadPolicy`)**: Caps each file at `UPLOAD_MAX_FILE_BYTES` (`5 MiB`), allows at most `1` file per request, and restricts uploads to `image/png`, `image/jpeg`, `image/webp`, `application/pdf`, and `text/plain`.
@@ -55,7 +55,7 @@ Both frontend paths share the exact same upload policy, CSRF enforcement, and do
 
 ### 5. Test storage and fault paths in memory with `InMemoryStorage`
 
-`Laravel.Test` provides `InMemoryStorage` with `readStoredObjects`, `readStorageOpCounts`, and one-shot fault injectors (`failNextStoragePut`, `failNextStorageGet`, `failNextStorageDelete`) so unit and integration tests verify spoofed MIME rejection, size ceilings, and compensating deletes without touching local disk.
+`Haskavel.Test` provides `InMemoryStorage` with `readStoredObjects`, `readStorageOpCounts`, and one-shot fault injectors (`failNextStoragePut`, `failNextStorageGet`, `failNextStorageDelete`) so unit and integration tests verify spoofed MIME rejection, size ceilings, and compensating deletes without touching local disk.
 
 ## Observable checkpoint
 
@@ -68,7 +68,7 @@ Confirm every upload, security, and download invariant:
    - Attempting to upload a renamed executable or file exceeding `UPLOAD_MAX_FILE_BYTES` returns a validation or `413` error and leaves zero files under `storage/app/.tmp/`.
 3. **Storage and upload suites pass in memory**:
    ```sh
-   cabal test laravel-hs-core-test --test-show-details=direct --test-option='--match=Upload'
+   cabal test haskavel-core-test --test-show-details=direct --test-option='--match=Upload'
    cabal test application-test --test-show-details=direct --test-option='--skip=Postgres' --test-option='--match=Attachment'
    ```
 

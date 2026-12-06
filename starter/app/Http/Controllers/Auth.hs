@@ -52,6 +52,70 @@ import Domain.Accounts (
   unEmailAddress,
   unPlainPassword,
  )
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Password (PasswordHasher (..))
+import Haskavel.Auth.Throttle (LoginThrottle (..), ThrottleDecision (..))
+import Haskavel.Auth.Tokens (
+  TokenHash (..),
+  exposeOpaqueToken,
+  generateOpaqueToken,
+  hashOpaqueToken,
+  hashTokenSha256,
+ )
+import Haskavel.Config (AuthConfig (..), CoreConfig (..))
+import Haskavel.Contract (ViaContract (..))
+import Haskavel.Core.App (
+  AppEnv (..),
+  AppHttpError (..),
+  RequestContext (..),
+  WebM,
+  askAppEnv,
+  askRequestContext,
+  askWaiRequest,
+  currentPrincipal,
+  flashError,
+  flashErrors,
+  flashNotice,
+  flashOldInput,
+  flashSuccess,
+  liftApp,
+  requireAuthenticatedApi,
+  requireAuthenticatedBrowser,
+  requireAuthenticatedWeb,
+  requireGuestBrowser,
+  requireGuestWeb,
+ )
+import Haskavel.Data (runSql, transaction, transaction_)
+import Haskavel.Inertia (BrowserAction, Page, page, redirectSeeOther)
+import Haskavel.Mail (
+  Mailable (..),
+  mkMailAddress,
+  mkMailRenderContext,
+  sendMailAfterCommit,
+ )
+import Haskavel.Services (Clock (..))
+import Haskavel.Views (
+  HtmlResponse,
+  PageLayout (..),
+  emptyFlashBanner,
+  flashBannerFromBag,
+  htmxOrRedirectResponse,
+  renderHtmlResponse,
+  renderHtmxOrLayout,
+ )
+import Haskavel.Web.Security (effectiveSecureCookies)
+import Haskavel.Web.Session (
+  ActiveSessionState (..),
+  FlashBag (..),
+  SessionId (..),
+  checkRequestOrFormCsrf,
+  peekFlashBag,
+  popFlashBag,
+  popIntendedUrl,
+  revokeHandleSession,
+  rotateHandleSession,
+  sessionSetCookieHeadersFromHandle,
+ )
 import Http.Controllers.Posts (StarterViewRuntime (..))
 import Http.Requests.Auth (
   CurrentUserDto,
@@ -79,70 +143,6 @@ import Http.Requests.Auth (
   validateResetPasswordInput,
  )
 import Http.Requests.StorePost (parseUrlEncodedForm)
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Password (PasswordHasher (..))
-import Laravel.Auth.Throttle (LoginThrottle (..), ThrottleDecision (..))
-import Laravel.Auth.Tokens (
-  TokenHash (..),
-  exposeOpaqueToken,
-  generateOpaqueToken,
-  hashOpaqueToken,
-  hashTokenSha256,
- )
-import Laravel.Config (AuthConfig (..), CoreConfig (..))
-import Laravel.Contract (ViaContract (..))
-import Laravel.Core.App (
-  AppEnv (..),
-  AppHttpError (..),
-  RequestContext (..),
-  WebM,
-  askAppEnv,
-  askRequestContext,
-  askWaiRequest,
-  currentPrincipal,
-  flashError,
-  flashErrors,
-  flashNotice,
-  flashOldInput,
-  flashSuccess,
-  liftApp,
-  requireAuthenticatedApi,
-  requireAuthenticatedBrowser,
-  requireAuthenticatedWeb,
-  requireGuestBrowser,
-  requireGuestWeb,
- )
-import Laravel.Data (runSql, transaction, transaction_)
-import Laravel.Inertia (BrowserAction, Page, page, redirectSeeOther)
-import Laravel.Mail (
-  Mailable (..),
-  mkMailAddress,
-  mkMailRenderContext,
-  sendMailAfterCommit,
- )
-import Laravel.Services (Clock (..))
-import Laravel.Views (
-  HtmlResponse,
-  PageLayout (..),
-  emptyFlashBanner,
-  flashBannerFromBag,
-  htmxOrRedirectResponse,
-  renderHtmlResponse,
-  renderHtmxOrLayout,
- )
-import Laravel.Web.Security (effectiveSecureCookies)
-import Laravel.Web.Session (
-  ActiveSessionState (..),
-  FlashBag (..),
-  SessionId (..),
-  checkRequestOrFormCsrf,
-  peekFlashBag,
-  popFlashBag,
-  popIntendedUrl,
-  revokeHandleSession,
-  rotateHandleSession,
-  sessionSetCookieHeadersFromHandle,
- )
 import Mail.ResetPassword (ResetPasswordMail (..))
 import Mail.VerifyEmail (VerifyEmailMail (..))
 import Mail.Welcome (WelcomeMail (..))
@@ -624,7 +624,7 @@ htmlShowLogin viewRt = do
           reqCtx.isHtmxRequest
           status200
           cookies
-          (renderLoginPage (mkLayout "Sign in - Laravel Haskell" viewRt bag) vm)
+          (renderLoginPage (mkLayout "Sign in - Haskavel" viewRt bag) vm)
           (renderLoginFragment vm)
 
 htmlSubmitLogin :: StarterViewRuntime -> WebM HtmlResponse
@@ -711,7 +711,7 @@ htmlShowRegister viewRt = do
           reqCtx.isHtmxRequest
           status200
           cookies
-          (renderRegisterPage (mkLayout "Create account - Laravel Haskell" viewRt bag) vm)
+          (renderRegisterPage (mkLayout "Create account - Haskavel" viewRt bag) vm)
           (renderRegisterFragment vm)
 
 htmlSubmitRegister :: StarterViewRuntime -> WebM HtmlResponse
@@ -816,7 +816,7 @@ htmlShowVerifyEmail viewRt = do
         renderHtmlResponse
           status200
           cookies
-          (renderVerifyEmailPage (mkLayout "Verify email - Laravel Haskell" viewRt bag) vm)
+          (renderVerifyEmailPage (mkLayout "Verify email - Haskavel" viewRt bag) vm)
 
 htmlConsumeVerifyEmail :: Text -> WebM HtmlResponse
 htmlConsumeVerifyEmail rawToken = do
@@ -907,7 +907,7 @@ htmlShowForgotPassword viewRt = do
           reqCtx.isHtmxRequest
           status200
           cookies
-          (renderForgotPasswordPage (mkLayout "Forgot password - Laravel Haskell" viewRt bag) vm)
+          (renderForgotPasswordPage (mkLayout "Forgot password - Haskavel" viewRt bag) vm)
           (renderForgotPasswordFragment vm)
 
 htmlSubmitForgotPassword :: StarterViewRuntime -> WebM HtmlResponse
@@ -978,7 +978,7 @@ htmlShowResetPassword viewRt tokenParam = do
           reqCtx.isHtmxRequest
           status200
           cookies
-          (renderResetPasswordPage (mkLayout "Reset password - Laravel Haskell" viewRt bag) vm)
+          (renderResetPasswordPage (mkLayout "Reset password - Haskavel" viewRt bag) vm)
           (renderResetPasswordFragment vm)
 
 htmlSubmitResetPassword :: StarterViewRuntime -> WebM HtmlResponse

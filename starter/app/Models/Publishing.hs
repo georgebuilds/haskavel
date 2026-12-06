@@ -96,9 +96,9 @@ import Domain.Posts (
   unPostTitle,
   unWordBudget,
  )
-import Laravel.Contract (Patch (..))
-import Laravel.Core.App (AppHttpError (..))
-import Laravel.Data (
+import Haskavel.Contract (Patch (..))
+import Haskavel.Core.App (AppHttpError (..))
+import Haskavel.Data (
   CursorError,
   CursorPage,
   CursorParams,
@@ -115,7 +115,7 @@ import Laravel.Data (
   tryConstraint,
   whereScopes,
  )
-import Laravel.Validation (FieldErrors, mapConstraintToFieldErrors)
+import Haskavel.Validation (FieldErrors, mapConstraintToFieldErrors)
 import Models.Accounts (
   AccountRecord,
   AccountRecordId,

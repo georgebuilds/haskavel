@@ -1,10 +1,10 @@
 ---
-description: Author versioned background jobs in Laravel.Jobs, enqueue atomically inside TxM with idempotency deduplication, run PostgreSQL 16 SKIP LOCKED workers with heartbeat leases and SIGTERM drain, inspect and retry poison jobs, and test with Laravel.Test.Jobs.
+description: Author versioned background jobs in Haskavel.Jobs, enqueue atomically inside TxM with idempotency deduplication, run PostgreSQL 16 SKIP LOCKED workers with heartbeat leases and SIGTERM drain, inspect and retry poison jobs, and test with Haskavel.Test.Jobs.
 ---
 
 # Queues and background jobs
 
-`laravel-hs-core` includes a durable, crash-recoverable PostgreSQL 16 background job queue and worker supervisor in `Laravel.Jobs` without requiring an external broker such as Redis or RabbitMQ.
+`haskavel-core` includes a durable, crash-recoverable PostgreSQL 16 background job queue and worker supervisor in `Haskavel.Jobs` without requiring an external broker such as Redis or RabbitMQ.
 
 ## Architecture and dialect boundaries
 
@@ -18,7 +18,7 @@ Background job persistence lives in the `job_queue` table introduced in migratio
 Scaffold a new job module under `app/Jobs/` with the CLI:
 
 ```sh
-laravel-hs make:job SendCommentDigest
+haskavel make:job SendCommentDigest
 ```
 
 Every job carries typed, versioned JSON payloads containing entity IDs and immutable parameters rather than serialized Persistent rows or credentials. A `JobDefinition a` declares:
@@ -83,7 +83,7 @@ enqueueRes <-
 
 ## Built-in `mail.send` consumer
 
-`registerMailSendJob` registers `mailSendJobDefinition` (`queue_name = 'mail'`, `job_type = 'mail.send'`, `payload_version = 1`), decoding `MailSendJobV1` payloads via `Laravel.Mail.decodeMailSendJob` and dispatching `AppEnv.mailer.sendMail` strictly outside `TxM`. It works identically with `fileCaptureMailer`, `logCaptureMailer`, `CapturingMailer`, and optional production mail drivers.
+`registerMailSendJob` registers `mailSendJobDefinition` (`queue_name = 'mail'`, `job_type = 'mail.send'`, `payload_version = 1`), decoding `MailSendJobV1` payloads via `Haskavel.Mail.decodeMailSendJob` and dispatching `AppEnv.mailer.sendMail` strictly outside `TxM`. It works identically with `fileCaptureMailer`, `logCaptureMailer`, `CapturingMailer`, and optional production mail drivers.
 
 Register your jobs in `starter/app/Application.hs` via `starterJobRegistry`:
 
@@ -100,13 +100,13 @@ starterJobRegistry =
 Run the worker supervisor against PostgreSQL 16:
 
 ```sh
-laravel-hs queue:work --queue default,mail --concurrency 4
+haskavel queue:work --queue default,mail --concurrency 4
 ```
 
 Or drain all currently due jobs once and exit:
 
 ```sh
-laravel-hs queue:work --once --json
+haskavel queue:work --once --json
 ```
 
 How reliability works under the hood:
@@ -124,18 +124,18 @@ Jobs that exhaust `max_attempts` or hit a permanent/decode error are quarantined
 
 ```sh
 # List failed jobs (human table or canonical schemaVersion: 1 JSON)
-laravel-hs queue:failed --queue default --limit 50 --json
+haskavel queue:failed --queue default --limit 50 --json
 
 # Re-queue one failed job (resets status = 'queued', attempts = 0, run_at = now())
-laravel-hs queue:retry 42 --json
+haskavel queue:retry 42 --json
 
 # Re-queue all failed jobs
-laravel-hs queue:retry --all --json
+haskavel queue:retry --all --json
 ```
 
-## Testing with `Laravel.Test.Jobs`
+## Testing with `Haskavel.Test.Jobs`
 
-`Laravel.Test` re-exports `Laravel.Test.Jobs`, which provides dual-dialect job assertions and PostgreSQL lease-expiry helpers:
+`Haskavel.Test` re-exports `Haskavel.Test.Jobs`, which provides dual-dialect job assertions and PostgreSQL lease-expiry helpers:
 
 - `fetchJobEnvelope`, `countJobsByStatus`: Inspect stored rows and `last_error` payloads.
 - `assertJobEnqueued`, `assertJobCount`, `assertJobStatus`, `assertFailedJobCount`, `assertJobCorrelationId`: Expressive Hspec assertions.
@@ -145,6 +145,6 @@ laravel-hs queue:retry --all --json
 ## Related pages
 
 - [Environment variables](/reference/configuration) documents all 11 `QUEUE_*` keys and validation bounds.
-- [laravel-hs CLI](/reference/cli) documents `queue:work`, `queue:failed`, and `queue:retry` flags, JSON schemas, and exit codes.
+- [haskavel CLI](/reference/cli) documents `queue:work`, `queue:failed`, and `queue:retry` flags, JSON schemas, and exit codes.
 - [Typed mail and local capture](/guide/mail-and-capture) covers `Mailable` rendering and transactional mail handoff.
 - [Database backends (SQLite & PostgreSQL)](/guide/database-backends) explains the PostgreSQL 16 vs. SQLite 3 capability boundary.

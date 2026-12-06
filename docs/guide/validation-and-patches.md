@@ -4,11 +4,11 @@ description: Validate raw HTTP inputs applicatively into opaque domain smart con
 
 # Validation, smart constructors, and Patch updates
 
-Laravel Haskell separates wire decoding from domain invariants: controllers decode raw HTTP inputs into DTOs at the boundary, validate them applicatively into opaque domain values, enforce uniqueness atomically in the database, and guard concurrent updates with optimistic version locking.
+Haskavel separates wire decoding from domain invariants: controllers decode raw HTTP inputs into DTOs at the boundary, validate them applicatively into opaque domain values, enforce uniqueness atomically in the database, and guard concurrent updates with optimistic version locking.
 
-## Applicative validation with `Laravel.Validation`
+## Applicative validation with `Haskavel.Validation`
 
-`Laravel.Validation` lives in Layer 1 of `laravel-hs-core` (importing only `base`, `containers`, `text`, `time`, `Laravel.Contract`, and `Laravel.Data.Tx`) with zero `.hs-boot` files and zero external validation dependencies.
+`Haskavel.Validation` lives in Layer 1 of `haskavel-core` (importing only `base`, `containers`, `text`, `time`, `Haskavel.Contract`, and `Haskavel.Data.Tx`) with zero `.hs-boot` files and zero external validation dependencies.
 
 Unlike `Either`, `Validation e a` intentionally omits a `Monad` instance so callers cannot accidentally short-circuit independent field checks with `do`-notation. Combining validators with `<$>` and `<*>` accumulates every failure in a single pass using `Semigroup FieldErrors`:
 
@@ -29,7 +29,7 @@ validateUpdatePost inp =
     <*> VSuccess inp.body
 ```
 
-Key primitives in `Laravel.Validation`:
+Key primitives in `Haskavel.Validation`:
 
 - **`FieldErrors`**: preserves insertion order per field key without duplicates. `firstFieldErrors :: FieldErrors -> Map Text Text` projects one message per field for browser flash bags (`flashFieldErrors`), while `allFieldErrors :: FieldErrors -> Map Text [Text]` projects the full error lists for API responses.
 - **Standard validators**: `field`, `requireNonBlank`, `minLength`, `maxLength`, `matchesPattern`, `validSlug`, `validEmail`, `positiveInt64`, `inBounds`, `validatePatch`, and `validateAll` (accumulates multiple failing rules on the same field).
@@ -56,7 +56,7 @@ Attempts to forge raw values outside `Domain.Posts` or `Domain.Accounts` fail GH
 Preflight `SELECT` uniqueness checks race under concurrent writes. Instead, execute mutations inside `TxM` wrapped in `tryConstraint`, and translate `DbConstraintError` deterministically with `extractConstraintName` and `mapConstraintToFieldErrors`:
 
 - **PostgreSQL 16**: extracts constraint and column names from SQLSTATE `23505` (`unique constraint "..."` or `Key (...)` detail), `23503` (`foreign key constraint "..."`), `23514` (`check constraint "..."`), and `23502` (`null value in column "..."`).
-- **SQLite 3**: extracts `<table>.<col>` targets from `UNIQUE constraint failed:` and `NOT NULL constraint failed:`, plus `CHECK constraint failed:` details classified by `Laravel.Data.Tx.classifySqliteError`.
+- **SQLite 3**: extracts `<table>.<col>` targets from `UNIQUE constraint failed:` and `NOT NULL constraint failed:`, plus `CHECK constraint failed:` details classified by `Haskavel.Data.Tx.classifySqliteError`.
 - **Safe fallback**: `mapConstraintToFieldErrors` returns `Nothing` for unregistered constraints so raw SQL text and index names never leak to end users.
 
 `Domain.Posts` exports `postSlugUniqueRule` / `postSlugUniqueRules` (`uq_post_record_slug` and `post_record.slug` -> `"slug"`), and `Domain.Accounts` exports `accountEmailUniqueRule` / `accountEmailUniqueRules` (`account_record_email_key` and `account_record.email` -> `"email"`).
@@ -95,4 +95,4 @@ When 0 rows match, `updatePostWithVersion` checks `SELECT version FROM post_reco
 
 ## Secret-stripping hygiene
 
-Every browser validation failure routes draft maps through `flashOldInput` -> `Laravel.Web.Session.putFlashOldInput` -> `stripSecretInputKeys`, stripping keys containing `password`, `secret`, `token`, `csrf`, `cvv`, `cvc`, `card_number`, `credit_card`, `api_key`, `authorization`, and `_method` before session storage. Public DTO contracts never embed `Secret` or `PasswordHash`, reinforced statically by `ToJSON (Secret a)` compile-time `TypeError`.
+Every browser validation failure routes draft maps through `flashOldInput` -> `Haskavel.Web.Session.putFlashOldInput` -> `stripSecretInputKeys`, stripping keys containing `password`, `secret`, `token`, `csrf`, `cvv`, `cvc`, `card_number`, `credit_card`, `api_key`, `authorization`, and `_method` before session storage. Public DTO contracts never embed `Secret` or `PasswordHash`, reinforced statically by `ToJSON (Secret a)` compile-time `TypeError`.
