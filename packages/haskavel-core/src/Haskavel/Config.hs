@@ -38,6 +38,14 @@ module Haskavel.Config (
   defaultMailConfig,
   QueueConfig (..),
   defaultQueueConfig,
+  ScheduleConfig (..),
+  defaultScheduleConfig,
+  CacheDriverMode (..),
+  CacheConfig (..),
+  defaultCacheConfig,
+  RateLimitDriverMode (..),
+  RateLimitConfig (..),
+  defaultRateLimitConfig,
   CoreConfig (..),
   ConfigFingerprint (..),
   defaultCoreConfig,
@@ -734,6 +742,63 @@ defaultQueueConfig =
     , queueDrainTimeoutSeconds = 25
     }
 
+data ScheduleConfig = ScheduleConfig
+  { schedulerDistributedLocks :: !Bool
+  , schedulerTickSeconds :: !NominalDiffTime
+  , schedulerLeaseSeconds :: !NominalDiffTime
+  }
+  deriving stock (Eq, Show)
+
+defaultScheduleConfig :: AppEnvMode -> DbDialect -> ScheduleConfig
+defaultScheduleConfig mode dialect =
+  ScheduleConfig
+    { schedulerDistributedLocks = mode == Production && dialect == DbPostgres
+    , schedulerTickSeconds = 15
+    , schedulerLeaseSeconds = 120
+    }
+
+data CacheDriverMode
+  = CacheDriverMemory
+  | CacheDriverPostgres
+  deriving stock (Eq, Show)
+
+data CacheConfig = CacheConfig
+  { cacheDriver :: !CacheDriverMode
+  , cacheDefaultTtlSeconds :: !NominalDiffTime
+  }
+  deriving stock (Eq, Show)
+
+defaultCacheConfig :: AppEnvMode -> CacheConfig
+defaultCacheConfig mode =
+  CacheConfig
+    { cacheDriver = if mode == Production then CacheDriverPostgres else CacheDriverMemory
+    , cacheDefaultTtlSeconds = 300
+    }
+
+data RateLimitDriverMode
+  = RateLimitDriverMemory
+  | RateLimitDriverPostgres
+  deriving stock (Eq, Show)
+
+data RateLimitConfig = RateLimitConfig
+  { rateLimitDriver :: !RateLimitDriverMode
+  , apiMaxRequests :: !Int
+  , apiWindowSeconds :: !NominalDiffTime
+  , webMaxRequests :: !Int
+  , webWindowSeconds :: !NominalDiffTime
+  }
+  deriving stock (Eq, Show)
+
+defaultRateLimitConfig :: AppEnvMode -> RateLimitConfig
+defaultRateLimitConfig mode =
+  RateLimitConfig
+    { rateLimitDriver = if mode == Production then RateLimitDriverPostgres else RateLimitDriverMemory
+    , apiMaxRequests = 60
+    , apiWindowSeconds = 60
+    , webMaxRequests = 120
+    , webWindowSeconds = 60
+    }
+
 data CoreConfig = CoreConfig
   { appEnv :: !AppEnvMode
   , appName :: !Text
@@ -750,6 +815,10 @@ data CoreConfig = CoreConfig
   , auth :: !AuthConfig
   , mail :: !MailConfig
   , queue :: !QueueConfig
+  , schedule :: !ScheduleConfig
+  , cache :: !CacheConfig
+  , rateLimit :: !RateLimitConfig
+  , allowLocalStateInProduction :: !Bool
   }
   deriving stock (Show)
 
@@ -803,6 +872,10 @@ defaultCoreConfig =
     , auth = defaultAuthConfig Development
     , mail = defaultMailConfig Development
     , queue = defaultQueueConfig
+    , schedule = defaultScheduleConfig Development DbPostgres
+    , cache = defaultCacheConfig Development
+    , rateLimit = defaultRateLimitConfig Development
+    , allowLocalStateInProduction = False
     }
 
 decodeCoreConfig :: EnvReader CoreConfig
@@ -839,27 +912,48 @@ decodeAppEnv src =
 decodeCoreFields :: AppEnvMode -> EnvReader CoreConfig
 decodeCoreFields mode = EnvReader $ \src ->
   let effectiveDialect = inferDialectForDefaults src
-      buildCore name baseUrl srv (dialect, dbUrl, busyMs, allowSqliteProd) sessSec assetVer poolCfg lvl authCfg mailCfg queueCfg =
-        CoreConfig
-          { appEnv = mode
-          , appName = name
-          , appBaseUrl = baseUrl
-          , server = srv
-          , dbDialect = dialect
-          , databaseUrl = dbUrl
-          , dbBusyTimeoutMs = busyMs
-          , allowSqliteInProduction = allowSqliteProd
-          , sessionSecret = sessSec
-          , assetVersion = assetVer
-          , pool = poolCfg
-          , logLevel = lvl
-          , auth = authCfg
-          , mail =
-              if T.null mailCfg.mailFromName
-                then mailCfg {mailFromName = name}
-                else mailCfg
-          , queue = queueCfg
-          }
+      allowLocalRes = runEnvReader src (defBool "ALLOW_LOCAL_STATE_IN_PRODUCTION" False)
+      effectiveAllowLocal = either (const False) id allowLocalRes
+      buildCore
+        name
+        baseUrl
+        srv
+        (dialect, dbUrl, busyMs, allowSqliteProd)
+        sessSec
+        assetVer
+        poolCfg
+        lvl
+        authCfg
+        mailCfg
+        queueCfg
+        schedCfg
+        cacheCfg
+        rlCfg
+        allowLocalProd =
+          CoreConfig
+            { appEnv = mode
+            , appName = name
+            , appBaseUrl = baseUrl
+            , server = srv
+            , dbDialect = dialect
+            , databaseUrl = dbUrl
+            , dbBusyTimeoutMs = busyMs
+            , allowSqliteInProduction = allowSqliteProd
+            , sessionSecret = sessSec
+            , assetVersion = assetVer
+            , pool = poolCfg
+            , logLevel = lvl
+            , auth = authCfg
+            , mail =
+                if T.null mailCfg.mailFromName
+                  then mailCfg {mailFromName = name}
+                  else mailCfg
+            , queue = queueCfg
+            , schedule = schedCfg
+            , cache = cacheCfg
+            , rateLimit = rlCfg
+            , allowLocalStateInProduction = allowLocalProd
+            }
    in runEnvReader src $
         buildCore
           <$> defText "APP_NAME" "Haskavel"
@@ -873,6 +967,10 @@ decodeCoreFields mode = EnvReader $ \src ->
           <*> decodeAuthConfig mode
           <*> decodeMailConfig mode
           <*> decodeQueueConfig effectiveDialect
+          <*> decodeScheduleConfig mode effectiveDialect
+          <*> decodeCacheConfig mode effectiveAllowLocal
+          <*> decodeRateLimitConfig mode effectiveAllowLocal
+          <*> EnvReader (const allowLocalRes)
 
 inferDialectForDefaults :: ConfigSource -> DbDialect
 inferDialectForDefaults src =
@@ -1163,7 +1261,6 @@ decodeDatabaseSettings mode = EnvReader $ \src ->
   let connRes = decodeDbConnection src
       allowProdRes = runEnvReader src (defBool "ALLOW_SQLITE_PRODUCTION" False)
       busyRes = runEnvReader src (decodeBoundedInt "DB_SQLITE_BUSY_TIMEOUT_MS" 100 60000 5000)
-      distLocksRes = runEnvReader src (defBool "SCHEDULER_DISTRIBUTED_LOCKS" False)
       effectiveDialect =
         case connRes of
           Right (Just (_, d)) -> d
@@ -1206,26 +1303,12 @@ decodeDatabaseSettings mode = EnvReader $ \src ->
                                 "In-memory SQLite (:memory:) is forbidden in Production"
                                 False
                     _ -> []
-                stage3Msg =
-                  "SQLite does not support multi-worker SKIP LOCKED queues or distributed advisory locks; configure PostgreSQL 16"
-                lockErr =
-                  case distLocksRes of
-                    Right True ->
-                      mkErr
-                        UnsafeProductionDefault
-                        "SCHEDULER_DISTRIBUTED_LOCKS"
-                        SourceProcessEnv
-                        "false on SQLite (or configure PostgreSQL 16)"
-                        stage3Msg
-                        False
-                    _ -> []
-             in prodOptInErr <> memErr <> lockErr
+             in prodOptInErr <> memErr
       allFieldErrs =
         either id (const []) connRes
           <> either id (const []) urlRes
           <> either id (const []) allowProdRes
           <> either id (const []) busyRes
-          <> either id (const []) distLocksRes
           <> guardErrs
    in case (connRes, urlRes, busyRes, allowProdRes) of
         (Right _, Right dbUrl, Right busyMs, Right allowProd)
@@ -1735,6 +1818,27 @@ decodeMinSeconds key minSecs fallback = EnvReader $ \src ->
                     False
                 )
 
+decodeBoundedSeconds ::
+  Text -> NominalDiffTime -> NominalDiffTime -> NominalDiffTime -> EnvReader NominalDiffTime
+decodeBoundedSeconds key lo hi fallback = EnvReader $ \src ->
+  case src.lookupConfigKey key of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case parsePositiveSeconds key kind raw of
+        Left errs -> Left errs
+        Right secs
+          | secs >= lo && secs <= hi -> Right secs
+          | otherwise ->
+              Left
+                ( mkErr
+                    InvalidEnvValue
+                    key
+                    kind
+                    ("seconds in " <> T.pack (show lo) <> ".." <> T.pack (show hi))
+                    (key <> " out of range: " <> T.pack (show secs))
+                    False
+                )
+
 decodeMailConfig :: AppEnvMode -> EnvReader MailConfig
 decodeMailConfig mode = EnvReader $ \src ->
   let dirRes = runEnvReader src decodeMailCaptureDir
@@ -2073,6 +2177,116 @@ isValidQueueName q =
     isAllowedQueueChar c =
       isAsciiLower c || isDigit c || c == '_' || c == '.' || c == ':' || c == '-'
 
+decodeScheduleConfig :: AppEnvMode -> DbDialect -> EnvReader ScheduleConfig
+decodeScheduleConfig mode dialect = EnvReader $ \src ->
+  let d = defaultScheduleConfig mode dialect
+      rawRes =
+        runEnvReader src $
+          (,,)
+            <$> defBool "SCHEDULER_DISTRIBUTED_LOCKS" d.schedulerDistributedLocks
+            <*> decodeBoundedSeconds "SCHEDULER_TICK_SECONDS" 1 3600 d.schedulerTickSeconds
+            <*> decodeBoundedSeconds "SCHEDULER_LEASE_SECONDS" 5 86400 d.schedulerLeaseSeconds
+   in case rawRes of
+        Left errs -> Left errs
+        Right (distLocks, tickSecs, leaseSecs) ->
+          case dialect of
+            DbSqlite
+              | distLocks ->
+                  let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey "SCHEDULER_DISTRIBUTED_LOCKS")
+                   in Left
+                        ( mkErr
+                            UnsafeProductionDefault
+                            "SCHEDULER_DISTRIBUTED_LOCKS"
+                            srcKind
+                            "false on SQLite (or configure PostgreSQL 16)"
+                            "SQLite does not support multi-worker SKIP LOCKED queues or distributed advisory locks; configure PostgreSQL 16"
+                            False
+                        )
+            _ ->
+              Right
+                ScheduleConfig
+                  { schedulerDistributedLocks = distLocks
+                  , schedulerTickSeconds = tickSecs
+                  , schedulerLeaseSeconds = leaseSecs
+                  }
+
+decodeCacheConfig :: AppEnvMode -> Bool -> EnvReader CacheConfig
+decodeCacheConfig mode allowLocalInProd =
+  CacheConfig
+    <$> decodeCacheDriver mode allowLocalInProd (defaultCacheConfig mode).cacheDriver
+    <*> decodeMinSeconds "CACHE_DEFAULT_TTL_SECONDS" 1 (defaultCacheConfig mode).cacheDefaultTtlSeconds
+
+decodeCacheDriver :: AppEnvMode -> Bool -> CacheDriverMode -> EnvReader CacheDriverMode
+decodeCacheDriver mode allowLocalInProd fallback = EnvReader $ \src ->
+  case src.lookupConfigKey "CACHE_DRIVER" of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case T.toLower (T.strip raw) of
+        "postgres" -> Right CacheDriverPostgres
+        "memory"
+          | mode == Production && not allowLocalInProd ->
+              Left
+                ( mkErr
+                    UnsafeProductionDefault
+                    "CACHE_DRIVER"
+                    kind
+                    "postgres in Production (or set ALLOW_LOCAL_STATE_IN_PRODUCTION=true for single-instance deploys)"
+                    "CACHE_DRIVER=memory is process-local and forbidden in Production unless ALLOW_LOCAL_STATE_IN_PRODUCTION=true"
+                    False
+                )
+          | otherwise -> Right CacheDriverMemory
+        other ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "CACHE_DRIVER"
+                kind
+                "memory | postgres"
+                ("Unknown CACHE_DRIVER value: " <> T.pack (show other))
+                False
+            )
+
+decodeRateLimitConfig :: AppEnvMode -> Bool -> EnvReader RateLimitConfig
+decodeRateLimitConfig mode allowLocalInProd =
+  let d = defaultRateLimitConfig mode
+   in RateLimitConfig
+        <$> decodeRateLimitDriver mode allowLocalInProd d.rateLimitDriver
+        <*> decodeBoundedInt "RATE_LIMIT_API_MAX_REQUESTS" 1 100000 d.apiMaxRequests
+        <*> decodeBoundedSeconds "RATE_LIMIT_API_WINDOW_SECONDS" 1 86400 d.apiWindowSeconds
+        <*> decodeBoundedInt "RATE_LIMIT_WEB_MAX_REQUESTS" 1 100000 d.webMaxRequests
+        <*> decodeBoundedSeconds "RATE_LIMIT_WEB_WINDOW_SECONDS" 1 86400 d.webWindowSeconds
+
+decodeRateLimitDriver ::
+  AppEnvMode -> Bool -> RateLimitDriverMode -> EnvReader RateLimitDriverMode
+decodeRateLimitDriver mode allowLocalInProd fallback = EnvReader $ \src ->
+  case src.lookupConfigKey "RATE_LIMIT_DRIVER" of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case T.toLower (T.strip raw) of
+        "postgres" -> Right RateLimitDriverPostgres
+        "memory"
+          | mode == Production && not allowLocalInProd ->
+              Left
+                ( mkErr
+                    UnsafeProductionDefault
+                    "RATE_LIMIT_DRIVER"
+                    kind
+                    "postgres in Production (or set ALLOW_LOCAL_STATE_IN_PRODUCTION=true for single-instance deploys)"
+                    "RATE_LIMIT_DRIVER=memory is process-local and forbidden in Production unless ALLOW_LOCAL_STATE_IN_PRODUCTION=true"
+                    False
+                )
+          | otherwise -> Right RateLimitDriverMemory
+        other ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "RATE_LIMIT_DRIVER"
+                kind
+                "memory | postgres"
+                ("Unknown RATE_LIMIT_DRIVER value: " <> T.pack (show other))
+                False
+            )
+
 loadCoreConfig :: Maybe FilePath -> IO (Either [ConfigError] CoreConfig)
 loadCoreConfig mEnvPath = do
   srcResult <- loadConfigSource mEnvPath
@@ -2126,6 +2340,17 @@ computeConfigFingerprint cfg =
           , BS8.pack (show cfg.queue.queueBackoffBaseSeconds)
           , BS8.pack (show cfg.queue.queueBackoffMaxSeconds)
           , BS8.pack (show cfg.queue.queueDrainTimeoutSeconds)
+          , BS8.pack (show cfg.schedule.schedulerDistributedLocks)
+          , BS8.pack (show cfg.schedule.schedulerTickSeconds)
+          , BS8.pack (show cfg.schedule.schedulerLeaseSeconds)
+          , BS8.pack (show cfg.cache.cacheDriver)
+          , BS8.pack (show cfg.cache.cacheDefaultTtlSeconds)
+          , BS8.pack (show cfg.rateLimit.rateLimitDriver)
+          , BS8.pack (show cfg.rateLimit.apiMaxRequests)
+          , BS8.pack (show cfg.rateLimit.apiWindowSeconds)
+          , BS8.pack (show cfg.rateLimit.webMaxRequests)
+          , BS8.pack (show cfg.rateLimit.webWindowSeconds)
+          , BS8.pack (show cfg.allowLocalStateInProduction)
           ]
    in ConfigFingerprint (convertToBase Base16 (hashWith SHA256 raw))
 
@@ -2198,5 +2423,20 @@ renderRedactedSummary cfg =
         <> ".."
         <> T.pack (show cfg.queue.queueBackoffMaxSeconds)
     , "  queueDrain:      " <> T.pack (show cfg.queue.queueDrainTimeoutSeconds)
+    , "  schedDistLocks:  " <> T.pack (show cfg.schedule.schedulerDistributedLocks)
+    , "  schedTick:       " <> T.pack (show cfg.schedule.schedulerTickSeconds)
+    , "  schedLease:      " <> T.pack (show cfg.schedule.schedulerLeaseSeconds)
+    , "  cacheDriver:     " <> T.pack (show cfg.cache.cacheDriver)
+    , "  cacheDefaultTtl: " <> T.pack (show cfg.cache.cacheDefaultTtlSeconds)
+    , "  rateLimitDriver: " <> T.pack (show cfg.rateLimit.rateLimitDriver)
+    , "  rateLimitApi:    "
+        <> T.pack (show cfg.rateLimit.apiMaxRequests)
+        <> "/"
+        <> T.pack (show cfg.rateLimit.apiWindowSeconds)
+    , "  rateLimitWeb:    "
+        <> T.pack (show cfg.rateLimit.webMaxRequests)
+        <> "/"
+        <> T.pack (show cfg.rateLimit.webWindowSeconds)
+    , "  allowLocalProd:  " <> T.pack (show cfg.allowLocalStateInProduction)
     , "  logLevel:        " <> T.pack (show cfg.logLevel)
     ]

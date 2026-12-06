@@ -311,6 +311,10 @@ withIsolatedDbTest cfg specBody =
                 , auth = baseEnv.config.auth {sessionDriver = SessionDriverPostgres}
                 , mail = baseEnv.config.mail
                 , queue = baseEnv.config.queue
+                , schedule = baseEnv.config.schedule
+                , cache = baseEnv.config.cache
+                , rateLimit = baseEnv.config.rateLimit
+                , allowLocalStateInProduction = baseEnv.config.allowLocalStateInProduction
                 }
             pgSessions = postgresSessionStore pool baseEnv.clock (sessionConfigFromCore updatedCoreCfg)
             pgThrottle = postgresLoginThrottle pool baseEnv.clock (throttleConfigFromCore updatedCoreCfg)
@@ -325,6 +329,8 @@ withIsolatedDbTest cfg specBody =
                 , sessionStore = pgSessions
                 , passwordHasher = baseEnv.passwordHasher
                 , loginThrottle = pgThrottle
+                , cache = baseEnv.cache
+                , rateLimiter = baseEnv.rateLimiter
                 , principalLoader = baseEnv.principalLoader
                 , shutdown = baseEnv.shutdown
                 , assetVersion = baseEnv.assetVersion
@@ -502,6 +508,10 @@ withSqliteTestDb cfg specBody =
                 , auth = baseEnv.config.auth {sessionDriver = SessionDriverPostgres}
                 , mail = baseEnv.config.mail
                 , queue = baseEnv.config.queue
+                , schedule = baseEnv.config.schedule
+                , cache = baseEnv.config.cache
+                , rateLimit = baseEnv.config.rateLimit
+                , allowLocalStateInProduction = baseEnv.config.allowLocalStateInProduction
                 }
             sqlSessions = postgresSessionStore pool baseEnv.clock (sessionConfigFromCore updatedCoreCfg)
             sqlThrottle = postgresLoginThrottle pool baseEnv.clock (throttleConfigFromCore updatedCoreCfg)
@@ -516,6 +526,8 @@ withSqliteTestDb cfg specBody =
                 , sessionStore = sqlSessions
                 , passwordHasher = baseEnv.passwordHasher
                 , loginThrottle = sqlThrottle
+                , cache = baseEnv.cache
+                , rateLimiter = baseEnv.rateLimiter
                 , principalLoader = baseEnv.principalLoader
                 , shutdown = baseEnv.shutdown
                 , assetVersion = baseEnv.assetVersion

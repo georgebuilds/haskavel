@@ -39,11 +39,16 @@ import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (GCDetails (..), RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import Haskavel.Auth.Password (newPasswordHasher)
 import Haskavel.Auth.Throttle (inMemoryLoginThrottle, postgresLoginThrottle)
+import Haskavel.Cache (defaultLocalCacheMaxEntries, newLocalMemoryCache, postgresCacheStore)
 import Haskavel.Config (
   AuthConfig (..),
+  CacheConfig (..),
+  CacheDriverMode (..),
   ConfigFingerprint (..),
   CoreConfig (..),
   PoolConfig (..),
+  RateLimitConfig (..),
+  RateLimitDriverMode (..),
   SessionDriver (..),
  )
 import Haskavel.Core.App (
@@ -67,6 +72,7 @@ import Haskavel.Data (transaction_)
 import Haskavel.Data.Migrations (defaultMigrationConfig, readSchemaFingerprint)
 import Haskavel.Data.SchemaCheck (modelWitness)
 import Haskavel.Data.Tx (TxM)
+import Haskavel.RateLimit (newLocalMemoryRateLimiter, postgresRateLimiter)
 import Haskavel.Services (stderrJsonLogger, systemClock)
 import Haskavel.Web.Session (newInMemorySessionStore, postgresSessionStore)
 import Network.HTTP.Types (hContentType, methodGet, methodPost, status200)
@@ -274,6 +280,14 @@ devReload hooks = do
             case (cfg.auth.sessionDriver, oldPool) of
               (SessionDriverPostgres, Just pool) -> pure (postgresLoginThrottle pool systemClock throttleCfg)
               _ -> inMemoryLoginThrottle systemClock throttleCfg
+          cacheStore <-
+            case (cfg.cache.cacheDriver, oldPool) of
+              (CacheDriverPostgres, Just pool) -> pure (postgresCacheStore pool systemClock)
+              _ -> newLocalMemoryCache systemClock defaultLocalCacheMaxEntries
+          rlStore <-
+            case (cfg.rateLimit.rateLimitDriver, oldPool) of
+              (RateLimitDriverPostgres, Just pool) -> pure (postgresRateLimiter pool systemClock)
+              _ -> newLocalMemoryRateLimiter systemClock
           shutdown <- newShutdownHandle
           let logger = stderrJsonLogger cfg.logLevel
               reusedResources =
@@ -284,6 +298,8 @@ devReload hooks = do
                   , sessionStore = sessions
                   , passwordHasher = hasher
                   , loginThrottle = throttle
+                  , cache = cacheStore
+                  , rateLimiter = rlStore
                   , logger = logger
                   , shutdown = shutdown
                   , assetVersion = cfg.assetVersion

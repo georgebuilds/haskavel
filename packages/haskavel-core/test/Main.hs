@@ -3,6 +3,7 @@ module Main (main) where
 import Haskavel.AuthPasswordSpec qualified as AuthPasswordSpec
 import Haskavel.AuthThrottleSpec qualified as AuthThrottleSpec
 import Haskavel.AuthTokensSpec qualified as AuthTokensSpec
+import Haskavel.CacheSpec qualified as CacheSpec
 import Haskavel.ConfigSpec qualified as ConfigSpec
 import Haskavel.Core.DevSpec qualified as DevSpec
 import Haskavel.DataHelpersSpec qualified as DataHelpersSpec
@@ -13,6 +14,8 @@ import Haskavel.MailSpec qualified as MailSpec
 import Haskavel.PolicySpec qualified as PolicySpec
 import Haskavel.PreludeCompatSpec qualified as PreludeCompatSpec
 import Haskavel.QualifiedImportsSpec qualified as QualifiedImportsSpec
+import Haskavel.RateLimitSpec qualified as RateLimitSpec
+import Haskavel.ScheduleSpec qualified as ScheduleSpec
 import Haskavel.SecuritySpec qualified as SecuritySpec
 import Haskavel.ServicesSpec qualified as ServicesSpec
 import Haskavel.SessionSpec qualified as SessionSpec
@@ -27,6 +30,7 @@ main = hspec $ do
   AuthPasswordSpec.spec
   AuthTokensSpec.spec
   AuthThrottleSpec.spec
+  CacheSpec.spec
   ConfigSpec.spec
   DevSpec.spec
   DataHelpersSpec.spec
@@ -37,6 +41,8 @@ main = hspec $ do
   PolicySpec.spec
   PreludeCompatSpec.spec
   QualifiedImportsSpec.spec
+  RateLimitSpec.spec
+  ScheduleSpec.spec
   SecuritySpec.spec
   ServicesSpec.spec
   SessionSpec.spec

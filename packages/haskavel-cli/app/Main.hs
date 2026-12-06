@@ -127,7 +127,8 @@ workspaceEntries =
 
 defaultProjectCommandNames :: [Text]
 defaultProjectCommandNames =
-  [ "contract:generate"
+  [ "cache:prune"
+  , "contract:generate"
   , "migrate"
   , "migrate:check-drift"
   , "migrate:draft"
@@ -136,6 +137,9 @@ defaultProjectCommandNames =
   , "queue:retry"
   , "queue:work"
   , "route:list"
+  , "schedule:list"
+  , "schedule:run"
+  , "schedule:work"
   ]
 
 main :: IO ()

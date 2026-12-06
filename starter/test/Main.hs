@@ -32,6 +32,7 @@ import Feature.MigrationRunnerSpec qualified
 import Feature.QualityRegressionSpec qualified
 import Feature.QueueWorkerSpec qualified
 import Feature.RoutingAndMountSpec qualified
+import Feature.ScheduleCacheRateLimitSpec qualified
 import Feature.SchemaDriftSpec qualified
 import Feature.SecurityMiddlewareSpec qualified
 import Feature.SqliteParitySpec qualified
@@ -164,4 +165,5 @@ main = hspec $ do
   Feature.SecurityMiddlewareSpec.spec
   Feature.QualityRegressionSpec.spec
   Feature.QueueWorkerSpec.spec
+  Feature.ScheduleCacheRateLimitSpec.spec
   Properties.ContractPropertySpec.spec

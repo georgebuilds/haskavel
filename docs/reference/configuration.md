@@ -47,7 +47,17 @@ Every error is reported together, with the key, the source (`process env`, `.env
 | `QUEUE_BACKOFF_BASE_SECONDS` | seconds | `2` | same | same | At least `1` |
 | `QUEUE_BACKOFF_MAX_SECONDS` | seconds | `300` | same | same | At least `QUEUE_BACKOFF_BASE_SECONDS` (`InvalidEnvValue` when smaller than base) |
 | `QUEUE_DRAIN_TIMEOUT_SECONDS` | seconds | `25` | same | same | At least `1`; graceful drain budget after `SIGTERM`/`SIGINT` |
-| `SCHEDULER_DISTRIBUTED_LOCKS` | boolean | `false` | same | `false` | Refused with `UnsafeProductionDefault` when `true` on SQLite (requires PostgreSQL 16) |
+| `SCHEDULER_DISTRIBUTED_LOCKS` | boolean | `false` | `false` | `true` (PG) / `false` (SQLite) | Refused with `UnsafeProductionDefault` when `true` on SQLite (requires PostgreSQL 16) |
+| `SCHEDULER_TICK_SECONDS` | seconds | `15` | same | same | `1` to `3600`; interval between `schedule:work` ticks |
+| `SCHEDULER_LEASE_SECONDS` | seconds | `120` | same | same | `5` to `86400`; default task lease duration before stale-lease takeover |
+| `CACHE_DRIVER` | driver | `memory` | `memory` | `postgres` | `memory` or `postgres`; `memory` is refused in `production` with `UnsafeProductionDefault` unless `ALLOW_LOCAL_STATE_IN_PRODUCTION=true` |
+| `CACHE_DEFAULT_TTL_SECONDS` | seconds | `300` | same | same | At least `1`; default TTL for cache entries |
+| `RATE_LIMIT_DRIVER` | driver | `memory` | `memory` | `postgres` | `memory` or `postgres`; `memory` is refused in `production` with `UnsafeProductionDefault` unless `ALLOW_LOCAL_STATE_IN_PRODUCTION=true` |
+| `RATE_LIMIT_API_MAX_REQUESTS` | integer | `60` | same | same | `1` to `100000`; max requests per window for `/api/*` routes |
+| `RATE_LIMIT_API_WINDOW_SECONDS` | seconds | `60` | same | same | `1` to `86400`; fixed window duration for `/api/*` routes |
+| `RATE_LIMIT_WEB_MAX_REQUESTS` | integer | `120` | same | same | `1` to `100000`; max requests per window for browser routes |
+| `RATE_LIMIT_WEB_WINDOW_SECONDS` | seconds | `60` | same | same | `1` to `86400`; fixed window duration for browser routes |
+| `ALLOW_LOCAL_STATE_IN_PRODUCTION` | boolean | `false` | same | `false` | Explicit single-instance opt-in allowing `CACHE_DRIVER=memory` or `RATE_LIMIT_DRIVER=memory` in `production` (emits `LogWarn` on boot) |
 | `SESSION_SECRET` | secret bytes | built-in development key | same | **required** | At least 32 UTF-8 bytes. Production rejects known placeholder values |
 | `SESSION_DRIVER` | driver | `postgres` | `memory` | `postgres` | `postgres` (SQL-backed for PostgreSQL and SQLite) or `memory`; `memory` is refused in production |
 | `SESSION_IDLE_MINUTES` | minutes | `120` | same | same | `1` to `525600` |
@@ -88,6 +98,7 @@ When `APP_ENV=production`, `decodeCoreConfig` refuses to boot with values that a
 | `DATABASE_URL` / `DB_DATABASE` | Missing, equal to the development placeholder `postgresql://postgres:postgres@127.0.0.1:5432/haskavel_dev`, or `:memory:` SQLite |
 | `ALLOW_SQLITE_PRODUCTION` | Not `true` when booting `APP_ENV=production` on SQLite |
 | `QUEUE_WORKERS_ENABLED` / `SCHEDULER_DISTRIBUTED_LOCKS` | Set to `true` while using SQLite (requires PostgreSQL 16) |
+| `CACHE_DRIVER` / `RATE_LIMIT_DRIVER` | Set to `memory` in production while `ALLOW_LOCAL_STATE_IN_PRODUCTION` is not `true` |
 | `SESSION_SECRET` | Missing, or equal to a known placeholder such as the built-in development key, the starter's example value, `changeme`, or `secret` |
 | `SESSION_DRIVER` | Set to `memory` in production |
 | `AUTH_ARGON2_MEMORY_KIB` / `AUTH_ARGON2_ITERATIONS` | Below production floor (`19456` KiB / `2` iterations) |
@@ -114,7 +125,7 @@ The process prints every error to `stderr` and exits `2` before opening a socket
 
 | Included in the fingerprint | Not included |
 | --- | --- |
-| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_CIDRS`, `DB_CONNECTION` (`dbDialect`), `DATABASE_URL` / `DB_DATABASE`, `DB_SQLITE_BUSY_TIMEOUT_MS`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES`, `SESSION_*` and `AUTH_*` (`auth`), `MAIL_DRIVER`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `MAIL_CAPTURE_DIR`, all `QUEUE_*` (`queue`) | `APP_NAME`, `LOG_LEVEL`, and application keys such as `POSTS_PER_PAGE` |
+| `APP_ENV`, `APP_BASE_URL`, `HTTP_HOST`, `PORT`, `HTTP_REQUEST_TIMEOUT_SECONDS`, `HTTP_MAX_BODY_BYTES`, `SHUTDOWN_TIMEOUT_SECONDS`, `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_CIDRS`, `DB_CONNECTION` (`dbDialect`), `DATABASE_URL` / `DB_DATABASE`, `DB_SQLITE_BUSY_TIMEOUT_MS`, `SESSION_SECRET`, `ASSET_VERSION`, `DB_POOL_MAX_CONNECTIONS`, `DB_POOL_IDLE_SECONDS`, `DB_POOL_STRIPES`, `SESSION_*` and `AUTH_*` (`auth`), `MAIL_DRIVER`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `MAIL_CAPTURE_DIR`, all `QUEUE_*` (`queue`), all `SCHEDULER_*` (`schedule`), `CACHE_*` (`cache`), `RATE_LIMIT_*` (`rateLimit`), and `ALLOW_LOCAL_STATE_IN_PRODUCTION` | `APP_NAME`, `LOG_LEVEL`, and application keys such as `POSTS_PER_PAGE` |
 
 Changing a key in the right-hand column takes effect on the next compatible reload without rebuilding the pool.
 

@@ -8,6 +8,8 @@ import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Haskavel.Config (
   AppEnvMode (..),
+  CacheConfig (..),
+  CacheDriverMode (..),
   ConfigError (..),
   ConfigErrorKind (..),
   ConfigSource (..),
@@ -15,6 +17,9 @@ import Haskavel.Config (
   CoreConfig (..),
   DbDialect (..),
   PoolConfig (..),
+  RateLimitConfig (..),
+  RateLimitDriverMode (..),
+  ScheduleConfig (..),
   ServerConfig (..),
   computeConfigFingerprint,
   configSourceFromList,
@@ -461,3 +466,127 @@ spec = describe "Haskavel.Config (C-01..C-06)" $ do
           computeConfigFingerprint cfgProxy `shouldNotBe` computeConfigFingerprint cfgBase
           renderRedactedSummary cfgProxy `shouldSatisfy` T.isInfixOf "10.0.0.0/8"
         other -> expectationFailure ("Expected both production configs to decode, got: " <> show other)
+
+  it
+    "CF-01..CF-04: decodes Square 3.2 scheduler/cache/rate-limit config, fingerprint, summary, and guards"
+    $ do
+      -- CF-01: defaults in Development vs Production and explicit decoding of all 11 env vars
+      case runEnvReader (configSourceFromList []) decodeCoreConfig of
+        Left errs -> expectationFailure ("Expected default dev config, got: " <> show errs)
+        Right devCfg -> do
+          devCfg.schedule.schedulerDistributedLocks `shouldBe` False
+          devCfg.schedule.schedulerTickSeconds `shouldBe` 15
+          devCfg.schedule.schedulerLeaseSeconds `shouldBe` 120
+          devCfg.cache.cacheDriver `shouldBe` CacheDriverMemory
+          devCfg.cache.cacheDefaultTtlSeconds `shouldBe` 300
+          devCfg.rateLimit.rateLimitDriver `shouldBe` RateLimitDriverMemory
+          devCfg.rateLimit.apiMaxRequests `shouldBe` 60
+          devCfg.rateLimit.apiWindowSeconds `shouldBe` 60
+          devCfg.rateLimit.webMaxRequests `shouldBe` 120
+          devCfg.rateLimit.webWindowSeconds `shouldBe` 60
+          devCfg.allowLocalStateInProduction `shouldBe` False
+
+      let customEnv =
+            [ ("SCHEDULER_DISTRIBUTED_LOCKS", "true")
+            , ("SCHEDULER_TICK_SECONDS", "30")
+            , ("SCHEDULER_LEASE_SECONDS", "240")
+            , ("CACHE_DRIVER", "postgres")
+            , ("CACHE_DEFAULT_TTL_SECONDS", "600")
+            , ("RATE_LIMIT_DRIVER", "postgres")
+            , ("RATE_LIMIT_API_MAX_REQUESTS", "90")
+            , ("RATE_LIMIT_API_WINDOW_SECONDS", "45")
+            , ("RATE_LIMIT_WEB_MAX_REQUESTS", "180")
+            , ("RATE_LIMIT_WEB_WINDOW_SECONDS", "120")
+            , ("ALLOW_LOCAL_STATE_IN_PRODUCTION", "false")
+            ]
+      case ( runEnvReader (configSourceFromList []) decodeCoreConfig
+           , runEnvReader (configSourceFromList customEnv) decodeCoreConfig
+           ) of
+        (Right baseCfg, Right customCfg) -> do
+          customCfg.schedule.schedulerDistributedLocks `shouldBe` True
+          customCfg.schedule.schedulerTickSeconds `shouldBe` 30
+          customCfg.schedule.schedulerLeaseSeconds `shouldBe` 240
+          customCfg.cache.cacheDriver `shouldBe` CacheDriverPostgres
+          customCfg.cache.cacheDefaultTtlSeconds `shouldBe` 600
+          customCfg.rateLimit.rateLimitDriver `shouldBe` RateLimitDriverPostgres
+          customCfg.rateLimit.apiMaxRequests `shouldBe` 90
+          customCfg.rateLimit.apiWindowSeconds `shouldBe` 45
+          customCfg.rateLimit.webMaxRequests `shouldBe` 180
+          customCfg.rateLimit.webWindowSeconds `shouldBe` 120
+          computeConfigFingerprint customCfg `shouldNotBe` computeConfigFingerprint baseCfg
+          let summary = renderRedactedSummary customCfg
+          summary `shouldSatisfy` T.isInfixOf "CacheDriverPostgres"
+          summary `shouldSatisfy` T.isInfixOf "RateLimitDriverPostgres"
+          summary `shouldSatisfy` T.isInfixOf "90/45s"
+          summary `shouldSatisfy` T.isInfixOf "180/120s"
+        other -> expectationFailure ("Expected both configs to decode, got: " <> show other)
+
+      -- Invalid bounds accumulate applicatively in one pass
+      let invalidBounds =
+            configSourceFromList
+              [ ("SCHEDULER_TICK_SECONDS", "0")
+              , ("SCHEDULER_LEASE_SECONDS", "2")
+              , ("CACHE_DRIVER", "redis")
+              , ("CACHE_DEFAULT_TTL_SECONDS", "0")
+              , ("RATE_LIMIT_DRIVER", "memcached")
+              , ("RATE_LIMIT_API_MAX_REQUESTS", "0")
+              , ("RATE_LIMIT_API_WINDOW_SECONDS", "999999")
+              , ("RATE_LIMIT_WEB_MAX_REQUESTS", "200000")
+              , ("RATE_LIMIT_WEB_WINDOW_SECONDS", "0")
+              ]
+      case runEnvReader invalidBounds decodeCoreConfig of
+        Right _ -> expectationFailure "Expected invalid bounds errors"
+        Left errs -> do
+          let keys = map (.errKey) errs
+          keys `shouldSatisfy` ("SCHEDULER_TICK_SECONDS" `elem`)
+          keys `shouldSatisfy` ("SCHEDULER_LEASE_SECONDS" `elem`)
+          keys `shouldSatisfy` ("CACHE_DRIVER" `elem`)
+          keys `shouldSatisfy` ("CACHE_DEFAULT_TTL_SECONDS" `elem`)
+          keys `shouldSatisfy` ("RATE_LIMIT_DRIVER" `elem`)
+          keys `shouldSatisfy` ("RATE_LIMIT_API_MAX_REQUESTS" `elem`)
+          keys `shouldSatisfy` ("RATE_LIMIT_API_WINDOW_SECONDS" `elem`)
+          keys `shouldSatisfy` ("RATE_LIMIT_WEB_MAX_REQUESTS" `elem`)
+          keys `shouldSatisfy` ("RATE_LIMIT_WEB_WINDOW_SECONDS" `elem`)
+
+      -- CF-02: Production defaults to postgres & distributed locks, and rejects memory drivers without opt-in
+      case runEnvReader (configSourceFromList validProdEnv) decodeCoreConfig of
+        Left errs -> expectationFailure ("Expected valid prod config, got: " <> show errs)
+        Right prodCfg -> do
+          prodCfg.schedule.schedulerDistributedLocks `shouldBe` True
+          prodCfg.cache.cacheDriver `shouldBe` CacheDriverPostgres
+          prodCfg.rateLimit.rateLimitDriver `shouldBe` RateLimitDriverPostgres
+
+      let prodMemBlocked =
+            ("CACHE_DRIVER", "memory")
+              : ("RATE_LIMIT_DRIVER", "memory")
+              : validProdEnv
+      case runEnvReader (configSourceFromList prodMemBlocked) decodeCoreConfig of
+        Right _ ->
+          expectationFailure "Expected UnsafeProductionDefault for memory cache & rate limit in Production"
+        Left errs -> do
+          let pairs = [(e.errKey, e.errKind) | e <- errs]
+          pairs `shouldSatisfy` (("CACHE_DRIVER", UnsafeProductionDefault) `elem`)
+          pairs `shouldSatisfy` (("RATE_LIMIT_DRIVER", UnsafeProductionDefault) `elem`)
+
+      -- CF-03: Production permits memory drivers when ALLOW_LOCAL_STATE_IN_PRODUCTION=true
+      let prodMemOptIn =
+            ("ALLOW_LOCAL_STATE_IN_PRODUCTION", "true")
+              : prodMemBlocked
+      case runEnvReader (configSourceFromList prodMemOptIn) decodeCoreConfig of
+        Left errs -> expectationFailure ("Expected opted-in local prod config to decode, got: " <> show errs)
+        Right optInCfg -> do
+          optInCfg.allowLocalStateInProduction `shouldBe` True
+          optInCfg.cache.cacheDriver `shouldBe` CacheDriverMemory
+          optInCfg.rateLimit.rateLimitDriver `shouldBe` RateLimitDriverMemory
+
+      -- CF-04: SQLite rejects SCHEDULER_DISTRIBUTED_LOCKS=true even in Development
+      let devSqliteLocks =
+            configSourceFromList
+              [ ("DB_CONNECTION", "sqlite")
+              , ("SCHEDULER_DISTRIBUTED_LOCKS", "true")
+              ]
+      case runEnvReader devSqliteLocks decodeCoreConfig of
+        Right _ -> expectationFailure "Expected UnsafeProductionDefault for SCHEDULER_DISTRIBUTED_LOCKS on SQLite"
+        Left errs ->
+          [(e.errKey, e.errKind) | e <- errs]
+            `shouldSatisfy` (("SCHEDULER_DISTRIBUTED_LOCKS", UnsafeProductionDefault) `elem`)

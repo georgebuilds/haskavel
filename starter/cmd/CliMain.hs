@@ -22,6 +22,7 @@ import Haskavel.Cli.Command (
   ContractGenConfig (..),
   MigrateCliConfig (..),
   QueueCliConfig (..),
+  ScheduleCliConfig (..),
   contractGenerateCommand,
   dispatchCli,
   emptyCommandRegistry,
@@ -30,6 +31,7 @@ import Haskavel.Cli.Command (
   registerCommand,
   registerExtensionCommands,
   routeListCommand,
+  scheduleCommands,
  )
 import Haskavel.Config (CoreConfig (..), renderConfigErrors)
 import Haskavel.Core.App (AppEnv)
@@ -53,6 +55,7 @@ import Http.Requests.Auth (authExtraDecls)
 import Http.Requests.StorePost (starterExtraDecls, starterManualContracts)
 import Routes.Api (apiRouteInventory)
 import Routes.Web (starterPageRegistry, webRouteInventory)
+import Schedule.Tasks (starterScheduleRegistry)
 import System.Directory (doesFileExist)
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
@@ -177,12 +180,18 @@ main = do
           { qccLoadAppEnv = loadStarterWorkerAppEnv
           , qccJobRegistry = cliJobReg
           }
+      scheduleCliCfg =
+        ScheduleCliConfig
+          { sccLoadAppEnv = loadStarterWorkerAppEnv
+          , sccRegistry = starterScheduleRegistry
+          }
       builtIns =
         [ routeListCommand allRoutes allMounts
         , contractGenerateCommand genCfg
         ]
           <> migrationCommands migCliCfg
           <> queueCommands queueCliCfg
+          <> scheduleCommands scheduleCliCfg
       regResult =
         foldlM (flip registerCommand) emptyCommandRegistry builtIns
           >>= registerExtensionCommands starterExtensionList

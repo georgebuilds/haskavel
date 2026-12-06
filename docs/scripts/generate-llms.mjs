@@ -218,6 +218,12 @@ const SECTIONS = [
           'Typed versioned JobDefinition contracts, atomic TxM enqueueJobTx with idempotency deduplication, PostgreSQL 16 SKIP LOCKED workers with heartbeat leases and SIGTERM drain, queue:work/queue:failed/queue:retry CLI, and Haskavel.Test.Jobs.',
       },
       {
+        rel: 'guide/scheduling-cache-and-rate-limits.md',
+        title: 'Scheduling, cache, and rate limits',
+        description:
+          'Overlap-safe 5-field POSIX cron scheduling over PostgreSQL 16 advisory locks (1819436653/1819436654), typed Haskavel.Cache with Clock TTLs and LocalProcessOnly vs. SharedPostgres guards, shared atomic Haskavel.RateLimit HTTP middleware, and schedule:*/cache:prune CLI commands.',
+      },
+      {
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:

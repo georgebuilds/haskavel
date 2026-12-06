@@ -40,6 +40,7 @@ library
     Haskavel.Auth.Policy
     Haskavel.Auth.Throttle
     Haskavel.Auth.Tokens
+    Haskavel.Cache
     Haskavel.Config
     Haskavel.Config.Secret
     Haskavel.Contract
@@ -61,7 +62,9 @@ library
     Haskavel.Jobs.Worker
     Haskavel.Mail
     Haskavel.Prelude
+    Haskavel.RateLimit
     Haskavel.Routing
+    Haskavel.Schedule
     Haskavel.Services
     Haskavel.Storage.Upload
     Haskavel.Validation
@@ -125,6 +128,7 @@ test-suite haskavel-core-test
     Haskavel.AuthPasswordSpec
     Haskavel.AuthThrottleSpec
     Haskavel.AuthTokensSpec
+    Haskavel.CacheSpec
     Haskavel.ConfigSpec
     Haskavel.Core.DevSpec
     Haskavel.DataHelpersSpec
@@ -135,6 +139,8 @@ test-suite haskavel-core-test
     Haskavel.PolicySpec
     Haskavel.PreludeCompatSpec
     Haskavel.QualifiedImportsSpec
+    Haskavel.RateLimitSpec
+    Haskavel.ScheduleSpec
     Haskavel.SecuritySpec
     Haskavel.ServicesSpec
     Haskavel.SessionSpec
@@ -159,6 +165,7 @@ test-suite haskavel-core-test
     , persistent        >= 2.14 && < 2.19
     , persistent-sqlite >= 2.13 && < 2.15
     , postgresql-simple >= 0.7  && < 0.8
+    , QuickCheck        >= 2.14 && < 2.18
     , resource-pool     >= 0.4  && < 0.6
     , servant           >= 0.20 && < 0.22
     , servant-server    >= 0.20 && < 0.22
