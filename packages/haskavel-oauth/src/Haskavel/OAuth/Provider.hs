@@ -33,6 +33,7 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (toList)
 import Data.List (find)
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -54,6 +55,8 @@ import Haskavel.OAuth.Pkce (
   verifyOAuthHashConstantTime,
  )
 import Network.HTTP.Client (
+  HttpException (..),
+  HttpExceptionContent (..),
   Manager,
   Request (..),
   RequestBody (..),
@@ -198,6 +201,11 @@ parseAudienceValue (Array arr) =
     expectText _ = Left (OAuthInvalidIdTokenClaims "Non-string entry in aud claim")
 parseAudienceValue _ = Left (OAuthInvalidIdTokenClaims "Malformed aud claim")
 
+normalizeEmailText :: Text -> Maybe Text
+normalizeEmailText raw =
+  let clean = T.toLower (T.strip raw)
+   in if T.null clean then Nothing else Just clean
+
 parseStrictEmailVerified :: Maybe Value -> Bool
 parseStrictEmailVerified (Just (Bool True)) = True
 parseStrictEmailVerified (Just (String s)) = T.toLower (T.strip s) == "true"
@@ -265,9 +273,9 @@ validateOidcIdTokenClaims prov mExpectedNonceHash now skew idTokenJwt =
                       , oidcExp = raw.rocExp
                       , oidcIat = raw.rocIat
                       , oidcNonce = raw.rocNonce
-                      , oidcEmail = fmap (T.toLower . T.strip) raw.rocEmail
+                      , oidcEmail = raw.rocEmail >>= normalizeEmailText
                       , oidcEmailVerified = parseStrictEmailVerified raw.rocEmailVerified
-                      , oidcName = fmap T.strip raw.rocName
+                      , oidcName = raw.rocName >>= \n -> let s = T.strip n in if T.null s then Nothing else Just s
                       }
     _ -> Left (OAuthInvalidIdTokenClaims "Malformed JWT structure in id_token")
 
@@ -314,9 +322,24 @@ isLoopbackHttpUrl url =
         || "http://localhost:" `T.isPrefixOf` lower
         || "http://[::1]:" `T.isPrefixOf` lower
 
+summarizeHttpExceptionContent :: HttpExceptionContent -> Text
+summarizeHttpExceptionContent ResponseTimeout = "provider response timed out"
+summarizeHttpExceptionContent ConnectionTimeout = "provider connection timed out"
+summarizeHttpExceptionContent (ConnectionFailure _) = "provider connection failed"
+summarizeHttpExceptionContent (TooManyRedirects _) = "provider redirect rejected"
+summarizeHttpExceptionContent (StatusCodeException resp _) =
+  "provider returned HTTP " <> T.pack (show (statusCode (responseStatus resp)))
+summarizeHttpExceptionContent (TlsNotSupported) = "TLS not supported by HTTP manager"
+summarizeHttpExceptionContent (InternalException _) = "provider TLS or socket error"
+summarizeHttpExceptionContent _ = "provider HTTP transport error"
+
 readBoundedResponse :: Manager -> Request -> IO (Either OAuthProviderError (Int, ByteString))
 readBoundedResponse mgr req = do
-  let timedReq = req {responseTimeout = responseTimeoutMicro 10_000_000}
+  let timedReq =
+        req
+          { responseTimeout = responseTimeoutMicro 10_000_000
+          , redirectCount = 0
+          }
   res <- try @SomeException $
     withResponse timedReq mgr $ \resp -> do
       let code = statusCode (responseStatus resp)
@@ -328,7 +351,12 @@ readBoundedResponse mgr req = do
   case res of
     Left ex
       | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-      | otherwise -> pure (Left (OAuthHttpExchangeFailed (T.pack (show ex))))
+      | Just (HttpExceptionRequest _ content) <- fromException @HttpException ex ->
+          pure (Left (OAuthHttpExchangeFailed (summarizeHttpExceptionContent content)))
+      | Just (InvalidUrlException _ reason) <- fromException @HttpException ex ->
+          pure (Left (OAuthHttpExchangeFailed ("Invalid provider URL: " <> T.pack reason)))
+      | otherwise ->
+          pure (Left (OAuthHttpExchangeFailed "Provider HTTP transport failure"))
     Right inner -> pure inner
 
 {- | Exchanges an authorization code + PKCE verifier directly over TLS (never
@@ -440,10 +468,13 @@ fetchGitHubIdentity mgr prov accessTok = do
                 case eEmails of
                   Right entries ->
                     case find (\e -> e.ghePrimary && e.gheVerified) entries of
-                      Just verifiedPrimary -> (Just (T.toLower (T.strip verifiedPrimary.gheEmail)), True)
+                      Just verifiedPrimary ->
+                        case normalizeEmailText verifiedPrimary.gheEmail of
+                          Just em -> (Just em, True)
+                          Nothing -> (Nothing, False)
                       Nothing ->
                         case find (.ghePrimary) entries of
-                          Just unverifiedPrimary -> (Just (T.toLower (T.strip unverifiedPrimary.gheEmail)), False)
+                          Just unverifiedPrimary -> (normalizeEmailText unverifiedPrimary.gheEmail, False)
                           Nothing -> (Nothing, False)
                   Left _ -> (Nothing, False)
           pure $
@@ -477,6 +508,7 @@ fetchGitHubJson mgr accessTok url = do
       let req =
             baseReq
               { method = "GET"
+              , redactHeaders = Set.singleton hAuthorization
               , requestHeaders =
                   [ (hAuthorization, "Bearer " <> TE.encodeUtf8 accessTok)
                   , (hAccept, "application/vnd.github+json")

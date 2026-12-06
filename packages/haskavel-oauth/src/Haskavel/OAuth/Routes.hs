@@ -26,12 +26,13 @@ module Haskavel.OAuth.Routes (
 import Control.Exception (Exception)
 import Control.Monad (void)
 import Control.Monad.Reader (ReaderT (..), runReaderT)
-import Data.Aeson (encode, object, (.=))
+import Data.Aeson (encode, object, toJSON, (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Int (Int64)
 import Data.List (find)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Pool (Pool)
 import Data.Text (Text)
@@ -48,7 +49,7 @@ import Database.Persist.Sql (
  )
 import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
-import Haskavel.Config (CoreConfig (..))
+import Haskavel.Config (CoreConfig (..), ServerConfig (..))
 import Haskavel.Core.App (AppEnv (..), sessionConfigFromCore)
 import Haskavel.Data.Tx (TxM, runTxPool)
 import Haskavel.Data.Tx.Internal (TxBackendHandle (..), TxEnv (..), TxM (..))
@@ -78,15 +79,22 @@ import Haskavel.OAuth.Pkce (
   hashOAuthSecretText,
  )
 import Haskavel.OAuth.Provider (
+  OAuthProviderError (..),
   OAuthUserIdentity (..),
   buildAuthorizationUrl,
   exchangeAuthorizationCode,
  )
 import Haskavel.Routing (mountWai)
-import Haskavel.Services (Clock (..))
-import Haskavel.Web.Security (effectiveSecureCookies)
+import Haskavel.Services (Clock (..), LogLevel (..), logWithLevel)
+import Haskavel.Web.Security (
+  ProxyResolution (..),
+  effectiveSecureCookies,
+  parseTrustedProxyCidrs,
+  resolveProxyContext,
+ )
 import Haskavel.Web.Session (
   ActiveSessionState (..),
+  SessionConfig (..),
   SessionHandle,
   SessionId (..),
   SessionRecord (..),
@@ -94,6 +102,7 @@ import Haskavel.Web.Session (
   checkRequestOrFormCsrf,
   currentSessionState,
   resolveOrInitSession,
+  resolveSessionLazy,
   rotateHandleSession,
   sanitizeSafeRelativeUrl,
   sessionSetCookieHeadersFromHandle,
@@ -395,7 +404,7 @@ sqlFindAccountByIdTx acctId =
         rows <-
           PG.query
             conn
-            "SELECT id, email, password_hash, email_verified_at FROM account_record WHERE id = ?"
+            "SELECT id, email, password_hash, email_verified_at FROM account_record WHERE id = ? FOR UPDATE"
             (Only acctId) ::
             IO [(Int64, Text, Text, Maybe UTCTime)]
         pure $ case rows of
@@ -511,6 +520,28 @@ readSmallBody req maxLen = go [] 0
 sessionHashFromId :: SessionId -> Text
 sessionHashFromId sid = hashOAuthSecretText sid.unSessionId
 
+resolveOAuthProxyContext :: AppEnv -> Wai.Request -> (Maybe Text, Bool, SessionConfig)
+resolveOAuthProxyContext env req =
+  let parsedCidrs = either (const []) id (parseTrustedProxyCidrs env.config.server.trustedProxyCidrs)
+      proxyRes = resolveProxyContext env.config.server.trustProxyHeaders parsedCidrs req
+      isSecure = effectiveSecureCookies env.config.appEnv proxyRes.resolvedIsHttps
+      sessCfg = (sessionConfigFromCore env.config) {secureCookies = isSecure}
+   in (Just proxyRes.resolvedClientIp, isSecure, sessCfg)
+
+renderPublicProviderError :: OAuthProviderError -> Text
+renderPublicProviderError OAuthFrontChannelIdTokenRejected =
+  "Front-channel id_token parameters are strictly rejected."
+renderPublicProviderError (OAuthInsecureEndpointRejected _) =
+  "OAuth provider endpoint configuration is not secure."
+renderPublicProviderError (OAuthHttpExchangeFailed _) =
+  "Unable to communicate with the OAuth provider."
+renderPublicProviderError (OAuthInvalidTokenResponse _) =
+  "OAuth authorization code exchange failed."
+renderPublicProviderError (OAuthInvalidIdTokenClaims _) =
+  "OAuth identity verification failed."
+renderPublicProviderError (OAuthGitHubProfileError _) =
+  "Unable to verify profile with OAuth provider."
+
 -- | Mounts the OAuth2/OIDC WAI sub-application via 'mountWai' (excluded from @routes.ts@).
 oauthWaiMount :: OAuthRuntime -> MountedWai
 oauthWaiMount rt =
@@ -564,22 +595,22 @@ handleStartFlow rt intent provSlug req respond =
     Nothing -> respond (jsonStatusResponse status404 [] "unknown_provider" "Unknown OAuth provider.")
     Just prov -> do
       let env = rt.oauthRuntimeAppEnv
-          sCfg = sessionConfigFromCore env.config
-      (sh, _) <- resolveOrInitSession env.sessionStore env.config.sessionSecret sCfg Nothing req
-      startFlowWithSession rt intent prov sh req respond
+          (mClientIp, isSecure, sCfg) = resolveOAuthProxyContext env req
+      (sh, _) <- resolveOrInitSession env.sessionStore env.config.sessionSecret sCfg mClientIp req
+      startFlowWithSession rt intent prov sh isSecure req respond
 
 startFlowWithSession ::
   OAuthRuntime ->
   OAuthIntent ->
   OAuthProviderConfig ->
   SessionHandle ->
+  Bool ->
   Wai.Request ->
   (Wai.Response -> IO Wai.ResponseReceived) ->
   IO Wai.ResponseReceived
-startFlowWithSession rt intent prov sh req respond =
+startFlowWithSession rt intent prov sh isSecure req respond =
   withDbPool rt.oauthRuntimeAppEnv respond $ \pool -> do
     let env = rt.oauthRuntimeAppEnv
-        isSecure = effectiveSecureCookies env.config.appEnv (Wai.isSecure req)
     st <- currentSessionState sh
     (verifier, challenge) <- generatePkcePair
     oauthState <- generateOAuthState
@@ -622,8 +653,8 @@ handleLinkFlow rt provSlug req respond =
     Nothing -> respond (jsonStatusResponse status404 [] "unknown_provider" "Unknown OAuth provider.")
     Just prov -> do
       let env = rt.oauthRuntimeAppEnv
-          sCfg = sessionConfigFromCore env.config
-      (sh, _) <- resolveOrInitSession env.sessionStore env.config.sessionSecret sCfg Nothing req
+          (mClientIp, isSecure, sCfg) = resolveOAuthProxyContext env req
+      (sh, _) <- resolveSessionLazy env.sessionStore env.config.sessionSecret sCfg mClientIp req
       st <- currentSessionState sh
       mFormCsrf <- readFormCsrfToken req
       csrfOk <- checkRequestOrFormCsrf sh req mFormCsrf
@@ -633,7 +664,7 @@ handleLinkFlow rt provSlug req respond =
           Nothing ->
             respond
               (jsonStatusResponse status401 [] "unauthenticated" "Authentication required to link OAuth provider.")
-          Just _ -> startFlowWithSession rt OAuthIntentLink prov sh req respond
+          Just _ -> startFlowWithSession rt OAuthIntentLink prov sh isSecure req respond
 
 handleUnlinkFlow ::
   OAuthRuntime ->
@@ -647,9 +678,8 @@ handleUnlinkFlow rt provSlug req respond =
     Just prov ->
       withDbPool rt.oauthRuntimeAppEnv respond $ \pool -> do
         let env = rt.oauthRuntimeAppEnv
-            sCfg = sessionConfigFromCore env.config
-            isSecure = effectiveSecureCookies env.config.appEnv (Wai.isSecure req)
-        (sh, _) <- resolveOrInitSession env.sessionStore env.config.sessionSecret sCfg Nothing req
+            (mClientIp, isSecure, sCfg) = resolveOAuthProxyContext env req
+        (sh, _) <- resolveSessionLazy env.sessionStore env.config.sessionSecret sCfg mClientIp req
         st <- currentSessionState sh
         mFormCsrf <- readFormCsrfToken req
         csrfOk <- checkRequestOrFormCsrf sh req mFormCsrf
@@ -752,60 +782,11 @@ handleCallbackFlow rt provSlug req respond =
               | not (T.null (T.strip code)) && not (T.null (T.strip rawState)) ->
                   withDbPool rt.oauthRuntimeAppEnv respond $ \pool -> do
                     let env = rt.oauthRuntimeAppEnv
-                        sCfg = sessionConfigFromCore env.config
-                        isSecure = effectiveSecureCookies env.config.appEnv (Wai.isSecure req)
-                    (sh, _) <- resolveOrInitSession env.sessionStore env.config.sessionSecret sCfg Nothing req
+                        (mClientIp, isSecure, sCfg) = resolveOAuthProxyContext env req
+                    (sh, _) <- resolveSessionLazy env.sessionStore env.config.sessionSecret sCfg mClientIp req
                     st <- currentSessionState sh
-                    now <- env.clock.nowUtc
-                    let stateHash = hashOAuthSecretText rawState
-                        sessHash = sessionHashFromId st.activeSessionId
-                    eAttempt <-
-                      runTxPool
-                        pool
-                        (Right @() <$> consumeOAuthAttemptTx stateHash sessHash prov.providerName now)
-                    case eAttempt of
-                      Right (Just attempt) ->
-                        case decryptCodeVerifier env.config.sessionSecret attempt.attemptCodeVerifierCiphertext of
-                          Left decErr ->
-                            respond (jsonStatusResponse status400 [] "pkce_decrypt_failed" decErr)
-                          Right plainVerifier -> do
-                            -- Verify link-intent account binding BEFORE exchanging code if session changed
-                            if attempt.attemptIntent == OAuthIntentLink
-                              && (st.activeAccountId /= attempt.attemptAccountId || attempt.attemptAccountId == Nothing)
-                              then
-                                respond
-                                  ( jsonStatusResponse
-                                      status403
-                                      []
-                                      "link_account_mismatch"
-                                      "Active session account does not match OAuth link attempt."
-                                  )
-                              else do
-                                eIdent <-
-                                  exchangeAuthorizationCode
-                                    rt.oauthRuntimeHttpManager
-                                    rt.oauthRuntimeConfig
-                                    prov
-                                    code
-                                    (PkceVerifier plainVerifier)
-                                    attempt.attemptNonceHash
-                                    now
-                                case eIdent of
-                                  Left provErr ->
-                                    respond
-                                      ( jsonStatusResponse
-                                          status400
-                                          []
-                                          "oauth_exchange_failed"
-                                          (T.pack (show provErr))
-                                      )
-                                  Right ident ->
-                                    case attempt.attemptIntent of
-                                      OAuthIntentLink ->
-                                        completeLinkCallback rt pool sh isSecure attempt ident now respond
-                                      OAuthIntentLogin ->
-                                        completeLoginCallback rt pool sh isSecure attempt ident now respond
-                      _ ->
+                    if not st.activeMaterialized
+                      then
                         respond
                           ( jsonStatusResponse
                               status400
@@ -813,6 +794,74 @@ handleCallbackFlow rt provSlug req respond =
                               "invalid_or_replayed_state"
                               "OAuth state is invalid, expired, mismatched to session, or already consumed."
                           )
+                      else do
+                        now <- env.clock.nowUtc
+                        let stateHash = hashOAuthSecretText rawState
+                            sessHash = sessionHashFromId st.activeSessionId
+                        eAttempt <-
+                          runTxPool
+                            pool
+                            (Right @() <$> consumeOAuthAttemptTx stateHash sessHash prov.providerName now)
+                        case eAttempt of
+                          Right (Just attempt) ->
+                            case decryptCodeVerifier env.config.sessionSecret attempt.attemptCodeVerifierCiphertext of
+                              Left decErr ->
+                                respond (jsonStatusResponse status400 [] "pkce_decrypt_failed" decErr)
+                              Right plainVerifier -> do
+                                -- Verify link-intent account binding BEFORE exchanging code if session changed
+                                if attempt.attemptIntent == OAuthIntentLink
+                                  && (st.activeAccountId /= attempt.attemptAccountId || attempt.attemptAccountId == Nothing)
+                                  then
+                                    respond
+                                      ( jsonStatusResponse
+                                          status403
+                                          []
+                                          "link_account_mismatch"
+                                          "Active session account does not match OAuth link attempt."
+                                      )
+                                  else do
+                                    eIdent <-
+                                      exchangeAuthorizationCode
+                                        rt.oauthRuntimeHttpManager
+                                        rt.oauthRuntimeConfig
+                                        prov
+                                        code
+                                        (PkceVerifier plainVerifier)
+                                        attempt.attemptNonceHash
+                                        now
+                                    case eIdent of
+                                      Left provErr -> do
+                                        logWithLevel
+                                          env.logger
+                                          LogWarn
+                                          Nothing
+                                          "oauth.provider.exchange_failed"
+                                          ( Map.fromList
+                                              [ ("provider", toJSON prov.providerName)
+                                              , ("reason", toJSON (T.pack (show provErr)))
+                                              ]
+                                          )
+                                        respond
+                                          ( jsonStatusResponse
+                                              status400
+                                              []
+                                              "oauth_exchange_failed"
+                                              (renderPublicProviderError provErr)
+                                          )
+                                      Right ident ->
+                                        case attempt.attemptIntent of
+                                          OAuthIntentLink ->
+                                            completeLinkCallback rt pool sh isSecure attempt ident now respond
+                                          OAuthIntentLogin ->
+                                            completeLoginCallback rt pool sh isSecure attempt ident now respond
+                          _ ->
+                            respond
+                              ( jsonStatusResponse
+                                  status400
+                                  []
+                                  "invalid_or_replayed_state"
+                                  "OAuth state is invalid, expired, mismatched to session, or already consumed."
+                              )
             _ ->
               respond
                 (jsonStatusResponse status400 [] "missing_callback_params" "Missing code or state parameter.")
@@ -885,7 +934,7 @@ completeLoginCallback rt pool sh isSecure attempt ident now respond = do
     case mExistingIdent of
       Just existing -> pure (Right (existing.identityAccountId, False))
       Nothing ->
-        case ident.oiEmail of
+        case ident.oiEmail >>= (\e -> let s = T.toLower (T.strip e) in if T.null s then Nothing else Just s) of
           Nothing -> pure (Left OAuthMissingProviderEmail)
           Just em -> do
             mLocalAcct <- store.findAccountByEmailTx em

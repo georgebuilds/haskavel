@@ -966,7 +966,9 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_realtime_ci
         run: |
           cabal test haskavel-oauth-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct
-          DEFAULT_CLI="$(cabal list-bin starter-cli)"
-          DRIVERS_CLI="$(cabal list-bin starter-cli --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers)"
+          cabal build exe:starter-cli
+          cabal build exe:starter-cli --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
+          DEFAULT_CLI="$(cabal list-bin -v0 exe:starter-cli)"
+          DRIVERS_CLI="$(cabal list-bin -v0 exe:starter-cli --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers)"
           (cd starter && "$DEFAULT_CLI" contract:generate --check --json)
           (cd starter && "$DRIVERS_CLI" contract:generate --check --json)

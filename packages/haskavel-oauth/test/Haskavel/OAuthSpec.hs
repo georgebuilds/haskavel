@@ -423,6 +423,16 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       show cfg `shouldSatisfy` (not . ("top-secret-value" `T.isInfixOf`) . T.pack)
       renderRedactedOAuthSummary cfg `shouldSatisfy` (not . ("top-secret-value" `T.isInfixOf`))
 
+      -- Empty OAUTH_*_CLIENT_ID env vars must not trigger OAuth or fail startup
+      let emptyClientIdSrc =
+            mkConfigSource
+              [ ("APP_BASE_URL", "https://app.example.test")
+              , ("OAUTH_GITHUB_CLIENT_ID", "")
+              , ("OAUTH_GOOGLE_CLIENT_ID", "   ")
+              ]
+      emptyCfg <- either (fail . show) pure (parseOAuthConfigForMode Production emptyClientIdSrc)
+      emptyCfg.oauthEnabled `shouldBe` False
+
       -- PKCE S256 & AES-256-GCM round-trip and tamper rejection
       (v, ch) <- generatePkcePair
       T.length v.unPkceVerifier `shouldBe` 43
@@ -472,6 +482,23 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       claims.oidcSubject `shouldBe` "sub-42"
       claims.oidcEmail `shouldBe` Just "alice@example.test"
       claims.oidcEmailVerified `shouldBe` True
+
+      -- Blank/whitespace email claim normalizes to Nothing
+      let blankEmailJwt =
+            mkUnsignedTestJwt $
+              object
+                [ "iss" .= ("https://accounts.google.com" :: Text)
+                , "sub" .= ("sub-43" :: Text)
+                , "aud" .= ("client-123" :: Text)
+                , "exp" .= (nowSec + 300)
+                , "iat" .= nowSec
+                , "nonce" .= expectedNonce
+                , "email" .= ("   " :: Text)
+                , "email_verified" .= True
+                ]
+      blankClaims <-
+        either (fail . show) pure (validateOidcIdTokenClaims prov expectedNonceHash now 60 blankEmailJwt)
+      blankClaims.oidcEmail `shouldBe` Nothing
 
       -- Wrong issuer -> rejected
       let badIssJwt =
@@ -930,6 +957,42 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
         Right remainingIdents <-
           runTxPool pool (Right @() <$> defaultSqlOAuthAccountStore.listIdentitiesForAccountTx aliceId)
         remainingIdents `shouldBe` []
+
+  it
+    "rejects back-channel HTTP redirects on provider endpoints (redirectCount = 0) and sanitizes client error responses"
+    $ do
+      let redirectIdpApp :: Wai.Application
+          redirectIdpApp _ respond =
+            respond (Wai.responseLBS status302 [(hLocation, "http://127.0.0.1:9/steal-secret")] LBS.empty)
+      Warp.testWithApplication (pure redirectIdpApp) $ \redirPort ->
+        withMigratedSqliteApp $ \(_, redirEnv, _) -> do
+          redirMgr <- newManager defaultManagerSettings
+          let cfg = mkTestOAuthConfig redirPort OAuthManualLinkOnly
+              rt =
+                OAuthRuntime
+                  { oauthRuntimeConfig = cfg
+                  , oauthRuntimeAppEnv = redirEnv
+                  , oauthRuntimeHttpManager = redirMgr
+                  , oauthRuntimeAccountStore = defaultSqlOAuthAccountStore
+                  , oauthRuntimeOnSecurityEvent = \_ -> pure ()
+                  , oauthRuntimeCheckRecentReauth = \_ _ -> pure True
+                  }
+              app = mountSubApp [oauthWaiMount rt] (\_ r -> r (Wai.responseLBS status404 [] "fallback"))
+          rStart <- runSession (request (setPath defaultRequest "/auth/oauth/google/redirect")) app
+          let cookieHdr = extractCookieHeader rStart
+          stParam <- maybe (fail "Missing state") pure (extractQueryParamFromLocation rStart "state")
+          let cbReq =
+                ( setPath
+                    defaultRequest
+                    ("/auth/oauth/google/callback?code=c-redir&state=" <> BS8.pack (T.unpack stParam))
+                )
+                  { Wai.requestHeaders = [(hCookie, cookieHdr)]
+                  }
+          rCb <- runSession (request cbReq) app
+          simpleStatus rCb `shouldBe` status400
+          LBS.toStrict (simpleBody rCb) `shouldSatisfy` (not . ("steal-secret" `BS.isInfixOf`))
+          LBS.toStrict (simpleBody rCb) `shouldSatisfy` (not . ("Bearer" `BS.isInfixOf`))
+          LBS.toStrict (simpleBody rCb) `shouldSatisfy` (not . ("super-secret" `BS.isInfixOf`))
 
   it
     "Postgres S5.3-08 & S5.3-09: applies migration 0011 on PG16 and enforces atomic single-use consumeOAuthAttemptTx"

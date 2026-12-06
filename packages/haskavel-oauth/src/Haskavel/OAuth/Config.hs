@@ -28,7 +28,6 @@ import Data.ByteString (ByteString)
 import Data.Char (isAsciiLower, isDigit)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -157,7 +156,11 @@ isOAuthRequested src =
           Nothing -> False
       hasAnyProviderKey =
         any
-          (isJust . src.lookupConfigKey)
+          ( \k ->
+              case src.lookupConfigKey k of
+                Just (_, raw) -> not (T.null (T.strip raw))
+                Nothing -> False
+          )
           [ "OAUTH_GITHUB_CLIENT_ID"
           , "OAUTH_GOOGLE_CLIENT_ID"
           , "OAUTH_OIDC_CLIENT_ID"
