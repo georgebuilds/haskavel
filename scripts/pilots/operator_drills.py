@@ -253,7 +253,7 @@ def run_od_01(repo_root: Path, starter_cli: Path, pg_admin_url: str) -> dict[str
     try:
         cli_env = {"DB_CONNECTION": "postgres", "DATABASE_URL": pg_url, "APP_ENV": "test"}
 
-        # Baseline apply all starter migrations, then inject fault by rolling back 0007..0009
+        # Baseline apply all starter migrations, then inject fault by rolling back 0007..0010
         # (simulates a new release image arriving before migrations have run).
         expected_baseline = len(list((starter_dir / "database" / "migrations").glob("*.sql")))
         init_res = run_cmd([str(starter_cli), "migrate", "--json"], cwd=starter_dir, env=cli_env)
@@ -261,12 +261,13 @@ def run_od_01(repo_root: Path, starter_cli: Path, pg_admin_url: str) -> dict[str
         if init_json.get("appliedCount") != expected_baseline:
             raise RuntimeError(f"OD-01 expected {expected_baseline} baseline migrations, got {init_json}")
 
+        rolled_back_count = expected_baseline - 6
         pg_exec_sql(
             pg_url,
-            "DROP TABLE IF EXISTS scheduled_task_run, app_cache_entry, rate_limit_bucket, post_attachment CASCADE; "
+            "DROP TABLE IF EXISTS notification_record, scheduled_task_run, app_cache_entry, rate_limit_bucket, post_attachment CASCADE; "
             "DROP INDEX IF EXISTS idx_job_queue_expired_leases; "
             "ALTER TABLE job_queue DROP COLUMN IF EXISTS correlation_id, DROP COLUMN IF EXISTS timeout_seconds; "
-            "DELETE FROM schema_migrations WHERE version IN ('0007', '0008', '0009');",
+            "DELETE FROM schema_migrations WHERE version >= '0007';",
         )
 
         # Operator diagnosis: migrate:status --json + migrate:check-drift --json (must exit 4)
@@ -274,9 +275,14 @@ def run_od_01(repo_root: Path, starter_cli: Path, pg_admin_url: str) -> dict[str
             run_cmd([str(starter_cli), "migrate:status", "--json"], cwd=starter_dir, env=cli_env),
             "OD-01 migrate:status (before)",
         )
-        expected_applied_before = expected_baseline - 3
-        if st_before["summary"]["pendingCount"] != 3 or st_before["summary"]["appliedCount"] != expected_applied_before:
-            raise RuntimeError(f"OD-01 expected {expected_applied_before} applied / 3 pending before fix, got {st_before}")
+        expected_applied_before = 6
+        if (
+            st_before["summary"]["pendingCount"] != rolled_back_count
+            or st_before["summary"]["appliedCount"] != expected_applied_before
+        ):
+            raise RuntimeError(
+                f"OD-01 expected {expected_applied_before} applied / {rolled_back_count} pending before fix, got {st_before}"
+            )
 
         drift_before_res = run_cmd(
             [str(starter_cli), "migrate:check-drift", "--json"],
@@ -297,8 +303,10 @@ def run_od_01(repo_root: Path, starter_cli: Path, pg_admin_url: str) -> dict[str
             run_cmd([str(starter_cli), "migrate", "--json"], cwd=starter_dir, env=cli_env),
             "OD-01 recovery migrate",
         )
-        if fix_json.get("appliedCount") != 3:
-            raise RuntimeError(f"OD-01 expected 3 migrations applied on recovery, got {fix_json}")
+        if fix_json.get("appliedCount") != rolled_back_count:
+            raise RuntimeError(
+                f"OD-01 expected {rolled_back_count} migrations applied on recovery, got {fix_json}"
+            )
 
         st_after = parse_json_stdout(
             run_cmd([str(starter_cli), "migrate:status", "--json"], cwd=starter_dir, env=cli_env),

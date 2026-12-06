@@ -786,46 +786,77 @@ withRequestObservabilityMiddleware rt app req respond = do
                       rawResp
               respond resp503
       | otherwise -> do
-          errRef <- mkErrorReferenceId
-          let scrubbedEx = scrubSecretsText rt.obsSecretAudit (T.pack (show ex))
-              tags =
-                Map.fromList
-                  [ ("method", methodTxt)
-                  , ("status", "500")
-                  ]
-          rt.obsMetrics.recordMetric
-            httpErrorsUnhandledMetric
-            (Map.singleton "method" methodTxt)
-            (MetricCounter 1)
-          rt.obsMetrics.recordMetric httpRequestsTotalMetric tags (MetricCounter 1)
-          rt.obsMetrics.recordMetric httpRequestDurationMsMetric tags (MetricDurationMs durMs)
-          logWithCorrelation
-            rt.obsClock
-            rt.obsLogger
-            LogError
-            corr
-            "http.request.unhandled_exception"
-            ( Map.fromList
-                [ ("durationMs", toJSON durMs)
-                , ("errorReference", toJSON errRef.unErrorReferenceId)
-                , ("exception", toJSON scrubbedEx)
-                , ("method", toJSON methodTxt)
-                , ("path", toJSON pathTxt)
-                , ("status", toJSON (500 :: Int))
-                ]
-            )
+          isSse <- readIORef isEventStreamRef
           alreadyResponded <- atomicModifyIORef' respondedRef (\b -> (True, b))
-          if alreadyResponded
-            then throwIO ex
+          if isSse && alreadyResponded
+            then do
+              mCode <- readIORef statusRef
+              let code = maybe 200 id mCode
+                  tags =
+                    Map.fromList
+                      [ ("method", methodTxt)
+                      , ("status", T.pack (show code))
+                      ]
+              rt.obsMetrics.recordMetric httpRequestsTotalMetric tags (MetricCounter 1)
+              if rt.obsConfig.obsRequestLogs
+                then
+                  logWithCorrelation
+                    rt.obsClock
+                    rt.obsLogger
+                    LogInfo
+                    corr
+                    "http.sse.completed"
+                    ( Map.fromList
+                        [ ("durationMs", toJSON durMs)
+                        , ("method", toJSON methodTxt)
+                        , ("path", toJSON pathTxt)
+                        , ("status", toJSON code)
+                        ]
+                    )
+                else pure ()
+              throwIO ex
             else do
-              let rawErrResp = renderProductionErrorResponse rt req reqId errRef ex
-                  errResp =
-                    attachObservabilityResponseHeaders
-                      rt.obsConfig.obsTracingEnabled
-                      reqId
-                      mSpanCtx
-                      rawErrResp
-              respond errResp
+              errRef <- mkErrorReferenceId
+              let scrubbedEx = scrubSecretsText rt.obsSecretAudit (T.pack (show ex))
+                  tags =
+                    Map.fromList
+                      [ ("method", methodTxt)
+                      , ("status", "500")
+                      ]
+              rt.obsMetrics.recordMetric
+                httpErrorsUnhandledMetric
+                (Map.singleton "method" methodTxt)
+                (MetricCounter 1)
+              rt.obsMetrics.recordMetric httpRequestsTotalMetric tags (MetricCounter 1)
+              if isSse
+                then pure ()
+                else rt.obsMetrics.recordMetric httpRequestDurationMsMetric tags (MetricDurationMs durMs)
+              logWithCorrelation
+                rt.obsClock
+                rt.obsLogger
+                LogError
+                corr
+                "http.request.unhandled_exception"
+                ( Map.fromList
+                    [ ("durationMs", toJSON durMs)
+                    , ("errorReference", toJSON errRef.unErrorReferenceId)
+                    , ("exception", toJSON scrubbedEx)
+                    , ("method", toJSON methodTxt)
+                    , ("path", toJSON pathTxt)
+                    , ("status", toJSON (500 :: Int))
+                    ]
+                )
+              if alreadyResponded
+                then throwIO ex
+                else do
+                  let rawErrResp = renderProductionErrorResponse rt req reqId errRef ex
+                      errResp =
+                        attachObservabilityResponseHeaders
+                          rt.obsConfig.obsTracingEnabled
+                          reqId
+                          mSpanCtx
+                          rawErrResp
+                  respond errResp
 
 renderSessionUnavailableResponse :: Wai.Request -> Text -> Wai.Response
 renderSessionUnavailableResponse req reqId =

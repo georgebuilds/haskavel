@@ -55,7 +55,7 @@ export function createSseLiveTransport(
   const statusListeners = new Set<(connected: boolean) => void>()
 
   let activeSource: SseEventSourceLike | null = null
-  let activeUrl: string | null = null
+  let activeChannelsKey: string | null = null
   let currentSocketId: string | null = null
   let revoked = false
 
@@ -69,17 +69,18 @@ export function createSseLiveTransport(
     if (activeSource !== null) {
       activeSource.close()
       activeSource = null
-      activeUrl = null
+      activeChannelsKey = null
     }
   }
 
-  const buildStreamUrl = (): string | null => {
+  const getChannelsKey = (): string | null => {
     const keys = Array.from(handlersByChannel.keys()).sort()
-    if (keys.length === 0) {
-      return null
-    }
+    return keys.length === 0 ? null : keys.join(',')
+  }
+
+  const buildStreamUrl = (channelsKey: string): string => {
     const params = new URLSearchParams()
-    params.set('channels', keys.join(','))
+    params.set('channels', channelsKey)
     if (currentSocketId !== null) {
       params.set('socketId', currentSocketId)
     }
@@ -91,20 +92,21 @@ export function createSseLiveTransport(
       closeSource()
       return
     }
-    const nextUrl = buildStreamUrl()
-    if (nextUrl === null) {
+    const nextChannelsKey = getChannelsKey()
+    if (nextChannelsKey === null) {
       closeSource()
       currentSocketId = null
       return
     }
-    if (nextUrl === activeUrl && activeSource !== null) {
+    if (nextChannelsKey === activeChannelsKey && activeSource !== null) {
       return
     }
 
+    const nextUrl = buildStreamUrl(nextChannelsKey)
     closeSource()
     const source = createEventSource(nextUrl)
     activeSource = source
-    activeUrl = nextUrl
+    activeChannelsKey = nextChannelsKey
 
     source.addEventListener('connected', (ev) => {
       if (activeSource !== source) {

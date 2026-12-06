@@ -97,7 +97,9 @@ import Control.Exception (
   SomeAsyncException,
   SomeException,
   bracket,
+  finally,
   fromException,
+  mask,
   onException,
   throwIO,
   try,
@@ -147,6 +149,7 @@ import Haskavel.Config (
   ConfigError (..),
   ConfigErrorKind (..),
   ConfigSource (..),
+  ConfigSourceKind (..),
   CoreConfig (..),
   DbDialect (..),
  )
@@ -187,6 +190,7 @@ import Network.HTTP.Types (
   status400,
   status401,
   status403,
+  status404,
   status405,
   status503,
  )
@@ -406,7 +410,21 @@ parseBroadcastConfigForMode mode dialect src =
           Nothing -> False
       eDriver =
         case src.lookupConfigKey "BROADCAST_DRIVER" of
-          Nothing -> Right defaults.broadcastDriver
+          Nothing ->
+            if mode == Production && defaults.broadcastDriver == BroadcastInMemory && not allowLocalInProd
+              then
+                Left
+                  [ ConfigError
+                      { errKind = UnsafeProductionDefault
+                      , errKey = "BROADCAST_DRIVER"
+                      , errSource = SourceDefault
+                      , errExpected = "pgnotify or redis in Production"
+                      , errMessage =
+                          "Default BROADCAST_DRIVER=memory is rejected in Production unless ALLOW_LOCAL_STATE_IN_PRODUCTION=true"
+                      , errRedacted = False
+                      }
+                  ]
+              else Right defaults.broadcastDriver
           Just (kind, raw) ->
             case T.toLower (T.strip raw) of
               "memory" ->
@@ -690,13 +708,12 @@ newPgNotifyBroadcastBroker ::
   IO BroadcastBroker
 newPgNotifyBroadcastBroker scope dbUrl logger = do
   let rawUrl = exposeDatabaseUrl dbUrl
-  (initialConn, initialPid) <- connectDedicatedPgListener rawUrl
-  connVar <- newTVarIO (Just initialConn :: Maybe PG.Connection)
-  pidVar <- newTVarIO (Just initialPid :: Maybe Int)
   closedVar <- newTVarIO False
   msgListenersVar <- newTVarIO (Map.empty :: Map Word64 (BroadcastMessage -> IO ()))
   resyncListenersVar <- newTVarIO (Map.empty :: Map Word64 (IO ()))
   idVar <- newTVarIO 0
+  connVar <- newTVarIO (Nothing :: Maybe PG.Connection)
+  pidVar <- newTVarIO (Nothing :: Maybe Int)
 
   let deliverNotification notif =
         when (notif.notificationChannel == TE.encodeUtf8 pgNotifyChannelName) $
@@ -767,12 +784,28 @@ newPgNotifyBroadcastBroker scope dbUrl logger = do
                         threadDelay backoffUs
                         reconnectAndListen (min 2_000_000 (backoffUs * 2))
             Nothing -> do
-              connRes <- try @SomeException (connectDedicatedPgListener rawUrl)
+              connRes <-
+                mask $ \restore -> do
+                  res <- try @SomeException (restore (connectDedicatedPgListener rawUrl))
+                  case res of
+                    Right (freshConn, freshPid) -> do
+                      installed <- atomically $ do
+                        isClosed <- readTVar closedVar
+                        if isClosed
+                          then pure False
+                          else do
+                            writeTVar connVar (Just freshConn)
+                            writeTVar pidVar (Just freshPid)
+                            pure True
+                      if installed
+                        then pure (Right (Just freshPid))
+                        else do
+                          void (trySync (PG.close freshConn))
+                          pure (Right Nothing)
+                    Left ex -> pure (Left ex)
               case connRes of
-                Right (freshConn, freshPid) -> do
-                  atomically $ do
-                    writeTVar connVar (Just freshConn)
-                    writeTVar pidVar (Just freshPid)
+                Right Nothing -> pure ()
+                Right (Just freshPid) -> do
                   logWithLevel
                     logger
                     LogInfo
@@ -800,11 +833,17 @@ newPgNotifyBroadcastBroker scope dbUrl logger = do
                         reconnectAndListen (min 2_000_000 (backoffUs * 2))
 
   workerAsync <-
-    acquireInScope
-      scope
-      "broadcast-pgnotify-listener"
-      (async (reconnectAndListen 50_000))
-      (\a -> atomically (writeTVar closedVar True) >> closeCurrentConn >> cancel a)
+    mask $ \restore -> do
+      (initialConn, initialPid) <- restore (connectDedicatedPgListener rawUrl)
+      atomically $ do
+        writeTVar connVar (Just initialConn)
+        writeTVar pidVar (Just initialPid)
+      acquireInScope
+        scope
+        "broadcast-pgnotify-listener"
+        (async (finally (reconnectAndListen 50_000) closeCurrentConn))
+        (\a -> atomically (writeTVar closedVar True) >> cancel a >> closeCurrentConn)
+        `onException` closeCurrentConn
 
   let publishViaPg :: BroadcastMessage -> IO ()
       publishViaPg msg = do
@@ -834,12 +873,14 @@ newPgNotifyBroadcastBroker scope dbUrl logger = do
           , transportSupportsNativePgNotify = True
           }
 
-  baseBroker <- newBroadcastBrokerFromTransport logger defaultMaxBroadcastPayloadBytes transport
+  baseBroker <-
+    newBroadcastBrokerFromTransport logger defaultMaxBroadcastPayloadBytes transport
+      `onException` (atomically (writeTVar closedVar True) >> cancel workerAsync >> closeCurrentConn)
   let fullClose = do
         atomically (writeTVar closedVar True)
         baseBroker.brokerUnsubscribeTransport
-        closeCurrentConn
         cancel workerAsync
+        closeCurrentConn
   pure
     baseBroker
       { brokerClose = fullClose
@@ -1089,6 +1130,7 @@ jsonErrorResponse _ (code, msg) =
           400 -> status400
           401 -> status401
           403 -> status403
+          404 -> status404
           405 -> status405
           _ -> status503
    in Wai.responseLBS
@@ -1140,6 +1182,8 @@ drains immediately on 'ShutdownHandle'.
 -}
 broadcastStreamWaiApp :: BroadcastStreamConfig -> Wai.Application
 broadcastStreamWaiApp scfg req respond
+  | not (null (Wai.pathInfo req)) =
+      respond (jsonErrorResponse req (404, "Not found."))
   | Wai.requestMethod req /= methodGet =
       respond (jsonErrorResponse req (405, "Method not allowed."))
   | otherwise = do
@@ -1208,13 +1252,16 @@ broadcastStreamWaiApp scfg req respond
                                                 ]
                                             )
                                         )
-                                send $
-                                  Builder.byteString "retry: "
-                                    <> Builder.intDec (max 500 scfg.streamConfig.broadcastRetryMs)
-                                    <> Builder.byteString "\n\n"
-                                    <> formatSseEvent "connected" connectedPayload
-                                flush
-                                streamLoop scfg mPrivateCheck evQueue send flush
+                                okInit <-
+                                  trySend $ do
+                                    send $
+                                      Builder.byteString "retry: "
+                                        <> Builder.intDec (max 500 scfg.streamConfig.broadcastRetryMs)
+                                        <> Builder.byteString "\n\n"
+                                        <> formatSseEvent "connected" connectedPayload
+                                    flush
+                                when okInit $
+                                  streamLoop scfg mPrivateCheck evQueue send flush
   where
     firstNonAllowed [] = Nothing
     firstNonAllowed (ChannelAllowed : rest) = firstNonAllowed rest
@@ -1273,20 +1320,26 @@ streamLoop scfg mPrivateCheck evQueue send flush = do
         case wake of
           WakeShutdown -> pure ()
           WakeEvents evs -> do
-            forM_ evs $ \ev ->
-              case ev of
-                StreamMessage msg ->
-                  send (formatSseEvent "inertia.live" (encodeBroadcastEnvelopeBytes msg))
-                StreamResync ->
-                  send (formatSseEvent "resync" "{\"reason\":\"transport_reconnected\"}")
-            flush
-            go hbMicros revMicros hbDelayRef mRevDelayRef
+            ok <-
+              trySend $ do
+                forM_ evs $ \ev ->
+                  case ev of
+                    StreamMessage msg ->
+                      send (formatSseEvent "inertia.live" (encodeBroadcastEnvelopeBytes msg))
+                    StreamResync ->
+                      send (formatSseEvent "resync" "{\"reason\":\"transport_reconnected\"}")
+                flush
+            when ok $
+              go hbMicros revMicros hbDelayRef mRevDelayRef
           WakeHeartbeat -> do
             freshHb <- registerDelay hbMicros
             atomically (writeTVar hbDelayRef freshHb)
-            send (formatSseComment "heartbeat")
-            flush
-            go hbMicros revMicros hbDelayRef mRevDelayRef
+            ok <-
+              trySend $ do
+                send (formatSseComment "heartbeat")
+                flush
+            when ok $
+              go hbMicros revMicros hbDelayRef mRevDelayRef
           WakeRevocationCheck -> do
             case mPrivateCheck of
               Nothing -> go hbMicros revMicros hbDelayRef mRevDelayRef
@@ -1299,9 +1352,14 @@ streamLoop scfg mPrivateCheck evQueue send flush = do
                 stillValid <- checkSessionStillValid scfg.streamAppEnv.sessionStore sid expectedAcctId
                 if stillValid
                   then go hbMicros revMicros hbDelayRef mRevDelayRef
-                  else do
+                  else void . trySend $ do
                     send (formatSseEvent "revoked" "{\"reason\":\"session_revoked\"}")
                     flush
+
+trySend :: IO () -> IO Bool
+trySend action = do
+  res <- trySync action
+  pure (either (const False) (const True) res)
 
 checkSessionStillValid :: SessionStore -> SessionId -> Int64 -> IO Bool
 checkSessionStillValid store sid expectedAcctId = do

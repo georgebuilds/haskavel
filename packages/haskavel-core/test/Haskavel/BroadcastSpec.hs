@@ -23,7 +23,6 @@ import Haskavel.Broadcast (
   Channel (..),
   ChannelType (..),
   broadcastStreamMount,
-  broadcastStreamWaiApp,
   channelWireKey,
   closeBroadcastBroker,
   decodeBroadcastEnvelopeBytes,
@@ -87,7 +86,15 @@ import Haskavel.Web.Session (
   sessionCookieName,
   signSessionToken,
  )
-import Network.HTTP.Types (hContentType, hCookie, status200, status401, status403, status504)
+import Network.HTTP.Types (
+  hContentType,
+  hCookie,
+  status200,
+  status401,
+  status403,
+  status404,
+  status504,
+ )
 import Network.Socket (
   AddrInfo (..),
   Socket,
@@ -217,6 +224,13 @@ spec = describe "Haskavel.Broadcast (S5.3-02..S5.3-06 unit and live SSE)" $ do
   it "rejects BROADCAST_DRIVER=pgnotify on SQLite and memory in Production unless explicitly allowed" $ do
     parseBroadcastConfigForMode Development DbSqlite (mkConfigSource [("BROADCAST_DRIVER", "pgnotify")])
       `shouldSatisfy` either (const True) (const False)
+    parseBroadcastConfigForMode Production DbSqlite (mkConfigSource [])
+      `shouldSatisfy` either (const True) (const False)
+    parseBroadcastConfigForMode
+      Production
+      DbSqlite
+      (mkConfigSource [("ALLOW_LOCAL_STATE_IN_PRODUCTION", "true")])
+      `shouldSatisfy` either (const False) (\c -> c.broadcastDriver == BroadcastInMemory)
     parseBroadcastConfigForMode Production DbPostgres (mkConfigSource [("BROADCAST_DRIVER", "memory")])
       `shouldSatisfy` either (const True) (const False)
     parseBroadcastConfigForMode
@@ -273,7 +287,7 @@ spec = describe "Haskavel.Broadcast (S5.3-02..S5.3-06 unit and live SSE)" $ do
               )
               (registerPublicChannel (== "announcements") emptyChannelRegistry)
           scfg = defaultBroadcastStreamConfig broker registry env (defaultBroadcastConfig Development DbSqlite)
-          app = broadcastStreamWaiApp scfg
+          app = mountSubApp [broadcastStreamMount scfg] (\_ r -> r (Wai.responseLBS status404 [] "not found"))
 
       -- Guest on private channel -> 401
       rGuest <-
@@ -295,6 +309,13 @@ spec = describe "Haskavel.Broadcast (S5.3-02..S5.3-06 unit and live SSE)" $ do
           (request (setPath defaultRequest "/broadcasting/stream?channels=public:secret-feed"))
           app
       simpleStatus rUnknown `shouldBe` status403
+
+      -- Arbitrary subpaths under /broadcasting/stream/* must be rejected with 404
+      rSubpath <-
+        runSession
+          (request (setPath defaultRequest "/broadcasting/stream/extra?channels=public:announcements"))
+          app
+      simpleStatus rSubpath `shouldBe` status404
 
       -- Authenticated Alice requesting Bob's private channel -> 403
       (sid, _) <- sessStore.createSession (Just 10) Nothing Nothing
@@ -463,3 +484,60 @@ spec = describe "Haskavel.Broadcast (S5.3-02..S5.3-06 unit and live SSE)" $ do
           rest `shouldSatisfy` ("event: revoked" `BS.isInfixOf`)
 
     closeBroadcastBroker broker
+
+  it
+    "client-side SSE disconnect exits cleanly without polluting http.request.duration_ms or http.errors.unhandled"
+    $ do
+      sessStore <- newInMemorySessionStore systemClock (sessionConfigFromCore defaultCoreConfig)
+      env <- mkStubAppEnv sessStore (\_ -> pure Nothing)
+      broker <- newInMemoryBroadcastBroker
+      (obsSink, readRecordedMetrics, _) <- inMemoryMetrics systemClock 256
+      let obsRt =
+            RequestObservabilityRuntime
+              { obsAppEnv = Development
+              , obsConfig = defaultObservabilityConfig Development "haskavel"
+              , obsClock = systemClock
+              , obsLogger = noopLogger
+              , obsTracer = noopTracer
+              , obsMetrics = obsSink
+              , obsSecretAudit = defaultSecretAuditConfig defaultCoreConfig
+              , obsErrorRenderer = defaultErrorPageRenderer "Haskavel"
+              }
+          registry = registerPublicChannel (== "announcements") emptyChannelRegistry
+          bCfg =
+            (defaultBroadcastConfig Development DbSqlite)
+              { broadcastHeartbeatInterval = 0.03
+              }
+          scfg = defaultBroadcastStreamConfig broker registry env bCfg
+          waiApp =
+            withRequestObservabilityMiddleware obsRt $
+              mountSubApp [broadcastStreamMount scfg] (\_ r -> r (Wai.responseLBS status200 [] "ok"))
+
+      Warp.testWithApplication (pure waiApp) $ \port -> do
+        sock <- openTcpLocal port
+        sendAll
+          sock
+          "GET /broadcasting/stream?channels=public:announcements HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        connected <- readUntilContains sock "event: connected" 2_000_000
+        connected `shouldSatisfy` ("event: connected" `BS.isInfixOf`)
+        -- Abruptly close client socket before server sends next heartbeat/event
+        close sock
+        pub <- either (fail . T.unpack) pure (mkChannel PublicChannel "announcements")
+        threadDelay 40_000
+        publishBroadcast
+          broker
+          BroadcastMessage
+            { broadcastChannel = pub
+            , broadcastEvent = "after.disconnect"
+            , broadcastProps = Nothing
+            , broadcastPayload = Just (String "should-not-500")
+            , broadcastExcludeSocketId = Nothing
+            }
+        threadDelay 80_000
+
+      recordedMetrics <- readRecordedMetrics
+      let durationMetrics = filter (\m -> unMetricName m.metricName == "http.request.duration_ms") recordedMetrics
+          unhandledErrors = filter (\m -> unMetricName m.metricName == "http.errors.unhandled") recordedMetrics
+      length durationMetrics `shouldBe` 0
+      length unhandledErrors `shouldBe` 0
+      closeBroadcastBroker broker

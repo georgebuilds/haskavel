@@ -45,6 +45,7 @@ import Haskavel.Mail (relayQueuedMailOnce)
 import Haskavel.Notifications (
   NotificationChannel (..),
   NotificationDispatchResult (..),
+  NotificationError (..),
   NotificationRecord (..),
   NotificationSpec (..),
   countUnreadNotificationsTx,
@@ -320,5 +321,90 @@ spec = describe
             pool
             (Right <$> listNotificationsForRecipientTx 1 20 :: TxM (Either () [NotificationRecord]))
         remaining `shouldBe` []
+
+        -- Invalid NotifyMail (missing specMailMessage) or invalid mail address inside a committed outer TxM
+        -- must return Left without leaving orphaned notification_record rows
+        Right (invalidMissingMail, invalidBadAddress) <-
+          runTxPool pool $ do
+            r1 <-
+              enqueueNotificationTx
+                NotificationSpec
+                  { specRecipientId = 1
+                  , specType = "invalid.missing_mail"
+                  , specVersion = 1
+                  , specPayload = object []
+                  , specChannels = [NotifyDatabase, NotifyMail]
+                  , specMailMessage = Nothing
+                  , specBroadcastEvent = "notification.created"
+                  , specExcludeSocketId = Nothing
+                  , specCorrelationId = Nothing
+                  }
+            r2 <-
+              enqueueNotificationTx
+                NotificationSpec
+                  { specRecipientId = 1
+                  , specType = "invalid.bad_mail"
+                  , specVersion = 1
+                  , specPayload = object []
+                  , specChannels = [NotifyDatabase, NotifyMail]
+                  , specMailMessage =
+                      Just
+                        MailMessage
+                          { mailTo = []
+                          , mailFrom = Just "noreply@haskavel.local"
+                          , mailSubject = "Broken"
+                          , mailHtmlBody = "<p>Broken</p>"
+                          , mailTextBody = "Broken"
+                          , mailIdempotencyKey = Nothing
+                          }
+                  , specBroadcastEvent = "notification.created"
+                  , specExcludeSocketId = Nothing
+                  , specCorrelationId = Nothing
+                  }
+            pure
+              ( Right (r1, r2) ::
+                  Either
+                    ()
+                    ( Either NotificationError NotificationDispatchResult
+                    , Either NotificationError NotificationDispatchResult
+                    )
+              )
+        invalidMissingMail `shouldSatisfy` either (const True) (const False)
+        invalidBadAddress `shouldSatisfy` either (const True) (const False)
+        Right afterInvalidRows <-
+          runTxPool
+            pool
+            (Right <$> listNotificationsForRecipientTx 1 20 :: TxM (Either () [NotificationRecord]))
+        afterInvalidRows `shouldBe` []
+
+        -- [NotifyMail]-only without NotifyDatabase must enqueue mail without persisting a phantom unread DB inbox row
+        Right mailOnlyRes <-
+          runTxPool pool $
+            enqueueNotificationTx
+              NotificationSpec
+                { specRecipientId = 1
+                , specType = "mail.only"
+                , specVersion = 1
+                , specPayload = object []
+                , specChannels = [NotifyMail]
+                , specMailMessage =
+                    Just
+                      MailMessage
+                        { mailTo = ["alice@example.test"]
+                        , mailFrom = Just "noreply@haskavel.local"
+                        , mailSubject = "Mail only"
+                        , mailHtmlBody = "<p>Mail only</p>"
+                        , mailTextBody = "Mail only"
+                        , mailIdempotencyKey = Just "custom-mail-only-key"
+                        }
+                , specBroadcastEvent = "notification.created"
+                , specExcludeSocketId = Nothing
+                , specCorrelationId = Nothing
+                }
+        mailOnlyRes.dispatchRecord `shouldBe` Nothing
+        mailOnlyRes.dispatchMailJobId `shouldSatisfy` maybe False (const True)
+        Right mailOnlyUnread <-
+          runTxPool pool (Right <$> countUnreadNotificationsTx 1 :: TxM (Either () Int64))
+        mailOnlyUnread `shouldBe` 0
   where
     shouldReturn action expected = action >>= (`shouldBe` expected)

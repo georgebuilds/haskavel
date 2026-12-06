@@ -87,6 +87,15 @@ createdSources[1].emit('connected', JSON.stringify({ socketId: 'sock_test_123' }
 assert.equal(transport.socketId(), 'sock_test_123')
 assert.deepEqual(statuses, [true])
 
+// Subscribing a duplicate handler to an already-open channel after socketId is set must NOT reopen EventSource
+const receivedDup = []
+const unsubDup = transport.subscribeToChannel({ type: 'public', name: 'announcements' }, (p) => receivedDup.push(p))
+assert.equal(createdSources.length, 2)
+assert.equal(createdSources[1].closed, false)
+unsubDup()
+assert.equal(createdSources.length, 2)
+assert.equal(createdSources[1].closed, false)
+
 // event: inertia.live routes strictly to the matching channel
 createdSources[1].emit(
   'inertia.live',

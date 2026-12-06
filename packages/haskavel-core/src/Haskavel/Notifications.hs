@@ -33,7 +33,7 @@ module Haskavel.Notifications (
   notificationBroadcastJobDefinition,
 ) where
 
-import Control.Exception (Exception, SomeException, fromException, throwIO, try)
+import Control.Exception (Exception, SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad (forM)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (ReaderT (..), runReaderT)
@@ -54,6 +54,7 @@ import Data.Aeson qualified as Aeson
 import Data.ByteString.Lazy qualified as LBS
 import Data.Int (Int64)
 import Data.List (nub)
+import Data.Maybe (isNothing)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -63,13 +64,14 @@ import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
 import Haskavel.Broadcast (
   BroadcastBroker,
+  BroadcastError (..),
   BroadcastMessage (..),
   Channel (..),
   publishBroadcast,
  )
 import Haskavel.Core.App (AppHttpError (..), WebM, liftApp)
 import Haskavel.Data (transaction)
-import Haskavel.Data.Tx (TxM)
+import Haskavel.Data.Tx (TxM, withSavepoint)
 import Haskavel.Data.Tx.Internal (TxBackendHandle (..), TxEnv (..), TxM (..))
 import Haskavel.Jobs.Store (enqueueRawJobTx)
 import Haskavel.Jobs.Types (
@@ -285,10 +287,13 @@ insertNotificationRowTx recipientId notifType notifVer payloadVal =
                   )
             _ -> pure (Left (NotificationStorageError "Failed to insert notification_record row in SQLite"))
 
-{- | Atomically persists the database notification (when requested or required for
-deterministic @notif:\<id\>:mail@ correlation) and enqueues versioned durable
-@mail.send@ and @notification.broadcast@ jobs inside the same 'TxM'.
-Rolling back 'TxM' guarantees zero DB rows, zero mail jobs, and zero broadcast jobs.
+{- | Atomically persists the database notification (when 'NotifyDatabase' is
+requested) and enqueues versioned durable @mail.send@ (stamped with
+@notif:\<id\>:mail@ when paired with 'NotifyDatabase') and
+@notification.broadcast@ jobs inside the same 'TxM'.
+Wrapped in a savepoint so returning 'Left' never leaves partial writes inside
+an outer 'TxM'; rolling back 'TxM' guarantees zero DB rows, zero mail jobs,
+and zero broadcast jobs.
 -}
 enqueueNotificationTx ::
   NotificationSpec ->
@@ -300,56 +305,56 @@ enqueueNotificationTx spec
       pure (Left (NotificationInvalidSpec "specType must not be blank"))
   | null spec.specChannels =
       pure (Left (NotificationInvalidSpec "specChannels must not be empty"))
-  | otherwise = do
-      let channels = nub spec.specChannels
-          wantsDb = NotifyDatabase `elem` channels
-          wantsMail = NotifyMail `elem` channels
-          broadcastChans = [ch | NotifyBroadcast ch <- channels]
-      eRec <-
-        if wantsDb || wantsMail
-          then
-            insertNotificationRowTx
-              spec.specRecipientId
-              (T.strip spec.specType)
-              spec.specVersion
-              spec.specPayload
-          else pure (Right (error "unused"))
-      let mRecRes :: Either NotificationError (Maybe NotificationRecord)
-          mRecRes =
-            if wantsDb || wantsMail
-              then Just <$> eRec
-              else Right Nothing
-      case mRecRes of
-        Left err -> pure (Left err)
-        Right mRec -> do
-          eMailJob <-
-            if not wantsMail
-              then pure (Right Nothing)
-              else case (spec.specMailMessage, mRec) of
-                (Nothing, _) ->
-                  pure (Left (NotificationInvalidSpec "NotifyMail channel requires specMailMessage"))
-                (Just rawMail, Just rec) -> do
-                  let idemKey = notificationMailIdempotencyKey rec.notifId
-                      mailWithIdem = rawMail {mailIdempotencyKey = Just idemKey}
-                  res <- enqueueMailTx mailWithIdem
-                  pure (either (Left . NotificationMailEnqueueFailed) (Right . Just) res)
-                (_, Nothing) ->
-                  pure (Left (NotificationStorageError "Missing notification id for mail idempotency key"))
-          case eMailJob of
-            Left err -> pure (Left err)
-            Right mMailJobId -> do
-              eBcJobs <- enqueueBroadcastJobs mRec broadcastChans
-              case eBcJobs of
-                Left err -> pure (Left err)
-                Right bcJobIds ->
-                  pure
-                    ( Right
-                        NotificationDispatchResult
-                          { dispatchRecord = if wantsDb then mRec else Nothing
-                          , dispatchMailJobId = mMailJobId
-                          , dispatchBroadcastJobIds = bcJobIds
-                          }
-                    )
+  | NotifyMail `elem` spec.specChannels && isNothing spec.specMailMessage =
+      pure (Left (NotificationInvalidSpec "NotifyMail channel requires specMailMessage"))
+  | otherwise =
+      withSavepoint "enqueue_notification" $ do
+        let channels = nub spec.specChannels
+            wantsDb = NotifyDatabase `elem` channels
+            wantsMail = NotifyMail `elem` channels
+            broadcastChans = [ch | NotifyBroadcast ch <- channels]
+        mRecRes <-
+          if wantsDb
+            then
+              fmap Just
+                <$> insertNotificationRowTx
+                  spec.specRecipientId
+                  (T.strip spec.specType)
+                  spec.specVersion
+                  spec.specPayload
+            else pure (Right Nothing)
+        case mRecRes of
+          Left err -> pure (Left err)
+          Right mRec -> do
+            eMailJob <-
+              if not wantsMail
+                then pure (Right Nothing)
+                else case spec.specMailMessage of
+                  Nothing ->
+                    pure (Left (NotificationInvalidSpec "NotifyMail channel requires specMailMessage"))
+                  Just rawMail -> do
+                    let mailWithIdem =
+                          case mRec of
+                            Just rec ->
+                              rawMail {mailIdempotencyKey = Just (notificationMailIdempotencyKey rec.notifId)}
+                            Nothing -> rawMail
+                    res <- enqueueMailTx mailWithIdem
+                    pure (either (Left . NotificationMailEnqueueFailed) (Right . Just) res)
+            case eMailJob of
+              Left err -> pure (Left err)
+              Right mMailJobId -> do
+                eBcJobs <- enqueueBroadcastJobs mRec broadcastChans
+                case eBcJobs of
+                  Left err -> pure (Left err)
+                  Right bcJobIds ->
+                    pure
+                      ( Right
+                          NotificationDispatchResult
+                            { dispatchRecord = mRec
+                            , dispatchMailJobId = mMailJobId
+                            , dispatchBroadcastJobIds = bcJobIds
+                            }
+                      )
   where
     enqueueBroadcastJobs ::
       Maybe NotificationRecord ->
@@ -555,6 +560,18 @@ notificationBroadcastJobDefinition broker =
         case res of
           Right () -> pure ()
           Left ex
+            | Just (_ :: SomeAsyncException) <- fromException ex -> liftIO (throwIO ex)
             | Just (je :: JobError) <- fromException ex -> liftIO (throwIO je)
+            | Just (BroadcastPayloadTooLarge actual limit) <- fromException ex ->
+                liftIO $
+                  throwIO
+                    ( JobPermanentError
+                        ( "Broadcast payload too large ("
+                            <> T.pack (show actual)
+                            <> " bytes > "
+                            <> T.pack (show limit)
+                            <> " bytes)"
+                        )
+                    )
             | otherwise -> liftIO (throwIO (JobTransientError (T.pack (show ex))))
     }
