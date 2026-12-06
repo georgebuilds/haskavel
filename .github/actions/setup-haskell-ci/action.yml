@@ -117,6 +117,17 @@ runs:
       shell: bash
       run: rm -rf "${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}/share/doc"
 
+    - name: Expose GHC versioned binaries on PATH
+      shell: bash
+      run: |
+        GHC_BIN_DIR="${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}/bin"
+        GHCUP_BIN_DIR="${{ steps.ghcup-dir.outputs.root }}/bin"
+        echo "${GHC_BIN_DIR}" >> "$GITHUB_PATH"
+        echo "${GHCUP_BIN_DIR}" >> "$GITHUB_PATH"
+        export PATH="${GHC_BIN_DIR}:${GHCUP_BIN_DIR}:$PATH"
+        ghc-${{ inputs.ghc-version }} --version
+        cabal --version
+
     - name: Resolve Hackage cache directory and index state
       id: cabal-paths
       shell: bash
