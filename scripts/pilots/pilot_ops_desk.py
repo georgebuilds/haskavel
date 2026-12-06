@@ -936,8 +936,12 @@ esac
 
 
 def patch_pilot_b_wiring(pilot_dir: Path, pg_url: str) -> None:
-    write_file(pilot_dir / "database" / "migrations" / "0100_create_incidents.sql", MIGRATION_0010_PG)
-    write_file(pilot_dir / "database" / "migrations" / "sqlite" / "0100_create_incidents.sql", MIGRATION_0010_SQLITE)
+    generated_incidents = sorted((pilot_dir / "database" / "migrations").glob("*_create_incidents.sql"))
+    if len(generated_incidents) != 1:
+        raise RuntimeError(f"Expected 1 generated *_create_incidents.sql migration, found: {generated_incidents}")
+    inc_mig_name = generated_incidents[0].name
+    write_file(pilot_dir / "database" / "migrations" / inc_mig_name, MIGRATION_0010_PG)
+    write_file(pilot_dir / "database" / "migrations" / "sqlite" / inc_mig_name, MIGRATION_0010_SQLITE)
 
     write_file(pilot_dir / "app" / "Models" / "Incident.hs", MODELS_INCIDENT_HS)
     write_file(pilot_dir / "app" / "Jobs" / "EscalateIncident.hs", JOBS_ESCALATE_INCIDENT_HS)
