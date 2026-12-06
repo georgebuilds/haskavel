@@ -1,3 +1,11 @@
+{- |
+Module      : Haskavel.Cli.Tinker
+Description : Offline and database-scoped @haskavel tinker@ interactive GHCi REPL wrapper.
+License     : MIT
+
+Launches an interactive project REPL over the unified application library with
+explicit transaction helpers and clean subprocess teardown.
+-}
 module Haskavel.Cli.Tinker (
   TinkerOptions (..),
   defaultTinkerOptions,

@@ -194,7 +194,7 @@ argon2OptionsFromParams p =
     , Argon2.version = Argon2.Version13
     }
 
--- | PHC format: $argon2id$v=19$m=<mem>,t=<iter>,p=<par>$<b64-nopad-salt>$<b64-nopad-tag>
+-- | PHC format: @$argon2id$v=19$m=\<mem\>,t=\<iter\>,p=\<par\>$\<b64-nopad-salt\>$\<b64-nopad-tag\>@
 encodePhc :: Argon2Params -> ByteString -> ByteString -> PasswordHash
 encodePhc p salt digest =
   PasswordHash $

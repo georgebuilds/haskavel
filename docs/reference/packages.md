@@ -4,11 +4,25 @@ description: Every Cabal package in the Haskavel workspace with its version, lic
 
 <script setup lang="ts">
 import { data } from '../.vitepress/workspace.data'
+
+const apiPackages = new Set([
+  'haskavel-core',
+  'haskavel-inertia',
+  'haskavel-test',
+  'haskavel-cli',
+  'haskavel-driver-s3',
+  'haskavel-driver-smtp',
+])
+
+const isApiPackage = (name: string) => apiPackages.has(name)
+const packageApiHref = (name: string) => `/haskavel/api/${name}/index.html`
+const moduleApiHref = (pkgName: string, modName: string) =>
+  `/haskavel/api/${pkgName}/${modName.replace(/\./g, '-')}.html`
 </script>
 
 # Package map
 
-This page is generated in part from the repository itself. The package table below is read from `cabal.project`, `cabal.project.drivers`, and each package's `.cabal` file every time the site builds, so it always matches the code.
+This page is generated in part from the repository itself. The package table below is read from `cabal.project`, `cabal.project.drivers`, and each package's `.cabal` file every time the site builds, so it always matches the code. Browse full cross-linked type signatures and hyperlinked sources in the <a href="/haskavel/api/index.html" target="_self">unified Haddock API reference</a>.
 
 ## Packages
 
@@ -25,7 +39,10 @@ This page is generated in part from the repository itself. The package table bel
   </thead>
   <tbody>
     <tr v-for="pkg in data.packages" :key="pkg.name">
-      <td><code>{{ pkg.name }}</code></td>
+      <td>
+        <a v-if="isApiPackage(pkg.name)" :href="packageApiHref(pkg.name)" target="_self"><code>{{ pkg.name }}</code></a>
+        <code v-else>{{ pkg.name }}</code>
+      </td>
       <td><code>{{ pkg.path }}</code></td>
       <td><code>{{ pkg.version }}</code></td>
       <td>{{ pkg.license }}</td>
@@ -45,9 +62,17 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 
 <div v-for="pkg in data.packages" :key="pkg.name">
   <h3 :id="'modules-' + pkg.name">{{ pkg.name }}</h3>
-  <p>{{ pkg.synopsis }}</p>
+  <p>
+    {{ pkg.synopsis }}
+    <template v-if="isApiPackage(pkg.name)">
+      (<a :href="packageApiHref(pkg.name)" target="_self">Haddock API</a>)
+    </template>
+  </p>
   <ul class="lh-module-list">
-    <li v-for="mod in pkg.modules" :key="mod"><code>{{ mod }}</code></li>
+    <li v-for="mod in pkg.modules" :key="mod">
+      <a v-if="isApiPackage(pkg.name)" :href="moduleApiHref(pkg.name, mod)" target="_self"><code>{{ mod }}</code></a>
+      <code v-else>{{ mod }}</code>
+    </li>
   </ul>
 </div>
 

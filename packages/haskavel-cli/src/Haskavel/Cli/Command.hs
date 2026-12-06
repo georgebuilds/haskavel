@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Cli.Command
+Description : Unified Haskavel CLI command registry, dispatcher, and core built-in commands.
+License     : MIT
+
+Implements scoped command registration, extension command wiring, canonical
+table and JSON dispatch, and built-in @route:list@ and @contract:generate@
+commands.
+-}
 module Haskavel.Cli.Command (
   CommandRegistry (..),
   CommandScope (..),

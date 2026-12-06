@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Core.App
+Description : Concrete AppM and WebM monads, AppEnv capability record, and Servant hoisting.
+License     : MIT
+
+Defines the explicit 'AppEnv' capability record, per-request 'RequestContext',
+synchronous 'AppHttpError' boundaries, and concrete 'AppM' and 'WebM' monads
+hoisted into Servant handlers.
+-}
 module Haskavel.Core.App (
   PrincipalLoader,
   AppResources (..),

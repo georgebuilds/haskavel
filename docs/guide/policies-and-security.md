@@ -25,7 +25,7 @@ Haskavel enforces authorization and browser security defaults at four layers:
 
 Declare `Access` on every named route record field:
 
-```haskell
+```haskell snippet=hs-04-access-policy
 data PostsApiRoutes mode = PostsApiRoutes
   { index ::
       mode
@@ -55,7 +55,7 @@ data PostsApiRoutes mode = PostsApiRoutes
 
 Route-level `Access` answers coarse authentication, verification, and role questions. Resource ownership and lifecycle rules live in pure modules such as `Policies.Post` and `Policies.Attachment`:
 
-```haskell
+```haskell snippet=hs-09-resource-policy
 canEditPost :: Principal -> DomainPost -> Either PolicyError ()
 canEditPost p post
   | not (isAuthenticated p) = Left (PolicyUnauthenticated "posts.edit")

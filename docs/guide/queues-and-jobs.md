@@ -63,7 +63,7 @@ See `starter/app/Jobs/NotifyPostPublished.hs` for the reference pattern:
 
 Call `enqueueJobTx` inside `TxM` alongside your domain write:
 
-```haskell
+```haskell snippet=hs-10-job-enqueue
 enqueueRes <-
   transaction $ do
     postId <- insertPostTx input
@@ -87,7 +87,7 @@ enqueueRes <-
 
 Register your jobs in `starter/app/Application.hs` via `starterJobRegistry`:
 
-```haskell
+```haskell snippet=hs-06-job-definition
 starterJobRegistry :: JobRegistry
 starterJobRegistry =
   case registerMailSendJob emptyJobRegistry >>= registerJob notifyPostPublishedJob of

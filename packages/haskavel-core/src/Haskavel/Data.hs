@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Data
+Description : AppM transaction runner, Esqueleto scopes, pagination, and batch loaders.
+License     : MIT
+
+Public data-access entry point combining single-connection 'TxM' execution,
+composable 'QueryScope' filters, signed cursor and bounded offset pagination,
+and explicit batch loaders that prevent N+1 queries.
+-}
 module Haskavel.Data (
   -- * AppM transaction boundary
   transaction,

@@ -88,7 +88,7 @@ data RateLimiter = RateLimiter
   , pruneExpiredBuckets :: IO Int64
   }
 
-{- | Computes a bounded SHA-256 bucket key: @<ruleName>:<sha256-hex>@ (max 250 chars).
+{- | Computes a bounded SHA-256 bucket key: @\<ruleName\>:\<sha256-hex\>@ (max 250 chars).
 Raw IP addresses and account IDs never sit in cleartext inside @rate_limit_bucket@.
 -}
 mkRateLimitBucketKey :: Text -> Text -> Text
@@ -105,7 +105,7 @@ clientIpRateLimitKey trustProxy cidrs req =
   let proxyRes = resolveProxyContext trustProxy cidrs req
    in pure ("ip:" <> proxyRes.resolvedClientIp)
 
--- | Keys authenticated requests by @acct:<accountId>@ and guests by CIDR-validated @ip:<clientIp>@.
+-- | Keys authenticated requests by @acct:\<accountId\>@ and guests by CIDR-validated @ip:\<clientIp\>@.
 principalOrIpRateLimitKey :: CoreConfig -> SessionStore -> [ParsedCidr] -> Wai.Request -> IO Text
 principalOrIpRateLimitKey cfg sessionStore cidrs req = do
   mSess <- loadRequestSessionMemoized sessionStore cfg.sessionSecret req

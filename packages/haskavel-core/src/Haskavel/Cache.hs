@@ -250,7 +250,7 @@ postgresCacheStore pool clock =
         Left err -> throwIO (CachePayloadDecodeError key (T.pack err))
 
 {- | Layer 2 polymorphic typed JSON cache helper.
-Cannot run inside 'Haskavel.Data.Tx.TxM' because 'TxM' intentionally omits 'MonadIO'.
+Cannot run inside @Haskavel.Data.Tx.TxM@ because @TxM@ intentionally omits 'MonadIO'.
 On a JSON schema decode mismatch, deletes the stale entry, emits a 'LogWarn'
 recording only the cache key, recomputes the value, stores the refreshed payload,
 and returns the fresh result.

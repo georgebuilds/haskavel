@@ -42,6 +42,58 @@ The starter frontend lives under `starter/resources/js/` and consumes only the g
 - `resources/js/pages/Posts/Index.vue`, `Create.vue`, `Edit.vue`, and `Errors/Status.vue` call generated `routes.posts.*` helpers exclusively and do not embed hand-coded `"/posts"` URL strings.
 - `Edit.vue` narrows the `PostStatus` tagged union (`Draft`, `Scheduled`, `Published`) and sends `Patch` payloads (`keep`, `clear`, `set`) under `strict: true`, `noUncheckedIndexedAccess: true`, and `exactOptionalPropertyTypes: true`.
 
+```vue snippet=vue-01-inertia-patch-form
+<script setup lang="ts">
+import { router } from "@inertiajs/vue3";
+import { usePatchForm } from "../../composables/usePatchForm";
+import type { DecimalIntString, IsoDate } from "../../generated/scalars";
+import type { PostEditProps, UpdatePostInput } from "../../generated/types";
+import { routes } from "../../generated/routes";
+
+interface PostRequiredFields extends Record<string, unknown> {
+  slug: string;
+  title: string;
+  wordBudget: DecimalIntString;
+  expectedVersion: DecimalIntString;
+}
+
+interface PostPatchFields extends Record<string, unknown> {
+  subtitle: string;
+  embargoDate: IsoDate;
+  body: string;
+}
+
+const props = defineProps<PostEditProps>();
+
+const form = usePatchForm<PostRequiredFields, PostPatchFields>(
+  {
+    slug: props.post.slug,
+    title: props.post.title,
+    wordBudget: props.post.wordBudget,
+    expectedVersion: props.post.version,
+  },
+  {
+    subtitle: props.post.subtitle,
+    embargoDate: props.post.embargoDate,
+    body: props.post.body,
+  },
+);
+
+function submitPatch(): void {
+  const payload: UpdatePostInput = form.toPayload();
+  const target = routes.posts.update({ post: props.post.id });
+  router.put(target.url, payload as unknown as Parameters<typeof router.put>[1]);
+}
+</script>
+
+<template>
+  <form @submit.prevent="submitPatch">
+    <input v-model="form.required.title" name="title" type="text" />
+    <button type="submit">Save changes</button>
+  </form>
+</template>
+```
+
 Verify contract freshness, Vue template type-checking, and production bundling from the repository root:
 
 ```sh

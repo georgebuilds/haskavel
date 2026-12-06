@@ -24,6 +24,7 @@ const link = (path: string) => withBase(path)
         <a class="lh-button" :href="link('/guide/getting-started.html')">Quickstart</a>
         <a class="lh-button lh-button-secondary" :href="link('/tutorial/')">7-Chapter Tutorial</a>
         <a class="lh-button lh-button-secondary" :href="link('/reference/laravel-to-haskell.html')">Laravel to Haskavel Glossary</a>
+        <a class="lh-button lh-button-secondary" href="/haskavel/api/index.html" target="_self">API Reference (Haddock)</a>
       </div>
     </div>
     <div class="lh-example">
@@ -74,7 +75,7 @@ const link = (path: string) => withBase(path)
         <p>Correlated 7-field JSON logs with W3C <code>traceparent</code>, vendor-neutral <code>Tracer</code> and <code>MetricsSink</code> hooks, redacted <code>500</code> <code>ErrorReferenceId</code> pages, <code>/healthz</code> and <code>/readyz</code> drain probes, and multi-stage non-root Debian containers with chaos and RSS/GC drills.</p>
       </li>
     </ul>
-    <p class="lh-note">This is a pre-1.0 alpha release. Operational readiness is shipped across queues, scheduling, optional S3 and SMTP drivers, observability, health probes, and containerized deployment. Public-beta milestones including the supported toolchain matrix and PVP guarantees, unified Haddock API reference (<code>/api/</code>), versioned snapshots (<code>/v0.1/</code>), and external pilot applications are tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
+    <p class="lh-note">This is a pre-1.0 alpha release. Operational readiness is shipped across queues, scheduling, optional S3 and SMTP drivers, observability, health probes, and containerized deployment. The <a :href="link('/reference/compatibility.html')">supported toolchain matrix and PVP policy</a>, unified <a href="/haskavel/api/index.html" target="_self">Haddock API reference</a> (<code>/api/</code>), and versioned documentation snapshots (<code>/v0.1/</code>) are live; remaining public-beta milestones are tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
   </section>
 
   <section class="lh-section" aria-labelledby="proof">
@@ -134,6 +135,7 @@ const link = (path: string) => withBase(path)
         <p>Translate Laravel primitives, look up modules, CLI flags, and status codes.</p>
         <ul>
           <li><a :href="link('/reference/laravel-to-haskell.html')">Laravel to Haskavel glossary</a></li>
+          <li><a href="/haskavel/api/index.html" target="_self">Unified Haddock API reference</a></li>
           <li><a :href="link('/reference/packages.html')">Package map</a></li>
           <li><a :href="link('/reference/cli.html')">haskavel CLI</a></li>
           <li><a :href="link('/reference/roadmap.html')">Roadmap and status</a></li>

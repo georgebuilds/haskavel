@@ -197,7 +197,7 @@ Haskell evaluates lazily, and a lazy list of rows that escapes a closed transact
 
 The example below is illustrative rather than code from the repository. It combines a pure domain rule from `Domain.Posts` with two query functions from `Models.Publishing` inside one transaction:
 
-```haskell
+```haskell snippet=hs-01-appm-txm
 data PublishFailure = PostMissing | CannotPublish PublishError
 
 publish :: UserId -> PostId -> AppM (Either PublishFailure DomainPost)

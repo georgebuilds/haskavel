@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Prelude
+Description : Optional safe prelude re-exporting common types and core Haskavel abstractions.
+License     : MIT
+
+Re-exports a partial-free subset of "Prelude" alongside ubiquitous data types
+('Text', 'ByteString', 'Map', 'Set', 'Int64', 'Day', 'UTCTime') and primary
+framework abstractions ('AppM', 'WebM', 'TxM', 'Patch').
+-}
 module Haskavel.Prelude (
   -- * Safe Prelude subset (excludes partial head, tail, init, last, read, maximum, minimum, (!!))
   module SafePrelude,

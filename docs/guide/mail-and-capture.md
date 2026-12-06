@@ -15,6 +15,32 @@ class Mailable a where
   renderMailable :: MailRenderContext -> a -> MailMessage
 ```
 
+A minimal `Mailable` instance validates recipient addresses with `mkMailAddress` and hands the rendered email off atomically inside `TxM` via `enqueueMailableTx`:
+
+```haskell snippet=hs-05-mailable-queue
+data WelcomeEmail = WelcomeEmail
+  { recipient :: !MailAddress
+  , memberName :: !Text
+  }
+
+instance Mailable WelcomeEmail where
+  renderMailable ctx mail =
+    MailMessage
+      { mailTo = [unMailAddress mail.recipient]
+      , mailFrom = Just (unMailAddress ctx.defaultFromAddress)
+      , mailSubject = "Welcome to " <> ctx.appName
+      , mailHtmlBody = "<p>Welcome, " <> LBS.fromStrict (TE.encodeUtf8 mail.memberName) <> ".</p>"
+      , mailTextBody = "Welcome, " <> mail.memberName <> "."
+      , mailIdempotencyKey = Just ("welcome:" <> unMailAddress mail.recipient)
+      }
+
+queueWelcomeEmail :: MailRenderContext -> Text -> Text -> TxM (Either MailError JobId)
+queueWelcomeEmail ctx rawEmail name =
+  case mkMailAddress rawEmail of
+    Left err -> pure (Left err)
+    Right addr -> enqueueMailableTx ctx (WelcomeEmail addr name)
+```
+
 `MailRenderContext` is built from `CoreConfig` via `mkMailRenderContext` and supplies `appName`, `appBaseUrl`, `defaultFromAddress`, `defaultFromName`, and `buildAbsoluteUrl`. Templates never hard-code `localhost` or raw origins; every URL resolves against `APP_BASE_URL` through a typed route ADT backed by Servant `webLinks`.
 
 The reference starter ships five pure mail modules under `starter/app/Mail/` and ten templates under `starter/resources/mail/`:

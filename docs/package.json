@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
+    "build:snapshots": "node ../scripts/build-docs-snapshot.mjs",
     "preview": "vitepress preview",
-    "verify:dist": "node scripts/verify-dist.mjs"
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "verify:snippets": "python3 ../scripts/verify-doc-snippets.py --json"
   },
   "devDependencies": {
     "vitepress": "1.6.4",

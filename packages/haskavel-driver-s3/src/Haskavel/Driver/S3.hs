@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Driver.S3
+Description : Optional MIT streaming S3 and MinIO Storage driver for Haskavel.
+License     : MIT
+
+Implements 'Haskavel.Services.Storage' over @minio-hs@ and @conduit@ with
+bounded streaming uploads, incomplete multipart abort cleanup, TLS and prefix
+validation guards, and @storage:s3-status@ / @storage:s3-check@ CLI probes.
+-}
 module Haskavel.Driver.S3 (
   S3Config (..),
   parseS3Config,

@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Data.Tx
+Description : Single-connection TxM transaction monad, savepoints, and constraint mapping.
+License     : MIT
+
+Exposes the opaque 'TxM' monad without a 'Control.Monad.IO.Class.MonadIO'
+instance so arbitrary side effects and nested connection checkouts are rejected
+at compile time.
+-}
 module Haskavel.Data.Tx (
   TxM,
   TxInfrastructureError (..),

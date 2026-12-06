@@ -1,11 +1,14 @@
 import { defineConfig, type DefaultTheme } from 'vitepress'
 import { generateLlmsFiles } from '../scripts/generate-llms.mjs'
 
-const base = '/haskavel/'
+const docsVersion = process.env.DOCS_VERSION ?? 'latest'
+const isSnapshot = docsVersion !== 'latest'
+const base = process.env.DOCS_BASE ?? '/haskavel/'
+const outDir = process.env.DOCS_OUT_DIR ?? '.vitepress/dist'
+const docsOrigin = process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io'
 // Set DOCS_ORIGIN to change the origin used by canonical metadata and sitemap.xml.
-// Future extension points: unified Haddock API reference (/api/) and
-// minor-version documentation snapshots (/v0.x/) will be assembled alongside this build.
-const siteUrl = new URL(base, process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io')
+const siteUrl = new URL(base, docsOrigin)
+const canonicalSiteUrl = new URL('/haskavel/', docsOrigin)
 
 const quickstart: DefaultTheme.SidebarItem = {
   text: 'Quickstart',
@@ -118,11 +121,14 @@ export default defineConfig({
     'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 contracts, single-connection transactions, SQL-first migrations, durable queues, scheduling, cache, shared rate limiting, observability and health probes, opt-in S3/SMTP drivers, and containerized deployment.',
   lang: 'en-US',
   base,
-  ignoreDeadLinks: false,
+  outDir,
+  ignoreDeadLinks: [/^\/haskavel\/api\//],
   markdown: { theme: { light: 'github-light-high-contrast', dark: 'github-dark' } },
-  sitemap: { hostname: siteUrl.href },
+  ...(isSnapshot ? {} : { sitemap: { hostname: siteUrl.href } }),
   buildEnd(siteConfig) {
-    generateLlmsFiles({ outDir: siteConfig.outDir, siteUrl })
+    if (!isSnapshot) {
+      generateLlmsFiles({ outDir: siteConfig.outDir, siteUrl })
+    }
   },
   head: [
     ['meta', { property: 'og:site_name', content: 'Haskavel' }],
@@ -172,14 +178,21 @@ export default defineConfig({
     }
 
     const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')
-    const url = new URL(path, siteUrl).href
+    const canonicalUrl = new URL(path, isSnapshot ? canonicalSiteUrl : siteUrl).href
+    const headTags: [string, Record<string, string>][] = []
 
-    return [
-      ['link', { rel: 'canonical', href: url }],
-      ['meta', { property: 'og:url', content: url }],
+    if (isSnapshot) {
+      headTags.push(['meta', { name: 'robots', content: 'noindex' }])
+    }
+
+    headTags.push(
+      ['link', { rel: 'canonical', href: canonicalUrl }],
+      ['meta', { property: 'og:url', content: canonicalUrl }],
       ['meta', { property: 'og:title', content: title }],
       ['meta', { property: 'og:description', content: description }],
-    ]
+    )
+
+    return headTags
   },
   themeConfig: {
     nav: [

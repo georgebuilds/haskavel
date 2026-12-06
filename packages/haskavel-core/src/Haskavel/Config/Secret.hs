@@ -132,7 +132,7 @@ isMemorySqliteTarget path =
 {- | Masks credentials in URI-style connection strings:
   postgresql://user:pass@host:5432/db?sslmode=require
 becomes:
-  postgresql://user:<REDACTED>@host:5432/db?sslmode=require
+  @postgresql:\/\/user:\<REDACTED\>\@host:5432\/db?sslmode=require@
 Also masks key=value libpq "password=..." tokens if present, while preserving
 sqlite: file paths intact (still redacting any password= query parameters).
 -}
