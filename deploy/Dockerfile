@@ -114,12 +114,9 @@ package smtp-mail
   ghc-options: -Wwarn
 EOF
 
-RUN --mount=type=cache,id=haskavel-cabal-packages,target=/root/.cabal/packages \
-    cabal update
+RUN cabal update
 
-RUN --mount=type=cache,id=haskavel-cabal-packages,target=/root/.cabal/packages \
-    --mount=type=cache,id=haskavel-cabal-store,target=/root/.cabal/store \
-    if [ "${ENABLE_DRIVERS}" = "true" ]; then \
+RUN if [ "${ENABLE_DRIVERS}" = "true" ]; then \
       cabal build --project-file=cabal.project.drivers --jobs="${CABAL_JOBS}" --only-dependencies all; \
     else \
       cabal build --jobs="${CABAL_JOBS}" --only-dependencies all; \
@@ -129,9 +126,7 @@ COPY packages packages
 COPY starter starter
 COPY LICENSE LICENSE
 
-RUN --mount=type=cache,id=haskavel-cabal-packages,target=/root/.cabal/packages \
-    --mount=type=cache,id=haskavel-cabal-store,target=/root/.cabal/store \
-    if [ "${ENABLE_DRIVERS}" = "true" ]; then \
+RUN if [ "${ENABLE_DRIVERS}" = "true" ]; then \
       cabal build --project-file=cabal.project.drivers --jobs="${CABAL_JOBS}" exe:application exe:starter-cli && \
       python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json --store-dir /root/.cabal/store --allow-cloud --allow-mpl && \
       python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze && \

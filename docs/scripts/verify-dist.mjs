@@ -254,7 +254,7 @@ if (!skipApi) {
 
   const crossLinkChecks = [
     {
-      rel: 'api/haskavel-test/Haskavel-Test.html',
+      rel: 'api/haskavel-test/Haskavel-Test-Database.html',
       needle: '../haskavel-core/',
       label: 'haskavel-test -> ../haskavel-core/',
     },
@@ -274,7 +274,7 @@ if (!skipApi) {
       label: 'haskavel-driver-s3/src -> ../../haskavel-core/src/',
     },
     {
-      rel: 'api/haskavel-core/Haskavel-Core-App.html',
+      rel: 'api/haskavel-core/Haskavel-Prelude.html',
       needle: 'https://hackage.haskell.org/package/',
       label: 'haskavel-core -> Hackage external dependency docs',
     },
