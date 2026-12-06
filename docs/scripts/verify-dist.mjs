@@ -47,6 +47,7 @@ const REQUIRED_PAGES = [
   'guide/deployment-and-operations.html',
   'guide/operator-diagnostics.html',
   'guide/frontend-and-views.html',
+  'guide/react-inertia.html',
   'guide/cli-and-dev-workflow.html',
   'guide/upgrading.html',
   'guide/public-distribution.html',
@@ -59,6 +60,7 @@ const REQUIRED_PAGES = [
   'tutorial/05-uploads-and-storage.html',
   'tutorial/06-typed-mail-and-capture.html',
   'tutorial/07-testing-and-verification.html',
+  'tutorial/react-variant.html',
   'concepts/index.html',
   'concepts/monads-and-transactions.html',
   'concepts/routing-and-contracts.html',
@@ -88,7 +90,14 @@ const REQUIRED_PAGES = [
   'reference/roadmap.html',
 ]
 
-const REQUIRED_SNAPSHOT_HTML = REQUIRED_PAGES.filter((rel) => rel.endsWith('.html'))
+const POST_V01_PAGES = new Set([
+  'guide/react-inertia.html',
+  'tutorial/react-variant.html',
+])
+
+const REQUIRED_SNAPSHOT_HTML = REQUIRED_PAGES.filter(
+  (rel) => rel.endsWith('.html') && !POST_V01_PAGES.has(rel),
+)
 
 const REQUIRED_SEARCH_TERMS = [
   'Haskavel',
@@ -122,6 +131,8 @@ const REQUIRED_SEARCH_TERMS = [
   'pilot-issue-tracker',
   'pilot-ops-desk',
   'OB-TIME',
+  'usePatchForm',
+  'renderReactRefreshPreamble',
 ]
 
 const UMBRELLA_BRAND_RE = /\b(?:Caravel|GeorgeBuilds framework family)\b/i

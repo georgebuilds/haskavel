@@ -1,5 +1,9 @@
 # Revision history for haskavel-cli
 
+## 0.2.0.0 -- 2026-12-06
+
+* Added `FrontendPreset` (`FrontendVue` | `FrontendReact`) and `--frontend vue|react` support to `haskavel new` (`NewOptions`, `NewProjectResult`), embedding a React 19 + `@inertiajs/react ^3.11.0` + Vite 6 starter with `usePatchForm` and `ViteDev` React Refresh preamble while preserving byte-identical default Vue 3 output.
+
 ## 0.1.0.0 -- 2026-12-06
 
 * Initial public-beta release of `haskavel-cli` (11 exposed modules under `Haskavel.Cli.*` plus the `haskavel` executable).

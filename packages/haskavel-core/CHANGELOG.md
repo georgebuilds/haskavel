@@ -1,5 +1,9 @@
 # Revision history for haskavel-core
 
+## 0.2.0.0 -- 2026-12-06
+
+* Aligned with the `0.2.0.0` lockstep release train alongside constructor- and field-aware PVP verification.
+
 ## 0.1.0.0 -- 2026-12-06
 
 * Initial public-beta release of `haskavel-core` (38 exposed modules).

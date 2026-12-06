@@ -7,6 +7,7 @@ import Data.Char (isHexDigit)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Haskavel.Cli.New (
+  FrontendPreset (..),
   NewOptions (..),
   derivePackageNameFromPath,
   isValidCabalPackageName,
@@ -57,17 +58,31 @@ spec = describe "Haskavel.Cli.New" $ do
             { newTargetDir = "./my-blog"
             , newPackageName = Just "custom-blog"
             , newDbDialect = DbSqlite
+            , newFrontend = FrontendVue
             , newFrameworkPath = Just "/repo"
             , newForce = True
             , newJson = True
             , newHelp = False
             }
-      parseNewOptions ["./pg-blog", "--db", "postgres"]
+      parseNewOptions ["./pg-blog", "--db", "postgres", "--frontend", "react"]
         `shouldBe` Right
           NewOptions
             { newTargetDir = "./pg-blog"
             , newPackageName = Nothing
             , newDbDialect = DbPostgres
+            , newFrontend = FrontendReact
+            , newFrameworkPath = Nothing
+            , newForce = False
+            , newJson = False
+            , newHelp = False
+            }
+      parseNewOptions ["./react-eq", "--frontend=REACT"]
+        `shouldBe` Right
+          NewOptions
+            { newTargetDir = "./react-eq"
+            , newPackageName = Nothing
+            , newDbDialect = DbSqlite
+            , newFrontend = FrontendReact
             , newFrameworkPath = Nothing
             , newForce = False
             , newJson = False
@@ -76,6 +91,9 @@ spec = describe "Haskavel.Cli.New" $ do
       case parseNewOptions ["./bad-blog", "--db", "mysql"] of
         Left err -> err `shouldSatisfy` T.isInfixOf "Invalid --db"
         Right other -> expectationFailure ("Expected invalid --db rejection, got: " <> show other)
+      case parseNewOptions ["./bad-fe", "--frontend", "angular"] of
+        Left err -> err `shouldSatisfy` T.isInfixOf "Invalid --frontend"
+        Right other -> expectationFailure ("Expected invalid --frontend rejection, got: " <> show other)
 
   describe "runNewCommand safety and manifest emission" $ do
     it "rejects invalid package names and existing non-empty directories without --force (exit 2)" $ do
@@ -87,6 +105,7 @@ spec = describe "Haskavel.Cli.New" $ do
               { newTargetDir = badDir
               , newPackageName = Just "Invalid_Name"
               , newDbDialect = DbSqlite
+              , newFrontend = FrontendVue
               , newFrameworkPath = Nothing
               , newForce = False
               , newJson = False
@@ -105,6 +124,7 @@ spec = describe "Haskavel.Cli.New" $ do
               { newTargetDir = existingDir
               , newPackageName = Just "existing-app"
               , newDbDialect = DbSqlite
+              , newFrontend = FrontendVue
               , newFrameworkPath = Nothing
               , newForce = False
               , newJson = False
@@ -121,6 +141,7 @@ spec = describe "Haskavel.Cli.New" $ do
               { newTargetDir = regularFile
               , newPackageName = Just "file-app"
               , newDbDialect = DbSqlite
+              , newFrontend = FrontendVue
               , newFrameworkPath = Nothing
               , newForce = True
               , newJson = False
@@ -137,6 +158,7 @@ spec = describe "Haskavel.Cli.New" $ do
               { newTargetDir = targetDir
               , newPackageName = Just "my-blog"
               , newDbDialect = DbSqlite
+              , newFrontend = FrontendVue
               , newFrameworkPath = Just tmpDir
               , newForce = False
               , newJson = False
@@ -163,7 +185,12 @@ spec = describe "Haskavel.Cli.New" $ do
                   KM.lookup "schemaVersion" obj `shouldBe` Just (Number 1)
                   KM.lookup "packageName" obj `shouldBe` Just (String "smoke-blog")
                   KM.lookup "database" obj `shouldBe` Just (String "sqlite")
+                  KM.lookup "frontend" obj `shouldBe` Just (String "vue")
                 Right other -> expectationFailure ("Expected JSON object, got: " <> show other)
+              doesFileExist (targetDir </> "resources/js/app.ts") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "resources/js/app.tsx") >>= (`shouldBe` False)
+              doesFileExist (targetDir </> "resources/js/pages/Posts/Edit.vue") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "resources/js/pages/Posts/Edit.tsx") >>= (`shouldBe` False)
               doesFileExist (targetDir </> "smoke-blog.cabal") >>= (`shouldBe` True)
               doesFileExist (targetDir </> "cabal.project") >>= (`shouldBe` True)
               doesFileExist (targetDir </> ".env") >>= (`shouldBe` True)
@@ -249,3 +276,52 @@ spec = describe "Haskavel.Cli.New" $ do
             (rcBad, _, _) <-
               readProcessWithExitCode cliBin ["new", badDir, "--db", "mysql"] ""
             rcBad `shouldBe` ExitFailure 2
+
+    it
+      "supports --frontend react with React 19 TSX, usePatchForm, and ViteDev preamble, rejecting invalid --frontend (exit 2)"
+      $ do
+        mExe <- findExecutable "haskavel"
+        case mExe of
+          Nothing -> expectationFailure "Expected haskavel executable on PATH"
+          Just cliBin ->
+            withSystemTempDirectory "lh-new-react" $ \tmpDir -> do
+              let reactDir = tmpDir </> "react-blog"
+              (rcReact, outReact, errReact) <-
+                readProcessWithExitCode cliBin ["new", reactDir, "--frontend", "react", "--json"] ""
+              rcReact `shouldBe` ExitSuccess
+              errReact `shouldBe` ""
+              case eitherDecode @Value (BL8.pack outReact) of
+                Left err -> expectationFailure ("Invalid --frontend react JSON: " <> err)
+                Right (Object obj) -> do
+                  KM.lookup "schemaVersion" obj `shouldBe` Just (Number 1)
+                  KM.lookup "packageName" obj `shouldBe` Just (String "react-blog")
+                  KM.lookup "database" obj `shouldBe` Just (String "sqlite")
+                  KM.lookup "frontend" obj `shouldBe` Just (String "react")
+                Right other -> expectationFailure ("Expected JSON object, got: " <> show other)
+              doesFileExist (reactDir </> "resources/js/app.tsx") >>= (`shouldBe` True)
+              doesFileExist (reactDir </> "resources/js/app.ts") >>= (`shouldBe` False)
+              doesFileExist (reactDir </> "resources/js/hooks/usePatchForm.ts") >>= (`shouldBe` True)
+              doesFileExist (reactDir </> "resources/js/pages/Posts/Index.tsx") >>= (`shouldBe` True)
+              doesFileExist (reactDir </> "resources/js/pages/Posts/Create.tsx") >>= (`shouldBe` True)
+              doesFileExist (reactDir </> "resources/js/pages/Posts/Edit.tsx") >>= (`shouldBe` True)
+              doesFileExist (reactDir </> "resources/js/pages/Errors/Status.tsx") >>= (`shouldBe` True)
+              doesFileExist (reactDir </> "resources/js/pages/Posts/Edit.vue") >>= (`shouldBe` False)
+              pkgJson <- TIO.readFile (reactDir </> "package.json")
+              pkgJson `shouldSatisfy` T.isInfixOf "\"@inertiajs/react\""
+              pkgJson `shouldSatisfy` T.isInfixOf "\"react\""
+              pkgJson `shouldSatisfy` T.isInfixOf "\"tsc --noEmit\""
+              pkgJson `shouldSatisfy` (not . T.isInfixOf "@inertiajs/vue3")
+              tsCfg <- TIO.readFile (reactDir </> "tsconfig.json")
+              tsCfg `shouldSatisfy` T.isInfixOf "\"resources/js/**/*.tsx\""
+              tsCfg `shouldSatisfy` T.isInfixOf "\"jsx\": \"react-jsx\""
+              cfgHs <- TIO.readFile (reactDir </> "app/Config.hs")
+              cfgHs `shouldSatisfy` T.isInfixOf "viteEntry = \"resources/js/app.tsx\""
+              rootHs <- TIO.readFile (reactDir </> "app/Views/InertiaRoot.hs")
+              rootHs `shouldSatisfy` T.isInfixOf "/@react-refresh"
+              editTsx <- TIO.readFile (reactDir </> "resources/js/pages/Posts/Edit.tsx")
+              editTsx `shouldSatisfy` T.isInfixOf "usePatchForm"
+              editTsx `shouldSatisfy` (not . T.isInfixOf "dangerouslySetInnerHTML")
+              let badFeDir = tmpDir </> "angular-blog"
+              (rcBadFe, _, _) <-
+                readProcessWithExitCode cliBin ["new", badFeDir, "--frontend", "angular"] ""
+              rcBadFe `shouldBe` ExitFailure 2

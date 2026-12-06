@@ -1,5 +1,9 @@
 # Revision history for haskavel-driver-s3
 
+## 0.2.0.0 -- 2026-12-06
+
+* Aligned with the `0.2.0.0` lockstep release train and updated `s3DriverVersion` to `haskavel-driver-s3/0.2.0.0`.
+
 ## 0.1.0.0 -- 2026-12-06
 
 * Initial public-beta release of `haskavel-driver-s3` (1 exposed module: `Haskavel.Driver.S3`).

@@ -1,5 +1,9 @@
 # Revision history for haskavel-inertia
 
+## 0.2.0.0 -- 2026-12-06
+
+* Aligned with the `0.2.0.0` lockstep release train; verified zero server protocol changes required to serve the new React 19 + `@inertiajs/react` starter.
+
 ## 0.1.0.0 -- 2026-12-06
 
 * Initial public-beta release of `haskavel-inertia` (2 exposed modules: `Haskavel.Inertia`, `Haskavel.Inertia.Protocol`).

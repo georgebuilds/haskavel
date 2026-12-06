@@ -31,6 +31,7 @@ const tutorial: DefaultTheme.SidebarItem = {
     { text: '5. File uploads and local storage', link: '/tutorial/05-uploads-and-storage' },
     { text: '6. Typed mail and dev capture', link: '/tutorial/06-typed-mail-and-capture' },
     { text: '7. Testing and verification', link: '/tutorial/07-testing-and-verification' },
+    { text: 'React 19 tutorial variant', link: '/tutorial/react-variant' },
   ],
 }
 
@@ -74,6 +75,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
     { text: 'Operator diagnostics', link: '/guide/operator-diagnostics' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
+    { text: 'React 19 and Inertia v3', link: '/guide/react-inertia' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Upgrading and dependency pins', link: '/guide/upgrading' },
     { text: 'Public distribution and packaging', link: '/guide/public-distribution' },

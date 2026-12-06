@@ -48,6 +48,12 @@ npm ci && npm run typecheck && npm run build
 
 If `contract:generate --check --json` reports drift after a contract type update, regenerate the TypeScript files with `haskavel contract:generate`, commit the updated `resources/js/generated/` files, and re-run `npm run typecheck && npm run build`.
 
+### Upgrading from `0.1.0.0` to `0.2.0.0`
+
+- Update internal `haskavel-*` bounds in your application `.cabal` file from `>= 0.1 && < 0.2` to `>= 0.2 && < 0.3` and update `tag: v0.2.0.0` in standalone `cabal.project` files.
+- If your code constructs `NewOptions` or `NewProjectResult` from `Haskavel.Cli.New`, set the new `newFrontend :: FrontendPreset` (`FrontendVue` or `FrontendReact`) and `resFrontend :: FrontendPreset` fields.
+- Existing `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-driver-s3`, and `haskavel-driver-smtp` application code compiles unchanged on `0.2.0.0`.
+
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
 
 When bumping `index-state` in the framework workspace (or in an application that enables the optional `cabal.project.drivers` overlay), both `cabal.project.freeze` and `cabal.project.drivers.freeze` MUST stay at 100% shared version parity (`0` mismatches across all `{{ pins.defaultFreezeCount }}` shared packages) and keep cloud/SMTP/copyleft packages out of the default plan.

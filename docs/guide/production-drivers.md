@@ -36,10 +36,19 @@ python3 scripts/audit-plan.py \
   --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 ```
 
-`scripts/audit-plan.py` enforces two independent guarantees:
+`scripts/audit-plan.py` enforces three independent guarantees:
 
-1. The default plan (`dist-newstyle/cache/plan.json`) contains zero cloud SDKs, zero `smtp-mail` or `mime-mail` packages, zero `haskavel-driver-*` packages, and zero non-permissive licenses.
-2. Every Hackage constraint shared between `cabal.project.freeze` and `cabal.project.drivers.freeze` pins the exact same version (`0` drift).
+1. The default plan (`dist-newstyle/cache/plan.json`) contains zero cloud SDKs, zero `smtp-mail` or `mime-mail` packages, zero HTTP/TLS/JOSE/WebSocket network clients (`http-client`, `tls`, `connection`, `jose`, `websockets`), zero `haskavel-driver-*` packages, and zero non-permissive licenses.
+2. Neither the default plan nor `cabal.project.drivers` pulls in browser WASM / Miso packages (`miso`, `jsaddle`, `ghc-experimental`).
+3. Every Hackage constraint shared between `cabal.project.freeze` and `cabal.project.drivers.freeze` pins the exact same version (`0` drift).
+
+### Pinned drivers TLS stack policy (`0.2.0.0`)
+
+Because `minio-hs == 1.7.0` and vendored `smtp-mail == 0.3.0.0` depend on `connection == 0.3.1`, `cabal.project.drivers.freeze` currently pins `tls == 1.6.0`, `cryptonite == 0.30`, and `http-client-tls == 0.3.6.1`. The `0.2.0.0` series keeps this verified drivers TLS stack and enforces strict verification rules across every optional TLS driver:
+
+- Never override `onServerCertificate` to skip certificate or hostname verification (`0` overrides allowed in driver source).
+- Every optional TLS driver must verify positive CA trust, untrusted-CA rejection, and hostname-mismatch rejection against a live TLS endpoint.
+- Migrating the drivers overlay from `connection` / `tls-1.6.0` to `crypton-connection` / `tls >= 2.1` is tracked as a dedicated upstream driver upgrade.
 
 ## Runtime selection and fail-fast behavior
 

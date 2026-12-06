@@ -270,7 +270,7 @@ def validate_manifest(
 
         if lang == "haskell":
             hs_count += 1
-        elif lang in {"ts", "vue"}:
+        elif lang in {"ts", "vue", "tsx"}:
             fe_count += 1
         else:
             errors.append(f"{sid}: unsupported language {lang!r}")
@@ -383,15 +383,23 @@ def compile_frontend_snippets(
     extracted: dict[str, ExtractedSnippet],
     mutation: tuple[str, str] | None = None,
 ) -> tuple[bool, str, float]:
-    fe_entries = [e for e in entries if e["language"] in {"ts", "vue"}]
-    if not fe_entries:
+    vue_ts_entries = [e for e in entries if e["language"] in {"ts", "vue"}]
+    tsx_entries = [e for e in entries if e["language"] == "tsx"]
+    if not vue_ts_entries and not tsx_entries:
         return True, "", 0.0
 
     vue_tsc = repo_root / "starter" / "node_modules" / ".bin" / "vue-tsc"
-    if not vue_tsc.is_file():
+    tsc_bin = repo_root / "starter" / "node_modules" / ".bin" / "tsc"
+    if vue_ts_entries and not vue_tsc.is_file():
         return (
             False,
             f"Missing starter vue-tsc binary at {vue_tsc}. Run `npm --prefix starter ci` first.",
+            0.0,
+        )
+    if tsx_entries and not tsc_bin.is_file():
+        return (
+            False,
+            f"Missing starter tsc binary at {tsc_bin}. Run `npm --prefix starter ci` first.",
             0.0,
         )
 
@@ -400,56 +408,121 @@ def compile_frontend_snippets(
     shutil.rmtree(tmp_root, ignore_errors=True)
     docs_pages_dir = tmp_root / "pages" / "Docs"
     docs_pages_dir.mkdir(parents=True, exist_ok=True)
+    docs_tsx_dir = tmp_root / "pages" / "DocsTsx"
+    docs_tsx_dir.mkdir(parents=True, exist_ok=True)
+
+    outputs: list[str] = []
+    ok = True
 
     try:
-        for entry in fe_entries:
-            sid = entry["id"]
-            lang = entry["language"]
-            wrapper_rel = entry["wrapper"]
-            wrapper_text = (repo_root / wrapper_rel).read_text(encoding="utf-8")
-            body = extracted[sid].body
-            if mutation is not None and mutation[0] == sid:
-                if lang == "vue" and "</script>" in body:
-                    body = body.replace("</script>", mutation[1] + "\n</script>", 1)
-                else:
-                    body = body + "\n" + mutation[1]
-            rendered = splice_wrapper(wrapper_text, body, wrapper_rel)
-            ext = "vue" if lang == "vue" else "ts"
-            (docs_pages_dir / f"{sid}.{ext}").write_text(rendered + "\n", encoding="utf-8")
+        if vue_ts_entries:
+            for entry in vue_ts_entries:
+                sid = entry["id"]
+                lang = entry["language"]
+                wrapper_rel = entry["wrapper"]
+                wrapper_text = (repo_root / wrapper_rel).read_text(encoding="utf-8")
+                body = extracted[sid].body
+                if mutation is not None and mutation[0] == sid:
+                    if lang == "vue" and "</script>" in body:
+                        body = body.replace("</script>", mutation[1] + "\n</script>", 1)
+                    else:
+                        body = body + "\n" + mutation[1]
+                rendered = splice_wrapper(wrapper_text, body, wrapper_rel)
+                ext = "vue" if lang == "vue" else "ts"
+                (docs_pages_dir / f"{sid}.{ext}").write_text(rendered + "\n", encoding="utf-8")
 
-        tsconfig = {
-            "extends": "../../../starter/tsconfig.json",
-            "compilerOptions": {
-                "baseUrl": ".",
-                "rootDirs": [".", "../../../starter/resources/js"],
-                "paths": {
-                    "@/generated/scalars": ["../../../starter/resources/js/generated/scalars.ts"],
-                    "@/generated/types": ["../frontend/cookbook-types.ts"],
-                    "@/generated/routes": ["../frontend/cookbook-routes.ts"],
-                    "vue": ["../../../starter/node_modules/vue"],
-                    "@inertiajs/vue3": ["../../../starter/node_modules/@inertiajs/vue3"],
+            tsconfig = {
+                "extends": "../../../starter/tsconfig.json",
+                "compilerOptions": {
+                    "baseUrl": ".",
+                    "rootDirs": [".", "../../../starter/resources/js"],
+                    "paths": {
+                        "@/generated/scalars": ["../../../starter/resources/js/generated/scalars.ts"],
+                        "@/generated/patch": ["../../../starter/resources/js/generated/patch.ts"],
+                        "@/generated/types": ["../frontend/cookbook-types.ts"],
+                        "@/generated/routes": ["../frontend/cookbook-routes.ts"],
+                        "vue": ["../../../starter/node_modules/vue"],
+                        "@inertiajs/vue3": ["../../../starter/node_modules/@inertiajs/vue3"],
+                    },
+                    "typeRoots": ["../../../starter/node_modules/@types"],
                 },
-                "typeRoots": ["../../../starter/node_modules/@types"],
-            },
-            "include": [
-                "pages/Docs/**/*.ts",
-                "pages/Docs/**/*.vue",
-            ],
-            "exclude": [],
-        }
-        tsconfig_path = tmp_root / "tsconfig.snippets.json"
-        tsconfig_path.write_text(json.dumps(tsconfig, indent=2) + "\n", encoding="utf-8")
+                "include": [
+                    "pages/Docs/**/*.ts",
+                    "pages/Docs/**/*.vue",
+                ],
+                "exclude": [],
+            }
+            tsconfig_path = tmp_root / "tsconfig.snippets.json"
+            tsconfig_path.write_text(json.dumps(tsconfig, indent=2) + "\n", encoding="utf-8")
 
-        proc = subprocess.run(
-            [str(vue_tsc), "--noEmit", "-p", str(tsconfig_path)],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+            proc = subprocess.run(
+                [str(vue_tsc), "--noEmit", "-p", str(tsconfig_path)],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                ok = False
+            out_part = (proc.stdout + "\n" + proc.stderr).strip()
+            if out_part:
+                outputs.append(out_part)
+
+        if tsx_entries:
+            for entry in tsx_entries:
+                sid = entry["id"]
+                wrapper_rel = entry["wrapper"]
+                wrapper_text = (repo_root / wrapper_rel).read_text(encoding="utf-8")
+                body = extracted[sid].body
+                if mutation is not None and mutation[0] == sid:
+                    body = body + "\n" + mutation[1]
+                rendered = splice_wrapper(wrapper_text, body, wrapper_rel)
+                (docs_tsx_dir / f"{sid}.tsx").write_text(rendered + "\n", encoding="utf-8")
+
+            tsx_tsconfig = {
+                "compilerOptions": {
+                    "target": "ES2022",
+                    "module": "ESNext",
+                    "moduleResolution": "Bundler",
+                    "strict": True,
+                    "noUncheckedIndexedAccess": True,
+                    "exactOptionalPropertyTypes": True,
+                    "jsx": "react-jsx",
+                    "isolatedModules": True,
+                    "skipLibCheck": True,
+                    "noEmit": True,
+                    "baseUrl": ".",
+                    "paths": {
+                        "@/generated/scalars": ["../../../starter/resources/js/generated/scalars.ts"],
+                        "@/generated/patch": ["../../../starter/resources/js/generated/patch.ts"],
+                        "@/generated/types": ["../frontend/cookbook-types.ts"],
+                        "@/generated/routes": ["../frontend/cookbook-routes.ts"],
+                    },
+                },
+                "include": [
+                    "../frontend/react-inertia-snippet.d.ts",
+                    "pages/DocsTsx/**/*.tsx",
+                ],
+                "exclude": [],
+            }
+            tsx_tsconfig_path = tmp_root / "tsconfig.tsx-snippets.json"
+            tsx_tsconfig_path.write_text(json.dumps(tsx_tsconfig, indent=2) + "\n", encoding="utf-8")
+
+            proc_tsx = subprocess.run(
+                [str(tsc_bin), "--noEmit", "-p", str(tsx_tsconfig_path)],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc_tsx.returncode != 0:
+                ok = False
+            out_tsx = (proc_tsx.stdout + "\n" + proc_tsx.stderr).strip()
+            if out_tsx:
+                outputs.append(out_tsx)
+
         elapsed = round(time.monotonic() - started, 2)
-        output = (proc.stdout + "\n" + proc.stderr).strip()
-        return proc.returncode == 0, output, elapsed
+        return ok, "\n".join(outputs).strip(), elapsed
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
@@ -503,7 +576,7 @@ def main() -> int:
     all_errors = [*extract_errors, *manifest_errors]
 
     hs_ids = [e["id"] for e in entries if e["language"] == "haskell"]
-    fe_ids = [e["id"] for e in entries if e["language"] in {"ts", "vue"}]
+    fe_ids = [e["id"] for e in entries if e["language"] in {"ts", "vue", "tsx"}]
 
     report: dict[str, Any] = {
         "schemaVersion": 1,

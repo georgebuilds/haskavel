@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0.0] - 2026-12-06
+
+Opens the `0.2.0.0` lockstep release series across all six MIT-licensed framework packages (`haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, and `haskavel-driver-smtp`), hardens PVP and build-plan isolation checks, and adds first-class React 19 + TypeScript Inertia v3 project scaffolding.
+
+### Added
+
+- **React 19 + TypeScript Inertia v3 starter (`haskavel-cli`):** `haskavel new <dir> --frontend react` scaffolds a React 19 + `@inertiajs/react ^3.11.0` + Vite 6 + TypeScript application over the unchanged `haskavel-inertia` server adapter and generated `scalars.ts`, `patch.ts`, `types.ts`, and `routes.ts` contracts, including a `ViteDev`-only `/@react-refresh` preamble and a 1:1 `usePatchForm` hook over `diffNullableField` / `applyPatchField`. Vue 3 (`--frontend vue`) remains the byte-identical default.
+- **Constructor- and field-aware PVP verification (`scripts/check-pvp.py`):** Tracks constructor names, arities, and record fields for every exported `T (..)` type alongside module export lists, with `--selftest` probes verifying added constructors and fields without a major bump fail with `PVP_BREAKING_CHANGE`.
+- **Network-client and WASM plan isolation (`scripts/audit-plan.py`):** Rejects HTTP/TLS/JOSE/WebSocket clients (`http-client`, `http-client-tls`, `tls`, `connection`, `crypton-connection`, `jose`, `jwt`, `websockets`) in the default plan and WASM/Miso packages (`miso`, `jsaddle`, `ghc-experimental`) in both default and drivers plans, backed by `--selftest`.
+- **React Inertia documentation and verification:** Added `docs/guide/react-inertia.md`, `docs/tutorial/react-variant.md`, compiled TSX documentation snippet verification (`tsx-01-inertia-patch-form`), `scripts/verify-react-starter.sh`, and the additive `react-starter-check` CI job.
+
+### Changed
+
+- **Breaking (`haskavel-cli`):** Added `FrontendPreset` (`FrontendVue` | `FrontendReact`) and the `newFrontend` / `resFrontend` fields to exported `NewOptions` and `NewProjectResult` records in `Haskavel.Cli.New`, emitting `"frontend": "vue" | "react"` in `haskavel new --json`.
+- **Lockstep package series (`0.2.0.0`):** Aligned all six MIT framework packages, `starter/application.cabal`, `haskavel version`, driver version constants (`s3DriverVersion`, `smtpDriverVersion`), and `haskavel new` generated internal bounds (`>= 0.2 && < 0.3`, `tag: v0.2.0.0`).
+- **Drivers TLS stack policy (`docs/guide/production-drivers.md`):** Documented the pinned `tls-1.6.0` / `connection-0.3.1` drivers freeze constraint and the zero-`onServerCertificate`-override verification rule for optional TLS drivers.
+
 ## [0.1.0.0] - 2026-12-06
 
 Initial public-beta baseline release covering all six MIT-licensed framework libraries (`haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, and `haskavel-driver-smtp`) and the reference starter application.

@@ -64,7 +64,7 @@ Every pull request runs `scripts/check-pvp.py` against all six framework package
 python3 scripts/check-pvp.py --json-out /tmp/pvp-report.json
 ```
 
-The checker verifies complete Hackage `.cabal` metadata (`homepage`, `bug-reports`, `tested-with: GHC == {{ pins.ghc }}`, `extra-doc-files: CHANGELOG.md`, `source-repository head` with `subdir:`, and byte-identical `LICENSE` files), validates strict PVP lower and upper bounds against `cabal.project.freeze` and `cabal.project.drivers.freeze`, compares all 63 exposed module export lists against `docs/reference/pvp-manifest.json`, runs `cabal check` with zero warnings across all seven workspace packages, and builds clean `cabal sdist` tarballs in a temporary directory.
+The checker verifies complete Hackage `.cabal` metadata (`homepage`, `bug-reports`, `tested-with: GHC == {{ pins.ghc }}`, `extra-doc-files: CHANGELOG.md`, `source-repository head` with `subdir:`, and byte-identical `LICENSE` files), validates strict PVP lower and upper bounds against `cabal.project.freeze` and `cabal.project.drivers.freeze`, compares all exposed module export lists plus constructor and record-field shapes for every exported `T (..)` type against `docs/reference/pvp-manifest.json` (verified with `python3 scripts/check-pvp.py --selftest`), runs `cabal check` with zero warnings across all seven workspace packages, and builds clean `cabal sdist` tarballs in a temporary directory.
 
 When intentionally updating the public API surface after bumping the appropriate PVP version component, refresh the baseline manifest with:
 

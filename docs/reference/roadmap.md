@@ -87,13 +87,13 @@ Stage 4 locks compatibility promises, API documentation, public distribution gua
 | `4.3` | Feature matrix, conformance, and public distribution | **Shipped (`16 / 16` gates)**: sixteen client-independent Inertia v3 JSON conformance fixtures (`IC-01..IC-16`) executed by `Haskavel.InertiaConformanceSpec` over WAI without a browser or Node.js runtime (and bundled inside `haskavel-inertia` `sdist` tarballs), honest [Inertia v3 feature matrix](/reference/inertia-matrix) (Supported, Experimental, Unavailable) with automated `16/16` fixture bijection, [Public distribution and packaging](/guide/public-distribution), public Haddock label cleanup, and `scripts/verify-release-readiness.py` verifying settled naming, MIT licensing, Laravel trademark notices, zero leaked planning labels, 6-package `cabal check` + `cabal sdist` tarballs, and `vendor/smtp-mail-0.3.0.0/` isolation in CI. |
 | `4.4` | External pilot applications and Public Beta `v0.1` | **Shipped (`16 / 16` gates)**: two isolated external pilot applications (`pilot-issue-tracker` on SQLite + Inertia v3/Vue 3 and `pilot-ops-desk` on PostgreSQL 16 + Hamlet/HTMX + scheduler/cache/rate-limits/queue + non-root `10001:10001` container with `33.8 ms` `SIGTERM` drain) automated via `scripts/verify-pilots.sh`, `123.23s` clean-room authenticated CRUD onboarding benchmark (`OB-TIME` vs. `1800s` budget), five injected operator failure-diagnosis drills (`OD-01..OD-05`) automated via `scripts/operator-diagnosis-drill.sh`, `haskavel new` `SHUTDOWN_READINESS_GRACE_MS` template fix, [Operator diagnostics](/guide/operator-diagnostics), [Public Beta v0.1 readiness report](/reference/beta-readiness), additive CI `external-pilots-smoke` job, and graduation from Pre-1.0 Alpha to Public Beta `v0.1`. |
 
-## Stage 5: Demand-led expansion (Sketched)
+## Stage 5: Demand-led expansion (In progress · `0.2.0.0`)
 
-Stage 5 tracks optional ecosystem additions to build only when real applications need them.
+Stage 5 delivers optional ecosystem additions on the `0.2.0.0` lockstep release train without bloating the default package plan.
 
-| Square | Focus | Key sketched ideas |
+| Square | Focus | Status and capabilities |
 | --- | --- | --- |
-| `5.1` | React Inertia starter | React + TypeScript starter components, Vite bootstrap, and browser tests reusing the existing `haskavel-inertia` server adapter and generated contracts unchanged. |
+| `5.1` | React Inertia starter | **Shipped (`18 / 18` gates + `0.2.0.0` pre-step)**: `haskavel new --frontend react` (React 19 + `@inertiajs/react ^3.11.0` + Vite 6 + `ViteDev` `/@react-refresh` preamble + 1:1 `usePatchForm`), reusing `haskavel-inertia` and generated TypeScript contracts unchanged (`scripts/verify-react-starter.sh`, [React 19 and Inertia v3](/guide/react-inertia), [React tutorial variant](/tutorial/react-variant), compiled TSX doc snippet, additive `react-starter-check` CI). |
 | `5.2` | Redis/Valkey drivers | Optional Redis/Valkey packages for shared cache, sessions, and distributed rate limiting (the lightweight SQLite dev profile was pulled forward to Square `2.7`). |
 | `5.3` | Realtime, notifications, OAuth, and advanced Inertia | Authenticated broadcasting channels, multi-channel notifications, social login extensions, and advanced Inertia v3 features (deferred props, merging, history encryption, optional SSR). |
 | `5.4` | Durable workflows and Haskell-native frontends | Versioned replayable durable workflows and optional Miso or Reflex-DOM integration packages for teams sharing Haskell across server and browser. |

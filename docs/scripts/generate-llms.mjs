@@ -69,6 +69,12 @@ const SECTIONS = [
         description:
           'Run unit, SQLite, rollback PostgreSQL, and isolated PostgreSQL suites alongside assertMaxQueries N+1 budgets, vue-tsc, contract:generate --check, migrate:check-drift, and skills:check.',
       },
+      {
+        rel: 'tutorial/react-variant.md',
+        title: 'React 19 tutorial variant',
+        description:
+          'Follow the seven-chapter Team Publishing Tutorial with React 19, @inertiajs/react, usePatchForm, and tsc --noEmit via haskavel new --frontend react.',
+      },
     ],
   },
   {
@@ -252,6 +258,12 @@ const SECTIONS = [
         title: 'Frontend, Inertia, and views',
         description:
           'Inertia v3 protocol, Vite 6 dev and manifest asset loading, Vue 3 starter pages, and Hamlet + HTMX companion views.',
+      },
+      {
+        rel: 'guide/react-inertia.md',
+        title: 'React 19 and Inertia v3',
+        description:
+          'Scaffold and build a React 19 and TypeScript Inertia v3 application with haskavel new --frontend react, shared contracts, usePatchForm, and Vite 6 React Refresh.',
       },
       {
         rel: 'guide/cli-and-dev-workflow.md',
