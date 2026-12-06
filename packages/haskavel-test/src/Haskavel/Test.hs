@@ -7,6 +7,7 @@ module Haskavel.Test (
   module Haskavel.Test.Inertia,
   module Haskavel.Test.Jobs,
   module Haskavel.Test.Mail,
+  module Haskavel.Test.Observability,
   module Haskavel.Test.Security,
 ) where
 
@@ -18,4 +19,5 @@ import Haskavel.Test.Fakes
 import Haskavel.Test.Inertia
 import Haskavel.Test.Jobs
 import Haskavel.Test.Mail
+import Haskavel.Test.Observability
 import Haskavel.Test.Security

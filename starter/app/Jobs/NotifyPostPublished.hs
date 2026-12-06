@@ -43,7 +43,11 @@ import Haskavel.Mail (
   mkMailRenderContext,
   renderMailableChecked,
  )
-import Haskavel.Services (LogLevel (..), logWithClock)
+import Haskavel.Services (
+  LogCorrelation (..),
+  LogLevel (..),
+  logWithCorrelation,
+ )
 import Mail.PostPublished (PostPublishedMail (..))
 import Models.Accounts (AccountRecord (..), loadAccountById)
 import Models.Publishing (loadDomainPost)
@@ -175,11 +179,16 @@ handleNotifyPostPublished ctx payload = do
                 mailMsg
           mailJobId <- either (liftIO . throwIO) pure enqRes
           liftIO $
-            logWithClock
+            logWithCorrelation
               env.clock
               env.logger
               LogInfo
-              ctx.jobCtxCorrelationId
+              LogCorrelation
+                { corrRequestId = ctx.jobCtxCorrelationId
+                , corrJobId = Just ctx.jobCtxId.unJobId
+                , corrTraceId = ctx.jobCtxTraceId
+                , corrSpanId = Nothing
+                }
               "job.notify_post_published.enqueued_mail"
               ( Map.fromList
                   [ ("correlationId", toJSONTextMaybe ctx.jobCtxCorrelationId)
@@ -196,11 +205,16 @@ handleNotifyPostPublished ctx payload = do
 logSkip :: AppEnv -> JobContext -> NotifyPostPublishedPayload -> Text -> AppM ()
 logSkip env ctx payload reason =
   liftIO $
-    logWithClock
+    logWithCorrelation
       env.clock
       env.logger
       LogInfo
-      ctx.jobCtxCorrelationId
+      LogCorrelation
+        { corrRequestId = ctx.jobCtxCorrelationId
+        , corrJobId = Just ctx.jobCtxId.unJobId
+        , corrTraceId = ctx.jobCtxTraceId
+        , corrSpanId = Nothing
+        }
       "job.notify_post_published.skipped"
       ( Map.fromList
           [ ("correlationId", toJSONTextMaybe ctx.jobCtxCorrelationId)

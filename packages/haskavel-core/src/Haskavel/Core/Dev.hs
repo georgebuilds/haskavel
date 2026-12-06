@@ -46,6 +46,7 @@ import Haskavel.Config (
   CacheDriverMode (..),
   ConfigFingerprint (..),
   CoreConfig (..),
+  ObservabilityConfig (..),
   PoolConfig (..),
   RateLimitConfig (..),
   RateLimitDriverMode (..),
@@ -72,6 +73,7 @@ import Haskavel.Data (transaction_)
 import Haskavel.Data.Migrations (defaultMigrationConfig, readSchemaFingerprint)
 import Haskavel.Data.SchemaCheck (modelWitness)
 import Haskavel.Data.Tx (TxM)
+import Haskavel.Observability (noopMetrics, noopTracer, structuredLogTracer)
 import Haskavel.RateLimit (newLocalMemoryRateLimiter, postgresRateLimiter)
 import Haskavel.Services (stderrJsonLogger, systemClock)
 import Haskavel.Web.Session (newInMemorySessionStore, postgresSessionStore)
@@ -290,6 +292,10 @@ devReload hooks = do
               _ -> newLocalMemoryRateLimiter systemClock
           shutdown <- newShutdownHandle
           let logger = stderrJsonLogger cfg.logLevel
+              tracer =
+                if cfg.observability.obsTracingEnabled
+                  then structuredLogTracer systemClock logger True
+                  else noopTracer
               reusedResources =
                 AppResources
                   { coreConfig = cfg
@@ -300,6 +306,8 @@ devReload hooks = do
                   , loginThrottle = throttle
                   , cache = cacheStore
                   , rateLimiter = rlStore
+                  , tracer = tracer
+                  , metrics = noopMetrics
                   , logger = logger
                   , shutdown = shutdown
                   , assetVersion = cfg.assetVersion

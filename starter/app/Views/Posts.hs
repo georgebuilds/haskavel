@@ -159,6 +159,8 @@ data StatusErrorViewModel = StatusErrorViewModel
   { statusCodeNum :: !Int
   , heading :: !Text
   , message :: !Text
+  , errorReference :: !(Maybe Text)
+  , debugDetail :: !(Maybe Text)
   , viteConfig :: !ViteConfig
   , viteManifest :: !(Maybe ViteManifest)
   }
@@ -371,6 +373,16 @@ statusErrorUrl vm renderFn =
   H.section H.! A.class_ "lh-card lh-status-error" H.! H.customAttribute "role" "alert" $ do
     H.h1 (toHtml vm.heading)
     H.p (toHtml vm.message)
+    case vm.errorReference of
+      Nothing -> pure ()
+      Just ref ->
+        H.p H.! A.class_ "lh-error-ref" $ do
+          "Error reference: "
+          H.code (toHtml ref)
+    case vm.debugDetail of
+      Nothing -> pure ()
+      Just detail ->
+        H.pre H.! A.class_ "lh-error-debug" $ toHtml detail
     H.a H.! A.class_ "lh-btn lh-btn-primary" H.! A.href (H.toValue (renderFn RouteHtmlPostsIndex [])) $
       "Back to all posts"
 

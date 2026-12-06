@@ -52,9 +52,7 @@ import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.Logger (runNoLoggingT)
 import Control.Monad.Reader (MonadReader, ReaderT (..), ask, asks, runReaderT)
-import Crypto.Random (getRandomBytes)
 import Data.Aeson (FromJSON, ToJSON, encode, object, (.=))
-import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
 import Data.Int (Int64)
@@ -97,6 +95,7 @@ import Haskavel.Config (
   ConfigFingerprint,
   CoreConfig (..),
   DbDialect (..),
+  ObservabilityConfig (..),
   PoolConfig (..),
   RateLimitConfig (..),
   RateLimitDriverMode (..),
@@ -115,6 +114,17 @@ import Haskavel.Core.Lifecycle (
  )
 import Haskavel.Data.Sqlite (createConfiguredSqlitePool, ensureSqliteDatabaseFile)
 import Haskavel.Extension (acquireExtensions, validateExtensionConfigs)
+import Haskavel.Observability (
+  MetricsSink,
+  SpanContext (..),
+  Tracer,
+  newRootSpanContext,
+  noopMetrics,
+  noopTracer,
+  parseTraceparent,
+  sanitizeOrMintRequestId,
+  structuredLogTracer,
+ )
 import Haskavel.RateLimit (
   RateLimiter,
   newLocalMemoryRateLimiter,
@@ -210,6 +220,8 @@ data AppResources = AppResources
   , loginThrottle :: !LoginThrottle
   , cache :: !CacheStore
   , rateLimiter :: !RateLimiter
+  , tracer :: !Tracer
+  , metrics :: !MetricsSink
   , logger :: !Logger
   , shutdown :: !ShutdownHandle
   , assetVersion :: !Text
@@ -230,6 +242,8 @@ data AppEnv = AppEnv
   , loginThrottle :: !LoginThrottle
   , cache :: !CacheStore
   , rateLimiter :: !RateLimiter
+  , tracer :: !Tracer
+  , metrics :: !MetricsSink
   , principalLoader :: !PrincipalLoader
   , shutdown :: !ShutdownHandle
   , assetVersion :: !Text
@@ -237,6 +251,8 @@ data AppEnv = AppEnv
 
 data RequestContext = RequestContext
   { requestId :: !Text
+  , traceId :: !Text
+  , spanId :: !Text
   , sessionHandle :: !SessionHandle
   , csrfToken :: !Text
   , requestDeadline :: !UTCTime
@@ -472,7 +488,11 @@ mkRequestContextWith resolveSessionFn env req = do
       Just acctId -> do
         mLoaded <- env.principalLoader acctId
         pure (fmap (\p -> p {principalSessionId = Just activeState.activeSessionId.unSessionId}) mLoaded)
-  reqId <- resolveRequestId req
+  reqId <- sanitizeOrMintRequestId req
+  spanCtx <-
+    case lookup "traceparent" (Wai.requestHeaders req) >>= parseTraceparent . TE.decodeUtf8Lenient of
+      Just activeSpan -> pure activeSpan
+      Nothing -> newRootSpanContext True
   now <- env.clock.nowUtc
   let hdrs = Wai.requestHeaders req
       deadline = addUTCTime env.config.server.requestTimeout now
@@ -481,6 +501,8 @@ mkRequestContextWith resolveSessionFn env req = do
   pure
     RequestContext
       { requestId = reqId
+      , traceId = spanCtx.traceId
+      , spanId = spanCtx.spanId
       , sessionHandle = sh
       , csrfToken = csrf
       , requestDeadline = deadline
@@ -491,17 +513,6 @@ mkRequestContextWith resolveSessionFn env req = do
       , isHtmxRequest = isHtmx
       , rawRequest = req
       }
-  where
-    resolveRequestId r =
-      case lookup "X-Request-Id" (Wai.requestHeaders r) of
-        Just raw ->
-          let txt = T.strip (TE.decodeUtf8Lenient raw)
-           in if T.null txt then generateRequestId else pure txt
-        Nothing -> generateRequestId
-
-    generateRequestId = do
-      bytes <- getRandomBytes 16 :: IO ByteString
-      pure (TE.decodeUtf8Lenient (convertToBase Base16 bytes))
 
 -- | Acquire long-lived core process resources and register LIFO cleanups on ResourceScope.
 acquireCoreResources :: ResourceScope -> CoreConfig -> IO AppResources
@@ -593,6 +604,11 @@ acquireCoreResources scope cfg = do
       "core.shutdown-handle"
       newShutdownHandle
       requestShutdown
+  let tracer =
+        if cfg.observability.obsTracingEnabled
+          then structuredLogTracer systemClock logger True
+          else noopTracer
+      metrics = noopMetrics
   pure
     AppResources
       { coreConfig = cfg
@@ -603,6 +619,8 @@ acquireCoreResources scope cfg = do
       , loginThrottle = throttle
       , cache = cacheStore
       , rateLimiter = rlStore
+      , tracer = tracer
+      , metrics = metrics
       , logger = logger
       , shutdown = shutdown
       , assetVersion = cfg.assetVersion

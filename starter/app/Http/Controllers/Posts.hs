@@ -1013,6 +1013,8 @@ htmlForbiddenResponse isHtmx viewRt cookieHdrs msg =
           { statusCodeNum = 403
           , heading = "403 Forbidden"
           , message = msg
+          , errorReference = Nothing
+          , debugDetail = Nothing
           , viteConfig = viewRt.viteConfig
           , viteManifest = viewRt.viteManifest
           }

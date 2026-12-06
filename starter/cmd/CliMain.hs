@@ -3,6 +3,7 @@ module Main (main) where
 import Application (
   acquireStarterWorkerAppEnv,
   allStarterEntityDefs,
+  healthRoutesMeta,
   starterAppMounts,
   starterExtensionList,
   starterExtensions,
@@ -186,7 +187,7 @@ main = do
           , sccRegistry = starterScheduleRegistry
           }
       builtIns =
-        [ routeListCommand allRoutes allMounts
+        [ routeListCommand (healthRoutesMeta <> allRoutes) allMounts
         , contractGenerateCommand genCfg
         ]
           <> migrationCommands migCliCfg

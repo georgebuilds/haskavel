@@ -69,6 +69,7 @@ import Haskavel.Config (
   defaultAuthConfig,
   defaultCacheConfig,
   defaultMailConfig,
+  defaultObservabilityConfig,
   defaultQueueConfig,
   defaultRateLimitConfig,
   defaultScheduleConfig,
@@ -82,6 +83,7 @@ import Haskavel.Core.App (
   throttleConfigFromCore,
  )
 import Haskavel.Core.Lifecycle (newShutdownHandle)
+import Haskavel.Observability (noopMetrics, noopTracer)
 import Haskavel.RateLimit (newLocalMemoryRateLimiter)
 import Haskavel.Services (
   Clock (..),
@@ -348,6 +350,7 @@ defaultTestCoreConfig =
     , cache = defaultCacheConfig Test
     , rateLimit = defaultRateLimitConfig Test
     , allowLocalStateInProduction = False
+    , observability = defaultObservabilityConfig Test "Haskavel Test"
     }
 
 testPasswordHasher :: IO PasswordHasher
@@ -425,6 +428,8 @@ mkTestAppEnv = do
           , loginThrottle = throttle
           , cache = cacheStore
           , rateLimiter = rlStore
+          , tracer = noopTracer
+          , metrics = noopMetrics
           , principalLoader = const (pure Nothing)
           , shutdown = shutdown
           , assetVersion = cfg.assetVersion

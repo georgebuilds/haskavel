@@ -26,6 +26,7 @@ const REQUIRED_PAGES = [
   'guide/queues-and-jobs.html',
   'guide/scheduling-cache-and-rate-limits.html',
   'guide/production-drivers.html',
+  'guide/observability-and-health.html',
   'guide/frontend-and-views.html',
   'guide/cli-and-dev-workflow.html',
   'guide/stage-0-walkthrough.html',
@@ -82,6 +83,9 @@ const REQUIRED_SEARCH_TERMS = [
   'UploadPolicy',
   'newS3Storage',
   'newSmtpMailer',
+  'parseTraceparent',
+  'ErrorReferenceId',
+  'readyzWaiApp',
 ]
 
 function walkHtml(dir, out = []) {

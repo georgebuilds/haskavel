@@ -43,6 +43,7 @@ library
     Haskavel.Test.Inertia
     Haskavel.Test.Jobs
     Haskavel.Test.Mail
+    Haskavel.Test.Observability
     Haskavel.Test.Security
   other-modules:
     Haskavel.Test.Fakes

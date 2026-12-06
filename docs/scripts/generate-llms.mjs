@@ -230,6 +230,12 @@ const SECTIONS = [
           'Opt-in MIT streaming S3/MinIO storage (haskavel-driver-s3) and STARTTLS/TLS SMTP mail delivery (haskavel-driver-smtp) isolated in cabal.project.drivers, with fail-fast runtime guards, audit-plan.py parity, and storage:s3-*/mail:smtp-* CLI probes.',
       },
       {
+        rel: 'guide/observability-and-health.md',
+        title: 'Observability and health probes',
+        description:
+          'Correlated 7-field JSON logging across HTTP and background workers, strict W3C traceparent parsing, vendor-neutral Tracer and MetricsSink hooks, redacted HTTP 500 ErrorReferenceId responses, /healthz and /readyz probes with shutdown bypass, and Haskavel.Test.Observability.',
+      },
+      {
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:

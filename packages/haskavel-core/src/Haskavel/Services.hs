@@ -9,10 +9,14 @@ module Haskavel.Services (
 
   -- * Structured Logger
   LogLevel (..),
+  LogCorrelation (..),
+  emptyLogCorrelation,
   LogEntry (..),
+  encodeLogEntryJson,
   Logger (..),
   stderrJsonLogger,
   noopLogger,
+  logWithCorrelation,
   logWithLevel,
   logWithClock,
   logDebug,
@@ -111,11 +115,33 @@ logLevelText level =
     LogWarn -> "warn"
     LogError -> "error"
 
+{- | Cross-boundary correlation fields carried as plain text values.
+Keeping corrJobId as Text preserves Haskavel.Services strictly at Layer 0.
+-}
+data LogCorrelation = LogCorrelation
+  { corrRequestId :: !(Maybe Text)
+  , corrJobId :: !(Maybe Text)
+  , corrTraceId :: !(Maybe Text)
+  , corrSpanId :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show)
+
+emptyLogCorrelation :: LogCorrelation
+emptyLogCorrelation =
+  LogCorrelation
+    { corrRequestId = Nothing
+    , corrJobId = Nothing
+    , corrTraceId = Nothing
+    , corrSpanId = Nothing
+    }
+
 data LogEntry = LogEntry
   { logTimestamp :: !UTCTime
   , logLevel :: !LogLevel
   , logMessage :: !Text
   , logRequestId :: !(Maybe Text)
+  , logJobId :: !(Maybe Text)
+  , logTraceId :: !(Maybe Text)
   , logFields :: !(Map Text Value)
   }
   deriving stock (Eq, Show)
@@ -125,21 +151,26 @@ data Logger = Logger
   , writeLog :: LogEntry -> IO ()
   }
 
+encodeLogEntryJson :: LogEntry -> LazyByteString
+encodeLogEntryJson entry =
+  Aeson.encode $
+    Aeson.object
+      [ "fields" .= entry.logFields
+      , "jobId" .= entry.logJobId
+      , "level" .= logLevelText entry.logLevel
+      , "message" .= entry.logMessage
+      , "requestId" .= entry.logRequestId
+      , "timestamp" .= entry.logTimestamp
+      , "traceId" .= entry.logTraceId
+      ]
+
 stderrJsonLogger :: LogLevel -> Logger
 stderrJsonLogger minLevel =
   Logger
     { minLogLevel = minLevel
     , writeLog = \entry ->
         when (entry.logLevel >= minLevel) $ do
-          let payload =
-                Aeson.object
-                  [ "fields" .= entry.logFields
-                  , "level" .= logLevelText entry.logLevel
-                  , "message" .= entry.logMessage
-                  , "requestId" .= entry.logRequestId
-                  , "timestamp" .= entry.logTimestamp
-                  ]
-          BL8.hPutStrLn stderr (Aeson.encode payload)
+          BL8.hPutStrLn stderr (encodeLogEntryJson entry)
           hFlush stderr
     }
 
@@ -150,18 +181,38 @@ noopLogger =
     , writeLog = \_ -> pure ()
     }
 
-logWithClock :: Clock -> Logger -> LogLevel -> Maybe Text -> Text -> Map Text Value -> IO ()
-logWithClock clock logger level reqId msg fields =
+{- | Correlated structured log helper consumed by HTTP middleware, workers, and scheduler.
+When @corrSpanId@ is @Just sid@ and @"spanId"@ is not already in @fields@, inserts @("spanId", toJSON sid)@.
+-}
+logWithCorrelation ::
+  Clock ->
+  Logger ->
+  LogLevel ->
+  LogCorrelation ->
+  Text ->
+  Map Text Value ->
+  IO ()
+logWithCorrelation clock logger level corr msg fields =
   when (level >= logger.minLogLevel) $ do
     now <- clock.nowUtc
+    let enrichedFields =
+          case corr.corrSpanId of
+            Nothing -> fields
+            Just sid -> Map.insertWith (\_new old -> old) "spanId" (Aeson.toJSON sid) fields
     logger.writeLog
       LogEntry
         { logTimestamp = now
         , logLevel = level
         , logMessage = msg
-        , logRequestId = reqId
-        , logFields = fields
+        , logRequestId = corr.corrRequestId
+        , logJobId = corr.corrJobId
+        , logTraceId = corr.corrTraceId
+        , logFields = enrichedFields
         }
+
+logWithClock :: Clock -> Logger -> LogLevel -> Maybe Text -> Text -> Map Text Value -> IO ()
+logWithClock clock logger level reqId =
+  logWithCorrelation clock logger level (emptyLogCorrelation {corrRequestId = reqId})
 
 logWithLevel :: Logger -> LogLevel -> Maybe Text -> Text -> Map Text Value -> IO ()
 logWithLevel = logWithClock systemClock

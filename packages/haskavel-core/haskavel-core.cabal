@@ -61,6 +61,7 @@ library
     Haskavel.Jobs.Types
     Haskavel.Jobs.Worker
     Haskavel.Mail
+    Haskavel.Observability
     Haskavel.Prelude
     Haskavel.RateLimit
     Haskavel.Routing
@@ -136,6 +137,7 @@ test-suite haskavel-core-test
     Haskavel.JobsSpec
     Haskavel.LifecycleSpec
     Haskavel.MailSpec
+    Haskavel.ObservabilitySpec
     Haskavel.PolicySpec
     Haskavel.PreludeCompatSpec
     Haskavel.QualifiedImportsSpec
