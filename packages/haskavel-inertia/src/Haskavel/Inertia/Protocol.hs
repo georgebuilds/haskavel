@@ -27,6 +27,13 @@ module Haskavel.Inertia.Protocol (
   sharedAuthFromPrincipal,
   sharedPropsToObject,
 
+  -- * Inertia 3.11 liveProps wire builders
+  LiveListenerSpec (..),
+  LivePropSpec (..),
+  liveProp,
+  livePropWithThrottle,
+  withLivePropsEnvelope,
+
   -- * Protocol helpers
   isInertiaRequest,
   isAssetVersionMismatch,
@@ -49,12 +56,14 @@ import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Haskavel.Auth (Principal (..), isAuthenticated)
+import Haskavel.Broadcast (Channel (..))
 import Network.HTTP.Types (
   Header,
   HeaderName,
@@ -288,6 +297,63 @@ buildPageEnvelope compName mergedProps urlTxt versionTxt =
     , "clearHistory" .= False
     , "encryptHistory" .= False
     ]
+
+-- | One channel + event-name subscription pair inside an Inertia 3.11 @liveProps@ entry.
+data LiveListenerSpec = LiveListenerSpec
+  { liveChannel :: !Channel
+  , liveEvents :: ![Text]
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON LiveListenerSpec where
+  toJSON spec =
+    object
+      [ "channel" .= spec.liveChannel
+      , "events" .= spec.liveEvents
+      ]
+
+-- | Wire specification for a single prop key inside Inertia 3.11 @liveProps@.
+data LivePropSpec = LivePropSpec
+  { liveListeners :: ![LiveListenerSpec]
+  , liveThrottleMs :: !(Maybe Int)
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON LivePropSpec where
+  toJSON spec =
+    object $
+      ("listeners" .= spec.liveListeners)
+        : ["throttle" .= ms | Just ms <- [spec.liveThrottleMs]]
+
+-- | Convenience builder for a live prop subscribed to one channel and list of events.
+liveProp :: Channel -> [Text] -> LivePropSpec
+liveProp ch events =
+  LivePropSpec
+    { liveListeners = [LiveListenerSpec {liveChannel = ch, liveEvents = events}]
+    , liveThrottleMs = Nothing
+    }
+
+-- | Builder for a live prop with an explicit client refresh throttle in milliseconds.
+livePropWithThrottle :: Int -> [LiveListenerSpec] -> LivePropSpec
+livePropWithThrottle ms listeners =
+  LivePropSpec
+    { liveListeners = listeners
+    , liveThrottleMs = Just (max 0 ms)
+    }
+
+{- | Attaches @\@inertiajs/core 3.11.0@ @liveProps@ metadata onto a page envelope
+when the map is non-empty, leaving envelopes without live props unchanged.
+-}
+withLivePropsEnvelope :: Map Text LivePropSpec -> Value -> Value
+withLivePropsEnvelope liveMap envelope
+  | Map.null liveMap = envelope
+  | otherwise =
+      case envelope of
+        Object obj ->
+          let liveObj =
+                KM.fromList [(Key.fromText k, toJSON v) | (k, v) <- Map.toList liveMap]
+           in Object (KM.insert "liveProps" (Object liveObj) obj)
+        other -> other
 
 {- | Minimal framework-agnostic HTML5 root document rendered directly with bytestring
 without any template engine or frontend framework dependency.

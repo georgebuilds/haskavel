@@ -33,7 +33,7 @@ import Control.Exception (
  )
 import Control.Monad (void)
 import Control.Monad.Reader (ReaderT (..), runReaderT)
-import Data.IORef (atomicModifyIORef')
+import Data.IORef (atomicModifyIORef', readIORef, writeIORef)
 import Data.Pool (Pool)
 import Data.String (fromString)
 import Data.Text (Text)
@@ -85,6 +85,7 @@ withSavepoint label inner = TxM . ReaderT $ \env ->
     Left badLabel -> throwIO badLabel
     Right clean -> mask $ \restore -> do
       seqNum <- atomicModifyIORef' env.savepointSeq (\n -> let !n' = n + 1 in (n', n'))
+      savedHooks <- readIORef env.postCommitHooks
       let spName = "sp_" <> T.pack (show seqNum) <> "_" <> clean
           qSave = "SAVEPOINT " <> spName
           qRel = "RELEASE SAVEPOINT " <> spName
@@ -95,10 +96,12 @@ withSavepoint label inner = TxM . ReaderT $ \env ->
         Left (ex :: SomeException)
           | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
           | otherwise ->
-              uninterruptibleMask_ (execSavepointStmt env qRb >> execSavepointStmt env qRel)
+              uninterruptibleMask_
+                (writeIORef env.postCommitHooks savedHooks >> execSavepointStmt env qRb >> execSavepointStmt env qRel)
                 >> throwIO ex
         Right (Left err) ->
-          uninterruptibleMask_ (execSavepointStmt env qRb >> execSavepointStmt env qRel)
+          uninterruptibleMask_
+            (writeIORef env.postCommitHooks savedHooks >> execSavepointStmt env qRb >> execSavepointStmt env qRel)
             >> pure (Left err)
         Right (Right val) ->
           execSavepointStmt env qRel >> pure (Right val)

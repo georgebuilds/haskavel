@@ -476,8 +476,8 @@ spec = describe "Onboarding Authenticated CRUD (Notes)" $ do
 
 
 def wire_notes_crud(app_dir: Path) -> None:
-    write_file(app_dir / "database" / "migrations" / "0010_create_notes.sql", NOTE_MIGRATION_PG)
-    write_file(app_dir / "database" / "migrations" / "sqlite" / "0010_create_notes.sql", NOTE_MIGRATION_SQLITE)
+    write_file(app_dir / "database" / "migrations" / "0100_create_notes.sql", NOTE_MIGRATION_PG)
+    write_file(app_dir / "database" / "migrations" / "sqlite" / "0100_create_notes.sql", NOTE_MIGRATION_SQLITE)
     write_file(app_dir / "app" / "Models" / "Note.hs", MODELS_NOTE_HS)
     write_file(app_dir / "app" / "Http" / "Requests" / "StoreNote.hs", REQUESTS_STORE_NOTE_HS)
     write_file(app_dir / "app" / "Http" / "Controllers" / "Notes.hs", CONTROLLERS_NOTES_HS)

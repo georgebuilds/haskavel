@@ -683,6 +683,7 @@ withRequestObservabilityMiddleware rt app req respond = do
           ]
   t0 <- rt.obsClock.monotonicNsec
   statusRef <- newIORef (Nothing :: Maybe Int)
+  isEventStreamRef <- newIORef False
   spanCtxRef <- newIORef (Nothing :: Maybe SpanContext)
   respondedRef <- newIORef False
   outcome <-
@@ -694,6 +695,10 @@ withRequestObservabilityMiddleware rt app req respond = do
             req' = rewriteObservabilityRequestHeaders shouldPropagateTrace reqId (Just spanCtx) req
             instrumentedRespond resp = do
               writeIORef statusRef (Just (statusCode (Wai.responseStatus resp)))
+              let ctVal = maybe "" id (lookup hContentType (Wai.responseHeaders resp))
+              writeIORef
+                isEventStreamRef
+                ("text/event-stream" `T.isInfixOf` T.toLower (TE.decodeUtf8Lenient ctVal))
               let resp' =
                     attachObservabilityResponseHeaders
                       rt.obsConfig.obsTracingEnabled
@@ -716,6 +721,7 @@ withRequestObservabilityMiddleware rt app req respond = do
   case outcome of
     Right rr -> do
       mCode <- readIORef statusRef
+      isSse <- readIORef isEventStreamRef
       let code = maybe 200 id mCode
           tags =
             Map.fromList
@@ -723,7 +729,9 @@ withRequestObservabilityMiddleware rt app req respond = do
               , ("status", T.pack (show code))
               ]
       rt.obsMetrics.recordMetric httpRequestsTotalMetric tags (MetricCounter 1)
-      rt.obsMetrics.recordMetric httpRequestDurationMsMetric tags (MetricDurationMs durMs)
+      if isSse
+        then pure ()
+        else rt.obsMetrics.recordMetric httpRequestDurationMsMetric tags (MetricDurationMs durMs)
       if rt.obsConfig.obsRequestLogs
         then
           logWithCorrelation
@@ -731,7 +739,7 @@ withRequestObservabilityMiddleware rt app req respond = do
             rt.obsLogger
             LogInfo
             corr
-            "http.request.completed"
+            (if isSse then "http.sse.completed" else "http.request.completed")
             ( Map.fromList
                 [ ("durationMs", toJSON durMs)
                 , ("method", toJSON methodTxt)

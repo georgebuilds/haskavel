@@ -253,12 +253,13 @@ def run_od_01(repo_root: Path, starter_cli: Path, pg_admin_url: str) -> dict[str
     try:
         cli_env = {"DB_CONNECTION": "postgres", "DATABASE_URL": pg_url, "APP_ENV": "test"}
 
-        # Baseline apply 0001..0009, then inject fault: drop 0009 tables and remove 0009 history row
+        # Baseline apply all starter migrations, then inject fault by rolling back 0007..0009
         # (simulates a new release image arriving before migrations have run).
+        expected_baseline = len(list((starter_dir / "database" / "migrations").glob("*.sql")))
         init_res = run_cmd([str(starter_cli), "migrate", "--json"], cwd=starter_dir, env=cli_env)
         init_json = parse_json_stdout(init_res, "OD-01 baseline migrate")
-        if init_json.get("appliedCount") != 9:
-            raise RuntimeError(f"OD-01 expected 9 baseline migrations, got {init_json}")
+        if init_json.get("appliedCount") != expected_baseline:
+            raise RuntimeError(f"OD-01 expected {expected_baseline} baseline migrations, got {init_json}")
 
         pg_exec_sql(
             pg_url,
@@ -273,8 +274,9 @@ def run_od_01(repo_root: Path, starter_cli: Path, pg_admin_url: str) -> dict[str
             run_cmd([str(starter_cli), "migrate:status", "--json"], cwd=starter_dir, env=cli_env),
             "OD-01 migrate:status (before)",
         )
-        if st_before["summary"]["pendingCount"] != 3 or st_before["summary"]["appliedCount"] != 6:
-            raise RuntimeError(f"OD-01 expected 6 applied / 3 pending before fix, got {st_before}")
+        expected_applied_before = expected_baseline - 3
+        if st_before["summary"]["pendingCount"] != 3 or st_before["summary"]["appliedCount"] != expected_applied_before:
+            raise RuntimeError(f"OD-01 expected {expected_applied_before} applied / 3 pending before fix, got {st_before}")
 
         drift_before_res = run_cmd(
             [str(starter_cli), "migrate:check-drift", "--json"],

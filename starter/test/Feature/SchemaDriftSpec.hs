@@ -55,7 +55,7 @@ kinds = map (\(k, t, c, _, _) -> (k, t, c))
 
 spec :: Spec
 spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
-  it "D-01: reports zero findings after 0001..0009 while ignoring framework-owned tables" $
+  it "D-01: reports zero findings after canonical migrations while ignoring framework-owned tables" $
     withMigratedSchema canonicalMigrationFiles $ \cfg -> do
       (rc, findings) <- cliDrift cfg
       rc `shouldBe` ExitSuccess
@@ -71,6 +71,7 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
                    , "scheduled_task_run"
                    , "app_cache_entry"
                    , "rate_limit_bucket"
+                   , "notification_record"
                    ]
       unignored <- checkSchemaDriftWith cfg allStarterEntityDefs []
       map (\f -> (f.kind, f.tableName)) unignored
@@ -79,6 +80,7 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
                    , ("UnmappedDatabaseTable", "auth_token")
                    , ("UnmappedDatabaseTable", "job_queue")
                    , ("UnmappedDatabaseTable", "login_attempt")
+                   , ("UnmappedDatabaseTable", "notification_record")
                    , ("UnmappedDatabaseTable", "rate_limit_bucket")
                    , ("UnmappedDatabaseTable", "scheduled_task_run")
                    , ("UnmappedDatabaseTable", "schema_migrations")

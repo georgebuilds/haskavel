@@ -72,6 +72,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Scheduling, cache, and rate limits', link: '/guide/scheduling-cache-and-rate-limits' },
     { text: 'Production drivers (S3 & SMTP)', link: '/guide/production-drivers' },
     { text: 'Redis and Valkey 8 drivers', link: '/guide/redis-valkey-drivers' },
+    { text: 'Realtime SSE and notifications', link: '/guide/realtime-and-notifications' },
     { text: 'Observability and health probes', link: '/guide/observability-and-health' },
     { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
     { text: 'Operator diagnostics', link: '/guide/operator-diagnostics' },

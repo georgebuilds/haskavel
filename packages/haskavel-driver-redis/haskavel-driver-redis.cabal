@@ -45,6 +45,7 @@ library
   hs-source-dirs:  src
   exposed-modules:
     Haskavel.Driver.Redis
+    Haskavel.Driver.Redis.Broadcast
     Haskavel.Driver.Redis.Cache
     Haskavel.Driver.Redis.Config
     Haskavel.Driver.Redis.Extension

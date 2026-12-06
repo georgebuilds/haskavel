@@ -3,15 +3,18 @@ module Main (main) where
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString.Lazy qualified as LBS
+import Data.Map.Strict qualified as Map
 import Data.Proxy (Proxy (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.Generics (Generic)
+import Haskavel.Broadcast (ChannelType (..), mkChannel)
 import Haskavel.Contract (HasContract (..), objectContract, reqField, textContract)
 import Haskavel.Inertia (
   InertiaGet,
+  LiveListenerSpec (..),
   Page (..),
   PageEntry (..),
   PageRegistryError (..),
@@ -27,6 +30,8 @@ import Haskavel.Inertia (
   inertiaVersionHeader,
   isAssetVersionMismatch,
   isInertiaRequest,
+  liveProp,
+  livePropWithThrottle,
   lookupPageContract,
   page,
   pageRegistryComponentNames,
@@ -34,6 +39,7 @@ import Haskavel.Inertia (
   pageRegistryPropsNames,
   registerPage,
   renderInertiaDocument,
+  withLivePropsEnvelope,
  )
 import Haskavel.InertiaConformanceSpec qualified as InertiaConformanceSpec
 import Haskavel.InertiaProtocolSpec qualified as InertiaProtocolSpec
@@ -165,3 +171,45 @@ legacySpec = describe "Haskavel.Inertia" $ do
       Left (DuplicatePageComponent "Pages/Home" "HomeProps" "HomeProps") -> pure ()
       other ->
         expectationFailure ("Expected DuplicatePageComponent on double registerPage, got: " <> show other)
+
+  it
+    "S5.3-03: emits @inertiajs/core 3.11.0 liveProps envelope metadata with listeners and optional throttle"
+    $ do
+      priv <- either (fail . T.unpack) pure (mkChannel PrivateChannel "posts.42")
+      pub <- either (fail . T.unpack) pure (mkChannel PublicChannel "announcements")
+      let baseEnv = buildPageEnvelope "Posts/Show" (object ["title" .= ("Hello" :: Text)]) "/posts/42" "v1"
+          liveMap =
+            Map.fromList
+              [ ("post", liveProp priv ["post.updated"])
+              , ("banner", livePropWithThrottle 500 [LiveListenerSpec pub ["banner.changed"]])
+              ]
+          enriched = withLivePropsEnvelope liveMap baseEnv
+      case enriched of
+        Object o ->
+          case KM.lookup "liveProps" o of
+            Just (Object lp) -> do
+              KM.lookup "post" lp
+                `shouldBe` Just
+                  ( object
+                      [ "listeners"
+                          .= [ object
+                                 [ "channel" .= object ["name" .= ("posts.42" :: Text), "type" .= ("private" :: Text)]
+                                 , "events" .= (["post.updated"] :: [Text])
+                                 ]
+                             ]
+                      ]
+                  )
+              KM.lookup "banner" lp
+                `shouldBe` Just
+                  ( object
+                      [ "listeners"
+                          .= [ object
+                                 [ "channel" .= object ["name" .= ("announcements" :: Text), "type" .= ("public" :: Text)]
+                                 , "events" .= (["banner.changed"] :: [Text])
+                                 ]
+                             ]
+                      , "throttle" .= (500 :: Int)
+                      ]
+                  )
+            other -> expectationFailure ("Expected liveProps object, got: " <> show other)
+        other -> expectationFailure ("Expected page envelope object, got: " <> show other)

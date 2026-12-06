@@ -242,6 +242,12 @@ const SECTIONS = [
           'Opt-in MIT Redis and Valkey 8 driver (haskavel-driver-redis) isolated in cabal.project.drivers (+with-redis) for shared cache, hash-backed sessions with CAS saveFlash and ZSET account index, atomic Lua fixed-window rate limits, rediss:// TLS validation, outage policies, readyzWaiAppWithProbes, dedicated Pub/Sub, and redis:status/redis:check CLI probes.',
       },
       {
+        rel: 'guide/realtime-and-notifications.md',
+        title: 'Realtime SSE channels and notifications',
+        description:
+          'Stream-safe multiplexed SSE public and private channels aligned with Inertia 3.11 liveProps, fail-closed async AppM authorization, private session revocation, PostgreSQL 16 LISTEN/NOTIFY reconnect and Valkey Pub/Sub adapter, plus atomic TxM multi-channel notifications in migration 0010.',
+      },
+      {
         rel: 'guide/observability-and-health.md',
         title: 'Observability and health probes',
         description:

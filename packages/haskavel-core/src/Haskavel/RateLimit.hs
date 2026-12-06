@@ -7,6 +7,8 @@ module Haskavel.RateLimit (
   principalOrIpRateLimitKey,
   defaultApiRateLimitRule,
   defaultWebRateLimitRule,
+  defaultBroadcastRateLimitRule,
+  isBroadcastStreamRequest,
   isRateLimitExemptRequest,
   defaultLocalRateLimitMaxEntries,
   newLocalMemoryRateLimiter,
@@ -146,6 +148,22 @@ defaultWebRateLimitRule cfg keyExtractor =
         case Wai.pathInfo req of
           ("api" : _) -> False
           _ -> True
+    , ruleKeyExtractor = keyExtractor
+    }
+
+-- | Returns True for GET /broadcasting/stream SSE endpoints (connect admission is rate-limited once; active stream frames never trigger post-admission counting).
+isBroadcastStreamRequest :: Wai.Request -> Bool
+isBroadcastStreamRequest req =
+  Wai.requestMethod req == methodGet && Wai.pathInfo req == ["broadcasting", "stream"]
+
+-- | Dedicated connect-admission rate-limit rule for SSE streams (never applied post-admission).
+defaultBroadcastRateLimitRule :: Int -> NominalDiffTime -> (Wai.Request -> IO Text) -> RateLimitRule
+defaultBroadcastRateLimitRule maxConnects windowSecs keyExtractor =
+  RateLimitRule
+    { ruleName = "broadcast"
+    , ruleMaxRequests = max 1 maxConnects
+    , ruleWindowSeconds = max 1 windowSecs
+    , ruleMatcher = isBroadcastStreamRequest
     , ruleKeyExtractor = keyExtractor
     }
 

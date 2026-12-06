@@ -488,21 +488,23 @@ spec = describe "Postgres Feature.OperationalChaosSpec (CH-01..CH-07)" $ do
           jB <- stdoutJson rB
           let appliedA = fromMaybe (-1) (jsonInt ["appliedCount"] jA)
               appliedB = fromMaybe (-1) (jsonInt ["appliedCount"] jB)
-          appliedA + appliedB `shouldBe` 9
-          (appliedA == 9 || appliedB == 9) `shouldBe` True
+              expectedCount = length canonicalMigrationFiles
+          appliedA + appliedB `shouldBe` expectedCount
+          (appliedA == expectedCount || appliedB == expectedCount) `shouldBe` True
           histCnt <- queryScalarInt baseMigCfg "SELECT count(*)::int FROM schema_migrations"
-          histCnt `shouldBe` 9
+          histCnt `shouldBe` expectedCount
           advisoryLockCount baseMigCfg >>= (`shouldBe` 0)
 
           -- Inject a deliberately failing transactional migration that attempts DDL before erroring
-          let badMigPath = dir </> "0010_ch01_failing_drill.sql"
+          let badMigPath = dir </> "9999_ch01_failing_drill.sql"
           writeFile
             badMigPath
             "CREATE TABLE ch01_partial_canary (id INT NOT NULL);\nSELECT 1 / 0;\n"
           rFail <- runStarterCli baseMigCfg migArgs
           rFail.exitCode `shouldSatisfy` (/= ExitSuccess)
           tableExists baseMigCfg "ch01_partial_canary" >>= (`shouldBe` False)
-          queryScalarInt baseMigCfg "SELECT count(*)::int FROM schema_migrations" >>= (`shouldBe` 9)
+          queryScalarInt baseMigCfg "SELECT count(*)::int FROM schema_migrations"
+            >>= (`shouldBe` expectedCount)
           advisoryLockCount baseMigCfg >>= (`shouldBe` 0)
 
           -- Remove broken migration, re-run migrate, and verify zero schema drift

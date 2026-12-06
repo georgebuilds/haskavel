@@ -182,6 +182,7 @@ frameworkOwnedTables =
   , "scheduled_task_run"
   , "app_cache_entry"
   , "rate_limit_bucket"
+  , "notification_record"
   ]
 
 tableOf :: EntityDef -> Text

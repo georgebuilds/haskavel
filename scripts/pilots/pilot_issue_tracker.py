@@ -2086,11 +2086,11 @@ spec = describe "Pilot A: External Issue Tracker (SQLite + Inertia v3 + Vue 3)" 
 
 def patch_pilot_a_wiring(pilot_dir: Path) -> None:
     """Wire the issue tracker modules into the scaffolded pilot-issue-tracker project."""
-    # 1. Migrations 0010 & 0011 (PG + SQLite)
-    write_file(pilot_dir / "database" / "migrations" / "0010_create_issues.sql", MIGRATION_0010_PG)
-    write_file(pilot_dir / "database" / "migrations" / "sqlite" / "0010_create_issues.sql", MIGRATION_0010_SQLITE)
-    write_file(pilot_dir / "database" / "migrations" / "0011_create_issue_attachments.sql", MIGRATION_0011_PG)
-    write_file(pilot_dir / "database" / "migrations" / "sqlite" / "0011_create_issue_attachments.sql", MIGRATION_0011_SQLITE)
+    # 1. Pilot migrations 0100 & 0101 (PG + SQLite)
+    write_file(pilot_dir / "database" / "migrations" / "0100_create_issues.sql", MIGRATION_0010_PG)
+    write_file(pilot_dir / "database" / "migrations" / "sqlite" / "0100_create_issues.sql", MIGRATION_0010_SQLITE)
+    write_file(pilot_dir / "database" / "migrations" / "0101_create_issue_attachments.sql", MIGRATION_0011_PG)
+    write_file(pilot_dir / "database" / "migrations" / "sqlite" / "0101_create_issue_attachments.sql", MIGRATION_0011_SQLITE)
 
     # 2. Domain, Models, Policies, Requests, Mail, Jobs, Controllers
     write_file(pilot_dir / "app" / "Domain" / "Issues.hs", DOMAIN_ISSUES_HS)
@@ -2490,10 +2490,11 @@ def run_pilot_a(
         )
 
         # 8. SQLite migrate, migrate:status, migrate:check-drift
+        expected_sqlite_migs = len(list((pilot_dir / "database" / "migrations" / "sqlite").glob("*.sql")))
         mig_res = run_cmd([str(cli_bin), "migrate", "--json"], cwd=pilot_dir)
         mig_json = parse_json_stdout(mig_res, "pilot-a migrate")
-        if mig_json.get("appliedCount") != 11:
-            raise RuntimeError(f"Expected 11 applied SQLite migrations, got: {mig_json}")
+        if mig_json.get("appliedCount") != expected_sqlite_migs:
+            raise RuntimeError(f"Expected {expected_sqlite_migs} applied SQLite migrations, got: {mig_json}")
 
         status_res = run_cmd([str(cli_bin), "migrate:status", "--json"], cwd=pilot_dir)
         status_json = parse_json_stdout(status_res, "pilot-a migrate:status")

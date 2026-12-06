@@ -45,6 +45,7 @@ library
   hs-source-dirs:  src
   exposed-modules:
     Haskavel.Test
+    Haskavel.Test.Broadcast
     Haskavel.Test.CompileFail
     Haskavel.Test.Contract
     Haskavel.Test.Database
@@ -52,6 +53,7 @@ library
     Haskavel.Test.Inertia
     Haskavel.Test.Jobs
     Haskavel.Test.Mail
+    Haskavel.Test.Notifications
     Haskavel.Test.Observability
     Haskavel.Test.Security
   other-modules:

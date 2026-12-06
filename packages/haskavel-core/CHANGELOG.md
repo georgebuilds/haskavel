@@ -4,6 +4,7 @@
 
 * Aligned with the `0.2.0.0` lockstep release train alongside constructor- and field-aware PVP verification.
 * Added external driver seams (`SharedExternal` in `CacheBackendScope`, `*External` constructors on `CacheDriverMode`, `RateLimitDriverMode`, and `SessionDriver`), `rateLimitFailClosed`, `SessionStoreUnavailable` HTTP `503` handling, `readyzWaiAppWithProbes`, and `withRateLimitMiddlewareWithPolicy`.
+* Added `Haskavel.Broadcast` (multiplexed SSE channels, fail-closed async `AppM` authorization, session revocation, dedicated PostgreSQL 16 `LISTEN/NOTIFY` reconnect broker, pluggable `BroadcastTransport`), `Haskavel.Notifications` (transactional `TxM` fan-out over migration `0010`, idempotent `notif:<id>:mail`, `404` IDOR protection, pruning), `withRequestTimeoutExcept`, and `defaultBroadcastRateLimitRule` / `isBroadcastStreamRequest`.
 
 ## 0.1.0.0 -- 2026-12-06
 

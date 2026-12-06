@@ -31,6 +31,7 @@ module Application (
   buildWaiApplicationWithViews,
   buildWaiApplicationWithSharedProps,
   buildWaiApplicationWithReadinessProbes,
+  defaultStarterChannelRegistry,
   mkStarterWaiApp,
   mkStarterWaiAppWithViews,
   mkStarterWaiAppFromConfig,
@@ -86,6 +87,13 @@ import Haskavel.Auth.Policy (
   RouteAccessValue,
   assertAllRoutesDeclareAccess,
  )
+import Haskavel.Broadcast (
+  Channel (..),
+  ChannelRegistry,
+  emptyChannelRegistry,
+  registerPrivateChannel,
+  registerPublicChannel,
+ )
 import Haskavel.Cache (CacheStore)
 import Haskavel.Config (
   AppEnvMode (Production),
@@ -127,7 +135,7 @@ import Haskavel.Core.Lifecycle (
   ResourceScope,
   newResourceScope,
   raceWithDeadline,
-  withRequestTimeout,
+  withRequestTimeoutExcept,
  )
 import Haskavel.Data.Tx (TxM, runTxPool)
 import Haskavel.Extension (
@@ -154,6 +162,7 @@ import Haskavel.RateLimit (
   RateLimiter,
   defaultApiRateLimitRule,
   defaultWebRateLimitRule,
+  isBroadcastStreamRequest,
   principalOrIpRateLimitKey,
   withRateLimitMiddlewareWithPolicy,
  )
@@ -1233,8 +1242,22 @@ buildWaiApplicationWithReadinessProbes rawEnv viewRt extraPropsFn extraProbes ex
         env.logger
         rlRules
       . withBrowserCsrfAndBodyLimits secCfg
-      . withRequestTimeout env.config.server.requestTimeout env.logger
+      . withRequestTimeoutExcept isBroadcastStreamRequest env.config.server.requestTimeout env.logger
     $ mountSubApp allMounts primaryServantApp
+
+-- | Default fail-closed channel registry for starter public announcements and per-account private channels.
+defaultStarterChannelRegistry :: ChannelRegistry
+defaultStarterChannelRegistry =
+  registerPrivateChannel
+    ("accounts." `T.isPrefixOf`)
+    ( \principal ch ->
+        if ch.channelName == "accounts." <> principal.principalId
+          then pure (Right ())
+          else
+            pure
+              (Left (PolicyForbidden "broadcast.subscribe" "Principal does not own this private account channel."))
+    )
+    (registerPublicChannel (== "announcements") emptyChannelRegistry)
 
 mkStarterWaiApp :: AppEnv -> IO Wai.Application
 mkStarterWaiApp env = buildWaiApplication env starterExtensionList (starterAppMountsForEnv env)
