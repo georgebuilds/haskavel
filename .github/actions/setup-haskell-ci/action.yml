@@ -161,10 +161,14 @@ runs:
       shell: bash
       env:
         PROJECT_LOCAL_FILE: ${{ inputs.project-local-file }}
+        RUNNER_OS_NAME: ${{ runner.os }}
       run: |
-        cat <<'EOF' > "${PROJECT_LOCAL_FILE}"
-        jobs: $ncpus
-        semaphore: True
+        {
+          echo 'jobs: $ncpus'
+          if [ "${RUNNER_OS_NAME}" != "macOS" ]; then
+            echo 'semaphore: True'
+          fi
+          cat <<'EOF'
 
         package haskavel-core
           ghc-options: -Werror +RTS -A64m -n2m -RTS
@@ -179,6 +183,7 @@ runs:
         package haskavel-driver-s3
           ghc-options: -Werror +RTS -A64m -n2m -RTS
         EOF
+        } > "${PROJECT_LOCAL_FILE}"
 
     - name: Cache Cabal store (default)
       if: inputs.store-cache-profile == 'default' && inputs.store-cache-mode == 'read-write'

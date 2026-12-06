@@ -13,6 +13,7 @@ jobs:
   build-and-test:
     name: Build, test, and audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +36,16 @@ jobs:
           restore-dist-cache: "true"
           save-dist-cache: "true"
 
+      - name: Setup Node 22 and install starter frontend dependencies for compile-fail checks
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Install starter frontend dependencies
+        run: npm --prefix starter ci
+
       - name: Check all six Cabal package descriptions
         run: |
           for pkg in \
@@ -50,16 +61,6 @@ jobs:
       - name: Build default packages with -Werror
         run: cabal build all
 
-      - name: Setup Node 22 and install starter frontend dependencies for compile-fail checks
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: starter/package-lock.json
-
-      - name: Install starter frontend dependencies
-        run: npm --prefix starter ci
-
       - name: Run default non-Postgres test suites
         run: cabal test all --test-show-details=direct --test-option='--skip=Postgres'
 
@@ -72,6 +73,7 @@ jobs:
   drivers-check:
     name: Optional drivers overlay (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -119,6 +121,7 @@ jobs:
   postgres-integration:
     name: PostgreSQL 16 data and migration safety (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -155,9 +158,6 @@ jobs:
           restore-dist-cache: "true"
           save-dist-cache: "false"
 
-      - name: Build workspace and starter CLI with -Werror
-        run: cabal build all
-
       - name: Setup Node 22 for starter compile-fail checks
         uses: actions/setup-node@v7
         with:
@@ -167,6 +167,9 @@ jobs:
 
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
+
+      - name: Build workspace and starter CLI with -Werror
+        run: cabal build all
 
       - name: Run full PostgreSQL data, migration (M-01..M-11), and schema-drift (D-01..D-05) suites
         run: cabal test all --test-show-details=direct
@@ -196,6 +199,7 @@ jobs:
   frontend-check:
     name: Frontend Contracts, Vue Typecheck, and Vite Build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -255,6 +259,7 @@ jobs:
   cli-and-skills-check:
     name: CLI, Scaffold, Generators, and Starter Skills
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:

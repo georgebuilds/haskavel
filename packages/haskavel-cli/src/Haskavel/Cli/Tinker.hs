@@ -110,7 +110,7 @@ runTinkerCommand ctx opts = do
 runInteractiveRepl :: ProjectContext -> Text -> IO ExitCode
 runInteractiveRepl ctx target = do
   let cp =
-        (proc "cabal" ["repl", T.unpack target])
+        (proc "cabal" ["repl", "--no-semaphore", T.unpack target])
           { cwd = Just ctx.projCabalProjectRoot
           , std_in = Inherit
           , std_out = Inherit
@@ -122,7 +122,7 @@ runInteractiveRepl ctx target = do
 runOneShotEval :: ProjectContext -> Text -> Text -> IO ExitCode
 runOneShotEval ctx target expr = do
   let cp =
-        (proc "cabal" ["-v0", "repl", "--repl-options=-v1", T.unpack target])
+        (proc "cabal" ["-v0", "repl", "--no-semaphore", "--repl-options=-v1", T.unpack target])
           { cwd = Just ctx.projCabalProjectRoot
           , std_in = CreatePipe
           , std_out = CreatePipe
