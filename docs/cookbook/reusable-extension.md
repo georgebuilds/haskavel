@@ -11,7 +11,7 @@ This recipe builds a small `build-info` extension that exposes a JSON endpoint, 
 ## What an extension can contribute
 
 ```haskell
--- packages/haskavel-core/src/Laravel/Extension.hs
+-- packages/haskavel-core/src/Haskavel/Extension.hs
 data Extension = Extension
   { extName :: !Text
   , extRoutes :: ![MountedWai]
@@ -210,7 +210,7 @@ When a second application wants the extension, move it into a Cabal package unde
 packages/haskavel-ext-build-info/
   haskavel-ext-build-info.cabal   -- license: MIT, depends on haskavel-core, wai, http-types, aeson, text
   LICENSE
-  src/Laravel/Ext/BuildInfo.hs
+  src/Haskavel/Ext/BuildInfo.hs
   test/Main.hs
 ```
 

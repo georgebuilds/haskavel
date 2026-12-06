@@ -82,18 +82,23 @@ import Data.List (isPrefixOf, sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes)
 import Data.Ord (Down (..))
-import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Text.Lazy qualified as TL
 import Data.Text.Lazy.Builder qualified as TB
-import Data.Time (UTCTime, defaultTimeLocale, formatTime)
+import Data.Time (NominalDiffTime, UTCTime, defaultTimeLocale, formatTime)
 import Data.Word (Word64)
 import Database.Persist.Sql (PersistValue (..), Single (..), SqlBackend, rawExecute, rawSql)
 import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
-import Haskavel.Config (AppEnvMode (..), CoreConfig (..), MailConfig (..), MailDriverMode (..))
+import Haskavel.Config (
+  AppEnvMode (..),
+  CoreConfig (..),
+  MailConfig (..),
+  MailDriverMode (..),
+  QueueConfig (..),
+ )
 import Haskavel.Core.App (AppEnv (..), AppM)
 import Haskavel.Data (transaction)
 import Haskavel.Data.Tx (TxM)
@@ -109,6 +114,7 @@ import Haskavel.Services (
   Mailer (..),
   logCaptureMailer,
   logWithClock,
+  redactSensitiveQueryParams,
  )
 import Network.HTTP.Types (
   hContentType,
@@ -395,40 +401,6 @@ instance FromJSON CapturedMailMeta where
       <*> o .: "htmlFile"
       <*> o .: "textFile"
 
-sensitiveQueryKeys :: Set.Set Text
-sensitiveQueryKeys =
-  Set.fromList ["token", "signature", "sig", "code", "secret", "key", "reset", "verify"]
-
-{- | Redacts sensitive query parameter values (token, signature, sig, code,
-secret, key, reset, verify; case-insensitive) to <REDACTED> for structured logs.
--}
-redactSensitiveQueryParams :: Text -> Text
-redactSensitiveQueryParams input = go True input
-  where
-    isParamBoundaryChar c = c == '?' || c == '&'
-    isValueTerminator c =
-      c == '&' || c == '#' || isSpace c || c == '"' || c == '\'' || c == ')' || c == '>' || c == ';'
-    isKeyChar c =
-      isAsciiAlphaNum c || c == '_' || c == '-'
-
-    go :: Bool -> Text -> Text
-    go atBoundary txt
-      | T.null txt = T.empty
-      | atBoundary =
-          let (keyPart, afterKey) = T.span isKeyChar txt
-           in case T.uncons afterKey of
-                Just ('=', afterEq)
-                  | not (T.null keyPart) && Set.member (T.toLower keyPart) sensitiveQueryKeys ->
-                      let (_, remainder) = T.break isValueTerminator afterEq
-                       in keyPart <> "=<REDACTED>" <> go False remainder
-                _ -> stepOne txt
-      | otherwise = stepOne txt
-
-    stepOne txt =
-      case T.uncons txt of
-        Nothing -> T.empty
-        Just (c, rest) -> T.cons c (go (isParamBoundaryChar c) rest)
-
 isAsciiAlphaNum :: Char -> Bool
 isAsciiAlphaNum c = isAsciiLower c || isAsciiUpper c || isDigit c
 
@@ -540,7 +512,14 @@ fileCaptureMailer clock logger captureDir = do
 mailerFromConfig :: MailConfig -> Clock -> Logger -> IO Mailer
 mailerFromConfig mailCfg clock logger =
   case mailCfg.mailDriver of
-    MailLog -> pure (logCaptureMailer logger)
+    MailLog ->
+      let base = logCaptureMailer logger
+       in pure
+            Mailer
+              { sendMail = \msg -> do
+                  validMsg <- either throwIO pure (validateMailMessage msg)
+                  base.sendMail validMsg
+              }
     MailCaptureDir dir -> fileCaptureMailer clock logger dir
     MailExternal driverName ->
       throwIO (MailExternalDriverNotWired driverName)
@@ -943,62 +922,115 @@ data ClaimedMailRow = ClaimedMailRow
   , claimedMaxAttempts :: !Int
   }
 
-claimNextMailJobTx :: TxM (Either () (Maybe ClaimedMailRow))
-claimNextMailJobTx = TxM . ReaderT $ \txEnv ->
-  case txEnv.backendHandle of
-    TxPostgres conn -> do
-      rows <-
-        PG.query_
-          conn
-          "WITH next_job AS ( \
-          \  SELECT id FROM job_queue \
-          \  WHERE queue_name = 'mail' \
-          \    AND job_type = 'mail.send' \
-          \    AND status IN ('queued', 'retry') \
-          \    AND run_at <= now() \
-          \  ORDER BY run_at ASC, id ASC \
-          \  LIMIT 1 \
-          \  FOR UPDATE SKIP LOCKED \
-          \) \
-          \UPDATE job_queue \
-          \SET status = 'locked', \
-          \    locked_at = now(), \
-          \    locked_by = 'mail-relay', \
-          \    updated_at = now() \
-          \FROM next_job \
-          \WHERE job_queue.id = next_job.id \
-          \RETURNING job_queue.id, job_queue.payload::text, job_queue.attempts, job_queue.max_attempts" ::
-          IO [(Int64, Text, Int, Int)]
-      case rows of
-        [(jid, payloadTxt, att, maxAtt)] ->
-          pure (Right (Just (ClaimedMailRow jid payloadTxt att maxAtt)))
-        _ -> pure (Right Nothing)
-    TxSqlite ->
-      flip runReaderT txEnv.sqlBackend $ do
-        rows <-
-          rawSql
-            "SELECT id, payload, attempts, max_attempts \
-            \FROM job_queue \
-            \WHERE queue_name = 'mail' \
-            \  AND job_type = 'mail.send' \
-            \  AND status IN ('queued', 'retry') \
-            \  AND run_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-            \ORDER BY run_at ASC, id ASC \
-            \LIMIT 1"
-            [] ::
-            ReaderT SqlBackend IO [(Single Int64, Single Text, Single Int, Single Int)]
-        case rows of
-          [(Single jid, Single payloadTxt, Single att, Single maxAtt)] -> do
+claimNextMailJobTx :: NominalDiffTime -> TxM (Either () (Maybe ClaimedMailRow))
+claimNextMailJobTx leaseSeconds = TxM . ReaderT $ \txEnv ->
+  let leaseSecsDouble :: Double
+      leaseSecsDouble = max 1.0 (realToFrac leaseSeconds)
+      leaseModifier :: Text
+      leaseModifier = "+" <> T.pack (show (ceiling leaseSecsDouble :: Int)) <> " seconds"
+   in case txEnv.backendHandle of
+        TxPostgres conn -> do
+          _ <-
+            PG.execute_
+              conn
+              "UPDATE job_queue \
+              \SET status = 'failed', \
+              \    failed_at = now(), \
+              \    locked_at = NULL, \
+              \    locked_by = NULL, \
+              \    lease_expires_at = NULL, \
+              \    last_error = COALESCE(last_error, '{\"error\":\"Mail relay lease expired after reaching max_attempts\"}'::jsonb), \
+              \    updated_at = now() \
+              \WHERE queue_name = 'mail' \
+              \  AND job_type = 'mail.send' \
+              \  AND status = 'locked' \
+              \  AND lease_expires_at IS NOT NULL \
+              \  AND lease_expires_at <= now() \
+              \  AND attempts >= max_attempts"
+          rows <-
+            PG.query
+              conn
+              "WITH next_job AS ( \
+              \  SELECT id FROM job_queue \
+              \  WHERE queue_name = 'mail' \
+              \    AND job_type = 'mail.send' \
+              \    AND ( \
+              \      (status IN ('queued', 'retry') AND run_at <= now()) \
+              \      OR (status = 'locked' AND lease_expires_at IS NOT NULL AND lease_expires_at <= now() AND attempts < max_attempts) \
+              \    ) \
+              \  ORDER BY \
+              \    CASE WHEN status = 'locked' THEN 0 ELSE 1 END ASC, \
+              \    COALESCE(lease_expires_at, run_at) ASC, \
+              \    id ASC \
+              \  LIMIT 1 \
+              \  FOR UPDATE SKIP LOCKED \
+              \) \
+              \UPDATE job_queue \
+              \SET status = 'locked', \
+              \    attempts = job_queue.attempts + 1, \
+              \    locked_at = now(), \
+              \    locked_by = 'mail-relay', \
+              \    lease_expires_at = now() + make_interval(secs => ?), \
+              \    updated_at = now() \
+              \FROM next_job \
+              \WHERE job_queue.id = next_job.id \
+              \RETURNING job_queue.id, job_queue.payload::text, job_queue.attempts, job_queue.max_attempts"
+              (Only leaseSecsDouble) ::
+              IO [(Int64, Text, Int, Int)]
+          case rows of
+            [(jid, payloadTxt, att, maxAtt)] ->
+              pure (Right (Just (ClaimedMailRow jid payloadTxt att maxAtt)))
+            _ -> pure (Right Nothing)
+        TxSqlite ->
+          flip runReaderT txEnv.sqlBackend $ do
             rawExecute
               "UPDATE job_queue \
-              \SET status = 'locked', \
-              \    locked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
-              \    locked_by = 'mail-relay', \
+              \SET status = 'failed', \
+              \    failed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
+              \    locked_at = NULL, \
+              \    locked_by = NULL, \
+              \    lease_expires_at = NULL, \
+              \    last_error = COALESCE(last_error, '{\"error\":\"Mail relay lease expired after reaching max_attempts\"}'), \
               \    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-              \WHERE id = ?"
-              [PersistInt64 jid]
-            pure (Right (Just (ClaimedMailRow jid payloadTxt att maxAtt)))
-          _ -> pure (Right Nothing)
+              \WHERE queue_name = 'mail' \
+              \  AND job_type = 'mail.send' \
+              \  AND status = 'locked' \
+              \  AND lease_expires_at IS NOT NULL \
+              \  AND lease_expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+              \  AND attempts >= max_attempts"
+              []
+            rows <-
+              rawSql
+                "SELECT id, payload, attempts, max_attempts \
+                \FROM job_queue \
+                \WHERE queue_name = 'mail' \
+                \  AND job_type = 'mail.send' \
+                \  AND ( \
+                \    (status IN ('queued', 'retry') AND run_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
+                \    OR (status = 'locked' AND lease_expires_at IS NOT NULL AND lease_expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now') AND attempts < max_attempts) \
+                \  ) \
+                \ORDER BY \
+                \  CASE WHEN status = 'locked' THEN 0 ELSE 1 END ASC, \
+                \  COALESCE(lease_expires_at, run_at) ASC, \
+                \  id ASC \
+                \LIMIT 1"
+                [] ::
+                ReaderT SqlBackend IO [(Single Int64, Single Text, Single Int, Single Int)]
+            case rows of
+              [(Single jid, Single payloadTxt, Single att, Single maxAtt)] -> do
+                let nextAtt = att + 1
+                rawExecute
+                  "UPDATE job_queue \
+                  \SET status = 'locked', \
+                  \    attempts = ?, \
+                  \    locked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
+                  \    locked_by = 'mail-relay', \
+                  \    lease_expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?), \
+                  \    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+                  \WHERE id = ?"
+                  [PersistInt64 (fromIntegral nextAtt), PersistText leaseModifier, PersistInt64 jid]
+                pure (Right (Just (ClaimedMailRow jid payloadTxt nextAtt maxAtt)))
+              _ -> pure (Right Nothing)
 
 markMailJobCompletedTx :: Int64 -> TxM (Either () ())
 markMailJobCompletedTx jid = TxM . ReaderT $ \txEnv ->
@@ -1012,6 +1044,7 @@ markMailJobCompletedTx jid = TxM . ReaderT $ \txEnv ->
           \    completed_at = now(), \
           \    locked_at = NULL, \
           \    locked_by = NULL, \
+          \    lease_expires_at = NULL, \
           \    last_error = NULL, \
           \    updated_at = now() \
           \WHERE id = ?"
@@ -1025,18 +1058,31 @@ markMailJobCompletedTx jid = TxM . ReaderT $ \txEnv ->
           \    completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
           \    locked_at = NULL, \
           \    locked_by = NULL, \
+          \    lease_expires_at = NULL, \
           \    last_error = NULL, \
           \    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
           \WHERE id = ?"
           [PersistInt64 jid]
         pure (Right ())
 
-markMailJobFailureTx :: Int64 -> Int -> Int -> Text -> TxM (Either () ())
-markMailJobFailureTx jid attempts maxAttempts errMsg =
-  let nextAttempts = attempts + 1
-      isTerminal = nextAttempts >= maxAttempts
+computeMailBackoffSeconds :: Int -> NominalDiffTime -> NominalDiffTime -> Double
+computeMailBackoffSeconds attempt baseSecs maxSecs =
+  let safeBase = max 1.0 (realToFrac baseSecs :: Double)
+      safeMax = max safeBase (realToFrac maxSecs :: Double)
+      shiftN = max 0 (min 20 (attempt - 1))
+      factor = fromIntegral ((2 :: Integer) ^ shiftN)
+   in min safeMax (safeBase * factor)
+
+markMailJobFailureTx ::
+  Int64 -> Int -> Int -> NominalDiffTime -> NominalDiffTime -> Text -> TxM (Either () ())
+markMailJobFailureTx jid attempts maxAttempts baseBackoff maxBackoff errMsg =
+  let isTerminal = attempts >= maxAttempts
       nextStatus :: Text
       nextStatus = if isTerminal then "failed" else "retry"
+      backoffSecs :: Double
+      backoffSecs = computeMailBackoffSeconds attempts baseBackoff maxBackoff
+      sqliteBackoffMod :: Text
+      sqliteBackoffMod = "+" <> T.pack (show (ceiling backoffSecs :: Int)) <> " seconds"
       errJsonBytes = LBS.toStrict (Aeson.encode (object ["error" .= errMsg]))
       errJsonText = TE.decodeUtf8Lenient errJsonBytes
    in TxM . ReaderT $ \txEnv ->
@@ -1051,10 +1097,12 @@ markMailJobFailureTx jid attempts maxAttempts errMsg =
                 \    last_error = ?::jsonb, \
                 \    locked_at = NULL, \
                 \    locked_by = NULL, \
+                \    lease_expires_at = NULL, \
+                \    run_at = CASE WHEN ? THEN run_at ELSE now() + make_interval(secs => ?) END, \
                 \    failed_at = CASE WHEN ? THEN now() ELSE failed_at END, \
                 \    updated_at = now() \
                 \WHERE id = ?"
-                (nextStatus, nextAttempts, errJsonBytes, isTerminal, jid)
+                (nextStatus, attempts, errJsonBytes, isTerminal, backoffSecs, isTerminal, jid)
             pure (Right ())
           TxSqlite ->
             flip runReaderT txEnv.sqlBackend $ do
@@ -1065,12 +1113,16 @@ markMailJobFailureTx jid attempts maxAttempts errMsg =
                 \    last_error = ?, \
                 \    locked_at = NULL, \
                 \    locked_by = NULL, \
+                \    lease_expires_at = NULL, \
+                \    run_at = CASE WHEN ? THEN run_at ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?) END, \
                 \    failed_at = CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE failed_at END, \
                 \    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
                 \WHERE id = ?"
                 [ PersistText nextStatus
-                , PersistInt64 (fromIntegral nextAttempts)
+                , PersistInt64 (fromIntegral attempts)
                 , PersistText errJsonText
+                , PersistBool isTerminal
+                , PersistText sqliteBackoffMod
                 , PersistBool isTerminal
                 , PersistInt64 jid
                 ]
@@ -1078,7 +1130,8 @@ markMailJobFailureTx jid attempts maxAttempts errMsg =
 
 relayQueuedMailOnce :: AppM (Either MailError (Maybe JobId))
 relayQueuedMailOnce = do
-  claimedRes <- transaction claimNextMailJobTx
+  qCfg <- asks ((.queue) . (.config))
+  claimedRes <- transaction (claimNextMailJobTx qCfg.queueLeaseSeconds)
   case claimedRes of
     Left () -> pure (Right Nothing)
     Right Nothing -> pure (Right Nothing)
@@ -1095,6 +1148,8 @@ relayQueuedMailOnce = do
                   row.claimedId
                   row.claimedAttempts
                   row.claimedMaxAttempts
+                  qCfg.queueBackoffBaseSeconds
+                  qCfg.queueBackoffMaxSeconds
                   (T.pack (show mailErr))
               )
           pure (Left mailErr)
@@ -1119,6 +1174,8 @@ relayQueuedMailOnce = do
                           row.claimedId
                           row.claimedAttempts
                           row.claimedMaxAttempts
+                          qCfg.queueBackoffBaseSeconds
+                          qCfg.queueBackoffMaxSeconds
                           errTxt
                       )
                   pure (Left mailErr)

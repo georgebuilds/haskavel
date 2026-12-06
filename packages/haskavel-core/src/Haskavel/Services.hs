@@ -27,6 +27,7 @@ module Haskavel.Services (
   -- * Mailer
   MailMessage (..),
   Mailer (..),
+  redactSensitiveQueryParams,
   logCaptureMailer,
 
   -- * Storage
@@ -59,12 +60,13 @@ import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.ByteString.Lazy.Char8 qualified as BL8
-import Data.Char (ord)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit, isSpace, ord)
 import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Int (Int64)
 import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -243,10 +245,68 @@ newtype Mailer = Mailer
   { sendMail :: MailMessage -> IO ()
   }
 
+sensitiveMailQueryKeys :: Set.Set Text
+sensitiveMailQueryKeys =
+  Set.fromList ["token", "signature", "sig", "code", "secret", "key", "reset", "verify"]
+
+{- | Redacts sensitive query parameter values (token, signature, sig, code,
+secret, key, reset, verify; case-insensitive) to <REDACTED> for structured logs.
+-}
+redactSensitiveQueryParams :: Text -> Text
+redactSensitiveQueryParams input = go True input
+  where
+    isParamBoundaryChar c = c == '?' || c == '&'
+    isValueTerminator c =
+      c == '&' || c == '#' || isSpace c || c == '"' || c == '\'' || c == ')' || c == '>' || c == ';'
+    isKeyChar c =
+      isAsciiLower c || isAsciiUpper c || isDigit c || c == '_' || c == '-'
+
+    go :: Bool -> Text -> Text
+    go atBoundary txt
+      | T.null txt = T.empty
+      | atBoundary =
+          let (keyPart, afterKey) = T.span isKeyChar txt
+           in case T.uncons afterKey of
+                Just ('=', afterEq)
+                  | not (T.null keyPart) && Set.member (T.toLower keyPart) sensitiveMailQueryKeys ->
+                      let (_, remainder) = T.break isValueTerminator afterEq
+                       in keyPart <> "=<REDACTED>" <> go False remainder
+                _ -> stepOne txt
+      | otherwise = stepOne txt
+
+    stepOne txt =
+      case T.uncons txt of
+        Nothing -> T.empty
+        Just (c, rest) -> T.cons c (go (isParamBoundaryChar c) rest)
+
+hasMailHeaderControlChar :: Text -> Bool
+hasMailHeaderControlChar =
+  T.any (\c -> c == '\r' || c == '\n' || c == '\0' || ord c < 0x20 || ord c == 0x7f)
+
+validateLogCaptureHeaders :: MailMessage -> IO ()
+validateLogCaptureHeaders msg = do
+  when (null msg.mailTo) $
+    ioError (userError "MailMessage must specify at least one recipient")
+  when (any (\t -> T.null (T.strip t) || hasMailHeaderControlChar t) msg.mailTo) $
+    ioError (userError "MailMessage To header contains blank address or forbidden control characters")
+  case msg.mailFrom of
+    Just f
+      | hasMailHeaderControlChar f ->
+          ioError (userError "MailMessage From header contains forbidden control characters")
+    _ -> pure ()
+  when (T.null (T.strip msg.mailSubject) || hasMailHeaderControlChar msg.mailSubject) $
+    ioError (userError "MailMessage Subject header is blank or contains forbidden control characters")
+  case msg.mailIdempotencyKey of
+    Just k
+      | hasMailHeaderControlChar k ->
+          ioError (userError "MailMessage Idempotency-Key header contains forbidden control characters")
+    _ -> pure ()
+
 logCaptureMailer :: Logger -> Mailer
 logCaptureMailer logger =
   Mailer
-    { sendMail = \msg ->
+    { sendMail = \msg -> do
+        validateLogCaptureHeaders msg
         logWithLevel
           logger
           LogInfo
@@ -255,8 +315,8 @@ logCaptureMailer logger =
           ( Map.fromList
               [ ("from", Aeson.toJSON msg.mailFrom)
               , ("htmlBytes", Aeson.toJSON (LBS.length msg.mailHtmlBody))
-              , ("idempotencyKey", Aeson.toJSON msg.mailIdempotencyKey)
-              , ("subject", Aeson.toJSON msg.mailSubject)
+              , ("idempotencyKey", Aeson.toJSON (fmap redactSensitiveQueryParams msg.mailIdempotencyKey))
+              , ("subject", Aeson.toJSON (redactSensitiveQueryParams msg.mailSubject))
               , ("textBytes", Aeson.toJSON (BS.length (TE.encodeUtf8 msg.mailTextBody)))
               , ("to", Aeson.toJSON msg.mailTo)
               ]

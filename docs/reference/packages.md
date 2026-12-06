@@ -62,6 +62,7 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Auth.Policy` | Type-level `Access` route combinator, `PolicyError`, and `RequireDeclaredAccess` compile-time checks | [Policies and browser security defaults](/guide/policies-and-security) |
 | `Haskavel.Auth.Throttle` | Sliding-window SQL and in-memory login throttling with `Retry-After` enforcement | [Authentication and sessions](/guide/authentication-and-sessions) |
 | `Haskavel.Auth.Tokens` | Redacted `OpaqueToken`, SHA-256 `TokenHash`, and constant-time verification helpers | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Cache` | Typed JSON cache (`CacheKey`, `LocalProcessOnly` vs. `SharedPostgres`, `cacheRemember`, `rememberCached`, bounded STM eviction) | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
 | `Haskavel.Config` | `EnvReader` validators, `.env` parsing, `CoreConfig`, `ConfigFingerprint`, redacted summaries | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
 | `Haskavel.Config.Secret` | `Secret` and `DatabaseUrl` with hidden constructors, constant-time comparison, URL redaction | [Environment variables](/reference/configuration) |
 | `Haskavel.Contract` | `HasContract`, `ViaContract`, `Patch`, field and scalar combinators, manual overrides | [Type-safe contracts](/concepts/type-safe-contracts) |
@@ -77,10 +78,16 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Data.Tx` | The opaque `TxM`, `runSql`, `withSavepoint`, `tryConstraint` | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
 | `Haskavel.Data.Tx.Internal` | Test-only hooks; not re-exported by `Haskavel.Data` or `Haskavel.Prelude` | [Choose a testing strategy](/cookbook/testing-strategies) |
 | `Haskavel.Extension` | `Extension`, `MountedWai`, `CliCommand`, `MigrationSource`, composition and acquisition | [Package a reusable extension](/cookbook/reusable-extension) |
-| `Haskavel.Jobs` | The `JobId` seam for durable queue integration | [Roadmap and status](/reference/roadmap) |
+| `Haskavel.Jobs` | Re-exports durable job definitions, transactional enqueueing, worker loops, and failed-job recovery | [Queues and background jobs](/guide/queues-and-jobs) |
+| `Haskavel.Jobs.Store` | PostgreSQL 16 `FOR UPDATE SKIP LOCKED` job claiming, heartbeats, backoff retries, and poison-job queries | [Queues and background jobs](/guide/queues-and-jobs) |
+| `Haskavel.Jobs.Types` | `JobId`, versioned `JobDefinition`, `JobRegistry`, `JobContext`, and `JobError` types | [Queues and background jobs](/guide/queues-and-jobs) |
+| `Haskavel.Jobs.Worker` | Concurrent queue worker runtime with lease heartbeats, expired-lease takeover, and `SIGTERM` drain | [Queues and background jobs](/guide/queues-and-jobs) |
 | `Haskavel.Mail` | `Mailable` rendering, CRLF header rejection, local capture sink, `/_dev/mail`, and post-commit handoff | [Typed mail and local capture](/guide/mail-and-capture) |
+| `Haskavel.Observability` | Strict W3C `traceparent`, vendor-neutral `Tracer` and `MetricsSink`, `ErrorReferenceId` 500 redaction, and `/healthz` + `/readyz` probes | [Observability and health probes](/guide/observability-and-health) |
 | `Haskavel.Prelude` | Optional safe prelude with common types and `AppM`, `WebM`, `TxM`, `Patch` | [Packages and extensions](/guide/packages-and-extensions) |
+| `Haskavel.RateLimit` | Atomic fixed-window PostgreSQL and bounded in-memory HTTP/API rate-limit middleware emitting `429` + `X-RateLimit-*` | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
 | `Haskavel.Routing` | Route inventory, `RouteMeta`, typed links, `MountedWai`, `routes.ts` rendering | [Routing and contracts](/guide/routing-and-contracts) |
+| `Haskavel.Schedule` | 5-field POSIX `CronExpr`, PostgreSQL 16 advisory-lock distributed scheduler, overlap policies, and lease takeover | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
 | `Haskavel.Services` | `Clock`, `Logger`, `Mailer`, `Storage`, `ObjectKey` and their default implementations | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
 | `Haskavel.Storage.Upload` | Streaming multipart parsing, magic-byte MIME verification, filename sanitization, and `UploadPolicy` | [File uploads and local storage](/guide/uploads-and-storage) |
 | `Haskavel.Validation` | Applicative `Validation`, `FieldErrors`, and constraint-to-field error mapping | [Validation, smart constructors, and Patch](/guide/validation-and-patches) |
@@ -105,17 +112,27 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Test.Factory` | `Factory`, `mkFactory`, `withOverride`, `buildOne`, `buildMany`, `createOne`, `createMany`, `createInApp`, `createManyInApp` |
 | `Haskavel.Test.Contract` | `assertContractRoundTrip`, `assertManualFixturesValid`, `assertGeneratedFilesFresh`, `emitTsFixtureCheckFile` |
 | `Haskavel.Test.CompileFail` | `assertGhcCompileFails` and `assertTscCompileFails` |
+| `Haskavel.Test.Inertia` | Inertia v3 response helpers, JSON envelope assertions, and flash/error assertions |
+| `Haskavel.Test.Jobs` | Durable queue test helpers, `assertJobEnqueued`, and single-tick worker runners |
+| `Haskavel.Test.Mail` | Scoped mail fake assertions (`withScopedMailFake`, `assertMailSentTo`, `assertNoMailSent`) |
+| `Haskavel.Test.Observability` | Recording `Tracer`, `MetricsSink`, and correlated structured log assertions |
+| `Haskavel.Test.Security` | CSRF token extraction, session cookie helpers, and security header assertions |
 | `Haskavel.Test.Fakes` (internal, re-exported) | `FakeClock`, `CapturingLogger`, `CapturingMailer`, `InMemoryStorage`, `mkTestAppEnv`, `mkTestRequestContext` |
 
 ### `haskavel-cli`
 
 | Module | Responsibility |
 | --- | --- |
-| `Haskavel.Cli.Command` | `CommandRegistry`, scopes, `dispatchCli`, `routeListCommand`, `contractGenerateCommand` |
-| `Haskavel.Cli.Migrate` | `MigrateCliConfig`, `migrationCommands` (`migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft`), and filename helpers |
-| `Haskavel.Cli.Json` | `schemaVersion = 1`, canonical sorted-key JSON, the `CliJsonError` envelope |
-| `Haskavel.Cli.Project` | Project discovery and two-phase delegation to the project CLI |
+| `Haskavel.Cli.Command` | `CommandRegistry`, scopes, `dispatchCli`, `routeListCommand`, `contractGenerateCommand`, and re-exported command builders |
 | `Haskavel.Cli.Dev` | The `haskavel dev` supervisor, file classification, reload headers, stale banner, status JSON |
+| `Haskavel.Cli.Json` | `schemaVersion = 1`, canonical sorted-key JSON, the `CliJsonError` envelope |
+| `Haskavel.Cli.Make` | Code generators for `make:controller`, `make:request`, `make:model`, and `make:job` |
+| `Haskavel.Cli.Migrate` | `MigrateCliConfig`, `migrationCommands` (`migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft`), and filename helpers |
+| `Haskavel.Cli.New` | `haskavel new` project scaffolder with SQLite/PostgreSQL profiles and `--framework-path` pinning |
+| `Haskavel.Cli.Project` | Project discovery and two-phase delegation to the project CLI |
+| `Haskavel.Cli.Queue` | `QueueCliConfig` and `queueCommands` (`queue:work`, `queue:failed`, `queue:retry`) |
+| `Haskavel.Cli.Schedule` | `ScheduleCliConfig` and `scheduleCommands` (`schedule:list`, `schedule:run`, `schedule:work`, `cache:prune`) |
+| `Haskavel.Cli.Skills` | Starter `.agents/skills/` validation (`skills:check`) and canonical skill templates |
 | `Haskavel.Cli.Tinker` | The `haskavel tinker` REPL wrapper |
 
 ### `application` (the starter)

@@ -3,6 +3,7 @@
 module Haskavel.Observability (
   -- * W3C Trace Context Level 1
   SpanContext (..),
+  noopSpanContext,
   parseTraceparent,
   formatTraceparent,
   newRootSpanContext,
@@ -282,16 +283,24 @@ monotonicDiffMs t0 t1
   | t1 >= t0 = fromIntegral (t1 - t0) / 1_000_000.0
   | otherwise = 0.0
 
--- | Zero-overhead tracer: propagates or mints 'SpanContext' without logging or exporting.
+-- | Constant zero 'SpanContext' used when tracing is disabled so 'noopTracer' avoids CSPRNG syscalls.
+noopSpanContext :: SpanContext
+noopSpanContext =
+  SpanContext
+    { traceId = "00000000000000000000000000000000"
+    , spanId = "0000000000000000"
+    , parentSpanId = Nothing
+    , sampled = False
+    }
+
+-- | Zero-overhead tracer: propagates parent 'SpanContext' or returns 'noopSpanContext' without CSPRNG syscalls or logging.
 noopTracer :: Tracer
 noopTracer =
   Tracer
-    { startSpan = \_kind _name mParent _attrs -> do
-        ctx <- resolveSpanContext mParent
-        pure ActiveSpan {activeSpanContext = ctx, endSpan = const (pure ())}
-    , withSpan = \_kind _name mParent _attrs action -> do
-        ctx <- resolveSpanContext mParent
-        action ctx
+    { startSpan = \_kind _name mParent _attrs ->
+        pure ActiveSpan {activeSpanContext = maybe noopSpanContext id mParent, endSpan = const (pure ())}
+    , withSpan = \_kind _name mParent _attrs action ->
+        action (maybe noopSpanContext id mParent)
     }
 
 {- | Built-in tracer emitting @"obs.span.completed"@ JSON log lines via 'logWithCorrelation'
@@ -623,10 +632,14 @@ renderProductionErrorResponse rt req reqId errRef ex =
                 ((hContentType, "text/html; charset=utf-8") : commonHeaders)
                 (rt.obsErrorRenderer.renderHtml500 errRef reqId mDebugText)
 
-rewriteObservabilityRequestHeaders :: Text -> SpanContext -> Wai.Request -> Wai.Request
-rewriteObservabilityRequestHeaders reqId spanCtx req =
+rewriteObservabilityRequestHeaders ::
+  Bool -> Text -> Maybe SpanContext -> Wai.Request -> Wai.Request
+rewriteObservabilityRequestHeaders propagateTrace reqId mSpanCtx req =
   let hdrs1 = setHeader hXRequestId (TE.encodeUtf8 reqId) (Wai.requestHeaders req)
-      hdrs2 = setHeader hTraceparent (TE.encodeUtf8 (formatTraceparent spanCtx)) hdrs1
+      hdrs2 =
+        case (propagateTrace, mSpanCtx) of
+          (True, Just spanCtx) -> setHeader hTraceparent (TE.encodeUtf8 (formatTraceparent spanCtx)) hdrs1
+          _ -> hdrs1
    in req {Wai.requestHeaders = hdrs2}
 
 attachObservabilityResponseHeaders ::
@@ -674,7 +687,9 @@ withRequestObservabilityMiddleware rt app req respond = do
     try @SomeException $
       runWithSpan rt.obsTracer SpanServer spanName mIncomingParent spanAttrs $ \spanCtx -> do
         writeIORef spanCtxRef (Just spanCtx)
-        let req' = rewriteObservabilityRequestHeaders reqId spanCtx req
+        let shouldPropagateTrace =
+              rt.obsConfig.obsTracingEnabled || maybe False (const True) mIncomingParent
+            req' = rewriteObservabilityRequestHeaders shouldPropagateTrace reqId (Just spanCtx) req
             instrumentedRespond resp = do
               writeIORef statusRef (Just (statusCode (Wai.responseStatus resp)))
               let resp' =

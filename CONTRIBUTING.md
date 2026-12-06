@@ -53,7 +53,7 @@ npm --prefix docs ci && npm --prefix docs run build && npm --prefix docs run ver
 
 - Keep default `cabal.project` MIT-compatible and free of cloud SDKs or optional production drivers (those live behind `cabal.project.drivers`).
 - Do not add `.hs-boot` files or orphan instances.
-- Do not modify existing SQL migrations (`0001..0007` in PostgreSQL or SQLite); add new ordered migrations with matching SQLite companions when schema changes are needed.
+- Do not modify existing SQL migrations (`0001..0009` in PostgreSQL or SQLite); add new ordered migrations with matching SQLite companions when schema changes are needed.
 
 ## License
 

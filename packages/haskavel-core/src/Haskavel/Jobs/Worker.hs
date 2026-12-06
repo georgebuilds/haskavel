@@ -27,7 +27,7 @@ import Control.Exception (
   throwIO,
   try,
  )
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (asks)
 import Crypto.Random (getRandomBytes)
@@ -40,6 +40,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (toLower)
 import Data.Foldable (traverse_)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Pool (Pool)
@@ -47,7 +48,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, addUTCTime)
-import Data.Word (Word32)
+import Data.Word (Word32, Word64)
 import Database.Persist.Sql (SqlBackend)
 import Haskavel.Config (QueueConfig (..))
 import Haskavel.Core.App (AppEnv (..), AppM, runAppM)
@@ -379,7 +380,13 @@ runWorkerLoop env reg opts = do
         , wsReclaimedExpired = reclaimed0.rsQuarantinedExpiredCount
         }
   runner <- newBoundedRunner opts.woConcurrency
+  initReclaimNsec <- env.clock.monotonicNsec
+  lastReclaimNsecRef <- newIORef initReclaimNsec
   let pollMicros = max 50 opts.woPollIntervalMs * 1000
+      reclaimIntervalNsec :: Word64
+      reclaimIntervalNsec =
+        let secs = max 1.0 (min 5.0 (realToFrac opts.woHeartbeatSeconds :: Double))
+         in floor (secs * 1_000_000_000)
       slotLoop :: Int -> IO ()
       slotLoop slotIdx = do
         shutting <- isShuttingDown env.shutdown
@@ -387,8 +394,12 @@ runWorkerLoop env reg opts = do
           stepRes <-
             try @SomeException $ do
               whenSlot0 slotIdx $ do
-                reclaimed <- reclaimExpiredLeasesPg pool opts.woQueues
-                addReclaimedCount statsVar reclaimed.rsQuarantinedExpiredCount
+                nowNsec <- env.clock.monotonicNsec
+                lastNsec <- readIORef lastReclaimNsecRef
+                when (nowNsec >= lastNsec && nowNsec - lastNsec >= reclaimIntervalNsec) $ do
+                  writeIORef lastReclaimNsecRef nowNsec
+                  reclaimed <- reclaimExpiredLeasesPg pool opts.woQueues
+                  addReclaimedCount statsVar reclaimed.rsQuarantinedExpiredCount
               mClaimed <- claimNextJobPg pool opts.woQueues opts.woWorkerId opts.woLeaseSeconds
               case mClaimed of
                 Just claimed -> do

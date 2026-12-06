@@ -9,10 +9,10 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 # Getting started
 
-Haskavel is an MIT-licensed, Laravel-inspired full-stack web framework for Haskell. New applications created with `haskavel new` default to a zero-config local SQLite database (`database/database.sqlite`) backed by vendored `persistent-sqlite`, so you can scaffold, migrate, run tests, and start the live reload loop without Docker or an external database server. PostgreSQL {{ pins.postgres }} remains first-class for staging, CI, and production via `--db postgres` or a `.env` change.
+Haskavel is an MIT-licensed, Laravel-inspired full-stack web framework for Haskell. New applications created with `haskavel new` default to a zero-config local SQLite database (`database/database.sqlite`) backed by Hackage-pinned `persistent-sqlite`, so you can scaffold, migrate, run tests, and start the live reload loop without Docker or an external database server. PostgreSQL {{ pins.postgres }} remains first-class for staging, CI, and production via `--db postgres` or a `.env` change.
 
 ::: info Pre-1.0 alpha status
-Haskavel is a pre-1.0 alpha release covering the full application skeleton and team publishing stack (accounts and sessions, applicative validation and 3-state `Patch`, type-level route policies and browser security defaults, streaming uploads and local storage, typed mail with `/_dev/mail` capture, and dual SQLite/PostgreSQL support). Durable background queue workers, scheduled jobs, and production cloud drivers arrive in upcoming milestones. See [Roadmap and status](/reference/roadmap) for details.
+Haskavel is a pre-1.0 alpha release covering the full application and operational stack (accounts and sessions, applicative validation and 3-state `Patch`, type-level route policies and browser security defaults, streaming uploads and local storage, typed mail with `/_dev/mail` capture, dual SQLite/PostgreSQL support, durable PostgreSQL 16 background queue workers, overlap-safe cron scheduling, typed caching, shared rate limits, opt-in S3 and SMTP drivers, correlated JSON observability with `/healthz` and `/readyz` probes, and multi-stage non-root containers). Public-beta milestones ahead include the supported toolchain matrix, PVP guarantees, unified Haddock reference, and external pilots. See [Roadmap and status](/reference/roadmap) for details.
 :::
 
 ## 1. Prerequisites
@@ -174,7 +174,7 @@ cabal run -v0 exe:haskavel -- dev --port 3000 --vite-url http://127.0.0.1:5173
 
 ## Where to go next
 
-- Follow the hands-on [Team Publishing Tutorial (Chapter 1: Setup and migrations)](/tutorial/01-setup-and-migrations) to walk through all seven chapters covering migrations `0001..0007`, accounts, validation, `Patch`, policies, uploads, typed mail, and testing.
+- Follow the hands-on [Team Publishing Tutorial (Chapter 1: Setup and migrations)](/tutorial/01-setup-and-migrations) to walk through all seven chapters covering migrations `0001..0009`, accounts, validation, `Patch`, policies, uploads, typed mail, and testing.
 - Read [Core Concepts](/concepts/) for concise mental models covering `AppM`/`WebM`/`TxM`, `Routes.Web`/`Routes.Api`, cohesive Persistent models, dual frontend parity, and driver isolation.
 - Coming from PHP/Laravel? Keep the [Laravel to Haskavel Glossary](/reference/laravel-to-haskell) open beside your editor.
 

@@ -27,6 +27,7 @@ import Data.Aeson (Encoding, ToJSON (..), Value (..), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Encoding qualified as Encoding
 import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString.Base64 qualified as B64
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isAscii, isSpace, ord)
 import Data.Foldable (toList)
@@ -34,6 +35,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import Data.Text.Encoding.Error (lenientDecode)
 import Data.Text.IO qualified as TIO
 import Data.Text.Lazy qualified as TL
@@ -57,7 +59,7 @@ import Network.Connection (TLSSettings (..))
 import Network.Mail.Mime qualified as Mime
 import Network.Mail.SMTP (
   SMTPConnection,
-  closeSMTP,
+  closeSMTPConnectionOnly,
   connectSMTPWithHostName,
   connectSMTPWithHostNameAndTlsSettings,
   connectSMTPWithHostNameAndTlsSettingsSTARTTLS,
@@ -65,7 +67,7 @@ import Network.Mail.SMTP (
   renderAndSend,
   sendCommand,
  )
-import Network.Mail.SMTP.Types (Command (NOOP))
+import Network.Mail.SMTP.Types (Command (NOOP, QUIT))
 import Network.Socket (PortNumber)
 import System.Exit (ExitCode (..))
 import System.IO (hFlush, stderr, stdout)
@@ -256,8 +258,8 @@ parsePort tlsMode src =
     Nothing -> Right (defaultPortForMode tlsMode)
     Just (kind, raw) ->
       let trimmed = T.strip raw
-       in case readMaybe @Int (T.unpack trimmed) of
-            Just p | p >= 1 && p <= 65535 -> Right p
+       in case readMaybe @Integer (T.unpack trimmed) of
+            Just p | p >= 1 && p <= 65535 -> Right (fromIntegral p)
             _ ->
               Left
                 ( mkSmtpErr
@@ -581,8 +583,15 @@ openSmtpConnection cfg =
 
 closeSmtpQuietly :: SMTPConnection -> IO ()
 closeSmtpQuietly conn = do
-  _ <- try @SomeException (closeSMTP conn)
+  _ <- try @SomeException (closeSMTPConnectionOnly conn)
   pure ()
+
+sendPoliteQuitQuietly :: SMTPConnection -> IO ()
+sendPoliteQuitQuietly conn = do
+  res <- try @SomeException (sendCommand conn QUIT)
+  case res of
+    Left ex | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+    _ -> pure ()
 
 redactPasswordFromText :: SmtpConfig -> Text -> Text
 redactPasswordFromText cfg txt =
@@ -590,7 +599,9 @@ redactPasswordFromText cfg txt =
     Nothing -> txt
     Just sec ->
       let raw = exposeSecret sec
-       in if T.null raw then txt else T.replace raw "<REDACTED>" txt
+          b64 = TE.decodeUtf8Lenient (B64.encode (TE.encodeUtf8 raw))
+          scrub needle s = if T.null needle then s else T.replace needle "<REDACTED>" s
+       in scrub b64 (scrub raw txt)
 
 mkDeliveryErr :: SmtpErrorKind -> SmtpConfig -> Text -> SmtpDeliveryError
 mkDeliveryErr kind cfg msg =
@@ -670,6 +681,7 @@ newSmtpMailer scope mode logger cfg = do
                 bracket (openSmtpConnection cfg) closeSmtpQuietly $ \conn -> do
                   _ <- authenticateIfConfigured cfg conn
                   renderAndSend conn mimeMail
+                  sendPoliteQuitQuietly conn
           outcome <-
             try @SomeException (raceWithDeadline cfg.smtpTimeoutSeconds deliver)
           case outcome of
@@ -719,6 +731,7 @@ checkSmtpConnectivity cfg = do
                   cfg
                   ("SMTP NOOP returned unexpected code " <> T.pack (show code))
               )
+          sendPoliteQuitQuietly conn
           pure authed
   outcome <- try @SomeException (raceWithDeadline cfg.smtpTimeoutSeconds probe)
   case outcome of

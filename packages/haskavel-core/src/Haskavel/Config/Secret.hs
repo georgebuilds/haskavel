@@ -24,6 +24,7 @@ import Data.Aeson (ToJSON (..))
 import Data.ByteArray (constEq)
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
+import Data.Char (isSpace)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -145,14 +146,21 @@ redactDatabaseUrl rawBytes =
           (scheme, rest)
             | not (T.null rest) ->
                 let afterScheme = T.drop 3 rest
-                    (authority, pathAndQuery) = T.breakOn "/" afterScheme
+                    (authority, pathAndQuery) = T.break (\c -> c == '/' || c == '?') afterScheme
                  in scheme <> "://" <> maskAuthority authority <> maskQueryParams pathAndQuery
           _ -> maskLibpqTokens raw
   where
+    sensitiveKeys :: [Text]
+    sensitiveKeys = ["password", "passfile", "sslpassword"]
+
+    isSensitiveKey :: Text -> Bool
+    isSensitiveKey k = T.toLower (T.strip k) `elem` sensitiveKeys
+
     maskSqliteQuery txt =
       case T.breakOn "?" txt of
         (pathPart, "") -> pathPart
         (pathPart, queryPart) -> pathPart <> maskQueryParams queryPart
+
     maskAuthority auth =
       case T.breakOnEnd "@" auth of
         ("", hostPart) -> hostPart
@@ -164,14 +172,58 @@ redactDatabaseUrl rawBytes =
                   | otherwise -> userPart <> "@" <> hostPart
 
     maskQueryParams pq =
-      if "password=" `T.isInfixOf` T.toLower pq
-        then "<REDACTED_QUERY>"
-        else pq
+      case T.breakOn "?" pq of
+        (_, "") -> pq
+        (pathPart, qPart) ->
+          let params = T.splitOn "&" (T.drop 1 qPart)
+              hasSensitive =
+                any
+                  ( \param ->
+                      let (k, eqAndVal) = T.breakOn "=" param
+                       in not (T.null eqAndVal) && isSensitiveKey k
+                  )
+                  params
+           in if hasSensitive
+                then pathPart <> "<REDACTED_QUERY>"
+                else pq
 
-    maskLibpqTokens txt =
-      T.unwords
-        [ if "password=" `T.isPrefixOf` T.toLower tok
-            then "password=<REDACTED>"
-            else tok
-        | tok <- T.words txt
-        ]
+    maskLibpqTokens :: Text -> Text
+    maskLibpqTokens = T.unwords . scanPairs . T.dropWhile isSpace
+      where
+        scanPairs :: Text -> [Text]
+        scanPairs t
+          | T.null t = []
+          | otherwise =
+              let (key, rest1) = T.break (\c -> isSpace c || c == '=') t
+                  restAfterKey = T.dropWhile isSpace rest1
+               in case T.uncons restAfterKey of
+                    Just ('=', afterEq) ->
+                      let valStart = T.dropWhile isSpace afterEq
+                          (valTok, remaining) = consumeLibpqValue valStart
+                          rendered =
+                            if isSensitiveKey key
+                              then key <> "=<REDACTED>"
+                              else key <> "=" <> valTok
+                       in rendered : scanPairs (T.dropWhile isSpace remaining)
+                    _ ->
+                      key : scanPairs restAfterKey
+
+        consumeLibpqValue :: Text -> (Text, Text)
+        consumeLibpqValue s =
+          case T.uncons s of
+            Just ('\'', afterQuote) ->
+              let (quotedBody, rest) = consumeSingleQuoted afterQuote ""
+               in ("'" <> quotedBody, rest)
+            _ -> T.break isSpace s
+
+        consumeSingleQuoted :: Text -> Text -> (Text, Text)
+        consumeSingleQuoted s acc =
+          case T.uncons s of
+            Nothing -> (acc, "")
+            Just ('\\', rest) ->
+              case T.uncons rest of
+                Nothing -> (acc <> "\\", "")
+                Just (escaped, rest') ->
+                  consumeSingleQuoted rest' (acc <> "\\" <> T.singleton escaped)
+            Just ('\'', rest) -> (acc <> "'", rest)
+            Just (c, rest) -> consumeSingleQuoted rest (acc <> T.singleton c)

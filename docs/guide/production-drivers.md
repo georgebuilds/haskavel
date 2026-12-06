@@ -73,11 +73,12 @@ S3_BUCKET=my-app-uploads
 S3_ACCESS_KEY_ID=your-access-key
 S3_SECRET_ACCESS_KEY=your-secret-key
 S3_USE_SSL=true
-S3_PATH_STYLE=true
+S3_PATH_STYLE=false
 S3_KEY_PREFIX=production/uploads
 ```
 
 - `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` are wrapped in `Secret Text`, render `<REDACTED>` in `Show`, and compare in constant time.
+- `S3_PATH_STYLE` is validated against `minio-hs`'s addressing behavior (`false` for dot-free AWS `*.amazonaws.com` endpoints, `true` for MinIO, R2, Spaces, or dotted buckets); mismatched settings fail fast at config validation and startup.
 - In `APP_ENV=production`, `http://` endpoints and `S3_USE_SSL=false` are rejected with `UnsafeProductionDefault` unless `S3_ALLOW_INSECURE_HTTP=true` is explicitly enabled for private internal MinIO networks.
 - `S3_KEY_PREFIX` strips outer slashes and validates every segment with `mkObjectKey`, rejecting `..`, NUL bytes, control characters, backslashes, and `.tmp`.
 
@@ -140,7 +141,7 @@ You can exercise real streaming S3 uploads, multipart abort cleanup, SMTP delive
 ```sh
 docker run -d --rm --name lh-minio -p 127.0.0.1:9000:9000 -p 127.0.0.1:9001:9001 \
   -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-  cgr.dev/chainguard/minio:latest server /data --console-address ":9001"
+  cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589 server /data --console-address ":9001"
 
 docker run -d --rm --name lh-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 \
   axllent/mailpit:v1.24.1

@@ -35,37 +35,25 @@ import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import Data.Word (Word32, Word64)
 import Database.Persist (EntityDef)
+import Foreign.Store (Store (..), deleteStore, lookupStore, readStore, writeStore)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Stats (GCDetails (..), RTSStats (..), getRTSStats, getRTSStatsEnabled)
-import Haskavel.Auth.Password (newPasswordHasher)
-import Haskavel.Auth.Throttle (inMemoryLoginThrottle, postgresLoginThrottle)
-import Haskavel.Cache (defaultLocalCacheMaxEntries, newLocalMemoryCache, postgresCacheStore)
 import Haskavel.Config (
-  AuthConfig (..),
-  CacheConfig (..),
-  CacheDriverMode (..),
   ConfigFingerprint (..),
   CoreConfig (..),
   ObservabilityConfig (..),
   PoolConfig (..),
-  RateLimitConfig (..),
-  RateLimitDriverMode (..),
-  SessionDriver (..),
  )
 import Haskavel.Core.App (
   AppEnv,
   AppM,
   AppResources (..),
-  argon2ParamsFromCore,
   runAppM,
-  sessionConfigFromCore,
-  throttleConfigFromCore,
  )
 import Haskavel.Core.Dev.BootStore
 import Haskavel.Core.Lifecycle (
   ResourceScope,
   newResourceScope,
-  newShutdownHandle,
   releaseResourceScope,
   withResourceScope,
  )
@@ -73,10 +61,8 @@ import Haskavel.Data (transaction_)
 import Haskavel.Data.Migrations (defaultMigrationConfig, readSchemaFingerprint)
 import Haskavel.Data.SchemaCheck (modelWitness)
 import Haskavel.Data.Tx (TxM)
-import Haskavel.Observability (noopMetrics, noopTracer, structuredLogTracer)
-import Haskavel.RateLimit (newLocalMemoryRateLimiter, postgresRateLimiter)
+import Haskavel.Observability (noopTracer, structuredLogTracer)
 import Haskavel.Services (stderrJsonLogger, systemClock)
-import Haskavel.Web.Session (newInMemorySessionStore, postgresSessionStore)
 import Network.HTTP.Types (hContentType, methodGet, methodPost, status200)
 import Network.Socket (
   AddrInfo (..),
@@ -96,6 +82,30 @@ import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp qualified as Warp
 import System.IO (hFlush, stdout)
 import System.Mem (performMajorGC)
+
+resourcesStoreSlot :: Store (Word32, TVar AppResources)
+resourcesStoreSlot = Store (bootStoreIndex + 1)
+
+readRetainedResources :: IO (Maybe (TVar AppResources))
+readRetainedResources = do
+  mStore <- lookupStore (bootStoreIndex + 1)
+  case mStore of
+    Nothing -> pure Nothing
+    Just _ -> do
+      (ver, resVar) <- readStore resourcesStoreSlot
+      if ver == bootStoreLayoutVersion
+        then pure (Just resVar)
+        else pure Nothing
+
+writeRetainedResources :: TVar AppResources -> IO ()
+writeRetainedResources resVar = writeStore resourcesStoreSlot (bootStoreLayoutVersion, resVar)
+
+clearRetainedResources :: IO ()
+clearRetainedResources = do
+  mStore <- lookupStore (bootStoreIndex + 1)
+  case mStore of
+    Nothing -> pure ()
+    Just _ -> deleteStore resourcesStoreSlot
 
 -- | Application-supplied hooks bound once in starter/app/Dev.hs.
 data DevHooks = DevHooks
@@ -247,6 +257,8 @@ devReload hooks = do
                   , innerWarpThread = warpThread
                   }
           writeInnerShell shell
+          resVar <- newTVarIO resources
+          writeRetainedResources resVar
           t1 <- getMonotonicTimeNSec
           pure
             ReloadOutcome
@@ -271,47 +283,42 @@ devReload hooks = do
       oldPoolRev <- readTVarIO shell.poolRevision
       if newCfgFp == oldCfgFp && newSchFp == oldSchFp
         then do
-          let sessCfg = sessionConfigFromCore cfg
-              throttleCfg = throttleConfigFromCore cfg
-          sessions <-
-            case (cfg.auth.sessionDriver, oldPool) of
-              (SessionDriverPostgres, Just pool) -> pure (postgresSessionStore pool systemClock sessCfg)
-              _ -> newInMemorySessionStore systemClock sessCfg
-          hasher <- newPasswordHasher cfg.auth.hashConcurrency (argon2ParamsFromCore cfg)
-          throttle <-
-            case (cfg.auth.sessionDriver, oldPool) of
-              (SessionDriverPostgres, Just pool) -> pure (postgresLoginThrottle pool systemClock throttleCfg)
-              _ -> inMemoryLoginThrottle systemClock throttleCfg
-          cacheStore <-
-            case (cfg.cache.cacheDriver, oldPool) of
-              (CacheDriverPostgres, Just pool) -> pure (postgresCacheStore pool systemClock)
-              _ -> newLocalMemoryCache systemClock defaultLocalCacheMaxEntries
-          rlStore <-
-            case (cfg.rateLimit.rateLimitDriver, oldPool) of
-              (RateLimitDriverPostgres, Just pool) -> pure (postgresRateLimiter pool systemClock)
-              _ -> newLocalMemoryRateLimiter systemClock
-          shutdown <- newShutdownHandle
-          let logger = stderrJsonLogger cfg.logLevel
-              tracer =
+          mResVar <- readRetainedResources
+          let freshLogger = stderrJsonLogger cfg.logLevel
+              freshTracer =
                 if cfg.observability.obsTracingEnabled
-                  then structuredLogTracer systemClock logger True
+                  then structuredLogTracer systemClock freshLogger True
                   else noopTracer
-              reusedResources =
-                AppResources
-                  { coreConfig = cfg
-                  , configFingerprint = cfgFp
-                  , dbPool = oldPool
-                  , sessionStore = sessions
-                  , passwordHasher = hasher
-                  , loginThrottle = throttle
-                  , cache = cacheStore
-                  , rateLimiter = rlStore
-                  , tracer = tracer
-                  , metrics = noopMetrics
-                  , logger = logger
-                  , shutdown = shutdown
-                  , assetVersion = cfg.assetVersion
-                  }
+          reusedResources <-
+            case mResVar of
+              Just resVar -> do
+                prevRes <- readTVarIO resVar
+                let nextRes =
+                      prevRes
+                        { coreConfig = cfg
+                        , configFingerprint = cfgFp
+                        , dbPool = oldPool
+                        , logger = freshLogger
+                        , tracer = freshTracer
+                        , assetVersion = cfg.assetVersion
+                        }
+                atomically (writeTVar resVar nextRes)
+                pure nextRes
+              Nothing -> do
+                tempScope <- newResourceScope
+                freshRes <- hooks.devAcquireResources tempScope cfg
+                let nextRes =
+                      freshRes
+                        { coreConfig = cfg
+                        , configFingerprint = cfgFp
+                        , dbPool = oldPool
+                        , logger = freshLogger
+                        , tracer = freshTracer
+                        , assetVersion = cfg.assetVersion
+                        }
+                newResVar <- newTVarIO nextRes
+                writeRetainedResources newResVar
+                pure nextRes
           newEnv <- hooks.devBuildAppEnv reusedResources
           newApp <- hooks.devBuildWaiApp newEnv
           traverse_ cancel oldWorkers
@@ -348,6 +355,10 @@ devReload hooks = do
               let nextGen = oldGen + 1
                   nextPoolRev = oldPoolRev + 1
               writeIORef shell.currentWaiApp newApp
+              mResVar <- readRetainedResources
+              case mResVar of
+                Just resVar -> atomically (writeTVar resVar newResources)
+                Nothing -> newTVarIO newResources >>= writeRetainedResources
               atomically $ do
                 writeTVar shell.dbPool newResources.dbPool
                 writeTVar shell.releaseResources (releaseResourceScope newScope)
@@ -409,6 +420,7 @@ devShutdown = do
       cancel shell.innerWarpThread
       releaseAct <- readTVarIO shell.releaseResources
       releaseAct
+      clearRetainedResources
       clearInnerShell
 
 {- | Scoped REPL and tinker helper. Acquires a small two-connection pool inside

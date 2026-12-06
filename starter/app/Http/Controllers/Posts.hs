@@ -170,6 +170,7 @@ import Models.Publishing (
   loadDomainPost,
   postRecordToDomain,
   postsSearchTitleScope,
+  postsVisibleToPrincipalScope,
  )
 import Network.HTTP.Types (Header, methodHead, mkStatus, status200, status403, status409, status422)
 import Network.Wai qualified as Wai
@@ -342,11 +343,12 @@ nextAutoSlug postStore rawTitle = do
 
 loadPostsPageService ::
   PostStore ->
+  Principal ->
   Int ->
   Maybe Text ->
   Maybe Int ->
   AppM PostsIndexProps
-loadPostsPageService postStore perPage rawSearch mPage = do
+loadPostsPageService postStore principal perPage rawSearch mPage = do
   let mSearch = normalizeSearch rawSearch
       reqPage = max 1 (fromMaybe 1 mPage)
   mPool <- asks (.dbPool)
@@ -354,7 +356,9 @@ loadPostsPageService postStore perPage rawSearch mPage = do
     Just _ -> do
       res <-
         transaction $ do
-          let scopes = [postsSearchTitleScope q | Just q <- [mSearch]]
+          let scopes =
+                postsVisibleToPrincipalScope principal
+                  : [postsSearchTitleScope q | Just q <- [mSearch]]
               params =
                 defaultOffsetParams
                   { offsetPage = reqPage
@@ -383,10 +387,15 @@ loadPostsPageService postStore perPage rawSearch mPage = do
     Nothing -> do
       postsMap <- liftIO (readTVarIO postStore.postsVar)
       let needle = fmap T.toLower mSearch
+          canSee sp =
+            case canViewPost principal sp.domainPost of
+              Right () -> True
+              Left _ -> False
           matches sp =
-            case needle of
-              Just q -> q `T.isInfixOf` T.toLower (unPostTitle sp.domainPost.title)
-              Nothing -> True
+            canSee sp
+              && case needle of
+                Just q -> q `T.isInfixOf` T.toLower (unPostTitle sp.domainPost.title)
+                Nothing -> True
           ordered =
             sortOn
               (\sp -> (Down sp.domainPost.updatedAt, Down sp.domainPost.postId))
@@ -554,7 +563,7 @@ savePostPatchService postStore actor pid vp = do
                                             , title = editedDom.title
                                             , subtitle = editedDom.subtitle
                                             , body = editedDom.body
-                                            , status = vp.validStatus
+                                            , status = dp.status
                                             , embargoDate = nextEmbargo
                                             , wordBudget = vp.validWordBudget
                                             , version = dp.version + 1
@@ -641,8 +650,8 @@ index ::
   Maybe Int ->
   WebM (Page "Posts/Index" PostsIndexProps)
 index postStore viewRt mSearch mPage = do
-  _ <- requireAuthenticatedBrowser webLinks.auth.loginPage
-  props <- liftApp (loadPostsPageService postStore viewRt.postsPerPage mSearch mPage)
+  principal <- requireAuthenticatedBrowser webLinks.auth.loginPage
+  props <- liftApp (loadPostsPageService postStore principal viewRt.postsPerPage mSearch mPage)
   pure (page props)
 
 create :: WebM (Page "Posts/Create" PostCreateProps)
@@ -832,10 +841,10 @@ htmlIndex postStore viewRt mSearch mPage = do
     Left loginPath -> do
       cookieHdrs <- webCookieHeaders
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs loginPath)
-    Right _ -> do
+    Right principal -> do
       cookieHdrs <- webCookieHeaders
       (bag, csrf) <- readHtmlFlashBag reqCtx
-      props <- liftApp (loadPostsPageService postStore viewRt.postsPerPage mSearch mPage)
+      props <- liftApp (loadPostsPageService postStore principal viewRt.postsPerPage mSearch mPage)
       let rows =
             [ PostSummaryRow
                 { postId = item.id
@@ -1225,7 +1234,7 @@ htmlUpdate postStore viewRt pid = do
                           (renderNotFoundPost nfVm)
                           (renderNotFoundPostFragment nfVm)
                 Just existing ->
-                  case decodeAndValidateUpdatePostForm existing.status form of
+                  case decodeAndValidateUpdatePostForm form of
                     VFailure fe ->
                       if reqCtx.isHtmxRequest
                         then do

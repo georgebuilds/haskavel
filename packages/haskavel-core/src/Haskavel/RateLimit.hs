@@ -8,7 +8,9 @@ module Haskavel.RateLimit (
   defaultApiRateLimitRule,
   defaultWebRateLimitRule,
   isRateLimitExemptRequest,
+  defaultLocalRateLimitMaxEntries,
   newLocalMemoryRateLimiter,
+  newBoundedLocalMemoryRateLimiter,
   postgresRateLimiter,
   withRateLimitMiddleware,
 ) where
@@ -21,9 +23,10 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy qualified as LBS
 import Data.Int (Int64)
-import Data.List (find)
+import Data.List (find, minimumBy)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Ord (comparing)
 import Data.Pool (Pool, withResource)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -50,21 +53,18 @@ import Haskavel.Web.Security (ParsedCidr, ProxyResolution (..), resolveProxyCont
 import Haskavel.Web.Session (
   SessionRecord (..),
   SessionStore (..),
-  sessionCookieName,
-  verifySessionToken,
+  loadRequestSessionMemoized,
  )
 import Network.HTTP.Types (
   Header,
   HeaderName,
   hAccept,
   hContentType,
-  hCookie,
   methodGet,
   methodHead,
   status429,
  )
 import Network.Wai qualified as Wai
-import Web.Cookie (parseCookies)
 
 data RateLimitRule = RateLimitRule
   { ruleName :: !Text
@@ -108,15 +108,10 @@ clientIpRateLimitKey trustProxy cidrs req =
 -- | Keys authenticated requests by @acct:<accountId>@ and guests by CIDR-validated @ip:<clientIp>@.
 principalOrIpRateLimitKey :: CoreConfig -> SessionStore -> [ParsedCidr] -> Wai.Request -> IO Text
 principalOrIpRateLimitKey cfg sessionStore cidrs req = do
-  let cookies = maybe [] parseCookies (lookup hCookie (Wai.requestHeaders req))
-      mSid = lookup sessionCookieName cookies >>= verifySessionToken cfg.sessionSecret
-  case mSid of
+  mSess <- loadRequestSessionMemoized sessionStore cfg.sessionSecret req
+  case mSess >>= (\(_, rec) -> rec.accountId) of
+    Just acctId -> pure ("acct:" <> T.pack (show acctId))
     Nothing -> clientIpRateLimitKey cfg.server.trustProxyHeaders cidrs req
-    Just sid -> do
-      mRec <- sessionStore.loadSession sid
-      case mRec >>= (.accountId) of
-        Just acctId -> pure ("acct:" <> T.pack (show acctId))
-        Nothing -> clientIpRateLimitKey cfg.server.trustProxyHeaders cidrs req
 
 defaultApiRateLimitRule :: RateLimitConfig -> (Wai.Request -> IO Text) -> RateLimitRule
 defaultApiRateLimitRule cfg keyExtractor =
@@ -162,9 +157,18 @@ decisionFromHit maxReqs now hitCount expiresAt =
         then RateLimitAllowed (maxReqs - hitCount) resetDelta
         else RateLimitExceeded resetDelta
 
+defaultLocalRateLimitMaxEntries :: Int
+defaultLocalRateLimitMaxEntries = 10_000
+
 -- | Process-local STM fixed-window rate limiter tagged 'LocalProcessOnly'.
 newLocalMemoryRateLimiter :: Clock -> IO RateLimiter
-newLocalMemoryRateLimiter clock = do
+newLocalMemoryRateLimiter clock =
+  newBoundedLocalMemoryRateLimiter clock defaultLocalRateLimitMaxEntries
+
+-- | Bounded process-local STM fixed-window rate limiter sweeping expired keys and evicting the oldest entry at capacity.
+newBoundedLocalMemoryRateLimiter :: Clock -> Int -> IO RateLimiter
+newBoundedLocalMemoryRateLimiter clock rawMaxEntries = do
+  let maxEntries = max 1 rawMaxEntries
   bucketsVar <- newTVarIO (Map.empty :: Map Text (UTCTime, Int, UTCTime))
   pure
     RateLimiter
@@ -183,7 +187,21 @@ newLocalMemoryRateLimiter clock = do
                       let nextCount = min (prevCount + 1) 2147483647
                        in ((nextCount, prevExp), Map.insert bucketKey (winStart, nextCount, prevExp) m)
                 _ ->
-                  ((1, newExpiresAt), Map.insert bucketKey (now, 1, newExpiresAt) m)
+                  let mWithoutKey = Map.delete bucketKey m
+                      mBounded =
+                        if Map.size mWithoutKey < maxEntries
+                          then mWithoutKey
+                          else
+                            let live = Map.filter (\(_, _, expAt) -> expAt > now) mWithoutKey
+                             in if Map.size live < maxEntries
+                                  then live
+                                  else case Map.toList live of
+                                    [] -> live
+                                    entries ->
+                                      let (evictKey, _) =
+                                            minimumBy (comparing (\(_, (ws, _, ea)) -> (ea, ws))) entries
+                                       in Map.delete evictKey live
+                   in ((1, newExpiresAt), Map.insert bucketKey (now, 1, newExpiresAt) mBounded)
           pure (decisionFromHit maxReqs now hitCount expiresAt)
       , resetRateLimitKey = \rName subject ->
           let bucketKey = mkRateLimitBucketKey rName subject

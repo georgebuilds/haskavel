@@ -9,7 +9,6 @@ const brokenPatch: UpdatePostInput = {
   slug: props.post.slug,
   title: props.post.title,
   subtitle: undefined,
-  status: { tag: "Draft" },
   wordBudget: "100",
   expectedVersion: props.post.version,
 };

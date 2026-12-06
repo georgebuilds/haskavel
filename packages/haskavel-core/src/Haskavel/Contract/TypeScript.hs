@@ -81,7 +81,14 @@ renderTsType ts =
     TsNumber -> "number"
     TsBoolean -> "boolean"
     TsNullable inner -> renderTsType inner <> " | null"
-    TsArray inner -> "readonly " <> renderTsType inner <> "[]"
+    TsArray inner ->
+      case inner of
+        TsNullable _ -> "ReadonlyArray<" <> renderTsType inner <> ">"
+        TsArray _ -> "ReadonlyArray<" <> renderTsType inner <> ">"
+        TsNamed name
+          | "|" `T.isInfixOf` name || "&" `T.isInfixOf` name ->
+              "ReadonlyArray<" <> name <> ">"
+        _ -> "readonly " <> renderTsType inner <> "[]"
     TsRecord inner -> "Readonly<Record<string, " <> renderTsType inner <> ">>"
     TsNamed name -> name
     TsLiteral lit -> "\"" <> lit <> "\""

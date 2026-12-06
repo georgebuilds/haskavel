@@ -13,7 +13,7 @@ Complete [Chapter 2: Accounts and session auth](/tutorial/02-accounts-and-auth) 
 ## Files touched
 
 - `starter/database/migrations/0006_add_post_slug_and_version.sql` (and `starter/database/migrations/sqlite/0006_add_post_slug_and_version.sql`)
-- `packages/haskavel-core/src/Laravel/Validation.hs` (`Haskavel.Validation`)
+- `packages/haskavel-core/src/Haskavel/Validation.hs` (`Haskavel.Validation`)
 - `starter/app/Domain/Posts.hs` (`PostTitle`, `PostSlug`, `PostSubtitle`, `WordBudget`, `ExpectedVersion`, `postSlugUniqueRules`)
 - `starter/app/Domain/Accounts.hs` (`EmailAddress`, `accountEmailUniqueRules`)
 - `starter/app/Http/Requests/StorePost.hs` (`UpdatePostInput`, `validateUpdatePost`, `decodeHtmlPatchText`, `decodeHtmlPatchDay`)

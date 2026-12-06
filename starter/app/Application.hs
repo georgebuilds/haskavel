@@ -44,6 +44,7 @@ import Config (
   StorageDriverMode (..),
   compiledWithS3Driver,
   compiledWithSmtpDriver,
+  decodeStarterConfig,
   defaultStorageConfig,
   loadStarterConfig,
   resolveStarterAssetVersion,
@@ -108,6 +109,7 @@ import Haskavel.Core.Dev (
 import Haskavel.Core.Dev qualified as CoreDev
 import Haskavel.Core.Lifecycle (
   ResourceScope,
+  newResourceScope,
   withRequestTimeout,
  )
 import Haskavel.Data.Tx (TxM, runTxPool)
@@ -167,12 +169,14 @@ import Haskavel.Web.Security (
   effectiveSecureCookies,
   isRequestSessionAuthenticated,
   parseTrustedProxyCidrs,
-  withBrowserSecurityDefaults,
+  withBrowserCsrfAndBodyLimits,
+  withSecurityHeaders,
  )
 import Haskavel.Web.Session (
   putFlashNotice,
   putIntendedUrl,
   sessionSetCookieHeadersFromHandle,
+  withRequestSessionMemoization,
  )
 import Http.Controllers.Attachments qualified as AttachmentsController
 import Http.Controllers.Auth qualified as AuthController
@@ -836,7 +840,8 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
                     , env.logger
                     )
          in InertiaRuntime
-              { assetVersion = env.assetVersion
+              { appEnvMode = env.config.appEnv
+              , assetVersion = env.assetVersion
               , sessionHandle = reqCtx.sessionHandle
               , csrfToken = reqCtx.csrfToken
               , principal = reqCtx.principal
@@ -970,9 +975,11 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
           , obsErrorRenderer = starterErrorPageRenderer viewRt
           }
   pure
-    $ withRequestObservabilityMiddleware obsRuntime
+    $ withRequestSessionMemoization
+      . withSecurityHeaders secCfg.securityHeaders secCfg.isRequestAuthed
+      . withRequestObservabilityMiddleware obsRuntime
       . withRateLimitMiddleware env.rateLimiter env.clock env.logger rlRules
-      . withBrowserSecurityDefaults secCfg
+      . withBrowserCsrfAndBodyLimits secCfg
       . withRequestTimeout env.config.server.requestTimeout env.logger
     $ mountSubApp allMounts primaryServantApp
 
@@ -1017,7 +1024,16 @@ starterDevHooks =
         resources <- acquireCoreResources scope coreCfg
         acquireExtensions starterExtensions coreCfg scope
         pure resources
-    , devBuildAppEnv = buildStarterAppEnv
+    , devBuildAppEnv = \resources -> do
+        srcRes <- loadConfigSource Nothing
+        src <- either (ioError . userError . T.unpack . renderConfigErrors) pure srcRes
+        starterCfg <-
+          either
+            (ioError . userError . T.unpack . renderConfigErrors)
+            pure
+            (decodeStarterConfig starterExtensions src)
+        scope <- newResourceScope
+        buildStarterAppEnvWithSource scope src starterCfg.storage resources
     , devBuildWaiApp = \env -> do
         res <- loadStarterConfig starterExtensions
         case res of

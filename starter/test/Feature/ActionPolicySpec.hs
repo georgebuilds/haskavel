@@ -137,7 +137,6 @@ verifyActionPolicySuite env = do
           , validTitle = mustTitle newTitle
           , validSubtitle = Keep
           , validEmbargoDate = Keep
-          , validStatus = Draft
           , validWordBudget = mustBudget 1300
           , validExpectedVersion = mustVersion ver
           , validBody = Keep

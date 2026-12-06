@@ -8,7 +8,7 @@ import Control.Concurrent (
   threadDelay,
  )
 import Control.Concurrent.Async (async, concurrently, forConcurrently, wait)
-import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
+import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVar, readTVarIO)
 import Control.Exception (bracket)
 import Control.Monad (forM_, void)
 import Control.Monad.IO.Class (liftIO)
@@ -21,7 +21,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
-import Database.Persist.Postgresql (createPostgresqlPool)
+import Database.Persist.Postgresql (Single (..), SqlPersistT, createPostgresqlPool, rawSql)
 import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
 import Haskavel.Auth.Throttle (LoginThrottle (..))
@@ -38,6 +38,7 @@ import Haskavel.Config (
  )
 import Haskavel.Config.Secret (exposeDatabaseUrl)
 import Haskavel.Core.App (AppEnv (..), rememberCached, runAppM)
+import Haskavel.Data (runSql, transaction_)
 import Haskavel.Data.Tx (extractSimpleConn)
 import Haskavel.Jobs (JobEnvelope (..), JobId (..))
 import Haskavel.RateLimit (
@@ -561,6 +562,114 @@ spec = do
                 [Only rCnt] <- PG.query_ conn "SELECT count(*)::int FROM rate_limit_bucket" :: IO [Only Int]
                 pure (sCnt, lCnt, cCnt, rCnt)
             counts `shouldBe` (0, 0, 0, 0)
+
+      it
+        "H-04: runs distributed SkipIfRunning DB-querying task on a maxConnections = 2 pool without self-deadlock"
+        $ do
+          baseCfg <- defaultTestDbConfig
+          let cfg = baseCfg {maxConnections = 2}
+          withIsolatedDbTest cfg $ \tenv -> do
+            setFakeClockTime tenv.testHandles.fakeClock (mkUtc 2026 12 5 14 0 0)
+            everyMin <- mustCron "* * * * *"
+            queriedVar <- newTVarIO (0 :: Int)
+            let dbTask =
+                  ScheduledTask
+                    { taskName = "drill.pool2-no-deadlock"
+                    , taskDescription = "Checks out a DB connection inside SkipIfRunning on a 2-conn pool"
+                    , taskCron = everyMin
+                    , taskOverlapPolicy = SkipIfRunning
+                    , taskLeaseSeconds = 30
+                    , taskAction = \_ -> do
+                        cnt <-
+                          transaction_ . runSql $
+                            (rawSql "SELECT 1" [] :: SqlPersistT IO [Single Int])
+                        liftIO (atomically (modifyTVar' queriedVar (+ length cnt)))
+                    }
+            reg <- either (fail . show) pure (registerScheduledTask dbTask emptyScheduleRegistry)
+            summary <- runDueTasksOnce tenv.appEnv ScheduleDistributedPostgres reg
+            summary.tickAcquiredLeadership `shouldBe` True
+            map (.outcomeStatus) summary.tickOutcomes `shouldBe` [RunSucceeded]
+            readTVarIO queriedVar >>= (`shouldBe` 1)
+
+      it
+        "M-07: computes fresh lease_expires_at from startedAt and does not hold leadership lock across AllowOverlap"
+        $ do
+          baseCfg <- defaultTestDbConfig
+          let cfg = baseCfg {maxConnections = 6}
+          withIsolatedDbTest cfg $ \tenv -> do
+            setFakeClockTime tenv.testHandles.fakeClock (mkUtc 2026 12 5 15 0 0)
+            everyMin <- mustCron "* * * * *"
+            -- Part 1: Task 1 advances clock by 70s; Task 2 (lease=60s) must still have lease_expires_at > started_at
+            let t1 =
+                  ScheduledTask
+                    { taskName = "drill.a-slow-first"
+                    , taskDescription = "Advances clock 70s"
+                    , taskCron = everyMin
+                    , taskOverlapPolicy = SkipIfRunning
+                    , taskLeaseSeconds = 120
+                    , taskAction = \_ -> liftIO (advanceFakeClock tenv.testHandles.fakeClock 70)
+                    }
+                t2 =
+                  ScheduledTask
+                    { taskName = "drill.b-second-fresh-lease"
+                    , taskDescription = "Must get fresh lease_expires_at after t1"
+                    , taskCron = everyMin
+                    , taskOverlapPolicy = SkipIfRunning
+                    , taskLeaseSeconds = 60
+                    , taskAction = \_ -> pure ()
+                    }
+            reg1 <- either (fail . show) pure (registerScheduledTask t1 emptyScheduleRegistry)
+            reg2 <- either (fail . show) pure (registerScheduledTask t2 reg1)
+            sumFresh <- runDueTasksOnce tenv.appEnv ScheduleDistributedPostgres reg2
+            map (.outcomeStatus) sumFresh.tickOutcomes `shouldBe` [RunSucceeded, RunSucceeded]
+            leaseCheckRows <-
+              withResource tenv.dbPool $ \backend -> do
+                conn <- extractSimpleConn backend
+                PG.query
+                  conn
+                  "SELECT lease_expires_at > started_at FROM scheduled_task_run WHERE task_name = ?"
+                  (Only ("drill.b-second-fresh-lease" :: Text)) ::
+                  IO [Only Bool]
+            leaseCheckRows `shouldBe` [Only True]
+
+            -- Part 2: AllowOverlap task blocked on MVar releases leadership lock so next minute tick runs concurrently
+            enteredFirst <- newEmptyMVar
+            releaseBoth <- newEmptyMVar
+            concurrentPeak <- newTVarIO (0 :: Int)
+            activeNow <- newTVarIO (0 :: Int)
+            let overlapTask =
+                  ScheduledTask
+                    { taskName = "drill.concurrent-allow-overlap"
+                    , taskDescription = "Overlaps across consecutive minutes without holding leadership lock"
+                    , taskCron = everyMin
+                    , taskOverlapPolicy = AllowOverlap
+                    , taskLeaseSeconds = 60
+                    , taskAction = \_ -> liftIO $ do
+                        cur <-
+                          atomically $ do
+                            modifyTVar' activeNow (+ 1)
+                            n <- readTVar activeNow
+                            modifyTVar' concurrentPeak (max n)
+                            pure n
+                        if cur == 1
+                          then do
+                            putMVar enteredFirst ()
+                            takeMVar releaseBoth
+                          else putMVar releaseBoth ()
+                        atomically (modifyTVar' activeNow (subtract 1))
+                    }
+            regOverlap <- either (fail . show) pure (registerScheduledTask overlapTask emptyScheduleRegistry)
+            setFakeClockTime tenv.testHandles.fakeClock (mkUtc 2026 12 5 16 0 0)
+            a1 <- async (runDueTasksOnce tenv.appEnv ScheduleDistributedPostgres regOverlap)
+            takeMVar enteredFirst
+            advanceFakeClock tenv.testHandles.fakeClock 60
+            s2 <- runDueTasksOnce tenv.appEnv ScheduleDistributedPostgres regOverlap
+            s1 <- wait a1
+            s1.tickAcquiredLeadership `shouldBe` True
+            s2.tickAcquiredLeadership `shouldBe` True
+            map (.outcomeStatus) s1.tickOutcomes `shouldBe` [RunSucceeded]
+            map (.outcomeStatus) s2.tickOutcomes `shouldBe` [RunSucceeded]
+            readTVarIO concurrentPeak >>= (`shouldBe` 2)
 
       it
         "CA-03 & CA-05: two independent postgresCacheStore handles share atomic upserts, expiry, and selective pruning"

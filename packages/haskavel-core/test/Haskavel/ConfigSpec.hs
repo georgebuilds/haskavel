@@ -590,3 +590,66 @@ spec = describe "Haskavel.Config (C-01..C-06)" $ do
         Left errs ->
           [(e.errKey, e.errKind) | e <- errs]
             `shouldSatisfy` (("SCHEDULER_DISTRIBUTED_LOCKS", UnsafeProductionDefault) `elem`)
+
+  it "H-06: redacts slashless PostgreSQL URIs and quoted or spaced libpq password tokens" $ do
+    let rSlashless = redactDatabaseUrl "postgresql://admin@db.internal:5432?password=supersecret&dbname=app"
+    rSlashless `shouldSatisfy` (not . T.isInfixOf "supersecret")
+    rSlashless `shouldBe` "postgresql://admin@db.internal:5432<REDACTED_QUERY>"
+
+    let rSslPass = redactDatabaseUrl "postgresql://admin@db.internal?sslpassword=keysecret&sslmode=require"
+    rSslPass `shouldSatisfy` (not . T.isInfixOf "keysecret")
+    rSslPass `shouldBe` "postgresql://admin@db.internal<REDACTED_QUERY>"
+
+    let rPassfile = redactDatabaseUrl "postgresql://admin@db.internal/app?passfile=/etc/pgpass"
+    rPassfile `shouldSatisfy` (not . T.isInfixOf "/etc/pgpass")
+    rPassfile `shouldBe` "postgresql://admin@db.internal/app<REDACTED_QUERY>"
+
+    let rQuoted = redactDatabaseUrl "host=db password='my secret pass' dbname=app"
+    rQuoted `shouldBe` "host=db password=<REDACTED> dbname=app"
+
+    let rEscaped = redactDatabaseUrl "host=db password='a\\'b c' sslpassword = 'top secret' user=app"
+    rEscaped `shouldBe` "host=db password=<REDACTED> sslpassword=<REDACTED> user=app"
+
+    let rSpaced = redactDatabaseUrl "host=db password = supersecret dbname=app"
+    rSpaced `shouldBe` "host=db password=<REDACTED> dbname=app"
+
+  it
+    "H-04, M-01, M-05: rejects sha256(test) placeholder, pool=1 with distributed locks, and integer wraparound"
+    $ do
+      let prodPlaceholder =
+            configSourceFromList
+              [ ("APP_ENV", "production")
+              , ("APP_BASE_URL", "https://prod.example.com")
+              , ("DATABASE_URL", "postgresql://u:p@db.example.com:5432/prod")
+              , ("SESSION_SECRET", "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
+              , ("MAIL_FROM_ADDRESS", "noreply@prod.example.com")
+              ]
+      case runEnvReader prodPlaceholder decodeCoreConfig of
+        Right _ -> expectationFailure "Expected UnsafeProductionDefault for sha256(test) SESSION_SECRET"
+        Left errs ->
+          [(e.errKey, e.errKind) | e <- errs]
+            `shouldSatisfy` (("SESSION_SECRET", UnsafeProductionDefault) `elem`)
+
+      let pool1DistLocks =
+            configSourceFromList
+              [ ("DB_CONNECTION", "postgres")
+              , ("DB_POOL_MAX_CONNECTIONS", "1")
+              , ("SCHEDULER_DISTRIBUTED_LOCKS", "true")
+              ]
+      case runEnvReader pool1DistLocks decodeCoreConfig of
+        Right _ -> expectationFailure "Expected InvalidEnvValue for pool=1 with SCHEDULER_DISTRIBUTED_LOCKS=true"
+        Left errs ->
+          [(e.errKey, e.errKind) | e <- errs]
+            `shouldSatisfy` (("DB_POOL_MAX_CONNECTIONS", InvalidEnvValue) `elem`)
+
+      let wrappedInts =
+            configSourceFromList
+              [ ("AUTH_ARGON2_MEMORY_KIB", "4294968320") -- 2^32 + 1024
+              , ("HTTP_MAX_BODY_BYTES", "18446744073709551616") -- 2^64
+              ]
+      case runEnvReader wrappedInts decodeCoreConfig of
+        Right _ -> expectationFailure "Expected overflowed integer env vars to fail validation"
+        Left errs -> do
+          let keys = map (.errKey) errs
+          keys `shouldSatisfy` ("AUTH_ARGON2_MEMORY_KIB" `elem`)
+          keys `shouldSatisfy` ("HTTP_MAX_BODY_BYTES" `elem`)

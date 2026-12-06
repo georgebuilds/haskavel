@@ -4,7 +4,7 @@ description: Use the haskavel CLI to scaffold projects, run dual GHCi and Vite 6
 
 # CLI and dev workflow
 
-`exe:haskavel` (packaged in `packages/haskavel-cli`) provides the complete Stage 1 daily command-line surface without depending on `starter/` or requiring external file-watching binaries such as `ghcid`, `entr`, or `watchexec`.
+`exe:haskavel` (packaged in `packages/haskavel-cli`) provides the complete daily command-line surface without depending on `starter/` or requiring external file-watching binaries such as `ghcid`, `entr`, or `watchexec`.
 
 ## Shipped commands
 
@@ -24,7 +24,12 @@ Run `cabal run -v0 exe:haskavel -- list` (or `haskavel list --json`) from the re
 | `haskavel version [--json]` | Workspace | Prints the `haskavel` CLI version. |
 | `haskavel route:list [--json]` | Project | Prints declared Servant routes and mounted WAI sub-applications. |
 | `haskavel contract:generate [--check] [--json] [--out DIR]` | Project | Generates TypeScript contracts and route helpers or checks for drift (exit code `3`). |
-| `haskavel migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft` | Project | Applies SQL migrations, inspects history, checks live PostgreSQL schema drift (exit code `4`), and drafts review SQL. |
+| `haskavel migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft` | Project | Applies SQL migrations, inspects history, checks live schema drift (exit code `4`), and drafts review SQL. |
+| `haskavel queue:work`, `queue:failed`, `queue:retry` | Project | Processes durable PostgreSQL 16 background jobs with leases and `SIGTERM` drain, lists quarantined failures, and re-queues failed jobs. |
+| `haskavel schedule:list`, `schedule:run`, `schedule:work` | Project | Lists registered cron tasks, executes due tasks once (or `--local` in dev/test), and runs the continuous PostgreSQL 16 advisory-lock scheduler loop. |
+| `haskavel cache:prune` | Project | Prunes expired entries from the active cache store. |
+| `haskavel storage:s3-status`, `storage:s3-check` | Extension | Inspects redacted S3 configuration and probes bucket reachability when compiled with `cabal.project.drivers`. |
+| `haskavel mail:smtp-status`, `mail:smtp-check` | Extension | Inspects redacted SMTP configuration and probes EHLO/TLS/NOOP connectivity when compiled with `cabal.project.drivers`. |
 
 All workspace commands accept `--project <dir>` (or `HASKAVEL_PROJECT_DIR`) to target a specific application directory explicitly.
 

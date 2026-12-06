@@ -88,7 +88,7 @@ wants_drill() {
 COMPOSE_PROJECT="haskavel-chaos-$$"
 mkdir -p "${HOME}/.cache"
 TMP_ROOT="$(mktemp -d "${HOME}/.cache/haskavel-chaos-XXXXXX")"
-chmod 0777 "${TMP_ROOT}"
+chmod 0700 "${TMP_ROOT}"
 EXTRA_CONTAINERS=()
 RESULTS_NDJSON="${TMP_ROOT}/results.ndjson"
 METRICS_JSON="${TMP_ROOT}/metrics.json"
@@ -124,7 +124,7 @@ PY
 }
 
 WEB_HOST_PORT="$(pick_free_port)"
-SESSION_SECRET_VALID="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+SESSION_SECRET_VALID="$(openssl rand -hex 32)"
 PG_DB="haskavel_prod"
 PG_USER="postgres"
 PG_PASS="postgres"
@@ -135,6 +135,7 @@ cleanup() {
     [[ -n "${cid}" ]] && docker rm -f "${cid}" >/dev/null 2>&1 || true
   done
   HASKAVEL_IMAGE="${DEFAULT_IMAGE}" WEB_HOST_PORT="${WEB_HOST_PORT}" \
+    SESSION_SECRET="${SESSION_SECRET_VALID}" POSTGRES_PASSWORD="${PG_PASS}" \
     docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" --profile drivers down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "${TMP_ROOT}"
 }
@@ -144,6 +145,7 @@ dc() {
   HASKAVEL_IMAGE="${DEFAULT_IMAGE}" \
   WEB_HOST_PORT="${WEB_HOST_PORT}" \
   SESSION_SECRET="${SESSION_SECRET_VALID}" \
+  POSTGRES_PASSWORD="${PG_PASS}" \
   APP_BASE_URL="http://127.0.0.1:${WEB_HOST_PORT}" \
   APP_ALLOW_INSECURE_BASE_URL="true" \
     docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" "$@"
@@ -476,7 +478,7 @@ run_ch02() {
 
   local shared_dir="${TMP_ROOT}/ch02-shared"
   mkdir -p "${shared_dir}"
-  chmod 0777 "${shared_dir}"
+  chmod 0700 "${shared_dir}"
 
   psql_exec "${db}" "
     INSERT INTO job_queue (queue_name, job_type, payload_version, payload, status, attempts, max_attempts, timeout_seconds, run_at)
@@ -488,7 +490,7 @@ run_ch02() {
   register_container "${wa}"
   register_container "${wb}"
 
-  docker run -d --name "${wa}" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
+  docker run -d --name "${wa}" --user "$(id -u):$(id -g)" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
     -e APP_ENV=test -e DATABASE_URL="${db_url}" \
     "${DEFAULT_IMAGE}" worker --queue default --concurrency 1 --lease-seconds 2 --poll-ms 50 >/dev/null
 
@@ -506,7 +508,7 @@ run_ch02() {
     FROM generate_series(1, 23);
   " >/dev/null
 
-  docker run -d --name "${wb}" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
+  docker run -d --name "${wb}" --user "$(id -u):$(id -g)" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
     -e APP_ENV=test -e DATABASE_URL="${db_url}" \
     "${DEFAULT_IMAGE}" worker --queue default --concurrency 4 --lease-seconds 5 --poll-ms 50 --json >/dev/null
 
@@ -544,9 +546,9 @@ run_ch03() {
 
   local shared_dir="${TMP_ROOT}/ch03-shared"
   mkdir -p "${shared_dir}"
-  chmod 0777 "${shared_dir}"
+  chmod 0700 "${shared_dir}"
   echo "down" > "${shared_dir}/fault.flag"
-  chmod 0666 "${shared_dir}/fault.flag"
+  chmod 0600 "${shared_dir}/fault.flag"
 
   local poison_id
   poison_id="$(psql_exec "${db}" "
@@ -560,7 +562,7 @@ run_ch03() {
     FROM generate_series(1, 3);
   " >/dev/null
 
-  docker run --rm --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
+  docker run --rm --user "$(id -u):$(id -g)" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
     -e APP_ENV=test -e DATABASE_URL="${db_url}" \
     "${DEFAULT_IMAGE}" worker --queue default --once --json \
     | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['succeeded']==3 and d['retried']==1, d"
@@ -739,7 +741,7 @@ run_ch06() {
 
   local shared_dir="${TMP_ROOT}/ch06-shared"
   mkdir -p "${shared_dir}"
-  chmod 0777 "${shared_dir}"
+  chmod 0700 "${shared_dir}"
 
   docker run -d --name "${wname}" --network "${net}" --cpus=2 -p "127.0.0.1:${port}:3000" \
     -e APP_ENV=production \
@@ -771,7 +773,7 @@ run_ch06() {
     INSERT INTO job_queue (queue_name, job_type, payload_version, payload, status, attempts, max_attempts, timeout_seconds, run_at)
     VALUES ('default', 'test.sleep_drill', 1, '{\"readyFile\":\"/app/storage/tmp/ch06.ready\",\"sleepMs\":800}', 'queued', 0, 3, 30, now());
   " >/dev/null
-  docker run -d --name "${qname}" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
+  docker run -d --name "${qname}" --user "$(id -u):$(id -g)" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
     -e APP_ENV=test -e DATABASE_URL="${db_url}" \
     "${DEFAULT_IMAGE}" worker --queue default --concurrency 1 --drain-seconds 15 --poll-ms 50 --json >/dev/null
 

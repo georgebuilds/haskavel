@@ -18,6 +18,7 @@ import Haskavel.RateLimit (
   defaultWebRateLimitRule,
   isRateLimitExemptRequest,
   mkRateLimitBucketKey,
+  newBoundedLocalMemoryRateLimiter,
   newLocalMemoryRateLimiter,
   principalOrIpRateLimitKey,
   withRateLimitMiddleware,
@@ -231,3 +232,29 @@ spec = describe "Haskavel.RateLimit (RL-02..RL-06 unit)" $ do
       let exceededLogs = filter (\e -> e.logMessage == "http.rate_limit.exceeded") logs
       length exceededLogs `shouldSatisfy` (>= 3)
       all (\e -> not (T.isInfixOf "203.0.113.5" (T.pack (show e)))) exceededLogs `shouldBe` True
+
+  it
+    "M-08: bounds newBoundedLocalMemoryRateLimiter map size by sweeping expired entries and evicting oldest"
+    $ do
+      let t0 = UTCTime (fromGregorian 2026 12 5) (secondsToDiffTime 2000)
+      clockVar <- newTVarIO t0
+      let clk = Clock {nowUtc = readTVarIO clockVar, monotonicNsec = pure 0}
+          advance secs = atomically (modifyTVar' clockVar (addUTCTime secs))
+          rule =
+            RateLimitRule
+              { ruleName = "bounded"
+              , ruleMaxRequests = 1
+              , ruleWindowSeconds = 60
+              , ruleMatcher = const True
+              , ruleKeyExtractor = const (pure "unused")
+              }
+      limiter <- newBoundedLocalMemoryRateLimiter clk 2
+      -- Insert k1 at t=0, k2 at t=10 -> both live, at capacity 2
+      limiter.checkAndIncrementRateLimit rule "k1" >>= (`shouldBe` RateLimitAllowed 0 60)
+      advance 10
+      limiter.checkAndIncrementRateLimit rule "k2" >>= (`shouldBe` RateLimitAllowed 0 60)
+      -- Insert k3 at t=20 -> evicts oldest (k1) so map stays bounded at 2
+      advance 10
+      limiter.checkAndIncrementRateLimit rule "k3" >>= (`shouldBe` RateLimitAllowed 0 60)
+      -- k1 was evicted so hitting k1 again starts a fresh window (Allowed instead of Exceeded)
+      limiter.checkAndIncrementRateLimit rule "k1" >>= (`shouldBe` RateLimitAllowed 0 60)

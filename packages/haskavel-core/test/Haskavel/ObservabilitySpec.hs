@@ -58,6 +58,7 @@ import Haskavel.Observability (
   newChildSpanContext,
   newRootSpanContext,
   noopMetrics,
+  noopSpanContext,
   noopTracer,
   parseTraceparent,
   runWithSpan,
@@ -333,8 +334,9 @@ spec = describe "Haskavel.Observability (OB-01..OB-04, OB-06, OB-10, OB-13)" $ d
             , writeLog = \entry -> atomically (modifyTVar' logsVar (<> [entry]))
             }
 
-    -- noopTracer propagates/mints SpanContext without emitting logs
+    -- noopTracer returns deterministic noopSpanContext without emitting logs
     nCtx <- runWithSpan noopTracer SpanInternal "noop.op" Nothing Map.empty pure
+    nCtx `shouldBe` noopSpanContext
     T.length nCtx.traceId `shouldBe` 32
     readTVarIO logsVar >>= (`shouldBe` [])
 

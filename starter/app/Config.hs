@@ -167,13 +167,20 @@ decodeStorageLocalRoot = EnvReader $ \src ->
                 ]
             else Right (T.unpack trimmed)
 
+readBoundedStarterIntegral :: forall a. (Bounded a, Integral a) => Text -> Maybe a
+readBoundedStarterIntegral raw = do
+  n <- readMaybe @Integer (T.unpack (T.strip raw))
+  if n >= toInteger (minBound @a) && n <= toInteger (maxBound @a)
+    then Just (fromIntegral n)
+    else Nothing
+
 decodePositiveInt64 :: Text -> Int64 -> EnvReader Int64
 decodePositiveInt64 keyName defVal = EnvReader $ \src ->
   case src.lookupConfigKey keyName of
     Nothing -> Right defVal
     Just (kind, raw) ->
       let trimmed = T.strip raw
-       in case readMaybe @Int64 (T.unpack trimmed) of
+       in case readBoundedStarterIntegral @Int64 trimmed of
             Just n | n > 0 -> Right n
             _ ->
               Left
@@ -328,7 +335,7 @@ decodeShutdownReadinessGraceMs = EnvReader $ \src ->
       let trimmed = T.strip raw
        in if T.null trimmed
             then Right 0
-            else case readMaybe @Int (T.unpack trimmed) of
+            else case readBoundedStarterIntegral @Int trimmed of
               Just ms | ms >= 0 -> Right ms
               _ ->
                 Left

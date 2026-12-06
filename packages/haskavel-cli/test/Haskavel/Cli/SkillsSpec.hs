@@ -1,5 +1,6 @@
 module Haskavel.Cli.SkillsSpec (spec) where
 
+import Data.List (isSuffixOf)
 import Data.Set qualified as Set
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
@@ -7,11 +8,17 @@ import Haskavel.Cli.Skills (
   SkillFinding (..),
   SkillsCheckReport (..),
   extractBacktickSpans,
+  frameworkExposedModules,
   parseCabalExposedModules,
   starterSkillFiles,
   validateSkillsDir,
  )
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (
+  createDirectoryIfMissing,
+  doesDirectoryExist,
+  getCurrentDirectory,
+  listDirectory,
+ )
 import System.FilePath (takeDirectory, (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
@@ -101,6 +108,44 @@ spec = describe "Haskavel.Cli.Skills" $ do
         rules `shouldSatisfy` Set.member "unknown-module"
         rules `shouldSatisfy` Set.member "unknown-command"
         rules `shouldSatisfy` Set.member "forbidden-token"
+
+  it "L-02: keeps frameworkExposedModules in exact parity with all workspace package .cabal files" $ do
+    cwd <- getCurrentDirectory
+    mPackagesDir <- findPackagesDir cwd
+    case mPackagesDir of
+      Nothing -> fail ("Could not locate workspace packages/ directory from " <> cwd)
+      Just pkgRoot -> do
+        pkgDirs <- listDirectory pkgRoot
+        cabalFiles <-
+          fmap concat $
+            traverse
+              ( \d -> do
+                  let dirPath = pkgRoot </> d
+                  isDir <- doesDirectoryExist dirPath
+                  if not isDir
+                    then pure []
+                    else do
+                      entries <- listDirectory dirPath
+                      pure [dirPath </> f | f <- entries, ".cabal" `isSuffixOf` f]
+              )
+              pkgDirs
+        workspaceMods <-
+          fmap Set.unions $
+            traverse (\fp -> parseCabalExposedModules <$> TIO.readFile fp) cabalFiles
+        frameworkExposedModules `shouldBe` workspaceMods
+
+findPackagesDir :: FilePath -> IO (Maybe FilePath)
+findPackagesDir dir = do
+  let candidate = dir </> "packages"
+      coreCandidate = candidate </> "haskavel-core"
+  exists <- doesDirectoryExist coreCandidate
+  if exists
+    then pure (Just candidate)
+    else
+      let parent = takeDirectory dir
+       in if parent == dir
+            then pure Nothing
+            else findPackagesDir parent
 
 setupMinimalProject :: FilePath -> IO ()
 setupMinimalProject root = do

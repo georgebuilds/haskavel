@@ -39,6 +39,7 @@ module Haskavel.Web.Security (
   BrowserSecurityConfig (..),
   defaultBrowserSecurityConfig,
   isRequestSessionAuthenticated,
+  withBrowserCsrfAndBodyLimits,
   withBrowserSecurityDefaults,
 ) where
 
@@ -69,16 +70,17 @@ import Haskavel.Services (LogLevel (..), Logger, logWithLevel)
 import Haskavel.Web.Session (
   SessionRecord (..),
   SessionStore (..),
+  loadRequestSessionMemoized,
+  lookupRequestPostAuthState,
   sessionCookieName,
   verifyCsrfConstantTime,
-  verifySessionToken,
+  withRequestSessionMemoization,
  )
 import Network.HTTP.Types (
   HeaderName,
   Method,
   hAccept,
   hContentType,
-  hCookie,
   hHost,
   hOrigin,
   methodDelete,
@@ -87,6 +89,7 @@ import Network.HTTP.Types (
   methodPut,
   mkStatus,
   parseSimpleQuery,
+  status413,
   urlDecode,
  )
 import Network.Socket (
@@ -97,7 +100,6 @@ import Network.Socket (
 import Network.Wai qualified as Wai
 import Numeric (showHex)
 import Text.Read (readMaybe)
-import Web.Cookie (parseCookies)
 
 -- * CIDR parsing and trusted proxy resolution
 
@@ -505,11 +507,25 @@ extractMultipartCsrfToken boundary rawPrefix =
 
     extractTokenFromPart partBs = do
       (hdrBlock, bodyBlock) <- splitHeaderBody partBs
-      let hdrLower = T.toLower (TE.decodeUtf8Lenient hdrBlock)
-      if "content-disposition:" `T.isInfixOf` hdrLower
-        && ("name=\"_token\"" `T.isInfixOf` hdrLower || "name=_token" `T.isInfixOf` hdrLower)
+      let hdrLines = map (T.stripEnd . T.dropWhileEnd (== '\r')) (T.lines (TE.decodeUtf8Lenient hdrBlock))
+      if any isCsrfDispositionLine hdrLines
         then Just (T.strip (TE.decodeUtf8Lenient (stripTrailingCrlf bodyBlock)))
         else Nothing
+
+    isCsrfDispositionLine :: Text -> Bool
+    isCsrfDispositionLine line =
+      let (hdrName, afterColon) = T.breakOn ":" line
+       in T.toLower (T.strip hdrName) == "content-disposition"
+            && not (T.null afterColon)
+            && any isExactTokenNameParam (T.splitOn ";" (T.drop 1 afterColon))
+
+    isExactTokenNameParam :: Text -> Bool
+    isExactTokenNameParam rawParam =
+      let (k, afterEq) = T.breakOn "=" rawParam
+       in T.toLower (T.strip k) == "name"
+            && not (T.null afterEq)
+            && let val = T.strip (T.drop 1 afterEq)
+                in val == "\"_token\"" || val == "_token"
 
 multipartCsrfPeekLimit :: Int
 multipartCsrfPeekLimit = 65_536
@@ -525,35 +541,53 @@ readMultipartPrefix limit nextChunk = go 0 []
             then pure (reverse acc, True)
             else go (seen + BS.length chunk) (chunk : acc)
 
-readAllChunks :: IO ByteString -> IO [ByteString]
-readAllChunks nextChunk = go []
+readAllChunksBounded :: Int64 -> IO ByteString -> IO (Maybe [ByteString])
+readAllChunksBounded maxBytes nextChunk = go 0 []
   where
-    go acc = do
+    go seen acc = do
       chunk <- nextChunk
       if BS.null chunk
-        then pure (reverse acc)
-        else go (chunk : acc)
+        then pure (Just (reverse acc))
+        else
+          let nextSeen = seen + fromIntegral (BS.length chunk)
+           in if nextSeen > maxBytes
+                then pure Nothing
+                else go nextSeen (chunk : acc)
 
 isMutatingMethod :: Method -> Bool
 isMutatingMethod m =
   m == methodPost || m == methodPut || m == methodPatch || m == methodDelete
 
+defaultFormCsrfBufferLimit :: Int64
+defaultFormCsrfBufferLimit = 1_048_576
+
 extractRequestCsrfTokenWithReplay :: Wai.Request -> IO (Maybe Text, Wai.Request)
-extractRequestCsrfTokenWithReplay r =
+extractRequestCsrfTokenWithReplay r = do
+  res <- extractRequestCsrfTokenWithReplayBounded defaultFormCsrfBufferLimit r
+  case res of
+    Left () -> pure (Nothing, r)
+    Right pair -> pure pair
+
+extractRequestCsrfTokenWithReplayBounded ::
+  Int64 -> Wai.Request -> IO (Either () (Maybe Text, Wai.Request))
+extractRequestCsrfTokenWithReplayBounded maxBytes r =
   case extractHeaderToken of
-    Just tok -> pure (Just tok, r)
+    Just tok -> pure (Right (Just tok, r))
     Nothing ->
       case lookup hContentType reqHdrs of
         Just ct | isUrlEncoded ct -> do
-          chunks <- readAllChunks (Wai.getRequestBodyChunk r)
-          chunksRef <- newIORef chunks
-          let replayChunk =
-                atomicModifyIORef' chunksRef $ \xs ->
-                  case xs of
-                    [] -> ([], BS.empty)
-                    (c : cs) -> (cs, c)
-              tok = extractUrlEncodedCsrfToken (BS.concat chunks)
-          pure (tok, Wai.setRequestBodyChunks replayChunk r)
+          mChunks <- readAllChunksBounded (max 1 maxBytes) (Wai.getRequestBodyChunk r)
+          case mChunks of
+            Nothing -> pure (Left ())
+            Just chunks -> do
+              chunksRef <- newIORef chunks
+              let replayChunk =
+                    atomicModifyIORef' chunksRef $ \xs ->
+                      case xs of
+                        [] -> ([], BS.empty)
+                        (c : cs) -> (cs, c)
+                  tok = extractUrlEncodedCsrfToken (BS.concat chunks)
+              pure (Right (tok, Wai.setRequestBodyChunks replayChunk r))
         Just ct | Just boundary <- extractMultipartBoundary ct -> do
           let origChunk = Wai.getRequestBodyChunk r
           (peeked, hitEof) <- readMultipartPrefix multipartCsrfPeekLimit origChunk
@@ -567,8 +601,8 @@ extractRequestCsrfTokenWithReplay r =
                   Just c -> pure c
                   Nothing -> if hitEof then pure BS.empty else origChunk
               tok = extractMultipartCsrfToken boundary (BS.concat peeked)
-          pure (tok, Wai.setRequestBodyChunks replayStream r)
-        _ -> pure (Nothing, r)
+          pure (Right (tok, Wai.setRequestBodyChunks replayStream r))
+        _ -> pure (Right (Nothing, r))
   where
     reqHdrs = Wai.requestHeaders r
 
@@ -597,32 +631,45 @@ verifyBrowserCsrfMiddleware cfg app req respond
           case mExpected of
             Nothing -> rejectCsrf MissingOrInvalidCsrfToken
             Just expectedToken -> do
-              (mProvided, replayReq) <- extractRequestCsrfTokenWithReplay req
-              case mProvided of
-                Just provided
-                  | verifyCsrfConstantTime expectedToken provided ->
-                      let hasCsrfHeader =
-                            isJust (lookup "X-XSRF-TOKEN" hdrs) || isJust (lookup "X-CSRF-Token" hdrs)
-                          forwardedReq =
-                            if hasCsrfHeader
-                              then replayReq
-                              else
-                                replayReq
-                                  { Wai.requestHeaders =
-                                      ("X-CSRF-Token", TE.encodeUtf8 provided) : Wai.requestHeaders replayReq
-                                  }
-                       in app forwardedReq respond
-                _ -> rejectCsrf MissingOrInvalidCsrfToken
+              extracted <-
+                extractRequestCsrfTokenWithReplayBounded cfg.coreConfig.server.maxRequestBodyBytes req
+              case extracted of
+                Left () ->
+                  respond
+                    ( Wai.responseLBS
+                        status413
+                        [(hContentType, "application/json; charset=utf-8")]
+                        ( encode
+                            ( object
+                                [ "error" .= ("Request body exceeds limit" :: Text)
+                                , "maxBytes" .= cfg.coreConfig.server.maxRequestBodyBytes
+                                ]
+                            )
+                        )
+                    )
+                Right (mProvided, replayReq) ->
+                  case mProvided of
+                    Just provided
+                      | verifyCsrfConstantTime expectedToken provided ->
+                          let hasCsrfHeader =
+                                isJust (lookup "X-XSRF-TOKEN" hdrs) || isJust (lookup "X-CSRF-Token" hdrs)
+                              forwardedReq =
+                                if hasCsrfHeader
+                                  then replayReq
+                                  else
+                                    replayReq
+                                      { Wai.requestHeaders =
+                                          ("X-CSRF-Token", TE.encodeUtf8 provided) : Wai.requestHeaders replayReq
+                                      }
+                           in app forwardedReq respond
+                    _ -> rejectCsrf MissingOrInvalidCsrfToken
   where
     hdrs = Wai.requestHeaders req
 
     lookupSessionCsrf :: IO (Maybe Text)
     lookupSessionCsrf = do
-      let cookies = maybe [] parseCookies (lookup hCookie hdrs)
-          mSid = lookup sessionCookieName cookies >>= verifySessionToken cfg.coreConfig.sessionSecret
-      case mSid of
-        Nothing -> pure Nothing
-        Just sid -> fmap (.csrfToken) <$> cfg.sessionStore.loadSession sid
+      mSess <- loadRequestSessionMemoized cfg.sessionStore cfg.coreConfig.sessionSecret req
+      pure (fmap (\(_, rec) -> rec.csrfToken) mSess)
 
     rejectCsrf :: CsrfRejectionReason -> IO Wai.ResponseReceived
     rejectCsrf reason = do
@@ -685,6 +732,7 @@ data SecurityHeadersConfig = SecurityHeadersConfig
   , frameOptions :: !ByteString
   , referrerPolicy :: !ByteString
   , authCacheControl :: !ByteString
+  , strictTransportSecurity :: !(Maybe ByteString)
   }
   deriving stock (Eq, Show)
 
@@ -695,13 +743,22 @@ defaultSecurityHeadersConfig =
     , frameOptions = "DENY"
     , referrerPolicy = "strict-origin-when-cross-origin"
     , authCacheControl = "no-store, private"
+    , strictTransportSecurity = Nothing
     }
 
-hXContentTypeOptions, hXFrameOptions, hReferrerPolicy, hCacheControl :: HeaderName
+hXContentTypeOptions
+  , hXFrameOptions
+  , hReferrerPolicy
+  , hCacheControl
+  , hStrictTransportSecurity
+  , hSetCookie ::
+    HeaderName
 hXContentTypeOptions = "X-Content-Type-Options"
 hXFrameOptions = "X-Frame-Options"
 hReferrerPolicy = "Referrer-Policy"
 hCacheControl = "Cache-Control"
+hStrictTransportSecurity = "Strict-Transport-Security"
+hSetCookie = "Set-Cookie"
 
 withSecurityHeaders ::
   SecurityHeadersConfig ->
@@ -709,22 +766,32 @@ withSecurityHeaders ::
   Wai.Middleware
 withSecurityHeaders secHdrs isAuthed app req respond =
   app req $ \resp -> do
-    let isHtmlOrInertia hdrs =
+    let respHdrs = Wai.responseHeaders resp
+        isHtmlOrInertia hdrs =
           lookup "X-Inertia" hdrs == Just "true"
             || maybe False ("text/html" `BS.isInfixOf`) (lookup hContentType hdrs)
+        setsSessionCookie hdrs =
+          any
+            (\(k, v) -> k == hSetCookie && (sessionCookieName <> "=") `BS.isPrefixOf` v)
+            hdrs
         addDefaultHeader name val hdrs =
           case lookup name hdrs of
             Just _ -> hdrs
             Nothing -> (name, val) : hdrs
         setHeader name val hdrs =
           (name, val) : filter (\(k, _) -> k /= name) hdrs
+        withHsts hdrs =
+          case secHdrs.strictTransportSecurity of
+            Just hstsVal -> addDefaultHeader hStrictTransportSecurity hstsVal hdrs
+            Nothing -> hdrs
         withCoreHeaders hdrs =
-          addDefaultHeader hXContentTypeOptions secHdrs.contentTypeOptions
+          withHsts
+            . addDefaultHeader hXContentTypeOptions secHdrs.contentTypeOptions
             . addDefaultHeader hXFrameOptions secHdrs.frameOptions
             . addDefaultHeader hReferrerPolicy secHdrs.referrerPolicy
             $ hdrs
     authed <-
-      if isHtmlOrInertia (Wai.responseHeaders resp)
+      if isHtmlOrInertia respHdrs || setsSessionCookie respHdrs
         then isAuthed req
         else pure False
     let transformHeaders hdrs =
@@ -888,28 +955,41 @@ defaultBrowserSecurityConfig ::
   (Wai.Request -> IO Bool) ->
   BrowserSecurityConfig
 defaultBrowserSecurityConfig cfg cidrs store logger isAuthed =
-  BrowserSecurityConfig
-    { coreConfig = cfg
-    , parsedProxyCidrs = cidrs
-    , sessionStore = store
-    , logger = logger
-    , securityHeaders = defaultSecurityHeadersConfig
-    , bodyLimitOverrides = []
-    , csrfExemptMatcher = const False
-    , isRequestAuthed = isAuthed
-    , csrfErrorResponseHook = Nothing
-    }
+  let hstsVal =
+        if cfg.appEnv == Production
+          && effectiveSecureCookies cfg.appEnv ("https://" `T.isPrefixOf` T.toLower cfg.appBaseUrl)
+          && "https://" `T.isPrefixOf` T.toLower cfg.appBaseUrl
+          then Just "max-age=31536000; includeSubDomains"
+          else Nothing
+   in BrowserSecurityConfig
+        { coreConfig = cfg
+        , parsedProxyCidrs = cidrs
+        , sessionStore = store
+        , logger = logger
+        , securityHeaders = defaultSecurityHeadersConfig {strictTransportSecurity = hstsVal}
+        , bodyLimitOverrides = []
+        , csrfExemptMatcher = const False
+        , isRequestAuthed = isAuthed
+        , csrfErrorResponseHook = Nothing
+        }
 
 isRequestSessionAuthenticated :: CoreConfig -> SessionStore -> Wai.Request -> IO Bool
 isRequestSessionAuthenticated cfg store req = do
-  let cookies = maybe [] parseCookies (lookup hCookie (Wai.requestHeaders req))
-      mSid = lookup sessionCookieName cookies >>= verifySessionToken cfg.sessionSecret
-  case mSid of
-    Nothing -> pure False
-    Just sid -> maybe False (isJust . (.accountId)) <$> store.loadSession sid
+  mPostAuth <- lookupRequestPostAuthState req
+  case mPostAuth of
+    Just authed -> pure authed
+    Nothing -> do
+      mSess <- loadRequestSessionMemoized store cfg.sessionSecret req
+      pure (maybe False (\(_, rec) -> isJust rec.accountId) mSess)
+
+withBrowserCsrfAndBodyLimits :: BrowserSecurityConfig -> Wai.Middleware
+withBrowserCsrfAndBodyLimits cfg =
+  withRouteBodyLimits cfg.coreConfig.server.maxRequestBodyBytes cfg.bodyLimitOverrides
+    . verifyBrowserCsrfMiddleware cfg
 
 withBrowserSecurityDefaults :: BrowserSecurityConfig -> Wai.Middleware
 withBrowserSecurityDefaults cfg =
-  withRouteBodyLimits cfg.coreConfig.server.maxRequestBodyBytes cfg.bodyLimitOverrides
+  withRequestSessionMemoization
+    . withRouteBodyLimits cfg.coreConfig.server.maxRequestBodyBytes cfg.bodyLimitOverrides
     . withSecurityHeaders cfg.securityHeaders cfg.isRequestAuthed
     . verifyBrowserCsrfMiddleware cfg

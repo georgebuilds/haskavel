@@ -16,7 +16,6 @@ import { routes } from "../../../resources/js/generated/routes";
 export const patchKeepFixture: WireShape<UpdatePostInput> = {
   slug: "starter-contract-proof",
   title: "Starter contract proof",
-  status: { tag: "Draft" },
   wordBudget: "1500",
   expectedVersion: "1",
 };
@@ -26,7 +25,6 @@ export const patchClearFixture: WireShape<UpdatePostInput> = {
   title: "Starter contract proof",
   subtitle: null,
   embargoDate: null,
-  status: { tag: "Scheduled", scheduledFor: "2026-12-10T14:00:00Z" },
   wordBudget: "1500",
   expectedVersion: "1",
 };

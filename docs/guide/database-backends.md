@@ -4,7 +4,7 @@ description: Configure SQLite 3 for zero-Docker local development and fast tests
 
 # Database backends (SQLite & PostgreSQL)
 
-Haskavel ships both **PostgreSQL 16** (`persistent-postgresql`) and **SQLite 3** (vendored MIT `persistent-sqlite == 2.13.3.1`) inside `haskavel-core`. New projects created with `haskavel new` default to SQLite (`database/database.sqlite`) so first-time onboarding and local tests require zero Docker containers, while staging and production deployments remain PostgreSQL-16-first with zero Haskell code changes required to switch.
+Haskavel ships both **PostgreSQL 16** (`persistent-postgresql`) and **SQLite 3** (Hackage-pinned MIT `persistent-sqlite == 2.13.3.1`) inside `haskavel-core`. New projects created with `haskavel new` default to SQLite (`database/database.sqlite`) so first-time onboarding and local tests require zero Docker containers, while staging and production deployments remain PostgreSQL-16-first with zero Haskell code changes required to switch.
 
 ## Configuration and dialect precedence
 

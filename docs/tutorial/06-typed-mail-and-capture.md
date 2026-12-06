@@ -12,8 +12,8 @@ Complete [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-st
 
 ## Files touched
 
-- `packages/haskavel-core/src/Laravel/Mail.hs` (`Mailable`, `MailAddress`, `mkMailAddress`, `validateMailMessage`, `fileCaptureMailer`, `devMailPreviewMount`, `enqueueMailTx`, `enqueueMailableTx`, `relayQueuedMailOnce`, `sendMailAfterCommit`, `runTxWithPostCommitMail`)
-- `packages/haskavel-test/src/Laravel/Test/Mail.hs` (`withScopedMailFake`, `assertNoMailSent`, `assertMailCount`, `assertMailSentTo`, `assertMailSubject`, `assertMailHtmlContains`, `assertMailTextContains`)
+- `packages/haskavel-core/src/Haskavel/Mail.hs` (`Mailable`, `MailAddress`, `mkMailAddress`, `validateMailMessage`, `fileCaptureMailer`, `devMailPreviewMount`, `enqueueMailTx`, `enqueueMailableTx`, `relayQueuedMailOnce`, `sendMailAfterCommit`, `runTxWithPostCommitMail`)
+- `packages/haskavel-test/src/Haskavel/Test/Mail.hs` (`withScopedMailFake`, `assertNoMailSent`, `assertMailCount`, `assertMailSentTo`, `assertMailSubject`, `assertMailHtmlContains`, `assertMailTextContains`)
 - `starter/app/Mail/{Layout,Welcome,VerifyEmail,ResetPassword,PostPublished}.hs`
 - `starter/resources/mail/{layout,welcome,verify-email,reset-password,post-published}.{hamlet,txt}`
 

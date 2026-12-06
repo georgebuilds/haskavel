@@ -33,9 +33,11 @@ import Haskavel.Driver.S3 (
   normalizeEndpointForSsl,
   parseS3Config,
   parseS3ConfigForMode,
+  redactS3SecretsFromText,
   resolveS3ObjectName,
   s3Extension,
   s3ExtensionWithConfig,
+  validateS3PathStyle,
  )
 import Haskavel.Extension (
   CliCommand (..),
@@ -310,13 +312,55 @@ main = do
             cfg.s3Endpoint `shouldBe` "https://s3.example.com"
             cfg.s3PathStyle `shouldBe` True
 
-        let overrideToHttps = configSourceFromList (baseEnvList <> [("S3_USE_SSL", "true"), ("S3_PATH_STYLE", "false")])
+        let overrideToHttps = configSourceFromList (baseEnvList <> [("S3_USE_SSL", "true")])
         case parseS3Config overrideToHttps of
           Left errs -> expectationFailure (show errs)
           Right cfg -> do
             cfg.s3UseSsl `shouldBe` True
             cfg.s3Endpoint `shouldBe` "https://127.0.0.1:9000"
+            cfg.s3PathStyle `shouldBe` True
+
+        -- M-02: AWS *.amazonaws.com honors S3_PATH_STYLE=false; non-AWS endpoints reject S3_PATH_STYLE=false fast
+        let awsSrc =
+              configSourceFromList
+                ( ("S3_ENDPOINT", "https://s3.amazonaws.com")
+                    : ("S3_PATH_STYLE", "false")
+                    : filter ((/= "S3_ENDPOINT") . fst) baseEnvList
+                )
+        case parseS3Config awsSrc of
+          Left errs -> expectationFailure (show errs)
+          Right cfg -> do
             cfg.s3PathStyle `shouldBe` False
+            validateS3PathStyle cfg.s3Endpoint cfg.s3Bucket cfg.s3PathStyle `shouldBe` Right ()
+
+        let nonAwsVirtualSrc = configSourceFromList (baseEnvList <> [("S3_PATH_STYLE", "false")])
+        case parseS3Config nonAwsVirtualSrc of
+          Right cfg ->
+            expectationFailure ("Expected S3_PATH_STYLE=false on non-AWS endpoint to fail, got: " <> show cfg)
+          Left errs ->
+            [(e.errKey, e.errKind) | e <- errs]
+              `shouldSatisfy` (("S3_PATH_STYLE", InvalidEnvValue) `elem`)
+
+        let awsPathStyleSrc =
+              configSourceFromList
+                ( ("S3_ENDPOINT", "https://s3.amazonaws.com")
+                    : ("S3_PATH_STYLE", "true")
+                    : filter ((/= "S3_ENDPOINT") . fst) baseEnvList
+                )
+        case parseS3Config awsPathStyleSrc of
+          Right cfg ->
+            expectationFailure
+              ("Expected S3_PATH_STYLE=true on dot-free AWS endpoint to fail, got: " <> show cfg)
+          Left errs ->
+            [(e.errKey, e.errKind) | e <- errs]
+              `shouldSatisfy` (("S3_PATH_STYLE", InvalidEnvValue) `elem`)
+
+      it "L-07: redactS3SecretsFromText scrubs access key and secret key from wrapped errors" $ do
+        let rawErr = "MinIO error using ACCESS-KEY-SECRET-123 and SUPER-SECRET-VALUE-999"
+            scrubbed = redactS3SecretsFromText sampleConfig rawErr
+        scrubbed `shouldSatisfy` (not . T.isInfixOf "ACCESS-KEY-SECRET-123")
+        scrubbed `shouldSatisfy` (not . T.isInfixOf "SUPER-SECRET-VALUE-999")
+        scrubbed `shouldBe` "MinIO error using <REDACTED> and <REDACTED>"
 
       it "S3-U04: rejects http:// and S3_USE_SSL=false in Production unless S3_ALLOW_INSECURE_HTTP=true" $ do
         case parseS3ConfigForMode Production (configSourceFromList baseEnvList) of

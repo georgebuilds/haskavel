@@ -169,10 +169,30 @@ spec = describe "Haskavel.Cli.New" $ do
               doesFileExist (targetDir </> ".env") >>= (`shouldBe` True)
               doesFileExist (targetDir </> ".env.example") >>= (`shouldBe` True)
               doesFileExist (targetDir </> "database/.gitkeep") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/migrations/0005_create_auth_sessions_and_tokens.sql")
+                >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/migrations/0009_create_scheduler_cache_and_rate_limits.sql")
+                >>= (`shouldBe` True)
               doesFileExist (targetDir </> "database/migrations/sqlite/0001_create_accounts_and_posts.sql")
                 >>= (`shouldBe` True)
-              doesFileExist (targetDir </> "database/migrations/sqlite/0005_create_auth_sessions.sql")
+              doesFileExist (targetDir </> "database/migrations/sqlite/0005_create_auth_sessions_and_tokens.sql")
                 >>= (`shouldBe` True)
+              doesFileExist
+                (targetDir </> "database/migrations/sqlite/0009_create_scheduler_cache_and_rate_limits.sql")
+                >>= (`shouldBe` True)
+              licenseTxt <- TIO.readFile (targetDir </> "LICENSE")
+              licenseTxt `shouldSatisfy` T.isInfixOf "Copyright (c) 2026 Application Author"
+              appHs <- TIO.readFile (targetDir </> "app/Application.hs")
+              appHs `shouldSatisfy` T.isInfixOf "withSecurityHeaders"
+              appHs `shouldSatisfy` T.isInfixOf "withBrowserCsrfAndBodyLimits"
+              appHs `shouldSatisfy` T.isInfixOf "withRateLimitMiddleware"
+              appHs `shouldSatisfy` T.isInfixOf "withRequestObservabilityMiddleware"
+              appHs `shouldSatisfy` T.isInfixOf "readyzWaiApp"
+              appHs `shouldSatisfy` T.isInfixOf "assertAllRoutesDeclareAccess"
+              cliMainHs <- TIO.readFile (targetDir </> "cmd/CliMain.hs")
+              cliMainHs `shouldSatisfy` T.isInfixOf "queueCommands"
+              cliMainHs `shouldSatisfy` T.isInfixOf "scheduleCommands"
+              cliMainHs `shouldSatisfy` T.isInfixOf "assertAllRoutesDeclareAccess"
               doesFileExist (targetDir </> "hie.yaml") >>= (`shouldBe` True)
               doesFileExist (targetDir </> "fourmolu.yaml") >>= (`shouldBe` True)
               doesFileExist (targetDir </> "app/Application.hs") >>= (`shouldBe` True)

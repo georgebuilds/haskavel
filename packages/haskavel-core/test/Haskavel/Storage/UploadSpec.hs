@@ -139,6 +139,15 @@ spec = describe "Haskavel.Storage.Upload" $ do
     validateMimeAndMagic policy "text/plain" "bin.txt" "MZ\x90\x00\x03"
       `shouldBe` Left (UploadMimeSpoofed "text/plain" "application/x-msdownload")
 
+    -- L-09: XML and HTML comment/tag prefixes are never sniffed as text/plain (even when <svg> is past byte 512)
+    sniffMimeFromHeader
+      (BS.take 512 ("<?xml version=\"1.0\"?>" <> BS8.replicate 600 ' ' <> "<svg></svg>"))
+      `shouldBe` Just "application/xml"
+    sniffMimeFromHeader "<!-- comment --><script>alert(1)</script>" `shouldBe` Just "text/html"
+    sniffMimeFromHeader "<iframe src=\"x\"></iframe>" `shouldBe` Just "text/html"
+    sniffMimeFromHeader "<body>hi</body>" `shouldBe` Just "text/html"
+    sniffMimeFromHeader "<head><title>x</title></head>" `shouldBe` Just "text/html"
+
   it "generates CSPRNG object keys using canonical MIME extension only" $ do
     canonicalExtensionForMime "image/png" `shouldBe` Just "png"
     canonicalExtensionForMime "image/jpeg" `shouldBe` Just "jpg"

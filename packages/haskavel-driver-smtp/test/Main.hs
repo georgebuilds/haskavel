@@ -7,13 +7,18 @@ import Control.Concurrent.Async (withAsync)
 import Control.Exception (bracket, try)
 import Data.Aeson (Value (..), eitherDecode)
 import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+import Data.ByteString.Base64 qualified as B64
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (toList)
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import GHC.Clock (getMonotonicTimeNSec)
 import Haskavel.Config (
   AppEnvMode (..),
   ConfigError (..),
@@ -57,6 +62,7 @@ import Network.Mail.Mime qualified as Mime
 import Network.Socket (
   AddrInfo (..),
   AddrInfoFlag (AI_PASSIVE),
+  Socket,
   SocketOption (ReuseAddr),
   SocketType (Stream),
   accept,
@@ -69,6 +75,7 @@ import Network.Socket (
   setSocketOption,
   socketPort,
  )
+import Network.Socket.ByteString (recv, sendAll)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.IO.Silently (capture)
@@ -110,6 +117,22 @@ findClosedLocalPort = do
         setSocketOption sock ReuseAddr 1
         bind sock (addrAddress addr)
         fromIntegral <$> socketPort sock
+
+withMockSmtpServer :: (Socket -> IO ()) -> (Int -> IO a) -> IO a
+withMockSmtpServer serveClient action = do
+  let hints = defaultHints {addrFlags = [AI_PASSIVE], addrSocketType = Stream}
+  addrs <- getAddrInfo (Just hints) (Just "127.0.0.1") (Just "0")
+  case addrs of
+    [] -> fail "Unable to resolve 127.0.0.1"
+    (addr : _) ->
+      bracket (openSocket addr) close $ \listenSock -> do
+        setSocketOption listenSock ReuseAddr 1
+        bind listenSock (addrAddress addr)
+        listen listenSock 4
+        port <- fromIntegral <$> socketPort listenSock
+        let acceptOne =
+              bracket (fst <$> accept listenSock) close serveClient
+        withAsync acceptOne (\_ -> action port)
 
 withHangingTcpListener :: (Int -> IO a) -> IO a
 withHangingTcpListener action = do
@@ -508,6 +531,128 @@ main = do
             res `shouldSatisfy` \case
               Left err -> err.smtpErrKind == SmtpTimeoutError
               Right () -> False
+
+      it "H-03: returns SmtpTimeoutError promptly when server sends 220/250 and then stalls mid-session" $ do
+        let stallAfterEhlo sock = do
+              sendAll sock "220 mock.local ESMTP\r\n"
+              _ <- recv sock 4096 -- EHLO
+              sendAll sock "250-mock.local\r\n250 AUTH LOGIN\r\n"
+              _ <- recv sock 4096 -- MAIL FROM or NOOP
+              -- Stall indefinitely without replying (and never reply to QUIT either)
+              threadDelay 15_000_000
+        withMockSmtpServer stallAfterEhlo $ \port -> do
+          let stallCfg =
+                SmtpConfig
+                  { smtpHost = "127.0.0.1"
+                  , smtpPort = port
+                  , smtpUsername = Nothing
+                  , smtpPassword = Nothing
+                  , smtpTlsMode = SmtpPlainDevOnly
+                  , smtpTimeoutSeconds = 0.4
+                  , smtpHeloDomain = "localhost"
+                  , smtpDefaultFrom = "noreply@example.test"
+                  }
+          t0 <- getMonotonicTimeNSec
+          res <- checkSmtpConnectivity stallCfg
+          t1 <- getMonotonicTimeNSec
+          let elapsedSecs :: Double
+              elapsedSecs = fromIntegral (t1 - t0) / 1_000_000_000.0
+          res `shouldSatisfy` \case
+            Left err -> err.smtpErrKind == SmtpTimeoutError
+            Right _ -> False
+          elapsedSecs `shouldSatisfy` (< 2.5)
+
+      it
+        "M-03: encodes non-ASCII UTF-8 AUTH LOGIN passwords cleanly, verifies 334 challenges, and scrubs Base64 secrets"
+        $ do
+          let utf8Pass = "café€secret-pw" :: Text
+              expectedPassB64 = B64.encode (TE.encodeUtf8 utf8Pass)
+          receivedLinesRef <- newIORef ([] :: [ByteString])
+          let readLine sock = recv sock 4096
+              acceptUtf8Login sock = do
+                sendAll sock "220 mock.local ESMTP\r\n"
+                _ <- readLine sock -- EHLO
+                sendAll sock "250-mock.local\r\n250 AUTH LOGIN\r\n"
+                lAuth <- readLine sock
+                modifyIORef' receivedLinesRef (<> [lAuth])
+                sendAll sock "334 VXNlcm5hbWU6\r\n"
+                lUser <- readLine sock
+                modifyIORef' receivedLinesRef (<> [lUser])
+                sendAll sock "334 UGFzc3dvcmQ6\r\n"
+                lPass <- readLine sock
+                modifyIORef' receivedLinesRef (<> [lPass])
+                sendAll sock "235 2.7.0 Authentication successful\r\n"
+                _ <- readLine sock -- NOOP
+                sendAll sock "250 OK\r\n"
+                _ <- readLine sock -- QUIT
+                sendAll sock "221 Bye\r\n"
+          withMockSmtpServer acceptUtf8Login $ \port -> do
+            let utf8Cfg =
+                  SmtpConfig
+                    { smtpHost = "127.0.0.1"
+                    , smtpPort = port
+                    , smtpUsername = Just "alice"
+                    , smtpPassword = Just (mkSecret utf8Pass)
+                    , smtpTlsMode = SmtpPlainDevOnly
+                    , smtpTimeoutSeconds = 3
+                    , smtpHeloDomain = "localhost"
+                    , smtpDefaultFrom = "noreply@example.test"
+                    }
+            checkSmtpConnectivity utf8Cfg >>= (`shouldBe` Right True)
+          seen <- BS.concat <$> readIORef receivedLinesRef
+          seen `shouldSatisfy` (expectedPassB64 `BS.isInfixOf`)
+
+          -- Reject AUTH LOGIN with 504 -> must abort before sending username/password and never leak Base64
+          after504Ref <- newIORef ("" :: ByteString)
+          let rejectAuth504 sock = do
+                sendAll sock "220 mock.local ESMTP\r\n"
+                _ <- readLine sock -- EHLO
+                sendAll sock "250-mock.local\r\n250 OK\r\n"
+                _ <- readLine sock -- AUTH LOGIN
+                sendAll sock ("504 Unrecognized auth " <> expectedPassB64 <> "\r\n")
+                extra <- readLine sock
+                modifyIORef' after504Ref (<> extra)
+          withMockSmtpServer rejectAuth504 $ \port -> do
+            let cfg504 =
+                  SmtpConfig
+                    { smtpHost = "127.0.0.1"
+                    , smtpPort = port
+                    , smtpUsername = Just "alice"
+                    , smtpPassword = Just (mkSecret utf8Pass)
+                    , smtpTlsMode = SmtpPlainDevOnly
+                    , smtpTimeoutSeconds = 3
+                    , smtpHeloDomain = "localhost"
+                    , smtpDefaultFrom = "noreply@example.test"
+                    }
+            res504 <- checkSmtpConnectivity cfg504
+            case res504 of
+              Right _ -> expectationFailure "Expected SmtpAuthError on 504 AUTH LOGIN rejection"
+              Left err -> do
+                err.smtpErrKind `shouldBe` SmtpAuthError
+                T.unpack err.smtpErrMessage `shouldSatisfy` (not . (T.unpack utf8Pass `isInfixOf`))
+                T.unpack err.smtpErrMessage
+                  `shouldSatisfy` (not . (T.unpack (TE.decodeUtf8Lenient expectedPassB64) `isInfixOf`))
+          sentAfter504 <- readIORef after504Ref
+          sentAfter504 `shouldSatisfy` (not . (expectedPassB64 `BS.isInfixOf`))
+
+          -- Malformed short SMTP reply fails cleanly without partial read/tail crash
+          let sendMalformed sock = sendAll sock "X\r\n"
+          withMockSmtpServer sendMalformed $ \port -> do
+            let badCfg =
+                  SmtpConfig
+                    { smtpHost = "127.0.0.1"
+                    , smtpPort = port
+                    , smtpUsername = Nothing
+                    , smtpPassword = Nothing
+                    , smtpTlsMode = SmtpPlainDevOnly
+                    , smtpTimeoutSeconds = 3
+                    , smtpHeloDomain = "localhost"
+                    , smtpDefaultFrom = "noreply@example.test"
+                    }
+            resBad <- checkSmtpConnectivity badCfg
+            resBad `shouldSatisfy` \case
+              Left err -> err.smtpErrKind == SmtpProtocolError
+              Right _ -> False
 
     case mMailpit of
       Nothing -> pure ()

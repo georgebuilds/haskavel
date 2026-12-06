@@ -18,6 +18,9 @@ module Haskavel.Cli.Dev (
   parseHostPortFromUrl,
   buildDevChildEnv,
   buildProxyWireRequest,
+  maxDevProxyBodyBytes,
+  readBoundedRequestBody,
+  outerGateApp,
   runDevCommand,
 ) where
 
@@ -41,7 +44,7 @@ import Control.Concurrent.STM (
   tryPutTMVar,
   writeTVar,
  )
-import Control.Exception (SomeException, bracket, bracket_, catch, finally, try)
+import Control.Exception (IOException, SomeException, bracket, bracket_, catch, finally, try)
 import Control.Monad (forever, unless, void, when)
 import Data.Aeson (Value (..), eitherDecode, object, (.:), (.:?), (.=))
 import Data.Aeson.Types (Parser, parseEither)
@@ -52,6 +55,7 @@ import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.CaseInsensitive qualified as CI
 import Data.Char (isDigit, isSpace, toLower)
+import Data.Int (Int64)
 import Data.List (isPrefixOf, isSuffixOf)
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
@@ -82,6 +86,8 @@ import Network.HTTP.Types (
   methodPost,
   mkStatus,
   status200,
+  status404,
+  status413,
   status503,
  )
 import Network.Socket (
@@ -1157,61 +1163,117 @@ spawnAndBootChild ctx rtCfg stateVar childVar = do
   atomically $ modifyTVar' stateVar (\s -> s {reloadStatus = Booting})
   ch0 <- spawnGhciChild ctx rtCfg
   atomically (writeTVar childVar (Just ch0))
-  bootLines <- sendGhciAndRead ch0 (":set prompt \"" <> promptSentinel <> "\\n\"")
-  _ <- sendGhciAndRead ch0 ":set prompt-cont \"\""
-  ghcPidFound <- findLeafGhcPid ch0.childPid
-  let ch = ch0 {childGhcPid = ghcPidFound}
-  atomically $ do
-    writeTVar childVar (Just ch)
-    modifyTVar' stateVar (\s -> s {ghciPid = ghcPidFound})
+  bootAttempt <-
+    try @IOException $ do
+      bootLines <- sendGhciAndRead ch0 (":set prompt \"" <> promptSentinel <> "\\n\"")
+      _ <- sendGhciAndRead ch0 ":set prompt-cont \"\""
+      pure bootLines
+  case bootAttempt of
+    Left ex -> do
+      stopGhciChild ch0
+      atomically (writeTVar childVar Nothing)
+      let diag =
+            CompileDiagnostic
+              { filePath = "app/Dev.hs"
+              , lineNum = 1
+              , colNum = 1
+              , message = "GHCi child exited during initial boot: " <> T.pack (show ex)
+              }
+      atomically $
+        modifyTVar' stateVar $ \s ->
+          s
+            { reloadStatus = BootFailed diag
+            , lastDiagnostic = Just diag
+            }
+      logInfo $
+        "INITIAL BOOT FAILED (GHCi child pipe closed). Watching for changes. Detail: "
+          <> T.take 300 diag.message
+    Right bootLines -> do
+      ghcPidFound <- findLeafGhcPid ch0.childPid
+      let ch = ch0 {childGhcPid = ghcPidFound}
+      atomically $ do
+        writeTVar childVar (Just ch)
+        modifyTVar' stateVar (\s -> s {ghciPid = ghcPidFound})
 
-  let (recompiled, rLines) = extractRecompiledModules bootLines
-  if hasCompileSuccess bootLines
-    then do
-      tSwap0 <- getMonotonicTimeNSec
-      reloadLines <- sendGhciAndRead ch "Dev.devReloadJson"
-      tSwap1 <- getMonotonicTimeNSec
-      let totalMs = elapsedMs tStart tSwap1
-          ghcMs = elapsedMs tStart tSwap0
-      case parseReloadOutcome reloadLines of
-        Right out -> do
-          atomically $
-            modifyTVar' stateVar $ \s ->
-              s
-                { reloadStatus = ServingCurrent out.parsedGen out.parsedMode
-                , lastGoodGen = out.parsedGen
-                , innerPort = out.parsedInnerPort
-                , poolRevision = out.parsedPoolRevision
-                , lastReloadMode = out.parsedMode
-                , recompiledModules = recompiled
-                , recompLines = rLines
-                , lastDetectMs = 0
-                , lastGhcMs = ghcMs
-                , lastSwapMs = out.parsedSwapMs
-                , lastDurationMs = totalMs
-                , lastDiagnostic = Nothing
-                , ghciPid = ghcPidFound
-                , activeScopedWorkers = out.parsedWorkers
-                }
-          logInfo $
-            "Reloaded gen #"
-              <> T.pack (show out.parsedGen)
-              <> " (initial boot, "
-              <> T.pack (show (length recompiled))
-              <> " modules, "
-              <> formatMs totalMs
-              <> " ms). Serving current code on http://"
-              <> rtCfg.rtHost
-              <> ":"
-              <> T.pack (show rtCfg.rtPort)
-        Left errMsg -> do
-          let diag =
-                CompileDiagnostic
-                  { filePath = "app/Dev.hs"
-                  , lineNum = 1
-                  , colNum = 1
-                  , message = errMsg
-                  }
+      let (recompiled, rLines) = extractRecompiledModules bootLines
+      if hasCompileSuccess bootLines
+        then do
+          tSwap0 <- getMonotonicTimeNSec
+          reloadAttempt <- try @IOException (sendGhciAndRead ch "Dev.devReloadJson")
+          case reloadAttempt of
+            Left ex -> do
+              stopGhciChild ch
+              atomically (writeTVar childVar Nothing)
+              let diag =
+                    CompileDiagnostic
+                      { filePath = "app/Dev.hs"
+                      , lineNum = 1
+                      , colNum = 1
+                      , message = "GHCi child exited during devReloadJson: " <> T.pack (show ex)
+                      }
+              atomically $
+                modifyTVar' stateVar $ \s ->
+                  s
+                    { reloadStatus = BootFailed diag
+                    , lastDiagnostic = Just diag
+                    }
+              logInfo $
+                "INITIAL BOOT FAILED (GHCi child exited during boot reload). Detail: "
+                  <> T.take 300 diag.message
+            Right reloadLines -> do
+              tSwap1 <- getMonotonicTimeNSec
+              let totalMs = elapsedMs tStart tSwap1
+                  ghcMs = elapsedMs tStart tSwap0
+              case parseReloadOutcome reloadLines of
+                Right out -> do
+                  atomically $
+                    modifyTVar' stateVar $ \s ->
+                      s
+                        { reloadStatus = ServingCurrent out.parsedGen out.parsedMode
+                        , lastGoodGen = out.parsedGen
+                        , innerPort = out.parsedInnerPort
+                        , poolRevision = out.parsedPoolRevision
+                        , lastReloadMode = out.parsedMode
+                        , recompiledModules = recompiled
+                        , recompLines = rLines
+                        , lastDetectMs = 0
+                        , lastGhcMs = ghcMs
+                        , lastSwapMs = out.parsedSwapMs
+                        , lastDurationMs = totalMs
+                        , lastDiagnostic = Nothing
+                        , ghciPid = ghcPidFound
+                        , activeScopedWorkers = out.parsedWorkers
+                        }
+                  logInfo $
+                    "Reloaded gen #"
+                      <> T.pack (show out.parsedGen)
+                      <> " (initial boot, "
+                      <> T.pack (show (length recompiled))
+                      <> " modules, "
+                      <> formatMs totalMs
+                      <> " ms). Serving current code on http://"
+                      <> rtCfg.rtHost
+                      <> ":"
+                      <> T.pack (show rtCfg.rtPort)
+                Left errMsg -> do
+                  let diag =
+                        CompileDiagnostic
+                          { filePath = "app/Dev.hs"
+                          , lineNum = 1
+                          , colNum = 1
+                          , message = errMsg
+                          }
+                  atomically $
+                    modifyTVar' stateVar $ \s ->
+                      s
+                        { reloadStatus = BootFailed diag
+                        , lastDiagnostic = Just diag
+                        }
+                  logInfo $
+                    "INITIAL BOOT FAILED (HTTP returns 503 diagnostic). Watching for changes. Detail: "
+                      <> T.take 300 diag.message
+        else do
+          let diag = parseCompileDiagnosticOrFallback bootLines
           atomically $
             modifyTVar' stateVar $ \s ->
               s
@@ -1221,17 +1283,6 @@ spawnAndBootChild ctx rtCfg stateVar childVar = do
           logInfo $
             "INITIAL BOOT FAILED (HTTP returns 503 diagnostic). Watching for changes. Detail: "
               <> T.take 300 diag.message
-    else do
-      let diag = parseCompileDiagnosticOrFallback bootLines
-      atomically $
-        modifyTVar' stateVar $ \s ->
-          s
-            { reloadStatus = BootFailed diag
-            , lastDiagnostic = Just diag
-            }
-      logInfo $
-        "INITIAL BOOT FAILED (HTTP returns 503 diagnostic). Watching for changes. Detail: "
-          <> T.take 300 diag.message
 
 handleChangeBatch ::
   ProjectContext ->
@@ -1249,106 +1300,132 @@ handleChangeBatch ctx rtCfg stateVar childVar firstEventNs kinds = do
 
   case mChild of
     Nothing -> spawnAndBootChild ctx rtCfg stateVar childVar
-    Just ch
-      | Set.member ChangedCabal kinds -> do
+    Just ch -> do
+      mChildExit <- getProcessExitCode ch.childProc
+      case mChildExit of
+        Just exitCode -> do
           logInfo
-            (T.pack (takeFileName ctx.projCabalFile) <> " changed; restarting child GHCi session cleanly.")
+            ( "GHCi child process exited unexpectedly ("
+                <> T.pack (show exitCode)
+                <> "); restarting child GHCi session cleanly."
+            )
           stopGhciChild ch
           atomically (writeTVar childVar Nothing)
           spawnAndBootChild ctx rtCfg stateVar childVar
-      | rtCfg.rtRuntimeTemplates
-          && kinds == Set.singleton ChangedHamlet
-          && curState.lastGoodGen > 0
-          && isServingState curState.reloadStatus -> do
-          tDone <- getMonotonicTimeNSec
-          let nextGen = curState.lastGoodGen + 1
-              totalMs = elapsedMs firstEventNs tDone
-          atomically $
-            modifyTVar' stateVar $ \s ->
-              s
-                { reloadStatus = ServingCurrent nextGen CompatibleSwap
-                , lastGoodGen = nextGen
-                , lastReloadMode = CompatibleSwap
-                , recompiledModules = []
-                , recompLines = ["[runtime template mode] 0 Haskell modules recompiled"]
-                , lastDetectMs = detectMs
-                , lastGhcMs = 0
-                , lastSwapMs = 0
-                , lastDurationMs = totalMs
-                , lastDiagnostic = Nothing
-                }
-          logInfo $
-            "Reloaded gen #"
-              <> T.pack (show nextGen)
-              <> " (runtime template swap, 0 modules, "
-              <> formatMs totalMs
-              <> " ms). Serving current code on http://"
-              <> rtCfg.rtHost
-              <> ":"
-              <> T.pack (show rtCfg.rtPort)
-      | kinds == Set.singleton ChangedDotEnv
-          && curState.lastGoodGen > 0
-          && isServingState curState.reloadStatus -> do
-          atomically $
-            modifyTVar' stateVar (\s -> s {reloadStatus = DrainingAndRebuilding s.lastGoodGen})
-          reloadLines <- sendGhciAndRead ch "Dev.devReloadJson"
-          tEnd <- getMonotonicTimeNSec
-          let totalMs = elapsedMs firstEventNs tEnd
-          applyReloadOutcome
-            rtCfg
-            stateVar
-            curState.lastGoodGen
-            reloadLines
-            []
-            []
-            detectMs
-            0
-            totalMs
-      | otherwise -> do
-          atomically $
-            modifyTVar' stateVar (\s -> s {reloadStatus = Reloading s.lastGoodGen})
-          tGhc0 <- getMonotonicTimeNSec
-          ghciLines <- sendGhciAndRead ch ":reload"
-          tGhc1 <- getMonotonicTimeNSec
-          let ghcMs = elapsedMs tGhc0 tGhc1
-              (recompiled, rLines) = extractRecompiledModules ghciLines
-
-          if any isBootStoreModule recompiled
-            then do
-              logInfo "BootStore recompiled (shell ABI change); restarting child GHCi session cleanly."
+        Nothing
+          | Set.member ChangedCabal kinds -> do
+              logInfo
+                (T.pack (takeFileName ctx.projCabalFile) <> " changed; restarting child GHCi session cleanly.")
               stopGhciChild ch
               atomically (writeTVar childVar Nothing)
               spawnAndBootChild ctx rtCfg stateVar childVar
-            else
-              if hasCompileSuccess ghciLines
-                then do
-                  reloadLines <- sendGhciAndRead ch "Dev.devReloadJson"
-                  tEnd <- getMonotonicTimeNSec
-                  let totalMs = elapsedMs firstEventNs tEnd
-                  applyReloadOutcome
-                    rtCfg
-                    stateVar
-                    curState.lastGoodGen
-                    reloadLines
-                    recompiled
-                    rLines
-                    detectMs
-                    ghcMs
-                    totalMs
-                else do
-                  let diag = parseCompileDiagnosticOrFallback ghciLines
-                  applyCompileFailure
-                    stateVar
-                    rtCfg.rtOnError
-                    curState.lastGoodGen
-                    diag
-                    recompiled
-                    rLines
-                    detectMs
-                    ghcMs
+          | rtCfg.rtRuntimeTemplates
+              && kinds == Set.singleton ChangedHamlet
+              && curState.lastGoodGen > 0
+              && isServingState curState.reloadStatus -> do
+              tDone <- getMonotonicTimeNSec
+              let nextGen = curState.lastGoodGen + 1
+                  totalMs = elapsedMs firstEventNs tDone
+              atomically $
+                modifyTVar' stateVar $ \s ->
+                  s
+                    { reloadStatus = ServingCurrent nextGen CompatibleSwap
+                    , lastGoodGen = nextGen
+                    , lastReloadMode = CompatibleSwap
+                    , recompiledModules = []
+                    , recompLines = ["[runtime template mode] 0 Haskell modules recompiled"]
+                    , lastDetectMs = detectMs
+                    , lastGhcMs = 0
+                    , lastSwapMs = 0
+                    , lastDurationMs = totalMs
+                    , lastDiagnostic = Nothing
+                    }
+              logInfo $
+                "Reloaded gen #"
+                  <> T.pack (show nextGen)
+                  <> " (runtime template swap, 0 modules, "
+                  <> formatMs totalMs
+                  <> " ms). Serving current code on http://"
+                  <> rtCfg.rtHost
+                  <> ":"
+                  <> T.pack (show rtCfg.rtPort)
+          | kinds == Set.singleton ChangedDotEnv
+              && curState.lastGoodGen > 0
+              && isServingState curState.reloadStatus ->
+              recoverOnChildIoError ch $ do
+                atomically $
+                  modifyTVar' stateVar (\s -> s {reloadStatus = DrainingAndRebuilding s.lastGoodGen})
+                reloadLines <- sendGhciAndRead ch "Dev.devReloadJson"
+                tEnd <- getMonotonicTimeNSec
+                let totalMs = elapsedMs firstEventNs tEnd
+                applyReloadOutcome
+                  rtCfg
+                  stateVar
+                  curState.lastGoodGen
+                  reloadLines
+                  []
+                  []
+                  detectMs
+                  0
+                  totalMs
+          | otherwise ->
+              recoverOnChildIoError ch $ do
+                atomically $
+                  modifyTVar' stateVar (\s -> s {reloadStatus = Reloading s.lastGoodGen})
+                tGhc0 <- getMonotonicTimeNSec
+                ghciLines <- sendGhciAndRead ch ":reload"
+                tGhc1 <- getMonotonicTimeNSec
+                let ghcMs = elapsedMs tGhc0 tGhc1
+                    (recompiled, rLines) = extractRecompiledModules ghciLines
+
+                if any isBootStoreModule recompiled
+                  then do
+                    logInfo "BootStore recompiled (shell ABI change); restarting child GHCi session cleanly."
+                    stopGhciChild ch
+                    atomically (writeTVar childVar Nothing)
+                    spawnAndBootChild ctx rtCfg stateVar childVar
+                  else
+                    if hasCompileSuccess ghciLines
+                      then do
+                        reloadLines <- sendGhciAndRead ch "Dev.devReloadJson"
+                        tEnd <- getMonotonicTimeNSec
+                        let totalMs = elapsedMs firstEventNs tEnd
+                        applyReloadOutcome
+                          rtCfg
+                          stateVar
+                          curState.lastGoodGen
+                          reloadLines
+                          recompiled
+                          rLines
+                          detectMs
+                          ghcMs
+                          totalMs
+                      else do
+                        let diag = parseCompileDiagnosticOrFallback ghciLines
+                        applyCompileFailure
+                          stateVar
+                          rtCfg.rtOnError
+                          curState.lastGoodGen
+                          diag
+                          recompiled
+                          rLines
+                          detectMs
+                          ghcMs
   where
     isBootStoreModule modName =
       modName == "BootStore" || ".BootStore" `T.isSuffixOf` modName
+
+    recoverOnChildIoError :: GhciChild -> IO () -> IO ()
+    recoverOnChildIoError ch action =
+      action `catch` \(ex :: IOException) -> do
+        logInfo
+          ( "GHCi child pipe failed ("
+              <> T.pack (show ex)
+              <> "); restarting child GHCi session cleanly."
+          )
+        stopGhciChild ch
+        atomically (writeTVar childVar Nothing)
+        spawnAndBootChild ctx rtCfg stateVar childVar
 
 applyReloadOutcome ::
   RuntimeDevConfig ->
@@ -1603,6 +1680,12 @@ outerGateApp stateVar outerInFlightVar drainTimeoutUs viteReadyVar req respond =
                 Right (stCode, hdrs, body) ->
                   let cleaned = filter (not . isHopByHop . fst) hdrs
                    in respond (Wai.responseLBS stCode cleaned body)
+    (_, "__inner" : _) ->
+      respond $
+        Wai.responseLBS
+          status404
+          [(hContentType, "text/plain; charset=utf-8")]
+          "Not Found"
     _ -> do
       st <- waitWhileTransitioning stateVar drainTimeoutUs
       bracket_
@@ -1666,27 +1749,56 @@ dispatchByState st req respond =
         FailedServingStale _ diag ->
           proxyForward st.innerPort reloadHdr (Just diag) req respond
 
+maxDevProxyBodyBytes :: Int64
+maxDevProxyBodyBytes = 16 * 1024 * 1024
+
+readBoundedRequestBody :: Int64 -> Wai.Request -> IO (Either () LazyByteString)
+readBoundedRequestBody maxBytes req =
+  case Wai.requestBodyLength req of
+    Wai.KnownLength len
+      | toInteger len > toInteger maxBytes -> pure (Left ())
+    _ -> go 0 []
+  where
+    go :: Int64 -> [ByteString] -> IO (Either () LazyByteString)
+    go accBytes accChunks = do
+      chunk <- Wai.getRequestBodyChunk req
+      if BS.null chunk
+        then pure (Right (LBS.fromChunks (reverse accChunks)))
+        else
+          let nextBytes = accBytes + fromIntegral (BS.length chunk)
+           in if nextBytes > maxBytes
+                then pure (Left ())
+                else go nextBytes (chunk : accChunks)
+
 proxyForward :: Int -> Header -> Maybe CompileDiagnostic -> Wai.Application
 proxyForward innerPort reloadHdr mStaleDiag req respond = do
-  body <- Wai.strictRequestBody req
-  let targetPath = Wai.rawPathInfo req <> Wai.rawQueryString req
-  res <- proxyHttpLocal innerPort (Wai.requestMethod req) targetPath (Wai.requestHeaders req) body
-  case res of
-    Left err ->
+  bodyRes <- readBoundedRequestBody maxDevProxyBodyBytes req
+  case bodyRes of
+    Left () ->
       respond $
         Wai.responseLBS
-          status503
+          status413
           [(hContentType, "text/plain; charset=utf-8"), reloadHdr]
-          (LBS.fromStrict (TE.encodeUtf8 ("Inner dev server unreachable: " <> err)))
-    Right (stCode, respHdrs, respBody) -> do
-      let cleanedHdrs = reloadHdr : filter (not . isHopByHop . fst) respHdrs
-          isHtml =
-            maybe False ("text/html" `BS8.isInfixOf`) (lookup hContentType respHdrs)
-          finalBody =
-            case (mStaleDiag, isHtml) of
-              (Just diag, True) -> injectStaleBanner respBody diag
-              _ -> respBody
-      respond (Wai.responseLBS stCode cleanedHdrs finalBody)
+          "Request body exceeds development proxy limit."
+    Right body -> do
+      let targetPath = Wai.rawPathInfo req <> Wai.rawQueryString req
+      res <- proxyHttpLocal innerPort (Wai.requestMethod req) targetPath (Wai.requestHeaders req) body
+      case res of
+        Left err ->
+          respond $
+            Wai.responseLBS
+              status503
+              [(hContentType, "text/plain; charset=utf-8"), reloadHdr]
+              (LBS.fromStrict (TE.encodeUtf8 ("Inner dev server unreachable: " <> err)))
+        Right (stCode, respHdrs, respBody) -> do
+          let cleanedHdrs = reloadHdr : filter (not . isHopByHop . fst) respHdrs
+              isHtml =
+                maybe False ("text/html" `BS8.isInfixOf`) (lookup hContentType respHdrs)
+              finalBody =
+                case (mStaleDiag, isHtml) of
+                  (Just diag, True) -> injectStaleBanner respBody diag
+                  _ -> respBody
+          respond (Wai.responseLBS stCode cleanedHdrs finalBody)
 
 respondDiagnostic ::
   Wai.Request ->

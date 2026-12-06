@@ -145,6 +145,10 @@ The table has the columns `METHOD`, `URI`, `NAME`, `SURFACE`, `ACCESS`, and `CON
 | --- | --- | --- |
 | `inertia:page` | An `InertiaGet` route | `Component -> PropsType` |
 | `web:redirect` | A `BrowserForm` or `BrowserDelete` route that answers with `303` | `RequestType -> 303` |
+| `web:multipart` | A streaming multipart upload route | `Multipart -> 303` or `Multipart -> HtmlResponse` |
+| `web:download` | An authorized streaming download route | `-> Stream` |
+| `html:page` | A server-rendered Hamlet/HTMX `GET` route | `-> HtmlResponse` |
+| `html:form` | A server-rendered Hamlet/HTMX `POST` route | `-> HtmlResponse` |
 | `api:json` | A JSON route with `ViaContract` types | `RequestType -> ResponseType` or `-> ResponseType` |
 | `wai:mount` | A `MountedWai` sub-application | Empty |
 
@@ -156,7 +160,7 @@ The JSON form writes `{"routes": [...], "schemaVersion": 1}` to `stdout` with so
 | `uri` | `"/posts/:post/edit"` |
 | `name` | `"posts.edit"` |
 | `surface` | `"inertia:page"` |
-| `access` | `"auth"` |
+| `access` | `"verified"` |
 | `params` | `[{"haskellType": "PostId", "name": "post", "tsType": "PostId"}]` |
 | `queryParams` | `[{"haskellType": "Text", "kind": "optional", "name": "search", "tsType": "string"}]` |
 | `inertiaComponent` | `"Posts/Edit"` or `null` |

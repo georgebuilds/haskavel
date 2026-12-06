@@ -50,6 +50,7 @@ module Network.Mail.SMTP
     , sendCommand
     , login
     , closeSMTP
+    , closeSMTPConnectionOnly
     , renderAndSend
     , renderAndSendFrom
     )
@@ -60,8 +61,10 @@ import Network.Mail.SMTP.Types
 
 import System.FilePath (takeFileName)
 
+import Control.Exception (bracketOnError, finally)
 import Control.Monad (unless)
 import Data.Char (isDigit)
+import Text.Read (readMaybe)
 
 import Network.Socket hiding (getHostName)
 import Network.BSD (getHostName)
@@ -139,10 +142,13 @@ connectSMTPWithHostNameAndTlsSettings :: HostName     -- ^ name of the server
                                       -> IO SMTPConnection
 connectSMTPWithHostNameAndTlsSettings hostname port getMailHostName tlsSettings = do
     context <- Conn.initConnectionContext
-    Conn.connectTo context connParams >>= connectStream getMailHostName
+    bracketOnError
+      (Conn.connectTo context connParams)
+      Conn.connectionClose
+      (connectStream getMailHostName)
   where
     connParams = Conn.ConnectionParams hostname port tlsSettings Nothing
-     
+
 -- | Connect to an SMTP server with the specified host and port using STARTTLS
 connectSMTPWithHostNameAndTlsSettingsSTARTTLS :: HostName     -- ^ name of the server
                                               -> PortNumber -- ^ port number
@@ -151,8 +157,11 @@ connectSMTPWithHostNameAndTlsSettingsSTARTTLS :: HostName     -- ^ name of the s
                                               -> IO SMTPConnection
 connectSMTPWithHostNameAndTlsSettingsSTARTTLS hostname port getMailHostName tlsSettings = do
      context <- Conn.initConnectionContext
-     Conn.connectTo context connParams >>= connectStreamSTARTTLS getMailHostName context tlsSettings
-   where 
+     bracketOnError
+       (Conn.connectTo context connParams)
+       Conn.connectionClose
+       (connectStreamSTARTTLS getMailHostName context tlsSettings)
+   where
      connParams = Conn.ConnectionParams hostname port Nothing Nothing
 
 -- | Attemp to send a 'Command' to the SMTP server once
@@ -192,10 +201,10 @@ connectStream getMailHostName st = do
     senderHost <- getMailHostName
     (code, initialMsg) <- tryCommandNoFail 3 (SMTPC st []) (EHLO $ B8.pack senderHost) 250
     if code == 250
-      then return (SMTPC st (tail $ B8.lines initialMsg))
+      then return (SMTPC st (drop 1 $ B8.lines initialMsg))
       else do -- EHLO failed, try HELO
         msg <- tryCommand 3 (SMTPC st []) (HELO $ B8.pack senderHost) 250
-        return (SMTPC st (tail $ B8.lines msg))
+        return (SMTPC st (drop 1 $ B8.lines msg))
 
 -- | Create an 'SMTPConnection' from an already connected Handle using STARTTLS
 connectStreamSTARTTLS :: IO String -> Conn.ConnectionContext -> Conn.TLSSettings -> Conn.Connection -> IO SMTPConnection
@@ -209,20 +218,28 @@ connectStreamSTARTTLS getMailHostName context tlsSettings st = do
     _ <- tryCommand 1 (SMTPC st []) STARTTLS 220
     _ <- Conn.connectionSetSecure context st tlsSettings
     msg <- tryCommand 1 (SMTPC st []) (EHLO $ B8.pack senderHost) 250
-    return (SMTPC st (tail $ B8.lines msg))
+    return (SMTPC st (drop 1 $ B8.lines msg))
 
 parseResponse :: Conn.Connection -> IO (ReplyCode, ByteString)
 parseResponse conn = do
     (code, bdy) <- readLines
-    return (read $ B8.unpack code, B8.unlines bdy)
+    case readMaybe (B8.unpack code) of
+      Just parsedCode | B8.length code == 3 ->
+        return (parsedCode, B8.unlines bdy)
+      _ ->
+        fail $ "Malformed SMTP reply code: " ++ show code
   where
     readLines = do
       l <- Conn.connectionGetLine 1000 conn
       let (c, bdy) = B8.span isDigit l
-      if not (B8.null bdy) && B8.head bdy == '-'
-         then do (c2, ls) <- readLines
-                 return (c2, B8.tail bdy:ls)
-         else return (c, [B8.tail bdy])
+      case B8.uncons bdy of
+        Just ('-', rest) -> do
+          (c2, ls) <- readLines
+          return (c2, rest : ls)
+        Just (_, rest) ->
+          return (c, [rest])
+        Nothing ->
+          return (c, [B8.empty])
 
 
 -- | Send a 'Command' to the SMTP server
@@ -247,9 +264,11 @@ sendCommand (SMTPC conn _) (DATA dat) = do
 
 sendCommand (SMTPC conn _) (AUTH LOGIN username password) = do
     bsPutCrLf conn command
-    _ <- parseResponse conn
+    (code1, _) <- parseResponse conn
+    unless (code1 == 334) $ fail "authentication failed."
     bsPutCrLf conn userB64
-    _ <- parseResponse conn
+    (code2, _) <- parseResponse conn
+    unless (code2 == 334) $ fail "authentication failed."
     bsPutCrLf conn passB64
     (code, msg) <- parseResponse conn
     unless (code == 235) $ fail "authentication failed."
@@ -291,9 +310,14 @@ sendCommand (SMTPC conn _) meth = do
             error "BUG: AUTH pattern should be matched by sendCommand patterns"
 
 
--- | Send 'QUIT' and close the connection.
+-- | Close the underlying socket without sending 'QUIT' (safe inside uninterruptible cleanup).
+closeSMTPConnectionOnly :: SMTPConnection -> IO ()
+closeSMTPConnectionOnly (SMTPC conn _) = Conn.connectionClose conn
+
+-- | Send 'QUIT' and unconditionally close the underlying connection.
 closeSMTP :: SMTPConnection -> IO ()
-closeSMTP c@(SMTPC conn _) = sendCommand c QUIT >> Conn.connectionClose conn
+closeSMTP c@(SMTPC conn _) =
+    (sendCommand c QUIT >> return ()) `finally` Conn.connectionClose conn
 
 -- | Sends a rendered mail to the server.
 sendRenderedMail :: ByteString   -- ^ sender mail
