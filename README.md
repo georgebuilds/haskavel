@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/georgebuilds/haskavel/actions/workflows/ci.yml/badge.svg)](https://github.com/georgebuilds/haskavel/actions/workflows/ci.yml)
 [![Docs](https://github.com/georgebuilds/haskavel/actions/workflows/docs.yml/badge.svg)](https://georgebuilds.github.io/haskavel/)
+[![codecov](https://codecov.io/gh/georgebuilds/haskavel/graph/badge.svg?branch=main)](https://codecov.io/gh/georgebuilds/haskavel)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.

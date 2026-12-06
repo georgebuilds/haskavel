@@ -1,10 +1,6 @@
 # Local planning documents and all future notes.
 /.notes/
 
-# Local Orca workspace configuration and thin wrappers.
-/orca.yaml
-/scripts/orca-*.sh
-
 # Haskell / Cabal local build outputs and machine-local overrides.
 dist-newstyle/
 dist-newstyle-*/
@@ -16,6 +12,7 @@ cabal.project.*.local~
 .ghc.environment.*
 *.tix
 .hpc/
+coverage.lcov
 
 # Frontend local dependencies and build artifacts.
 node_modules/
@@ -41,3 +38,7 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Local workspace orchestration config and thin wrappers.
+orca.yaml
+/scripts/orca-*.sh

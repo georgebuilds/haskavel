@@ -2423,6 +2423,7 @@ def run_pilot_a(
     tmp_ctx = tempfile.TemporaryDirectory(prefix="haskavel-pilot-a-")
     tmp_dir = Path(tmp_ctx.name)
     pilot_dir = tmp_dir / "pilot-issue-tracker"
+    saved_db_env = {k: os.environ.pop(k, None) for k in ("DATABASE_URL", "DB_CONNECTION", "TEST_DATABASE_URL")}
     try:
         # 1. Scaffold via haskavel new --db sqlite --framework-path "$REPO_ROOT" --json
         new_res = run_cmd(
@@ -2550,6 +2551,9 @@ def run_pilot_a(
             },
         }
     finally:
+        for k, v in saved_db_env.items():
+            if v is not None:
+                os.environ[k] = v
         if keep_temp:
             print(f"[pilot-a] Kept temporary workspace at: {pilot_dir}", file=sys.stderr)
         else:

@@ -699,6 +699,22 @@ def run_benchmark(repo_root: Path, *, cli_bin: Path) -> dict[str, Any]:
         },
     ]
 
+    saved_db_env = {k: os.environ.pop(k, None) for k in ("DATABASE_URL", "DB_CONNECTION", "TEST_DATABASE_URL")}
+    try:
+        return _run_benchmark_inner(repo_root, cli_bin=cli_bin, phases=phases, friction_log=friction_log)
+    finally:
+        for k, v in saved_db_env.items():
+            if v is not None:
+                os.environ[k] = v
+
+
+def _run_benchmark_inner(
+    repo_root: Path,
+    *,
+    cli_bin: Path,
+    phases: list[dict[str, Any]],
+    friction_log: list[dict[str, Any]],
+) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="haskavel-ob-time-") as tmp_raw:
         tmp_dir = Path(tmp_raw)
         app_dir = tmp_dir / "onboarding-notes"
