@@ -682,6 +682,7 @@ defaultAuthConfig mode =
 data MailDriverMode
   = MailLog
   | MailCaptureDir !FilePath
+  | MailExternal !Text
   deriving stock (Eq, Show)
 
 data MailConfig = MailConfig
@@ -1927,18 +1928,19 @@ decodeMailDriver mode captureDir = EnvReader $ \src ->
                     UnsafeProductionDefault
                     "MAIL_DRIVER"
                     kind
-                    "log in Production (or a production transport driver)"
+                    "log or smtp in Production"
                     "MAIL_DRIVER=capture is forbidden in Production so user emails are not written to local disk"
                     False
                 )
           | otherwise -> Right (MailCaptureDir captureDir)
+        "smtp" -> Right (MailExternal "smtp")
         other ->
           Left
             ( mkErr
                 InvalidEnvValue
                 "MAIL_DRIVER"
                 kind
-                "log | capture"
+                "log | capture | smtp"
                 ("Unknown MAIL_DRIVER value: " <> T.pack (show other))
                 False
             )

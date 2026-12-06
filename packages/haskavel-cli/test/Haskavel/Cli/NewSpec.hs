@@ -45,6 +45,7 @@ spec = describe "Haskavel.Cli.New" $ do
       isValidCabalPackageName "haskavel-inertia" `shouldBe` False
       isValidCabalPackageName "haskavel-test" `shouldBe` False
       isValidCabalPackageName "haskavel-driver-s3" `shouldBe` False
+      isValidCabalPackageName "haskavel-driver-smtp" `shouldBe` False
 
   describe "derivePackageNameFromPath and parseNewOptions" $ do
     it "derives hyphenated lowercase names and parses CLI flags" $ do

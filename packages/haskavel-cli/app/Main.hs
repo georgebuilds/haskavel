@@ -129,6 +129,8 @@ defaultProjectCommandNames :: [Text]
 defaultProjectCommandNames =
   [ "cache:prune"
   , "contract:generate"
+  , "mail:smtp-check"
+  , "mail:smtp-status"
   , "migrate"
   , "migrate:check-drift"
   , "migrate:draft"
@@ -140,6 +142,8 @@ defaultProjectCommandNames =
   , "schedule:list"
   , "schedule:run"
   , "schedule:work"
+  , "storage:s3-check"
+  , "storage:s3-status"
   ]
 
 main :: IO ()

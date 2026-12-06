@@ -25,6 +25,7 @@ const REQUIRED_PAGES = [
   'guide/mail-and-capture.html',
   'guide/queues-and-jobs.html',
   'guide/scheduling-cache-and-rate-limits.html',
+  'guide/production-drivers.html',
   'guide/frontend-and-views.html',
   'guide/cli-and-dev-workflow.html',
   'guide/stage-0-walkthrough.html',
@@ -79,6 +80,8 @@ const REQUIRED_SEARCH_TERMS = [
   'cacheRemember',
   'parseCronExpr',
   'UploadPolicy',
+  'newS3Storage',
+  'newSmtpMailer',
 ]
 
 function walkHtml(dir, out = []) {

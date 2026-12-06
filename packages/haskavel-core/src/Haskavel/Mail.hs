@@ -153,6 +153,7 @@ data MailError
   | EmptyMailBody !Text
   | MailCaptureIoError !Text
   | MailEnvelopeDecodeError !Text
+  | MailExternalDriverNotWired !Text
   deriving stock (Eq, Show)
 
 instance Exception MailError
@@ -541,6 +542,8 @@ mailerFromConfig mailCfg clock logger =
   case mailCfg.mailDriver of
     MailLog -> pure (logCaptureMailer logger)
     MailCaptureDir dir -> fileCaptureMailer clock logger dir
+    MailExternal driverName ->
+      throwIO (MailExternalDriverNotWired driverName)
 
 readCapturedMailMeta :: FilePath -> Text -> IO (Either MailError CapturedMailMeta)
 readCapturedMailMeta captureDir cid

@@ -4,7 +4,7 @@ description: Every environment variable Haskavel and the starter read, with type
 
 # Environment variables
 
-This page lists every environment variable read by `haskavel-core`, the starter application, the `haskavel` CLI, the test fixtures, and the optional S3 driver. For how loading and validation work, read [Configuration and lifecycle](/guide/configuration-and-lifecycle).
+This page lists every environment variable read by `haskavel-core`, the starter application, the `haskavel` CLI, the test fixtures, and the optional S3 and SMTP production drivers. For how loading and validation work, read [Configuration and lifecycle](/guide/configuration-and-lifecycle).
 
 ## Precedence
 
@@ -77,7 +77,7 @@ Every error is reported together, with the key, the source (`process env`, `.env
 | `DB_POOL_IDLE_SECONDS` | seconds | `30` | `30` | `60` | At least `1` |
 | `DB_POOL_STRIPES` | integer | unset | unset | unset | Optional, `1` to `64` |
 | `LOG_LEVEL` | level | `debug` | `warn` | `info` | `debug`, `info`, `warn`, or `error` |
-| `MAIL_DRIVER` | driver | `capture` | `log` | `log` | `log` or `capture`; `capture` is refused in production with `UnsafeProductionDefault` |
+| `MAIL_DRIVER` | driver | `capture` | `log` | `log` | `log`, `capture`, or `smtp`; `capture` is refused in production with `UnsafeProductionDefault`; `smtp` decodes to `MailExternal "smtp"` and requires a binary built with `cabal.project.drivers` (`+with-smtp`) |
 | `MAIL_FROM_ADDRESS` | email | `noreply@example.test` | same | **required** | Valid `local@domain.tld` without CRLF/NUL; production refuses missing or placeholder `noreply@example.test` |
 | `MAIL_FROM_NAME` | text | `APP_NAME` | same | same | Non-blank text without CRLF/NUL; defaults to `APP_NAME` |
 | `MAIL_CAPTURE_DIR` | path | `storage/mail-capture` | same | same | Path without NUL bytes or `..` traversal segments |
@@ -105,6 +105,8 @@ When `APP_ENV=production`, `decodeCoreConfig` refuses to boot with values that a
 | `TRUSTED_PROXY_CIDRS` | Empty when `TRUST_PROXY_HEADERS=true` |
 | `MAIL_DRIVER` | Set to `capture` in production |
 | `MAIL_FROM_ADDRESS` | Missing, or equal to the placeholder `noreply@example.test` |
+| `S3_ENDPOINT` / `S3_USE_SSL` | `http://` or `S3_USE_SSL=false` when `STORAGE_DRIVER=s3` unless `S3_ALLOW_INSECURE_HTTP=true` |
+| `SMTP_TLS_MODE` / `SMTP_DEFAULT_FROM` | `SMTP_TLS_MODE=plain` or placeholder `noreply@example.test` when `MAIL_DRIVER=smtp` |
 
 The process prints every error to `stderr` and exits `2` before opening a socket or a database pool.
 
@@ -114,7 +116,8 @@ The process prints every error to `stderr` and exits `2` before opening a socket
 | --- | --- |
 | `SESSION_SECRET` | Stored as `Secret ByteString`. `Show` prints `<REDACTED>`, `ToJSON` is a compile error, comparison is constant time, and errors are marked `[redacted]` |
 | `DATABASE_URL` | Stored as `DatabaseUrl`. The startup summary shows it through `redactDatabaseUrl`, which masks the password in both URI and `password=...` forms |
-| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Wrapped in `Secret Text` by the S3 driver |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Wrapped in `Secret Text` by `haskavel-driver-s3`; redacted in `Show`, logs, and `storage:s3-status` |
+| `SMTP_PASSWORD` | Wrapped in `Maybe (Secret Text)` by `haskavel-driver-smtp`; redacted in `Show`, `SmtpDeliveryError`, logs, and `mail:smtp-status` |
 | `ObjectKey` (storage keys) | Opaque key type whose `ToJSON` and `HasContract` instances fail compilation; starter responses expose only public `downloadUrl` links |
 
 `renderRedactedSummary` prints a startup banner with the mode, name, base URL, listen address, limits, redacted database URL, `sessionSecret: <REDACTED>`, pool size, and log level.
@@ -137,6 +140,7 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 | --- | --- | --- | --- |
 | `SUPPORT_EMAIL` | text | `support@example.test` | Non-blank text |
 | `POSTS_PER_PAGE` | integer | `20` | Positive integer |
+| `STORAGE_DRIVER` | driver | `local` | `local` or `s3`; `s3` fails fast with `ExtensionConfigError` on a default binary without `+with-s3` |
 | `STORAGE_LOCAL_ROOT` | path | `storage/app` | Non-blank filesystem path without NUL bytes |
 | `UPLOAD_MAX_FILE_BYTES` | bytes | `5242880` (`5 MiB`) | Positive 64-bit integer (`> 0`) |
 | `UPLOAD_MAX_REQUEST_BYTES` | bytes | `10485760` (`10 MiB`) | Positive 64-bit integer `>= UPLOAD_MAX_FILE_BYTES` |
@@ -164,15 +168,34 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 
 ## Optional S3 driver keys
 
-Validated by `s3Extension` only when the starter is built with `cabal.project.drivers`:
+Validated conditionally by `s3Extension` only when `STORAGE_DRIVER=s3` on a binary built with `cabal.project.drivers` (`+with-s3`):
 
-| Key | Required | Notes |
+| Key | Default | Rule |
 | --- | --- | --- |
-| `S3_ENDPOINT` | yes | For example `http://127.0.0.1:9000` for a local MinIO |
-| `S3_REGION` | yes | For example `us-east-1` |
-| `S3_BUCKET` | yes | Bucket name |
-| `S3_ACCESS_KEY_ID` | yes | Wrapped in `Secret Text` |
-| `S3_SECRET_ACCESS_KEY` | yes | Wrapped in `Secret Text` |
+| `S3_ENDPOINT` | **required** | Must begin with `http://` or `https://` with a non-empty host. Production refuses `http://` unless `S3_ALLOW_INSECURE_HTTP=true` |
+| `S3_REGION` | **required** | Non-blank region identifier (for example `us-east-1`) |
+| `S3_BUCKET` | **required** | Bucket name (`3..63` chars, no whitespace, slashes, or control characters) |
+| `S3_ACCESS_KEY_ID` | **required** | Wrapped in `Secret Text` (`errRedacted = True`) |
+| `S3_SECRET_ACCESS_KEY` | **required** | Wrapped in `Secret Text` (`errRedacted = True`) |
+| `S3_USE_SSL` | derived from `S3_ENDPOINT` scheme | Boolean override; production refuses `false` unless `S3_ALLOW_INSECURE_HTTP=true` |
+| `S3_ALLOW_INSECURE_HTTP` | `false` | Explicit opt-in permitting `http://` / `S3_USE_SSL=false` in production |
+| `S3_PATH_STYLE` | `true` | Boolean flag for path-style endpoint routing (MinIO default) |
+| `S3_KEY_PREFIX` | unset | Optional key prefix normalized and validated through `mkObjectKey` segment rules |
+
+## Optional SMTP driver keys
+
+Validated conditionally by `smtpExtension` only when `MAIL_DRIVER=smtp` on a binary built with `cabal.project.drivers` (`+with-smtp`):
+
+| Key | Default | Rule |
+| --- | --- | --- |
+| `SMTP_HOST` | **required** | Non-blank hostname or IP literal without whitespace or control characters |
+| `SMTP_PORT` | `587` (`starttls`), `465` (`tls`), `1025` (`plain`) | Integer in `1..65535` |
+| `SMTP_TLS_MODE` | `starttls` | `starttls`, `tls`, or `plain`; production refuses `plain` with `UnsafeProductionDefault` |
+| `SMTP_USERNAME` | unset | Optional username; must be paired with `SMTP_PASSWORD` |
+| `SMTP_PASSWORD` | unset | Wrapped in `Maybe (Secret Text)` (`errRedacted = True`); required when `SMTP_USERNAME` is set |
+| `SMTP_TIMEOUT_SECONDS` | `15` | Seconds in `1..300`, enforced via `raceWithDeadline` on every send and probe |
+| `SMTP_HELO_DOMAIN` | derived from `APP_BASE_URL` or `localhost` | Non-blank ASCII domain passed in `EHLO` |
+| `SMTP_DEFAULT_FROM` | falls back to `MAIL_FROM_ADDRESS` or `noreply@example.test` | Validated email or named sender without CRLF/NUL; production refuses placeholder `noreply@example.test` |
 
 ## `.env` syntax
 

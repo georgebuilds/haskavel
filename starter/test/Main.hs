@@ -3,7 +3,7 @@
 module Main (main) where
 
 import AppMonadSpec qualified
-import Application (mkStarterWaiApp, starterRegistry, withS3DriverEnabled)
+import Application (mkStarterWaiApp, starterRegistry, withS3DriverEnabled, withSmtpDriverEnabled)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
 import Domain.Posts (
@@ -23,6 +23,7 @@ import Feature.AuthorizationSpec qualified
 import Feature.CompileFailSpec qualified
 import Feature.CrossPathConsistencySpec qualified
 import Feature.DataLayerSpec qualified
+import Feature.DriverWiringSpec qualified
 import Feature.HtmlCompanionSpec qualified
 import Feature.InertiaProtocolSpec qualified
 import Feature.InertiaStarterSpec qualified
@@ -57,11 +58,25 @@ expectedS3Enabled = True
 expectedS3Enabled = False
 #endif
 
-expectedExtensionNames :: [Text]
-#ifdef WITH_S3_DRIVER
-expectedExtensionNames = ["driver-s3"]
+expectedSmtpEnabled :: Bool
+#ifdef WITH_SMTP_DRIVER
+expectedSmtpEnabled = True
 #else
-expectedExtensionNames = []
+expectedSmtpEnabled = False
+#endif
+
+expectedExtensionNames :: [Text]
+expectedExtensionNames = s3Names <> smtpNames
+  where
+#ifdef WITH_S3_DRIVER
+    s3Names = ["driver-s3"]
+#else
+    s3Names = []
+#endif
+#ifdef WITH_SMTP_DRIVER
+    smtpNames = ["driver-smtp"]
+#else
+    smtpNames = []
 #endif
 
 main :: IO ()
@@ -133,6 +148,7 @@ main = hspec $ do
         Right reg -> do
           let names = map (.extName) (registryExtensions reg)
           withS3DriverEnabled `shouldBe` expectedS3Enabled
+          withSmtpDriverEnabled `shouldBe` expectedSmtpEnabled
           names `shouldBe` expectedExtensionNames
 
   with (mkTestAppEnv >>= mkStarterWaiApp . fst) $ describe "Starter HTTP smoke" $ do
@@ -166,4 +182,5 @@ main = hspec $ do
   Feature.QualityRegressionSpec.spec
   Feature.QueueWorkerSpec.spec
   Feature.ScheduleCacheRateLimitSpec.spec
+  Feature.DriverWiringSpec.spec
   Properties.ContractPropertySpec.spec

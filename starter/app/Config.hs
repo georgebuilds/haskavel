@@ -1,5 +1,10 @@
+{-# LANGUAGE CPP #-}
+
 module Config (
+  compiledWithS3Driver,
+  compiledWithSmtpDriver,
   StarterViteConfig (..),
+  StorageDriverMode (..),
   StorageConfig (..),
   defaultStorageConfig,
   storageConfigToUploadPolicy,
@@ -23,6 +28,8 @@ import Haskavel.Config (
   ConfigSourceKind (..),
   CoreConfig (..),
   EnvReader (..),
+  MailConfig (..),
+  MailDriverMode (..),
   decodeCoreConfig,
   defBool,
   defPositiveInt,
@@ -44,6 +51,20 @@ import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (hFlush, stderr)
 import Text.Read (readMaybe)
 
+compiledWithS3Driver :: Bool
+#ifdef WITH_S3_DRIVER
+compiledWithS3Driver = True
+#else
+compiledWithS3Driver = False
+#endif
+
+compiledWithSmtpDriver :: Bool
+#ifdef WITH_SMTP_DRIVER
+compiledWithSmtpDriver = True
+#else
+compiledWithSmtpDriver = False
+#endif
+
 data StarterViteConfig = StarterViteConfig
   { viteDevServerUrl :: !(Maybe Text)
   , viteManifestPath :: !FilePath
@@ -51,8 +72,14 @@ data StarterViteConfig = StarterViteConfig
   }
   deriving stock (Eq, Show)
 
+data StorageDriverMode
+  = StorageDriverLocal
+  | StorageDriverS3
+  deriving stock (Eq, Show)
+
 data StorageConfig = StorageConfig
-  { localRoot :: !FilePath
+  { storageDriver :: !StorageDriverMode
+  , localRoot :: !FilePath
   , maxFileBytes :: !Int64
   , maxRequestBytes :: !Int64
   }
@@ -61,7 +88,8 @@ data StorageConfig = StorageConfig
 defaultStorageConfig :: StorageConfig
 defaultStorageConfig =
   StorageConfig
-    { localRoot = "storage/app"
+    { storageDriver = StorageDriverLocal
+    , localRoot = "storage/app"
     , maxFileBytes = 5 * 1024 * 1024
     , maxRequestBytes = 10 * 1024 * 1024
     }
@@ -158,16 +186,37 @@ decodePositiveInt64 keyName defVal = EnvReader $ \src ->
                     }
                 ]
 
+decodeStorageDriver :: EnvReader StorageDriverMode
+decodeStorageDriver = EnvReader $ \src ->
+  case src.lookupConfigKey "STORAGE_DRIVER" of
+    Nothing -> Right StorageDriverLocal
+    Just (kind, raw) ->
+      case T.toLower (T.strip raw) of
+        "local" -> Right StorageDriverLocal
+        "s3" -> Right StorageDriverS3
+        other ->
+          Left
+            [ ConfigError
+                { errKind = InvalidEnvValue
+                , errKey = "STORAGE_DRIVER"
+                , errSource = kind
+                , errExpected = "local | s3"
+                , errMessage = "Unknown STORAGE_DRIVER value: " <> T.pack (show other)
+                , errRedacted = False
+                }
+            ]
+
 decodeStorageConfig :: EnvReader StorageConfig
 decodeStorageConfig = EnvReader $ \src ->
-  let rRoot = runEnvReader src decodeStorageLocalRoot
+  let rDriver = runEnvReader src decodeStorageDriver
+      rRoot = runEnvReader src decodeStorageLocalRoot
       rMaxFile = runEnvReader src (decodePositiveInt64 "UPLOAD_MAX_FILE_BYTES" defaultStorageConfig.maxFileBytes)
       rMaxReq =
         runEnvReader
           src
           (decodePositiveInt64 "UPLOAD_MAX_REQUEST_BYTES" defaultStorageConfig.maxRequestBytes)
-   in case (rRoot, rMaxFile, rMaxReq) of
-        (Right rootDir, Right maxFile, Right maxReq)
+   in case (rDriver, rRoot, rMaxFile, rMaxReq) of
+        (Right drv, Right rootDir, Right maxFile, Right maxReq)
           | maxReq < maxFile ->
               let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey "UPLOAD_MAX_REQUEST_BYTES")
                in Left
@@ -188,12 +237,18 @@ decodeStorageConfig = EnvReader $ \src ->
           | otherwise ->
               Right
                 StorageConfig
-                  { localRoot = rootDir
+                  { storageDriver = drv
+                  , localRoot = rootDir
                   , maxFileBytes = maxFile
                   , maxRequestBytes = maxReq
                   }
         _ ->
-          Left (either id (const []) rRoot <> either id (const []) rMaxFile <> either id (const []) rMaxReq)
+          Left
+            ( either id (const []) rDriver
+                <> either id (const []) rRoot
+                <> either id (const []) rMaxFile
+                <> either id (const []) rMaxReq
+            )
 
 decodeViteDevServerUrl :: AppEnvMode -> EnvReader (Maybe Text)
 decodeViteDevServerUrl mode = EnvReader $ \src ->
@@ -277,22 +332,58 @@ decodeStarterConfig exts src =
             <*> decodeStarterViteConfig effectiveMode
             <*> decodeDevRuntimeTemplates effectiveMode
             <*> decodeExplicitAssetVersion
+      driverGuardErrs =
+        let s3Guard =
+              case restResult of
+                Right (_, _, stCfg, _, _, _)
+                  | stCfg.storageDriver == StorageDriverS3 && not compiledWithS3Driver ->
+                      let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey "STORAGE_DRIVER")
+                       in [ ConfigError
+                              { errKind = ExtensionConfigError
+                              , errKey = "STORAGE_DRIVER"
+                              , errSource = srcKind
+                              , errExpected = "binary compiled with +with-s3 via cabal.project.drivers"
+                              , errMessage =
+                                  "STORAGE_DRIVER=s3 requires a binary compiled with haskavel-driver-s3 (build with --project-file=cabal.project.drivers and +with-s3)"
+                              , errRedacted = False
+                              }
+                          ]
+                _ -> []
+            smtpGuard =
+              case coreResult of
+                Right coreCfg
+                  | coreCfg.mail.mailDriver == MailExternal "smtp" && not compiledWithSmtpDriver ->
+                      let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey "MAIL_DRIVER")
+                       in [ ConfigError
+                              { errKind = ExtensionConfigError
+                              , errKey = "MAIL_DRIVER"
+                              , errSource = srcKind
+                              , errExpected = "binary compiled with +with-smtp via cabal.project.drivers"
+                              , errMessage =
+                                  "MAIL_DRIVER=smtp requires a binary compiled with haskavel-driver-smtp (build with --project-file=cabal.project.drivers and +with-smtp)"
+                              , errRedacted = False
+                              }
+                          ]
+                _ -> []
+         in s3Guard <> smtpGuard
       appResult =
         case (coreResult, restResult) of
-          (Right coreCfg, Right (sup, perPage, stCfg, viteCfg, devRt, expVer)) ->
-            Right
-              StarterConfig
-                { core = coreCfg
-                , supportEmail = sup
-                , postsPerPage = perPage
-                , storage = stCfg
-                , vite = viteCfg
-                , devRuntimeTemplates = devRt
-                , explicitAssetVersion = expVer
-                }
-          (Left e1, Left e2) -> Left (e1 <> e2)
-          (Left e1, Right _) -> Left e1
-          (Right _, Left e2) -> Left e2
+          (Right coreCfg, Right (sup, perPage, stCfg, viteCfg, devRt, expVer))
+            | null driverGuardErrs ->
+                Right
+                  StarterConfig
+                    { core = coreCfg
+                    , supportEmail = sup
+                    , postsPerPage = perPage
+                    , storage = stCfg
+                    , vite = viteCfg
+                    , devRuntimeTemplates = devRt
+                    , explicitAssetVersion = expVer
+                    }
+            | otherwise -> Left driverGuardErrs
+          (Left e1, Left e2) -> Left (e1 <> e2 <> driverGuardErrs)
+          (Left e1, Right _) -> Left (e1 <> driverGuardErrs)
+          (Right _, Left e2) -> Left (e2 <> driverGuardErrs)
       extResult = validateExtensionConfigs exts src
    in case (appResult, extResult) of
         (Right cfg, Right ()) -> Right cfg

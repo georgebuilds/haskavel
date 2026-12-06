@@ -71,7 +71,9 @@ function cabalFileIn(dir: string): string {
 
 function allPackageDirs(): { defaultDirs: string[]; allDirs: string[] } {
   const defaultDirs = projectPackageDirs(read(cabalProject))
-  const driverDirs = existsSync(cabalProjectDrivers) ? projectPackageDirs(read(cabalProjectDrivers)) : []
+  const driverDirs = existsSync(cabalProjectDrivers)
+    ? projectPackageDirs(read(cabalProjectDrivers)).filter((dir) => !dir.startsWith('vendor/'))
+    : []
   return { defaultDirs, allDirs: [...defaultDirs, ...driverDirs.filter((dir) => !defaultDirs.includes(dir))] }
 }
 

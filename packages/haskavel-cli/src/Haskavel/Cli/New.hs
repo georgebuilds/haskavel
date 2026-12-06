@@ -94,6 +94,7 @@ reservedPackageNames =
     , "haskavel-inertia"
     , "haskavel-test"
     , "haskavel-driver-s3"
+    , "haskavel-driver-smtp"
     ]
 
 -- | Validates Cabal package names against ^[a-z][a-z0-9-]{1,62}$ plus hyphen and reserved checks.

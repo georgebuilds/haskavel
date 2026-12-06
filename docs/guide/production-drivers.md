@@ -1,0 +1,172 @@
+---
+description: Enable and configure Haskavel's optional MIT production drivers for streaming S3/MinIO object storage and STARTTLS/TLS SMTP mail delivery via cabal.project.drivers.
+---
+
+# Production drivers (S3 and SMTP)
+
+Haskavel keeps the default five-package workspace (`cabal.project` and `cabal.project.freeze`) lightweight, fast to compile, and completely free of cloud object-storage and SMTP libraries. When you are ready to run against S3-compatible object storage or a production SMTP relay, opt in through `cabal.project.drivers`, which compiles two standalone MIT driver packages:
+
+- **`packages/haskavel-driver-s3`** (`Haskavel.Driver.S3`, Cabal flag `+with-s3`): streaming S3 and MinIO `Storage` implementation over `minio-hs == 1.7.0` and `conduit`.
+- **`packages/haskavel-driver-smtp`** (`Haskavel.Driver.Smtp`, Cabal flag `+with-smtp`): production STARTTLS and implicit TLS `Mailer` implementation over `smtp-mail == 0.3.0.0` and `mime-mail == 0.5.2`.
+
+## Build and audit the drivers overlay
+
+Keep daily development on the default plan and use a separate build directory (`dist-newstyle-drivers`) whenever you build with production drivers:
+
+```sh
+# Build all seven workspace packages with +with-s3 and +with-smtp enabled
+cabal build haskavel-core haskavel-inertia haskavel-test haskavel-cli \
+  haskavel-driver-s3 haskavel-driver-smtp application \
+  --project-file=cabal.project.drivers \
+  --builddir=dist-newstyle-drivers \
+  --ghc-options="-Werror"
+
+# Run driver and starter tests (zero-Docker unit profile)
+cabal test haskavel-driver-s3-test haskavel-driver-smtp-test application-test \
+  --project-file=cabal.project.drivers \
+  --builddir=dist-newstyle-drivers \
+  --test-show-details=direct \
+  --test-option='--skip=Postgres'
+
+# Audit licenses and verify zero version drift across shared freeze pins
+python3 scripts/audit-plan.py \
+  --plan dist-newstyle-drivers/cache/plan.json \
+  --allow-cloud --allow-mpl
+python3 scripts/audit-plan.py \
+  --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+```
+
+`scripts/audit-plan.py` enforces two independent guarantees:
+
+1. The default plan (`dist-newstyle/cache/plan.json`) contains zero cloud SDKs, zero `smtp-mail` or `mime-mail` packages, zero `haskavel-driver-*` packages, and zero non-permissive licenses.
+2. Every Hackage constraint shared between `cabal.project.freeze` and `cabal.project.drivers.freeze` pins the exact same version (`0` drift).
+
+## Runtime selection and fail-fast behavior
+
+Driver selection is controlled at runtime by `STORAGE_DRIVER` (`local` or `s3`) and `MAIL_DRIVER` (`capture`, `log`, or `smtp`):
+
+| Build plan | `STORAGE_DRIVER` | `MAIL_DRIVER` | Startup behavior |
+| --- | --- | --- | --- |
+| Default (`cabal.project`) | `local` (default) | `capture` / `log` | Boots with `localDiskStorage` and `fileCaptureMailer` / `logCaptureMailer`. |
+| Default (`cabal.project`) | `s3` | Any | Fails fast at config decode (exit `2`) with `ExtensionConfigError` naming `cabal.project.drivers` and `+with-s3`. |
+| Default (`cabal.project`) | Any | `smtp` | Fails fast at config decode (exit `2`) with `ExtensionConfigError` naming `cabal.project.drivers` and `+with-smtp`. |
+| Drivers (`cabal.project.drivers`) | `local` (default) | `capture` / `log` | Boots cleanly without requiring `S3_*` or `SMTP_*` environment variables. |
+| Drivers (`cabal.project.drivers`) | `s3` | `smtp` | Validates `S3_*` and `SMTP_*` applicatively, wires `newS3Storage` and `newSmtpMailer` inside `ResourceScope`, and exposes driver CLI probes. |
+
+## Streaming S3 and MinIO storage (`haskavel-driver-s3`)
+
+`Haskavel.Driver.S3.newS3Storage` implements every method of `Haskavel.Services.Storage` with the same behavioral contract as `localDiskStorage`, so starter attachment controllers work unchanged on S3 or MinIO:
+
+- **`storagePutStream`**: streams chunks directly through a bounded `ConduitT` into `minio-hs` multipart `putObject`, accumulating exact `Int64` byte counts and incremental SHA-256 digests without buffering full uploads in memory. Exceeding `maxBytes` aborts immediately before `completeMultipartUpload`, executes best-effort `removeIncompleteUpload` cleanup so zero orphan multipart parts survive, and returns `Left (StorageLimitExceeded maxBytes)`.
+- **`storageGetStream`**: calls `statObject` before committing HTTP response headers so missing keys return `Left (ObjectNotFound key)`, then streams object chunks through `Wai.StreamingBody` inside a scoped `ResourceT` that releases the HTTP socket automatically on EOF or client disconnect.
+- **`storagePut` / `storageGet` / `storageDelete` / `storageExists`**: handle single PUTs, strict reads, idempotent deletes (treating missing objects as `Right ()`), and HEAD existence checks.
+
+### S3 configuration and production TLS rules
+
+Set `STORAGE_DRIVER=s3` along with the required `S3_*` variables:
+
+```sh
+STORAGE_DRIVER=s3
+S3_ENDPOINT=https://s3.us-east-1.amazonaws.com
+S3_REGION=us-east-1
+S3_BUCKET=my-app-uploads
+S3_ACCESS_KEY_ID=your-access-key
+S3_SECRET_ACCESS_KEY=your-secret-key
+S3_USE_SSL=true
+S3_PATH_STYLE=true
+S3_KEY_PREFIX=production/uploads
+```
+
+- `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` are wrapped in `Secret Text`, render `<REDACTED>` in `Show`, and compare in constant time.
+- In `APP_ENV=production`, `http://` endpoints and `S3_USE_SSL=false` are rejected with `UnsafeProductionDefault` unless `S3_ALLOW_INSECURE_HTTP=true` is explicitly enabled for private internal MinIO networks.
+- `S3_KEY_PREFIX` strips outer slashes and validates every segment with `mkObjectKey`, rejecting `..`, NUL bytes, control characters, backslashes, and `.tmp`.
+
+### S3 CLI probes
+
+```sh
+# Print redacted endpoint, region, bucket, TLS, and prefix settings
+haskavel storage:s3-status --json
+
+# Probe endpoint connectivity and bucket existence (10s deadline; exit 0 ok, 1 unreachable/missing, 2 invalid config)
+haskavel storage:s3-check --json
+```
+
+## Production SMTP mail delivery (`haskavel-driver-smtp`)
+
+`Haskavel.Driver.Smtp.newSmtpMailer` implements `Haskavel.Services.Mailer` for transactional email delivery, designed to pair with the durable `mail.send` background queue worker:
+
+- **Fail-closed validation before wire I/O**: `buildMimeMail` validates every `MailMessage` through `Haskavel.Mail.validateMailMessage` before opening a TCP socket, rejecting CRLF (`\r`, `\n`), NUL (`\0`), control characters, malformed addresses, and blank subjects or bodies with `MailError`.
+- **RFC 2046 multipart MIME**: emits `multipart/alternative` with UTF-8 `text/plain` first and UTF-8 `text/html` last, plus `X-Idempotency-Key` whenever `mailIdempotencyKey` is present.
+- **Strict TLS and bounded deadlines**: `SmtpStartTls` (default port `587`) and `SmtpImplicitTls` (default port `465`) verify server certificates against the system CA store. Every send runs inside `raceWithDeadline` with `bracket` socket teardown.
+- **Worker retry integration**: connection, TLS, authentication, protocol, and timeout failures throw typed `SmtpDeliveryError` (with passwords redacted) and log metadata-only `mail.smtp.failed` entries so the `mail.send` worker transitions the job to `retry` with exponential backoff.
+
+### SMTP configuration and production TLS rules
+
+Set `MAIL_DRIVER=smtp` along with your relay settings:
+
+```sh
+MAIL_DRIVER=smtp
+MAIL_FROM_ADDRESS=hello@example.com
+MAIL_FROM_NAME="Editorial Team"
+
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_TLS_MODE=starttls
+SMTP_USERNAME=relay-user
+SMTP_PASSWORD=replace-with-relay-secret
+SMTP_TIMEOUT_SECONDS=15
+SMTP_HELO_DOMAIN=app.example.com
+SMTP_DEFAULT_FROM=hello@example.com
+```
+
+- `SMTP_PORT` defaults by TLS mode: `587` for `starttls`, `465` for `tls`, and `1025` for `plain`.
+- `SMTP_USERNAME` and `SMTP_PASSWORD` must be configured as a pair; supplying only one fails with `InvalidEnvValue`. `SMTP_PASSWORD` is stored as `Maybe (Secret Text)`.
+- In `APP_ENV=production`, `SMTP_TLS_MODE=plain` and placeholder `noreply@example.test` sender addresses are rejected with `UnsafeProductionDefault`. `newSmtpMailer` also refuses `Production` + `SmtpPlainDevOnly` at runtime with `SmtpUnsafeProductionTls`.
+
+### SMTP CLI probes
+
+```sh
+# Print redacted host, port, TLS mode, timeout, HELO domain, default From, and hasAuth boolean
+haskavel mail:smtp-status --json
+
+# Open TCP + EHLO + TLS/STARTTLS, run optional AUTH LOGIN, send NOOP (expect 250), and QUIT cleanly
+haskavel mail:smtp-check --json
+```
+
+## Local verification with MinIO and Mailpit
+
+You can exercise real streaming S3 uploads, multipart abort cleanup, SMTP delivery, and `mail.send` worker retries locally against ephemeral MinIO and Mailpit containers:
+
+```sh
+docker run -d --rm --name lh-minio -p 127.0.0.1:9000:9000 -p 127.0.0.1:9001:9001 \
+  -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+  cgr.dev/chainguard/minio:latest server /data --console-address ":9001"
+
+docker run -d --rm --name lh-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 \
+  axllent/mailpit:v1.24.1
+
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test \
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test \
+S3_TEST_ENDPOINT=http://127.0.0.1:9000 \
+S3_TEST_REGION=us-east-1 \
+S3_TEST_BUCKET=haskavel-test \
+S3_TEST_ACCESS_KEY=minioadmin \
+S3_TEST_SECRET_KEY=minioadmin \
+SMTP_TEST_HOST=127.0.0.1 \
+SMTP_TEST_PORT=1025 \
+MAILPIT_API_URL=http://127.0.0.1:8025 \
+cabal test haskavel-driver-s3-test haskavel-driver-smtp-test application-test \
+  --project-file=cabal.project.drivers \
+  --builddir=dist-newstyle-drivers \
+  --test-show-details=direct
+
+docker stop lh-minio lh-mailpit
+```
+
+## Related pages
+
+- [Packages and extensions](/guide/packages-and-extensions) covers the workspace layout and `Haskavel.Extension` composition.
+- [File uploads and local storage](/guide/uploads-and-storage) explains the streaming `Storage` capability and attachment controllers.
+- [Typed mail and local capture](/guide/mail-and-capture) covers `Mailable` templates and post-commit handoff.
+- [Queues and background jobs](/guide/queues-and-jobs) explains how the `mail.send` worker executes `Mailer.sendMail` outside `TxM`.
+- [Environment variables](/reference/configuration) lists every `S3_*` and `SMTP_*` key.

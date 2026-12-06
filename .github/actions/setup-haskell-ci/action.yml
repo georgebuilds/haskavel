@@ -193,6 +193,8 @@ runs:
           ghc-options: -Werror +RTS -A64m -n2m -RTS
         package haskavel-driver-s3
           ghc-options: -Werror +RTS -A64m -n2m -RTS
+        package haskavel-driver-smtp
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
         EOF
         } > "${PROJECT_LOCAL_FILE}"
 

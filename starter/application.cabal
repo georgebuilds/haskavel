@@ -26,6 +26,11 @@ flag with-s3
   default:     False
   manual:      True
 
+flag with-smtp
+  description: Enable optional haskavel-driver-smtp integration via cabal.project.drivers
+  default:     False
+  manual:      True
+
 common shared-opts
   default-language: GHC2021
   default-extensions:
@@ -110,6 +115,9 @@ library
   if flag(with-s3)
     cpp-options:   -DWITH_S3_DRIVER
     build-depends: haskavel-driver-s3 >= 0.1 && < 0.2
+  if flag(with-smtp)
+    cpp-options:   -DWITH_SMTP_DRIVER
+    build-depends: haskavel-driver-smtp >= 0.1 && < 0.2
 
 executable application
   import:         shared-opts
@@ -152,6 +160,7 @@ test-suite application-test
     Feature.CompileFailSpec
     Feature.CrossPathConsistencySpec
     Feature.DataLayerSpec
+    Feature.DriverWiringSpec
     Feature.HtmlCompanionSpec
     Feature.InertiaProtocolSpec
     Feature.InertiaStarterSpec
@@ -213,4 +222,13 @@ test-suite application-test
     , wai                   >= 3.2  && < 3.3
     , wai-extra             >= 3.1  && < 3.2
   if flag(with-s3)
-    cpp-options: -DWITH_S3_DRIVER
+    cpp-options:   -DWITH_S3_DRIVER
+    build-depends:
+      , haskavel-driver-s3
+      , http-client-tls >= 0.3 && < 0.4
+      , minio-hs        >= 1.7 && < 1.8
+  if flag(with-smtp)
+    cpp-options:   -DWITH_SMTP_DRIVER
+    build-depends:
+      , haskavel-driver-smtp
+      , http-client     >= 0.7 && < 0.8

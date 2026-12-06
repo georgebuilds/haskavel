@@ -3,6 +3,7 @@
 
 module Application (
   withS3DriverEnabled,
+  withSmtpDriverEnabled,
   allStarterEntityDefs,
   starterExtensionList,
   starterRegistry,
@@ -14,7 +15,9 @@ module Application (
   starterBodyLimitOverrides,
   starterPrincipalLoader,
   acquireStarterAppEnv,
+  acquireStarterAppEnvWithSource,
   acquireStarterWorkerAppEnv,
+  acquireStarterWorkerAppEnvWithSource,
   buildStarterAppEnv,
   buildStarterAppEnvWithStorage,
   buildWaiApplication,
@@ -36,6 +39,9 @@ module Application (
 import Config (
   StarterConfig (..),
   StorageConfig (..),
+  StorageDriverMode (..),
+  compiledWithS3Driver,
+  compiledWithSmtpDriver,
   defaultStorageConfig,
   loadStarterConfig,
   resolveStarterAssetVersion,
@@ -69,11 +75,14 @@ import Haskavel.Auth.Policy (
  )
 import Haskavel.Config (
   AppEnvMode (Production),
+  ConfigSource,
   CoreConfig (..),
   MailConfig (..),
+  MailDriverMode (..),
   RateLimitConfig,
   ServerConfig (..),
   computeConfigFingerprint,
+  loadConfigSource,
   renderConfigErrors,
   renderRedactedSummary,
  )
@@ -122,7 +131,7 @@ import Haskavel.Routing (
   mountWai,
   validateMountedPrefixes,
  )
-import Haskavel.Services (localDiskStorage, logInfo, systemClock)
+import Haskavel.Services (Logger, Mailer, Storage, localDiskStorage, logInfo, systemClock)
 import Haskavel.Storage.Upload (UploadPolicy (..))
 import Haskavel.Views (
   ViteConfig (..),
@@ -200,35 +209,37 @@ import Views.Posts (
  )
 
 #ifdef WITH_S3_DRIVER
-import Haskavel.Config.Secret (mkSecret)
-import Haskavel.Driver.S3 (S3Config (..), s3Extension)
+import Haskavel.Driver.S3 (newS3Storage, parseS3ConfigForMode, s3Extension)
+#endif
+#ifdef WITH_SMTP_DRIVER
+import Haskavel.Driver.Smtp (newSmtpMailer, parseSmtpConfigForMode, smtpExtension)
 #endif
 
 withS3DriverEnabled :: Bool
-#ifdef WITH_S3_DRIVER
-withS3DriverEnabled = True
-#else
-withS3DriverEnabled = False
-#endif
+withS3DriverEnabled = compiledWithS3Driver
+
+withSmtpDriverEnabled :: Bool
+withSmtpDriverEnabled = compiledWithSmtpDriver
 
 allStarterEntityDefs :: [EntityDef]
 allStarterEntityDefs = Accounts.entityDefs <> Publishing.entityDefs <> Attachments.entityDefs
 
-starterExtensionList :: [Extension]
+s3ExtensionEntries :: [Extension]
 #ifdef WITH_S3_DRIVER
-starterExtensionList =
-  [ s3Extension
-      S3Config
-        { s3Endpoint = "http://127.0.0.1:9000"
-        , s3Region = "us-east-1"
-        , s3Bucket = "haskavel-dev"
-        , s3AccessKey = mkSecret "minioadmin"
-        , s3SecretKey = mkSecret "minioadmin"
-        }
-  ]
+s3ExtensionEntries = [s3Extension]
 #else
-starterExtensionList = []
+s3ExtensionEntries = []
 #endif
+
+smtpExtensionEntries :: [Extension]
+#ifdef WITH_SMTP_DRIVER
+smtpExtensionEntries = [smtpExtension]
+#else
+smtpExtensionEntries = []
+#endif
+
+starterExtensionList :: [Extension]
+starterExtensionList = s3ExtensionEntries <> smtpExtensionEntries
 
 starterRegistry :: Either [ExtensionError] ExtensionRegistry
 starterRegistry = composeExtensions starterExtensionList
@@ -370,8 +381,79 @@ buildStarterAppEnvWithStorage storageCfg resources = do
       , assetVersion = resources.assetVersion
       }
 
-acquireStarterAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
-acquireStarterAppEnv scope cfg = do
+resolveS3StorageFromEnv :: ResourceScope -> AppEnvMode -> ConfigSource -> IO Storage
+#ifdef WITH_S3_DRIVER
+resolveS3StorageFromEnv scope mode src =
+  case parseS3ConfigForMode mode src of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    Right s3Cfg -> newS3Storage scope s3Cfg
+#else
+resolveS3StorageFromEnv _scope _mode _src =
+  ioError
+    ( userError
+        "STORAGE_DRIVER=s3 requires a binary compiled with haskavel-driver-s3 (build with --project-file=cabal.project.drivers and +with-s3)"
+    )
+#endif
+
+resolveSmtpMailerFromEnv :: ResourceScope -> AppEnvMode -> ConfigSource -> Logger -> IO Mailer
+#ifdef WITH_SMTP_DRIVER
+resolveSmtpMailerFromEnv scope mode src logger =
+  case parseSmtpConfigForMode mode src of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    Right smtpCfg -> newSmtpMailer scope mode logger smtpCfg
+#else
+resolveSmtpMailerFromEnv _scope _mode _src _logger =
+  ioError
+    ( userError
+        "MAIL_DRIVER=smtp requires a binary compiled with haskavel-driver-smtp (build with --project-file=cabal.project.drivers and +with-smtp)"
+    )
+#endif
+
+resolveStarterStorage ::
+  ResourceScope -> AppEnvMode -> ConfigSource -> StorageConfig -> IO Storage
+resolveStarterStorage scope mode src storageCfg =
+  case storageCfg.storageDriver of
+    StorageDriverLocal -> localDiskStorage storageCfg.localRoot
+    StorageDriverS3 -> resolveS3StorageFromEnv scope mode src
+
+resolveStarterMailer ::
+  ResourceScope -> AppEnvMode -> ConfigSource -> MailConfig -> Logger -> IO Mailer
+resolveStarterMailer scope mode src mailCfg logger =
+  case mailCfg.mailDriver of
+    MailExternal "smtp" -> resolveSmtpMailerFromEnv scope mode src logger
+    _ -> mailerFromConfig mailCfg systemClock logger
+
+buildStarterAppEnvWithSource ::
+  ResourceScope -> ConfigSource -> StorageConfig -> AppResources -> IO AppEnv
+buildStarterAppEnvWithSource scope src storageCfg resources = do
+  storage <- resolveStarterStorage scope resources.coreConfig.appEnv src storageCfg
+  mailer <-
+    resolveStarterMailer
+      scope
+      resources.coreConfig.appEnv
+      src
+      resources.coreConfig.mail
+      resources.logger
+  pure
+    AppEnv
+      { config = resources.coreConfig
+      , dbPool = resources.dbPool
+      , clock = systemClock
+      , logger = resources.logger
+      , mailer = mailer
+      , storage = storage
+      , sessionStore = resources.sessionStore
+      , passwordHasher = resources.passwordHasher
+      , loginThrottle = resources.loginThrottle
+      , cache = resources.cache
+      , rateLimiter = resources.rateLimiter
+      , principalLoader = starterPrincipalLoader resources.dbPool
+      , shutdown = resources.shutdown
+      , assetVersion = resources.assetVersion
+      }
+
+acquireStarterAppEnvWithSource :: ResourceScope -> ConfigSource -> StarterConfig -> IO AppEnv
+acquireStarterAppEnvWithSource scope src cfg = do
   let viteCfg = starterViteToViteConfig cfg.vite
   viteRes <- resolveViteRuntime viteCfg
   mManifest <-
@@ -395,18 +477,32 @@ acquireStarterAppEnv scope cfg = do
           , shutdown = resources.shutdown
           , assetVersion = resolvedAssetVer
           }
-  env <- buildStarterAppEnvWithStorage cfg.storage resourcesWithVersion
+  env <- buildStarterAppEnvWithSource scope src cfg.storage resourcesWithVersion
   logInfo env.logger Nothing (renderRedactedSummary cfg.core)
   pure env
+
+acquireStarterAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
+acquireStarterAppEnv scope cfg = do
+  srcRes <- loadConfigSource Nothing
+  case srcRes of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    Right src -> acquireStarterAppEnvWithSource scope src cfg
 
 {- | Acquires AppEnv for background queue workers and CLI operations without
 requiring built Vite frontend assets on disk.
 -}
-acquireStarterWorkerAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
-acquireStarterWorkerAppEnv scope cfg = do
+acquireStarterWorkerAppEnvWithSource :: ResourceScope -> ConfigSource -> StarterConfig -> IO AppEnv
+acquireStarterWorkerAppEnvWithSource scope src cfg = do
   resources <- acquireCoreResources scope cfg.core
   acquireExtensions starterExtensions cfg.core scope
-  buildStarterAppEnvWithStorage cfg.storage resources
+  buildStarterAppEnvWithSource scope src cfg.storage resources
+
+acquireStarterWorkerAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
+acquireStarterWorkerAppEnv scope cfg = do
+  srcRes <- loadConfigSource Nothing
+  case srcRes of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    Right src -> acquireStarterWorkerAppEnvWithSource scope src cfg
 
 webRoutesServer ::
   PostsController.PostStore ->

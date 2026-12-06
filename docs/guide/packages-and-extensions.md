@@ -32,17 +32,18 @@ python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
 
 `scripts/audit-plan.py` inspects `dist-newstyle/cache/plan.json` and verifies that the default plan does not include any cloud SDK packages, does not include any optional `haskavel-driver-*` packages, and only depends on permissive MIT-compatible licenses.
 
-## Optional cloud driver isolation (`cabal.project.drivers`)
+## Optional production driver isolation (`cabal.project.drivers`)
 
-Optional service drivers live in separate Cabal packages excluded from `cabal.project` and root `hie.yaml`. `packages/haskavel-driver-s3` wraps `minio-hs` and is enabled only through `cabal.project.drivers`, which activates the manual `with-s3` flag on `starter/application.cabal`:
+Optional service drivers live in separate MIT Cabal packages excluded from `cabal.project` and root `hie.yaml`. `packages/haskavel-driver-s3` wraps `minio-hs` for streaming S3/MinIO object storage and `packages/haskavel-driver-smtp` wraps `smtp-mail` and `mime-mail` for STARTTLS/TLS SMTP mail delivery. Both are enabled only through `cabal.project.drivers`, which activates the manual `with-s3` and `with-smtp` flags on `starter/application.cabal`:
 
 ```sh
-cabal build all \
+cabal build haskavel-core haskavel-inertia haskavel-test haskavel-cli \
+  haskavel-driver-s3 haskavel-driver-smtp application \
   --project-file=cabal.project.drivers \
   --builddir=dist-newstyle-drivers \
   --ghc-options="-Werror"
 
-cabal test haskavel-driver-s3-test application-test \
+cabal test haskavel-driver-s3-test haskavel-driver-smtp-test application-test \
   --project-file=cabal.project.drivers \
   --builddir=dist-newstyle-drivers \
   --test-show-details=direct
@@ -55,7 +56,7 @@ python3 scripts/audit-plan.py \
   --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 ```
 
-`--check-freeze-parity` asserts that every Hackage constraint shared by `cabal.project.freeze` and `cabal.project.drivers.freeze` pins the exact same version.
+`--check-freeze-parity` asserts that every Hackage constraint shared by `cabal.project.freeze` and `cabal.project.drivers.freeze` pins the exact same version. See [Production drivers (S3 and SMTP)](/guide/production-drivers) for full streaming S3, SMTP TLS, fail-fast startup guards, and CLI probe instructions.
 
 ## Optional `Haskavel.Prelude`
 
