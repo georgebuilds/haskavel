@@ -1,14 +1,15 @@
 {
   "schemaVersion": 1,
-  "latestVersion": "v0.1",
+  "latestVersion": "v0.2",
   "packageVersion": "0.2.0.0",
   "versions": [
     {
       "id": "latest",
-      "label": "Latest (v0.1)",
+      "label": "Latest (v0.2)",
       "base": "/haskavel/",
       "isLatest": true,
-      "status": "current"
+      "status": "current",
+      "packageVersion": "0.2.0.0"
     },
     {
       "id": "v0.1",
@@ -16,6 +17,8 @@
       "base": "/haskavel/v0.1/",
       "isLatest": false,
       "status": "snapshot",
+      "gitRef": "v0.1.0.0",
+      "packageVersion": "0.1.0.0",
       "canonicalBase": "/haskavel/"
     }
   ]

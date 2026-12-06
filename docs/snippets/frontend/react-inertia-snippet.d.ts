@@ -1,5 +1,7 @@
-// Minimal ambient declarations for compiling React + Inertia TSX doc snippets
+// Minimal ambient declarations for smoke-checking React + Inertia TSX doc snippets
 // without adding React packages to root starter/package.json.
+// Full type-checking against real React 19 and @inertiajs/react packages runs in
+// scripts/verify-react-starter.sh and the react-starter-check CI job.
 
 declare namespace JSX {
   interface Element {

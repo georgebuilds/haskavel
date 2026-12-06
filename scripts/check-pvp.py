@@ -1237,6 +1237,7 @@ def main() -> int:
         pkg_modules: dict[str, list[str]] = {}
         pkg_declared_shapes: dict[str, dict[str, list[dict[str, Any]]]] = {}
         all_pkg_shapes: dict[str, list[dict[str, Any]]] = {}
+        ambiguous_shape_names: set[str] = set()
         for mod in sorted(parsed.exposed_modules):
             mod_rel = Path(*mod.split(".")).with_suffix(".hs")
             hs_path: Path | None = None
@@ -1253,7 +1254,10 @@ def main() -> int:
                 pkg_modules[mod] = exports
                 pkg_declared_shapes[mod] = declared_shapes
                 for tname, tshape in declared_shapes.items():
-                    all_pkg_shapes.setdefault(tname, tshape)
+                    if tname in all_pkg_shapes and all_pkg_shapes[tname] != tshape:
+                        ambiguous_shape_names.add(tname)
+                    else:
+                        all_pkg_shapes[tname] = tshape
                 total_exposed_modules += 1
             except ValueError as exc:
                 errors.append(f"{pkg_name}: {exc}")
@@ -1269,7 +1273,7 @@ def main() -> int:
                 tname = wm.group(1)
                 if tname in local_shapes:
                     mod_shapes[tname] = local_shapes[tname]
-                elif tname in all_pkg_shapes:
+                elif tname in all_pkg_shapes and tname not in ambiguous_shape_names:
                     mod_shapes[tname] = all_pkg_shapes[tname]
             if mod_shapes:
                 pkg_type_shapes[mod] = mod_shapes

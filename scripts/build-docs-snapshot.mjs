@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -44,15 +45,23 @@ function readCabalVersion(relPath) {
   return match[1]
 }
 
-function runVitePressBuild(envOverrides) {
+function runVitePressBuild(envOverrides, cwd = REPO_ROOT) {
   const res = spawnSync('npm', ['--prefix', 'docs', 'run', 'build'], {
-    cwd: REPO_ROOT,
+    cwd,
     env: { ...process.env, ...envOverrides },
     stdio: 'inherit',
   })
   if (res.status !== 0) {
     process.exit(res.status ?? 1)
   }
+}
+
+function runGit(args, cwd = REPO_ROOT) {
+  const res = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  if (res.status !== 0) {
+    throw new Error(`git ${args.join(' ')} failed: ${(res.stderr || res.stdout || '').trim()}`)
+  }
+  return res.stdout.trim()
 }
 
 const startedAt = Date.now()
@@ -97,7 +106,7 @@ runVitePressBuild({
 const snapshotEntries = manifest.versions.filter((v) => !v.isLatest)
 const assembledSummaries = []
 
-// 2. Build each non-latest snapshot (e.g. v0.1 -> /haskavel/v0.1/)
+// 2. Build each non-latest snapshot (e.g. v0.1 -> /haskavel/v0.1/ from gitRef tag v0.1.0.0)
 for (const entry of snapshotEntries) {
   if (!/^[A-Za-z0-9._-]+$/.test(entry.id)) {
     throw new Error(`Invalid snapshot id in docs/versions.json: ${entry.id}`)
@@ -107,15 +116,56 @@ for (const entry of snapshotEntries) {
   rmSync(workDir, { recursive: true, force: true })
   rmSync(targetDir, { recursive: true, force: true })
 
-  console.log(`Building snapshot ${entry.id} (${entry.label} -> ${entry.base})...`)
-  runVitePressBuild({
-    DOCS_BASE: entry.base,
-    DOCS_VERSION: entry.id,
-    DOCS_OUT_DIR: `.vitepress/dist-snapshots/${entry.id}`,
-    DOCS_ORIGIN: docsOrigin,
-  })
-
-  cpSync(workDir, targetDir, { recursive: true })
+  if (entry.gitRef) {
+    if (!/^[A-Za-z0-9._/-]+$/.test(entry.gitRef)) {
+      throw new Error(`Invalid gitRef in docs/versions.json for ${entry.id}: ${entry.gitRef}`)
+    }
+    const wtRoot = mkdtempSync(join(tmpdir(), `haskavel-docs-snap-${entry.id}-`))
+    const wtDir = join(wtRoot, 'repo')
+    console.log(
+      `Building snapshot ${entry.id} (${entry.label} -> ${entry.base}) from git ref ${entry.gitRef}...`,
+    )
+    try {
+      runGit(['worktree', 'add', '--detach', wtDir, entry.gitRef])
+      const mainNodeModules = join(DOCS_DIR, 'node_modules')
+      const wtNodeModules = join(wtDir, 'docs', 'node_modules')
+      if (existsSync(mainNodeModules) && !existsSync(wtNodeModules)) {
+        symlinkSync(mainNodeModules, wtNodeModules, 'dir')
+      }
+      const starterNodeModules = join(REPO_ROOT, 'starter', 'node_modules')
+      const wtStarterNodeModules = join(wtDir, 'starter', 'node_modules')
+      if (existsSync(starterNodeModules) && !existsSync(wtStarterNodeModules)) {
+        symlinkSync(starterNodeModules, wtStarterNodeModules, 'dir')
+      }
+      runVitePressBuild(
+        {
+          DOCS_BASE: entry.base,
+          DOCS_VERSION: entry.id,
+          DOCS_OUT_DIR: `.vitepress/dist-snapshots/${entry.id}`,
+          DOCS_ORIGIN: docsOrigin,
+        },
+        wtDir,
+      )
+      cpSync(join(wtDir, 'docs', '.vitepress', 'dist-snapshots', entry.id), targetDir, {
+        recursive: true,
+      })
+    } finally {
+      spawnSync('git', ['worktree', 'remove', '--force', wtDir], {
+        cwd: REPO_ROOT,
+        stdio: 'ignore',
+      })
+      rmSync(wtRoot, { recursive: true, force: true })
+    }
+  } else {
+    console.log(`Building snapshot ${entry.id} (${entry.label} -> ${entry.base})...`)
+    runVitePressBuild({
+      DOCS_BASE: entry.base,
+      DOCS_VERSION: entry.id,
+      DOCS_OUT_DIR: `.vitepress/dist-snapshots/${entry.id}`,
+      DOCS_ORIGIN: docsOrigin,
+    })
+    cpSync(workDir, targetDir, { recursive: true })
+  }
 
   for (const forbidden of ['sitemap.xml', 'llms.txt', 'llms-full.txt']) {
     const candidate = join(targetDir, forbidden)

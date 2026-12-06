@@ -632,7 +632,7 @@ def main() -> int:
     ap.add_argument(
         "--allow-wasm",
         action="store_true",
-        help="Allow WASM/Miso packages (for cabal.project.wasm only)",
+        help="Allow WASM/Miso packages (for isolated WASM Cabal overlays only)",
     )
     ap.add_argument("--json-out", type=Path, default=None, help="Write structured audit report JSON")
     ap.add_argument(

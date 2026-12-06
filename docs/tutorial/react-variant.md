@@ -20,7 +20,7 @@ Every Haskell chapter of the [Team Publishing Tutorial](/tutorial/) (migrations,
 
 2. **Chapter 2 (Accounts and session auth):** Add your `Login.tsx`, `Register.tsx`, `ForgotPassword.tsx`, `ResetPassword.tsx`, and `VerifyEmail.tsx` pages under `resources/js/pages/Auth/` using `useForm` from `@inertiajs/react` and the generated `routes.auth.*` helpers. Session cookies, CSRF tokens, and privilege-change session rotation work unchanged.
 
-3. **Chapter 3 (Validation, smart types, and Patch):** Use `resources/js/hooks/usePatchForm.ts` inside `Posts/Edit.tsx` to bind nullable `Patch` fields (`subtitle`, `embargoDate`, `body`). Untouched fields are omitted (`keep`), explicit clears send `null` (`clear`), and edits send the new value (`set`), producing byte-identical JSON payloads to Vue's `usePatchForm` composable.
+3. **Chapter 3 (Validation, smart types, and Patch):** Use `resources/js/hooks/usePatchForm.ts` inside `Posts/Edit.tsx` to bind nullable `Patch` fields (`subtitle`, `embargoDate`, `body`). Untouched fields are omitted (`keep`), explicit clears send `null` (`clear`), and edits send the new value (`set`), producing byte-identical JSON payloads to the reference starter's Vue `usePatchForm` composable (`starter/resources/js/composables/usePatchForm.ts`).
 
 4. **Chapter 4 (Policies and browser security):** Keep all authorization checks on the server (`Access` combinators + `Policies.Post` + `Actions.Posts`). Never use `dangerouslySetInnerHTML` in TSX pages.
 

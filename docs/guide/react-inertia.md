@@ -29,7 +29,7 @@ The `--frontend react` preset keeps every backend module, SQL migration, Hamlet 
 
 Running `haskavel contract:generate` emits the exact same four framework-neutral TypeScript modules (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`) for both Vue 3 and React 19 projects.
 
-The generated React hook `resources/js/hooks/usePatchForm.ts` mirrors the Vue 3 `usePatchForm` composable 1:1 on top of `diffNullableField` and `applyPatchField` from `resources/js/generated/patch.ts`:
+The generated React hook `resources/js/hooks/usePatchForm.ts` mirrors the reference starter's Vue 3 composable (`starter/resources/js/composables/usePatchForm.ts`) 1:1 on top of `diffNullableField` and `applyPatchField` from `resources/js/generated/patch.ts`:
 
 - Untouched nullable fields (`tag: "keep"`) are omitted from the JSON body.
 - Cleared fields (`tag: "clear"`, whether clicked explicitly or emptied) serialize as explicit `null`.
@@ -102,7 +102,7 @@ npm run typecheck
 npm run build
 ```
 
-Because `PostId` and `UserId` are branded TypeScript types (`string & { readonly __brand: "PostId" }`), passing a plain `string`, passing a `UserId` where a `PostId` is required, or omitting a required parameter in `routes.posts.edit({})` fails `tsc --noEmit` immediately with `TS2322` or `TS2345`.
+Because `PostId` and `UserId` are branded TypeScript types (`string & { readonly __brand: "PostId" }`), passing a plain `string`, passing a `UserId` where a `PostId` is required, or omitting a required parameter in `routes.posts.edit({})` fails `tsc --noEmit` immediately with `TS2322` or `TS2345`. (Documentation snippets under `docs/snippets/` run a lightweight ambient-stub smoke check to keep root `starter/package.json` React-free, while `scripts/verify-react-starter.sh` runs full `tsc --noEmit` against real React 19 and `@inertiajs/react` packages in CI.)
 
 ## Related pages
 

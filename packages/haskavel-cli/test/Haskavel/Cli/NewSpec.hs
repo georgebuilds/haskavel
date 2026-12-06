@@ -320,7 +320,14 @@ spec = describe "Haskavel.Cli.New" $ do
               rootHs `shouldSatisfy` T.isInfixOf "/@react-refresh"
               editTsx <- TIO.readFile (reactDir </> "resources/js/pages/Posts/Edit.tsx")
               editTsx `shouldSatisfy` T.isInfixOf "usePatchForm"
+              editTsx `shouldSatisfy` T.isInfixOf "resetFromServer"
+              editTsx `shouldSatisfy` T.isInfixOf "preserveState: \"errors\""
               editTsx `shouldSatisfy` (not . T.isInfixOf "dangerouslySetInnerHTML")
+              reactCabal <- TIO.readFile (reactDir </> "react-blog.cabal")
+              reactCabal `shouldSatisfy` T.isInfixOf "Inertia v3 + React 19"
+              contractsSkill <- TIO.readFile (reactDir </> ".agents/skills/contracts-and-ts/SKILL.md")
+              contractsSkill `shouldSatisfy` T.isInfixOf "React TSX"
+              contractsSkill `shouldSatisfy` (not . T.isInfixOf "Vue SFC")
               let badFeDir = tmpDir </> "angular-blog"
               (rcBadFe, _, _) <-
                 readProcessWithExitCode cliBin ["new", badFeDir, "--frontend", "angular"] ""

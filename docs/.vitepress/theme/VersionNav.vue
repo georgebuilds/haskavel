@@ -17,8 +17,11 @@ const currentPageSuffix = computed(() => {
   return rel.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')
 })
 
-function versionHref(base: string): string {
-  const normalizedBase = base.endsWith('/') ? base : `${base}/`
+function versionHref(entry: { base: string; isLatest: boolean }): string {
+  const normalizedBase = entry.base.endsWith('/') ? entry.base : `${entry.base}/`
+  if (!entry.isLatest) {
+    return normalizedBase
+  }
   return `${normalizedBase}${currentPageSuffix.value}`
 }
 
@@ -97,7 +100,7 @@ onBeforeUnmount(() => {
             class="lh-version-option"
             :class="{ 'lh-version-option-active': entry.id === versionsData.currentVersionId }"
             :aria-current="entry.id === versionsData.currentVersionId ? 'page' : undefined"
-            :href="versionHref(entry.base)"
+            :href="versionHref(entry)"
             target="_self"
             @click="closeMenu"
           >

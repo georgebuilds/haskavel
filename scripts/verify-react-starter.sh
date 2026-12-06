@@ -272,24 +272,34 @@ const scenarios = [
     initialReq: { title: 'Hello', wordBudget: '1200' },
     initialPatch: { subtitle: 'Sub', embargoDate: '2026-12-31', body: 'Body' },
     applyVue: () => {},
-    reactDrafts: { subtitle: 'Sub', embargoDate: '2026-12-31', body: 'Body' },
-    reactCleared: { subtitle: false, embargoDate: false, body: false },
+    reactActions: [],
   },
   {
     name: 'explicit-clear',
     initialReq: { title: 'Hello', wordBudget: '1200' },
     initialPatch: { subtitle: 'Sub', embargoDate: '2026-12-31', body: 'Body' },
     applyVue: (f) => f.clearPatchField('subtitle'),
-    reactDrafts: { subtitle: null, embargoDate: '2026-12-31', body: 'Body' },
-    reactCleared: { subtitle: true, embargoDate: false, body: false },
+    reactActions: [{ type: 'clearField', key: 'subtitle' }],
   },
   {
     name: 'emptied-input-without-clear-click',
     initialReq: { title: 'Hello', wordBudget: '1200' },
     initialPatch: { subtitle: 'Sub', embargoDate: '2026-12-31', body: 'Body' },
     applyVue: (f) => f.setPatchDraft('subtitle', null),
-    reactDrafts: { subtitle: null, embargoDate: '2026-12-31', body: 'Body' },
-    reactCleared: { subtitle: false, embargoDate: false, body: false },
+    reactActions: [{ type: 'setDraft', key: 'subtitle', value: null }],
+  },
+  {
+    name: 'set-then-restore-to-keep',
+    initialReq: { title: 'Hello', wordBudget: '1200' },
+    initialPatch: { subtitle: 'Sub', embargoDate: '2026-12-31', body: 'Body' },
+    applyVue: (f) => {
+      f.setPatchDraft('subtitle', 'Temp');
+      f.restorePatchField('subtitle');
+    },
+    reactActions: [
+      { type: 'setDraft', key: 'subtitle', value: 'Temp' },
+      { type: 'restoreField', key: 'subtitle' },
+    ],
   },
   {
     name: 'set-new-values',
@@ -299,8 +309,32 @@ const scenarios = [
       f.setPatchDraft('subtitle', 'New Sub');
       f.setPatchDraft('body', 'New Body');
     },
-    reactDrafts: { subtitle: 'New Sub', embargoDate: null, body: 'New Body' },
-    reactCleared: { subtitle: false, embargoDate: false, body: false },
+    reactActions: [
+      { type: 'setDraft', key: 'subtitle', value: 'New Sub' },
+      { type: 'setDraft', key: 'body', value: 'New Body' },
+    ],
+  },
+  {
+    name: 'reset-from-server-then-revert-to-pre-save-value',
+    initialReq: { title: 'Hello', wordBudget: '1200' },
+    initialPatch: { subtitle: 'A', embargoDate: null, body: 'Body' },
+    applyVue: (f) => {
+      f.setPatchDraft('subtitle', 'B');
+      f.resetFromServer(
+        { title: 'Hello', wordBudget: '1200' },
+        { subtitle: 'B', embargoDate: null, body: 'Body' },
+      );
+      f.setPatchDraft('subtitle', 'A');
+    },
+    reactActions: [
+      { type: 'setDraft', key: 'subtitle', value: 'B' },
+      {
+        type: 'resetFromServer',
+        nextRequired: { title: 'Hello', wordBudget: '1200' },
+        nextPatchable: { subtitle: 'B', embargoDate: null, body: 'Body' },
+      },
+      { type: 'setDraft', key: 'subtitle', value: 'A' },
+    ],
   },
 ];
 
@@ -308,9 +342,12 @@ for (const sc of scenarios) {
   const vf = vueHookMod.usePatchForm(sc.initialReq, sc.initialPatch);
   sc.applyVue(vf);
   const vueJson = JSON.stringify(vf.toPayload());
-  const reactJson = JSON.stringify(
-    reactHookMod.buildPatchPayload(sc.initialReq, sc.initialPatch, sc.reactDrafts, sc.reactCleared),
-  );
+
+  let rState = reactHookMod.initPatchFormState(sc.initialReq, sc.initialPatch);
+  for (const act of sc.reactActions) {
+    rState = reactHookMod.patchFormReducer(rState, act);
+  }
+  const reactJson = JSON.stringify(reactHookMod.patchFormStateToPayload(rState));
   if (vueJson !== reactJson) {
     throw new Error(`Patch parity mismatch in '${sc.name}':\n  Vue:   ${vueJson}\n  React: ${reactJson}`);
   }
@@ -321,11 +358,12 @@ NODE
 echo "==> [8/11] ViteDev /@react-refresh preamble and live Vite dev server check"
 DEV_PORTS="$(python3 - <<'PY'
 import socket
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-print(free_port(), free_port())
+with socket.socket() as s1, socket.socket() as s2:
+    s1.bind(("127.0.0.1", 0))
+    s2.bind(("127.0.0.1", 0))
+    p1, p2 = s1.getsockname()[1], s2.getsockname()[1]
+    assert p1 != p2
+    print(p1, p2)
 PY
 )"
 APP_DEV_PORT="$(echo "$DEV_PORTS" | awk '{print $1}')"
@@ -449,15 +487,18 @@ def fetch(path, headers=None):
         return r.status, dict(r.headers), r.read().decode("utf-8", errors="replace")
 
 deadline = time.time() + 20.0
+last_status = None
 while True:
     try:
         st, _, _ = fetch("/healthz")
+        last_status = st
         if st == 200:
             break
-    except Exception:
-        if time.time() >= deadline:
-            raise
-        time.sleep(0.25)
+    except Exception as exc:
+        last_status = repr(exc)
+    if time.time() >= deadline:
+        raise RuntimeError(f"Timed out waiting for /healthz 200 (last={last_status})")
+    time.sleep(0.25)
 
 st_r, _, _ = fetch("/readyz")
 assert st_r == 200, f"/readyz returned {st_r}"

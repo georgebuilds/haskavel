@@ -47,7 +47,7 @@ python3 scripts/audit-plan.py \
 Because `minio-hs == 1.7.0` and vendored `smtp-mail == 0.3.0.0` depend on `connection == 0.3.1`, `cabal.project.drivers.freeze` currently pins `tls == 1.6.0`, `cryptonite == 0.30`, and `http-client-tls == 0.3.6.1`. The `0.2.0.0` series keeps this verified drivers TLS stack and enforces strict verification rules across every optional TLS driver:
 
 - Never override `onServerCertificate` to skip certificate or hostname verification (`0` overrides allowed in driver source).
-- Every optional TLS driver must verify positive CA trust, untrusted-CA rejection, and hostname-mismatch rejection against a live TLS endpoint.
+- New `0.2.x` optional TLS drivers (such as Redis/Valkey and OAuth clients) are required by release policy to verify positive CA trust, untrusted-CA rejection, and hostname-mismatch rejection against a live TLS endpoint alongside existing S3/SMTP TLS guards.
 - Migrating the drivers overlay from `connection` / `tls-1.6.0` to `crypton-connection` / `tls >= 2.1` is tracked as a dedicated upstream driver upgrade.
 
 ## Runtime selection and fail-fast behavior
