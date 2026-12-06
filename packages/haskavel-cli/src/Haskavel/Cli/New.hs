@@ -8,6 +8,7 @@ defaults, optional PostgreSQL 16 profiles, dual-dialect migrations, and pinned
 framework references.
 -}
 module Haskavel.Cli.New (
+  FrontendPreset (..),
   NewOptions (..),
   NewProjectResult (..),
   isValidCabalPackageName,
@@ -24,12 +25,21 @@ import Data.Aeson (ToJSON (..), object, (.=))
 import Data.Char (isAsciiLower, isDigit, toLower)
 import Data.Foldable (for_)
 import Data.List (sort)
+import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Haskavel.Cli.Json (schemaVersion, writeCanonicalJson, writeCliJsonError)
+import Haskavel.Cli.New.ReactTemplates (
+  reactAppConfigTransform,
+  reactContractsAndTsSkill,
+  reactRoutesAndPagesSkill,
+  reactStaticOverrides,
+  renderReactPackageJson,
+  vueOnlyStarterPaths,
+ )
 import Haskavel.Cli.New.Templates (staticStarterFiles)
 import Haskavel.Cli.Skills (starterSkillFiles)
 import Haskavel.Config.Secret (DbDialect (..), generateRandomHexSecret)
@@ -44,10 +54,16 @@ import System.Exit (ExitCode (..))
 import System.FilePath (dropTrailingPathSeparator, takeDirectory, takeFileName, (</>))
 import System.IO (hFlush, stderr)
 
+data FrontendPreset
+  = FrontendVue
+  | FrontendReact
+  deriving stock (Eq, Show)
+
 data NewOptions = NewOptions
   { newTargetDir :: !FilePath
   , newPackageName :: !(Maybe Text)
   , newDbDialect :: !DbDialect
+  , newFrontend :: !FrontendPreset
   , newFrameworkPath :: !(Maybe FilePath)
   , newForce :: !Bool
   , newJson :: !Bool
@@ -59,6 +75,7 @@ data NewProjectResult = NewProjectResult
   { resTargetDir :: !FilePath
   , resPackageName :: !Text
   , resDbDialect :: !DbDialect
+  , resFrontend :: !FrontendPreset
   , resCreatedFiles :: ![Text]
   }
   deriving stock (Eq, Show)
@@ -67,12 +84,17 @@ dialectJsonText :: DbDialect -> Text
 dialectJsonText DbSqlite = "sqlite"
 dialectJsonText DbPostgres = "postgres"
 
+frontendJsonText :: FrontendPreset -> Text
+frontendJsonText FrontendVue = "vue"
+frontendJsonText FrontendReact = "react"
+
 instance ToJSON NewProjectResult where
   toJSON r =
     object
       [ "createdCount" .= length r.resCreatedFiles
       , "createdFiles" .= r.resCreatedFiles
       , "database" .= dialectJsonText r.resDbDialect
+      , "frontend" .= frontendJsonText r.resFrontend
       , "packageName" .= r.resPackageName
       , "schemaVersion" .= schemaVersion
       , "targetDir" .= T.pack r.resTargetDir
@@ -86,6 +108,7 @@ newUsageText =
     , "Options:"
     , "  --name <cabal-pkg-name>         Cabal package name (default: hyphenated basename)"
     , "  --db <sqlite|postgres>          Database backend profile (default: sqlite)"
+    , "  --frontend <vue|react>          Inertia frontend starter (default: vue)"
     , "  --framework-path <repo-root>    Pin local packages/haskavel-* and copy freeze constraints"
     , "  --force                         Allow writing into an existing non-empty directory"
     , "  --json                          Emit schemaVersion: 1 manifest of created files to stdout"
@@ -143,50 +166,66 @@ parseDbDialectArg raw =
     other ->
       Left ("Invalid --db value '" <> other <> "' (expected sqlite or postgres)")
 
+parseFrontendPresetArg :: Text -> Either Text FrontendPreset
+parseFrontendPresetArg raw =
+  case T.toLower (T.strip raw) of
+    "vue" -> Right FrontendVue
+    "react" -> Right FrontendReact
+    other ->
+      Left ("Invalid --frontend value '" <> other <> "' (expected vue or react)")
+
 parseNewOptions :: [Text] -> Either Text NewOptions
-parseNewOptions = go Nothing Nothing DbSqlite Nothing False False False
+parseNewOptions = go Nothing Nothing DbSqlite FrontendVue Nothing False False False
   where
-    go mTarget mName dbDialect mFw force asJson help []
-      | help = Right (NewOptions "" mName dbDialect mFw force asJson True)
+    go mTarget mName dbDialect frontend mFw force asJson help []
+      | help = Right (NewOptions "" mName dbDialect frontend mFw force asJson True)
       | otherwise =
           case mTarget of
             Nothing ->
               Left
-                "Usage: haskavel new <target-dir> [--name <cabal-pkg-name>] [--db <sqlite|postgres>] [--framework-path <repo-root>] [--force] [--json]"
-            Just t -> Right (NewOptions t mName dbDialect mFw force asJson False)
-    go mTarget mName dbDialect mFw force asJson _ ("--help" : rest) =
-      go mTarget mName dbDialect mFw force asJson True rest
-    go mTarget mName dbDialect mFw force asJson _ ("-h" : rest) =
-      go mTarget mName dbDialect mFw force asJson True rest
-    go mTarget _ dbDialect mFw force asJson help ("--name" : val : rest) =
-      go mTarget (Just val) dbDialect mFw force asJson help rest
-    go _ _ _ _ _ _ _ ["--name"] =
+                "Usage: haskavel new <target-dir> [--name <cabal-pkg-name>] [--db <sqlite|postgres>] [--frontend <vue|react>] [--framework-path <repo-root>] [--force] [--json]"
+            Just t -> Right (NewOptions t mName dbDialect frontend mFw force asJson False)
+    go mTarget mName dbDialect frontend mFw force asJson _ ("--help" : rest) =
+      go mTarget mName dbDialect frontend mFw force asJson True rest
+    go mTarget mName dbDialect frontend mFw force asJson _ ("-h" : rest) =
+      go mTarget mName dbDialect frontend mFw force asJson True rest
+    go mTarget _ dbDialect frontend mFw force asJson help ("--name" : val : rest) =
+      go mTarget (Just val) dbDialect frontend mFw force asJson help rest
+    go _ _ _ _ _ _ _ _ ["--name"] =
       Left "--name requires a Cabal package name"
-    go mTarget mName _ mFw force asJson help ("--db" : val : rest) = do
+    go mTarget mName _ frontend mFw force asJson help ("--db" : val : rest) = do
       parsed <- parseDbDialectArg val
-      go mTarget mName parsed mFw force asJson help rest
-    go _ _ _ _ _ _ _ ["--db"] =
+      go mTarget mName parsed frontend mFw force asJson help rest
+    go _ _ _ _ _ _ _ _ ["--db"] =
       Left "--db requires sqlite or postgres"
-    go mTarget mName dbDialect _ force asJson help ("--framework-path" : val : rest) =
-      go mTarget mName dbDialect (Just (T.unpack val)) force asJson help rest
-    go _ _ _ _ _ _ _ ["--framework-path"] =
+    go mTarget mName dbDialect _ mFw force asJson help ("--frontend" : val : rest) = do
+      parsed <- parseFrontendPresetArg val
+      go mTarget mName dbDialect parsed mFw force asJson help rest
+    go _ _ _ _ _ _ _ _ ["--frontend"] =
+      Left "--frontend requires vue or react"
+    go mTarget mName dbDialect frontend _ force asJson help ("--framework-path" : val : rest) =
+      go mTarget mName dbDialect frontend (Just (T.unpack val)) force asJson help rest
+    go _ _ _ _ _ _ _ _ ["--framework-path"] =
       Left "--framework-path requires a repository path"
-    go mTarget mName dbDialect mFw _ asJson help ("--force" : rest) =
-      go mTarget mName dbDialect mFw True asJson help rest
-    go mTarget mName dbDialect mFw force _ help ("--json" : rest) =
-      go mTarget mName dbDialect mFw force True help rest
-    go mTarget mName dbDialect mFw force asJson help (arg : rest)
+    go mTarget mName dbDialect frontend mFw _ asJson help ("--force" : rest) =
+      go mTarget mName dbDialect frontend mFw True asJson help rest
+    go mTarget mName dbDialect frontend mFw force _ help ("--json" : rest) =
+      go mTarget mName dbDialect frontend mFw force True help rest
+    go mTarget mName dbDialect frontend mFw force asJson help (arg : rest)
       | Just val <- T.stripPrefix "--name=" arg =
-          go mTarget (Just val) dbDialect mFw force asJson help rest
+          go mTarget (Just val) dbDialect frontend mFw force asJson help rest
       | Just val <- T.stripPrefix "--db=" arg = do
           parsed <- parseDbDialectArg val
-          go mTarget mName parsed mFw force asJson help rest
+          go mTarget mName parsed frontend mFw force asJson help rest
+      | Just val <- T.stripPrefix "--frontend=" arg = do
+          parsed <- parseFrontendPresetArg val
+          go mTarget mName dbDialect parsed mFw force asJson help rest
       | Just val <- T.stripPrefix "--framework-path=" arg =
-          go mTarget mName dbDialect (Just (T.unpack val)) force asJson help rest
+          go mTarget mName dbDialect frontend (Just (T.unpack val)) force asJson help rest
       | "-" `T.isPrefixOf` arg =
           Left ("Unknown option for new: " <> arg)
       | Nothing <- mTarget =
-          go (Just (T.unpack arg)) mName dbDialect mFw force asJson help rest
+          go (Just (T.unpack arg)) mName dbDialect frontend mFw force asJson help rest
       | otherwise =
           Left ("Unexpected extra argument for new: " <> arg)
 
@@ -259,16 +298,22 @@ runNewCommand opts = do
                           cabalRelPath = T.unpack pkgName <> ".cabal"
                           placeholderSecret =
                             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                          packageJsonContent =
+                            case opts.newFrontend of
+                              FrontendVue -> renderPackageJson pkgName
+                              FrontendReact -> renderReactPackageJson pkgName
+                          staticFilesForPreset = selectStaticFilesForFrontend opts.newFrontend
+                          skillFilesForPreset = selectSkillFilesForFrontend opts.newFrontend
                           dynamicFiles :: [(FilePath, Text)]
                           dynamicFiles =
                             [ ("cabal.project", cabalProjContent)
-                            , (cabalRelPath, renderCabalFile pkgName)
+                            , (cabalRelPath, renderCabalFileForFrontend opts.newFrontend pkgName)
                             , ("hie.yaml", renderHieYaml pkgName)
                             , (".gitignore", renderGitignore)
                             , (".env", renderDotEnv opts.newDbDialect pkgName freshSecret)
                             , (".env.example", renderDotEnv opts.newDbDialect pkgName placeholderSecret)
                             , ("database/.gitkeep", "")
-                            , ("package.json", renderPackageJson pkgName)
+                            , ("package.json", packageJsonContent)
                             , ("app/Application.hs", renderApplicationHs)
                             , ("app/Jobs/.gitkeep", "")
                             , ("cmd/CliMain.hs", renderCliMainHs)
@@ -278,8 +323,8 @@ runNewCommand opts = do
                               <> maybe [] (\frz -> [("cabal.project.freeze", frz)]) mFreezeContent
                           allFiles =
                             dynamicFiles
-                              <> staticStarterFiles
-                              <> starterSkillFiles
+                              <> staticFilesForPreset
+                              <> skillFilesForPreset
                       for_ allFiles $ \(relPath, content) -> do
                         let destPath = absTarget </> relPath
                         createDirectoryIfMissing True (takeDirectory destPath)
@@ -290,6 +335,7 @@ runNewCommand opts = do
                               { resTargetDir = absTarget
                               , resPackageName = pkgName
                               , resDbDialect = opts.newDbDialect
+                              , resFrontend = opts.newFrontend
                               , resCreatedFiles = createdSorted
                               }
                       if opts.newJson
@@ -301,6 +347,8 @@ runNewCommand opts = do
                                 <> pkgName
                                 <> "' ("
                                 <> dialectJsonText opts.newDbDialect
+                                <> ", "
+                                <> frontendJsonText opts.newFrontend
                                 <> ") in "
                                 <> T.pack absTarget
                                 <> " ("
@@ -322,6 +370,29 @@ runNewCommand opts = do
                               TIO.hPutStrLn stderr "  haskavel dev"
                           hFlush stderr
                       pure ExitSuccess
+
+selectStaticFilesForFrontend :: FrontendPreset -> [(FilePath, Text)]
+selectStaticFilesForFrontend FrontendVue = staticStarterFiles
+selectStaticFilesForFrontend FrontendReact =
+  let baseFiltered =
+        [ (path, if path == "app/Config.hs" then reactAppConfigTransform content else content)
+        | (path, content) <- staticStarterFiles
+        , not (Set.member path vueOnlyStarterPaths)
+        ]
+      mergedMap = Map.union (Map.fromList reactStaticOverrides) (Map.fromList baseFiltered)
+   in Map.toAscList mergedMap
+
+selectSkillFilesForFrontend :: FrontendPreset -> [(FilePath, Text)]
+selectSkillFilesForFrontend FrontendVue = starterSkillFiles
+selectSkillFilesForFrontend FrontendReact =
+  [ ( path
+    , case path of
+        ".agents/skills/routes-and-pages/SKILL.md" -> reactRoutesAndPagesSkill
+        ".agents/skills/contracts-and-ts/SKILL.md" -> reactContractsAndTsSkill
+        _ -> content
+    )
+  | (path, content) <- starterSkillFiles
+  ]
 
 resolveFrameworkPin :: Maybe FilePath -> IO (Either Text (Maybe (FilePath, Maybe Text)))
 resolveFrameworkPin Nothing = pure (Right Nothing)
@@ -423,7 +494,7 @@ renderCabalProjectStandalone pkgName =
     , "source-repository-package"
     , "  type: git"
     , "  location: https://github.com/georgebuilds/haskavel.git"
-    , "  tag: v0.1.0.0"
+    , "  tag: v0.2.0.0"
     , "  subdir:"
     , "    packages/haskavel-core"
     , "    packages/haskavel-inertia"
@@ -435,137 +506,146 @@ renderCabalProjectStandalone pkgName =
     ]
 
 renderCabalFile :: Text -> Text
-renderCabalFile pkgName =
-  T.unlines
-    [ "cabal-version: 3.4"
-    , "name:          " <> pkgName
-    , "version:       0.1.0.0"
-    , "synopsis:      Haskavel full-stack application"
-    , "description:   Laravel-shaped Haskell application with typed Servant routes, Inertia v3 + Vue 3, Hamlet companion views, and SQL migrations."
-    , "category:      Web"
-    , "license:       MIT"
-    , "license-file:  LICENSE"
-    , "author:        Application Author"
-    , "maintainer:    author@example.test"
-    , "build-type:    Simple"
-    , "extra-source-files:"
-    , "  .env.example"
-    , "  database/migrations/*.sql"
-    , "  database/migrations/sqlite/*.sql"
-    , "  resources/views/layouts/*.hamlet"
-    , "  resources/views/partials/*.hamlet"
-    , "  resources/views/posts/*.hamlet"
-    , "  test/Fixtures/Contracts/*.json"
-    , ""
-    , "common shared-opts"
-    , "  default-language: GHC2021"
-    , "  default-extensions:"
-    , "    DataKinds"
-    , "    DerivingStrategies"
-    , "    DerivingVia"
-    , "    DuplicateRecordFields"
-    , "    NoFieldSelectors"
-    , "    OverloadedRecordDot"
-    , "    OverloadedStrings"
-    , "    StrictData"
-    , "    TypeFamilies"
-    , "  ghc-options:"
-    , "    -Wall"
-    , "    -Wcompat"
-    , "    -Widentities"
-    , "    -Wincomplete-record-updates"
-    , "    -Wincomplete-uni-patterns"
-    , "    -Wpartial-fields"
-    , "    -Wredundant-constraints"
-    , ""
-    , "library"
-    , "  import:          shared-opts"
-    , "  hs-source-dirs:  app, database/seeders"
-    , "  exposed-modules:"
-    , "    Application"
-    , "    Config"
-    , "    Database.Seeders.Starter"
-    , "    Dev"
-    , "    Domain.Posts"
-    , "    Http.Controllers.Posts"
-    , "    Http.Requests.StorePost"
-    , "    Models.Accounts"
-    , "    Models.Attachments"
-    , "    Models.Publishing"
-    , "    Policies.Post"
-    , "    Routes.Api"
-    , "    Routes.Web"
-    , "    Views.InertiaRoot"
-    , "    Views.Posts"
-    , "    Views.Routes"
-    , "  build-depends:"
-    , "    , aeson                 >= 2.2  && < 2.4"
-    , "    , base                  >= 4.18 && < 4.22"
-    , "    , blaze-html            >= 0.9  && < 0.10"
-    , "    , blaze-markup          >= 0.8  && < 0.9"
-    , "    , bytestring            >= 0.11 && < 0.13"
-    , "    , containers            >= 0.6  && < 0.8"
-    , "    , esqueleto             >= 3.5  && < 3.8"
-    , "    , http-api-data         >= 0.5  && < 0.7"
-    , "    , http-types            >= 0.12 && < 0.13"
-    , "    , haskavel-core       >= 0.1  && < 0.2"
-    , "    , haskavel-inertia    >= 0.1  && < 0.2"
-    , "    , mtl                   >= 2.2  && < 2.4"
-    , "    , persistent            >= 2.14 && < 2.19"
-    , "    , persistent-postgresql >= 2.13 && < 2.19"
-    , "    , postgresql-simple     >= 0.7  && < 0.8"
-    , "    , resource-pool         >= 0.4  && < 0.6"
-    , "    , servant               >= 0.20 && < 0.22"
-    , "    , servant-server        >= 0.20 && < 0.22"
-    , "    , shakespeare           >= 2.1  && < 2.2"
-    , "    , stm                   >= 2.5  && < 2.6"
-    , "    , text                  >= 2.0  && < 2.2"
-    , "    , time                  >= 1.12 && < 1.16"
-    , "    , wai                   >= 3.2  && < 3.3"
-    , ""
-    , "executable " <> pkgName
-    , "  import:         shared-opts"
-    , "  hs-source-dirs: cmd"
-    , "  main-is:        Main.hs"
-    , "  ghc-options:    -threaded -rtsopts \"-with-rtsopts=-N -T\""
-    , "  build-depends:"
-    , "    , " <> pkgName
-    , "    , base            >= 4.18 && < 4.22"
-    , "    , haskavel-core >= 0.1  && < 0.2"
-    , ""
-    , "executable " <> pkgName <> "-cli"
-    , "  import:         shared-opts"
-    , "  hs-source-dirs: cmd"
-    , "  main-is:        CliMain.hs"
-    , "  ghc-options:    -threaded -rtsopts \"-with-rtsopts=-N\""
-    , "  build-depends:"
-    , "    , " <> pkgName
-    , "    , base               >= 4.18 && < 4.22"
-    , "    , filepath           >= 1.4  && < 1.6"
-    , "    , haskavel-cli     >= 0.1  && < 0.2"
-    , "    , haskavel-core    >= 0.1  && < 0.2"
-    , "    , haskavel-inertia >= 0.1  && < 0.2"
-    , "    , text               >= 2.0  && < 2.2"
-    , ""
-    , "test-suite " <> pkgName <> "-test"
-    , "  import:         shared-opts"
-    , "  type:           exitcode-stdio-1.0"
-    , "  hs-source-dirs: test"
-    , "  main-is:        Main.hs"
-    , "  other-modules:"
-    , "    Feature.SmokeSpec"
-    , "  ghc-options:    -threaded -rtsopts \"-with-rtsopts=-N\""
-    , "  build-depends:"
-    , "    , " <> pkgName
-    , "    , base            >= 4.18 && < 4.22"
-    , "    , hspec           >= 2.11 && < 2.13"
-    , "    , http-types      >= 0.12 && < 0.13"
-    , "    , haskavel-core >= 0.1  && < 0.2"
-    , "    , haskavel-test >= 0.1  && < 0.2"
-    , "    , text            >= 2.0  && < 2.2"
-    , "    , wai             >= 3.2  && < 3.3"
-    , "    , wai-extra       >= 3.1  && < 3.2"
-    ]
+renderCabalFile = renderCabalFileForFrontend FrontendVue
+
+renderCabalFileForFrontend :: FrontendPreset -> Text -> Text
+renderCabalFileForFrontend frontend pkgName =
+  let frontendLabel =
+        case frontend of
+          FrontendVue -> "Vue 3"
+          FrontendReact -> "React 19"
+   in T.unlines
+        [ "cabal-version: 3.4"
+        , "name:          " <> pkgName
+        , "version:       0.2.0.0"
+        , "synopsis:      Haskavel full-stack application"
+        , "description:   Laravel-shaped Haskell application with typed Servant routes, Inertia v3 + "
+            <> frontendLabel
+            <> ", Hamlet companion views, and SQL migrations."
+        , "category:      Web"
+        , "license:       MIT"
+        , "license-file:  LICENSE"
+        , "author:        Application Author"
+        , "maintainer:    author@example.test"
+        , "build-type:    Simple"
+        , "extra-source-files:"
+        , "  .env.example"
+        , "  database/migrations/*.sql"
+        , "  database/migrations/sqlite/*.sql"
+        , "  resources/views/layouts/*.hamlet"
+        , "  resources/views/partials/*.hamlet"
+        , "  resources/views/posts/*.hamlet"
+        , "  test/Fixtures/Contracts/*.json"
+        , ""
+        , "common shared-opts"
+        , "  default-language: GHC2021"
+        , "  default-extensions:"
+        , "    DataKinds"
+        , "    DerivingStrategies"
+        , "    DerivingVia"
+        , "    DuplicateRecordFields"
+        , "    NoFieldSelectors"
+        , "    OverloadedRecordDot"
+        , "    OverloadedStrings"
+        , "    StrictData"
+        , "    TypeFamilies"
+        , "  ghc-options:"
+        , "    -Wall"
+        , "    -Wcompat"
+        , "    -Widentities"
+        , "    -Wincomplete-record-updates"
+        , "    -Wincomplete-uni-patterns"
+        , "    -Wpartial-fields"
+        , "    -Wredundant-constraints"
+        , ""
+        , "library"
+        , "  import:          shared-opts"
+        , "  hs-source-dirs:  app, database/seeders"
+        , "  exposed-modules:"
+        , "    Application"
+        , "    Config"
+        , "    Database.Seeders.Starter"
+        , "    Dev"
+        , "    Domain.Posts"
+        , "    Http.Controllers.Posts"
+        , "    Http.Requests.StorePost"
+        , "    Models.Accounts"
+        , "    Models.Attachments"
+        , "    Models.Publishing"
+        , "    Policies.Post"
+        , "    Routes.Api"
+        , "    Routes.Web"
+        , "    Views.InertiaRoot"
+        , "    Views.Posts"
+        , "    Views.Routes"
+        , "  build-depends:"
+        , "    , aeson                 >= 2.2  && < 2.4"
+        , "    , base                  >= 4.18 && < 4.22"
+        , "    , blaze-html            >= 0.9  && < 0.10"
+        , "    , blaze-markup          >= 0.8  && < 0.9"
+        , "    , bytestring            >= 0.11 && < 0.13"
+        , "    , containers            >= 0.6  && < 0.8"
+        , "    , esqueleto             >= 3.5  && < 3.8"
+        , "    , http-api-data         >= 0.5  && < 0.7"
+        , "    , http-types            >= 0.12 && < 0.13"
+        , "    , haskavel-core       >= 0.2  && < 0.3"
+        , "    , haskavel-inertia    >= 0.2  && < 0.3"
+        , "    , mtl                   >= 2.2  && < 2.4"
+        , "    , persistent            >= 2.14 && < 2.19"
+        , "    , persistent-postgresql >= 2.13 && < 2.19"
+        , "    , postgresql-simple     >= 0.7  && < 0.8"
+        , "    , resource-pool         >= 0.4  && < 0.6"
+        , "    , servant               >= 0.20 && < 0.22"
+        , "    , servant-server        >= 0.20 && < 0.22"
+        , "    , shakespeare           >= 2.1  && < 2.2"
+        , "    , stm                   >= 2.5  && < 2.6"
+        , "    , text                  >= 2.0  && < 2.2"
+        , "    , time                  >= 1.12 && < 1.16"
+        , "    , wai                   >= 3.2  && < 3.3"
+        , ""
+        , "executable " <> pkgName
+        , "  import:         shared-opts"
+        , "  hs-source-dirs: cmd"
+        , "  main-is:        Main.hs"
+        , "  ghc-options:    -threaded -rtsopts \"-with-rtsopts=-N -T\""
+        , "  build-depends:"
+        , "    , " <> pkgName
+        , "    , base            >= 4.18 && < 4.22"
+        , "    , haskavel-core >= 0.2  && < 0.3"
+        , ""
+        , "executable " <> pkgName <> "-cli"
+        , "  import:         shared-opts"
+        , "  hs-source-dirs: cmd"
+        , "  main-is:        CliMain.hs"
+        , "  ghc-options:    -threaded -rtsopts \"-with-rtsopts=-N\""
+        , "  build-depends:"
+        , "    , " <> pkgName
+        , "    , base               >= 4.18 && < 4.22"
+        , "    , filepath           >= 1.4  && < 1.6"
+        , "    , haskavel-cli     >= 0.2  && < 0.3"
+        , "    , haskavel-core    >= 0.2  && < 0.3"
+        , "    , haskavel-inertia >= 0.2  && < 0.3"
+        , "    , text               >= 2.0  && < 2.2"
+        , ""
+        , "test-suite " <> pkgName <> "-test"
+        , "  import:         shared-opts"
+        , "  type:           exitcode-stdio-1.0"
+        , "  hs-source-dirs: test"
+        , "  main-is:        Main.hs"
+        , "  other-modules:"
+        , "    Feature.SmokeSpec"
+        , "  ghc-options:    -threaded -rtsopts \"-with-rtsopts=-N\""
+        , "  build-depends:"
+        , "    , " <> pkgName
+        , "    , base            >= 4.18 && < 4.22"
+        , "    , hspec           >= 2.11 && < 2.13"
+        , "    , http-types      >= 0.12 && < 0.13"
+        , "    , haskavel-core >= 0.2  && < 0.3"
+        , "    , haskavel-test >= 0.2  && < 0.3"
+        , "    , text            >= 2.0  && < 2.2"
+        , "    , wai             >= 3.2  && < 3.3"
+        , "    , wai-extra       >= 3.1  && < 3.2"
+        ]
 
 renderHieYaml :: Text -> Text
 renderHieYaml pkgName =

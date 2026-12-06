@@ -4,7 +4,7 @@ description: Complete reference for the haskavel command-line tool, including ev
 
 # haskavel CLI
 
-`haskavel` is the Artisan-style command-line tool for Haskavel. It is built from `packages/haskavel-cli` as `exe:haskavel` and reports its version as `haskavel 0.1.0.0`. Until a packaged binary exists, run it through Cabal from the repository:
+`haskavel` is the Artisan-style command-line tool for Haskavel. It is built from `packages/haskavel-cli` as `exe:haskavel` and reports its version as `haskavel 0.2.0.0`. Until a packaged binary exists, run it through Cabal from the repository:
 
 ```sh
 cabal run -v0 exe:haskavel -- <command> [arguments]
@@ -128,8 +128,8 @@ The actual output is compact on one line. It is formatted here for readability. 
 ## `version`
 
 ```sh
-haskavel version          # haskavel 0.1.0.0
-haskavel version --json   # {"schemaVersion":1,"version":"haskavel 0.1.0.0"}
+haskavel version          # haskavel 0.2.0.0
+haskavel version --json   # {"schemaVersion":1,"version":"haskavel 0.2.0.0"}
 ```
 
 ## `route:list`
@@ -189,10 +189,10 @@ The starter's default output directory is `starter/resources/js/generated/`, con
 ## `new`
 
 ```sh
-haskavel new <target-dir> [--name PKG] [--db sqlite|postgres] [--framework-path REPO] [--force] [--json]
+haskavel new <target-dir> [--name PKG] [--db sqlite|postgres] [--frontend vue|react] [--framework-path REPO] [--force] [--json]
 ```
 
-Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names or existing non-empty directories without `--force`), writes the full starter layout configured for SQLite (default) or PostgreSQL (`--db postgres`) plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "database", "packageName", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
+Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names, invalid `--db` or `--frontend` presets, or existing non-empty directories without `--force`), writes the full starter layout configured for SQLite (default) or PostgreSQL (`--db postgres`) with Vue 3 (default) or React 19 (`--frontend react`) plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "database", "frontend", "packageName", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
 
 ## `make:controller`, `make:request`, `make:model`, `make:job`
 
@@ -265,9 +265,9 @@ haskavel mail:smtp-check [--json]
 
 | Command | Canonical `--json` stdout (`schemaVersion: 1`) | Exit codes |
 | --- | --- | --- |
-| `storage:s3-status` | `{"bucket":"...","driverVersion":"haskavel-driver-s3/0.1.0.0","endpoint":"...","keyPrefix":...,"pathStyle":true,"region":"...","schemaVersion":1,"useSsl":false}` | `0` valid config, `2` invalid flags or `S3_*` config |
+| `storage:s3-status` | `{"bucket":"...","driverVersion":"haskavel-driver-s3/0.2.0.0","endpoint":"...","keyPrefix":...,"pathStyle":true,"region":"...","schemaVersion":1,"useSsl":false}` | `0` valid config, `2` invalid flags or `S3_*` config |
 | `storage:s3-check` | `{"bucket":"...","bucketExists":true,"endpoint":"...","ok":true,"region":"...","schemaVersion":1,"useSsl":false}` | `0` reachable and bucket exists, `1` unreachable/auth/missing bucket, `2` invalid flags or config |
-| `mail:smtp-status` | `{"defaultFrom":"...","driverVersion":"haskavel-driver-smtp/0.1.0.0","hasAuth":false,"heloDomain":"...","host":"...","port":587,"schemaVersion":1,"timeoutSeconds":15,"tlsMode":"starttls"}` | `0` valid config, `2` invalid flags or `SMTP_*` config |
+| `mail:smtp-status` | `{"defaultFrom":"...","driverVersion":"haskavel-driver-smtp/0.2.0.0","hasAuth":false,"heloDomain":"...","host":"...","port":587,"schemaVersion":1,"timeoutSeconds":15,"tlsMode":"starttls"}` | `0` valid config, `2` invalid flags or `SMTP_*` config |
 | `mail:smtp-check` | `{"authenticated":false,"heloDomain":"...","host":"...","ok":true,"port":587,"schemaVersion":1,"tlsMode":"starttls"}` | `0` EHLO + TLS/auth + NOOP 250 ok, `1` unreachable/TLS/auth/protocol error, `2` invalid flags or config |
 
 See [Production drivers (S3 and SMTP)](/guide/production-drivers) for setup and local MinIO/Mailpit drills.

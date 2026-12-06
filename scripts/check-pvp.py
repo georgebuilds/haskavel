@@ -415,11 +415,232 @@ def strip_haskell_comments(src: str) -> str:
     return "".join(out)
 
 
+def split_top_level(text: str, sep: str) -> list[str]:
+    """Split text on single-char separator outside (), [], and {}."""
+    parts: list[str] = []
+    cur: list[str] = []
+    depth_p = 0
+    depth_b = 0
+    depth_c = 0
+    for ch in text:
+        if ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p = max(0, depth_p - 1)
+        elif ch == "[":
+            depth_b += 1
+        elif ch == "]":
+            depth_b = max(0, depth_b - 1)
+        elif ch == "{":
+            depth_c += 1
+        elif ch == "}":
+            depth_c = max(0, depth_c - 1)
+        if ch == sep and depth_p == 0 and depth_b == 0 and depth_c == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    return parts
+
+
+def tokenize_ctor_args(rest: str) -> list[str]:
+    """Count top-level positional arguments of a non-record Haskell constructor."""
+    tokens: list[str] = []
+    cur: list[str] = []
+    depth_p = 0
+    depth_b = 0
+    depth_c = 0
+    i = 0
+    n = len(rest)
+    while i < n:
+        ch = rest[i]
+        if ch in " \t\n\r" and depth_p == 0 and depth_b == 0 and depth_c == 0:
+            if cur:
+                tok = "".join(cur).strip()
+                if tok:
+                    tokens.append(tok)
+                cur = []
+            i += 1
+            continue
+        if ch == "(":
+            depth_p += 1
+        elif ch == ")":
+            depth_p = max(0, depth_p - 1)
+        elif ch == "[":
+            depth_b += 1
+        elif ch == "]":
+            depth_b = max(0, depth_b - 1)
+        elif ch == "{":
+            depth_c += 1
+        elif ch == "}":
+            depth_c = max(0, depth_c - 1)
+        cur.append(ch)
+        i += 1
+    if cur:
+        tok = "".join(cur).strip()
+        if tok:
+            tokens.append(tok)
+    # Collapse standalone strictness/unpacked bang annotations onto following token
+    merged: list[str] = []
+    pending_bang = False
+    for tok in tokens:
+        if tok in ("!", "~"):
+            pending_bang = True
+            continue
+        if pending_bang:
+            merged.append("!" + tok)
+            pending_bang = False
+        else:
+            merged.append(tok)
+    return merged
+
+
+def parse_single_constructor(raw_ctor: str) -> dict[str, Any] | None:
+    """Parse one Haskell data/newtype constructor branch into name + fields or positional arity."""
+    s = raw_ctor.strip()
+    if not s:
+        return None
+    # Strip existential quantifiers like `forall a. (Show a) => ...`
+    if s.startswith("forall "):
+        dot_idx = s.find(".")
+        if dot_idx != -1:
+            s = s[dot_idx + 1 :].strip()
+    arrow_idx = s.find("=>")
+    if arrow_idx != -1 and "{" not in s[:arrow_idx]:
+        s = s[arrow_idx + 2 :].strip()
+
+    m_ctor = re.match(r"^([A-Z][A-Za-z0-9_']*)\b", s)
+    if not m_ctor:
+        return None
+    ctor_name = m_ctor.group(1)
+    rest = s[m_ctor.end() :].strip()
+
+    if rest.startswith("{"):
+        # Record constructor: extract matching balanced `{ ... }`
+        depth = 0
+        end_brace = -1
+        for idx, ch in enumerate(rest):
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end_brace = idx
+                    break
+        body = rest[1:end_brace] if end_brace != -1 else rest[1:]
+        fields: list[str] = []
+        for field_decl in split_top_level(body, ","):
+            f_str = field_decl.strip()
+            if "::" not in f_str:
+                continue
+            lhs = f_str.split("::", 1)[0].strip()
+            for fname in lhs.split(","):
+                fn = fname.strip()
+                if fn:
+                    fields.append(fn)
+        return {"constructor": ctor_name, "fields": fields}
+
+    args = tokenize_ctor_args(rest)
+    return {"constructor": ctor_name, "arity": len(args)}
+
+
+def extract_declared_type_shapes(cleaned_src: str) -> dict[str, list[dict[str, Any]]]:
+    """Extract canonical constructor/field shapes for top-level data/newtype declarations."""
+    lines = cleaned_src.splitlines()
+    blocks: list[tuple[str, str, list[str]]] = []
+    i = 0
+    n = len(lines)
+    decl_re = re.compile(r"^(data|newtype)\s+(?:family\s+|instance\s+)?([A-Z][A-Za-z0-9_']*)\b(.*)$")
+
+    while i < n:
+        line = lines[i]
+        m = decl_re.match(line)
+        if not m:
+            i += 1
+            continue
+        kind = m.group(1)
+        # Skip `data family` / `data instance`
+        if re.match(r"^(?:data|newtype)\s+(?:family|instance)\b", line):
+            i += 1
+            continue
+        type_name = m.group(2)
+        block_lines = [line]
+        i += 1
+        while i < n:
+            nxt = lines[i]
+            if nxt.strip() == "":
+                block_lines.append(nxt)
+                i += 1
+                continue
+            if not nxt[0].isspace():
+                break
+            block_lines.append(nxt)
+            i += 1
+        blocks.append((kind, type_name, block_lines))
+
+    shapes: dict[str, list[dict[str, Any]]] = {}
+    for _, type_name, block_lines in blocks:
+        # Truncate at top-level `deriving` clause inside the declaration
+        kept_lines: list[str] = []
+        for bl in block_lines:
+            if re.match(r"^\s+deriving\b", bl):
+                break
+            kept_lines.append(bl)
+        joined = "\n".join(kept_lines)
+        # Strip inline `deriving (...)` on same line if present
+        joined = re.split(r"\bderiving\b", joined, maxsplit=1)[0]
+
+        if re.search(r"\bwhere\s*($|\n)", joined) and "=" not in joined.split("where", 1)[0]:
+            # GADT style: `data Foo a where \n Ctor :: ...`
+            after_where = joined.split("where", 1)[1]
+            ctors: list[dict[str, Any]] = []
+            for gl in after_where.splitlines():
+                gm = re.match(r"^\s+([A-Z][A-Za-z0-9_']*)\s*::(.*)$", gl)
+                if gm:
+                    ctors.append({"constructor": gm.group(1), "gadt": True})
+            if ctors:
+                shapes[type_name] = ctors
+            continue
+
+        eq_idx = joined.find("=")
+        if eq_idx == -1:
+            # Empty data declaration (`data Void`)
+            shapes[type_name] = []
+            continue
+        rhs = joined[eq_idx + 1 :].strip()
+        ctors = []
+        for branch in split_top_level(rhs, "|"):
+            parsed = parse_single_constructor(branch)
+            if parsed is not None:
+                ctors.append(parsed)
+        shapes[type_name] = ctors
+
+    return shapes
+
+
+def extract_module_exports_and_shapes(
+    hs_path: Path, expected_module: str
+) -> tuple[list[str], dict[str, list[dict[str, Any]]]]:
+    """Extract canonical sorted export list and wildcard T (..) constructor/field shapes."""
+    raw = hs_path.read_text(encoding="utf-8")
+    cleaned = strip_haskell_comments(raw)
+    exports = extract_module_exports_from_cleaned(hs_path, expected_module, cleaned)
+    declared_shapes = extract_declared_type_shapes(cleaned)
+    return exports, declared_shapes
+
+
 def extract_module_exports(hs_path: Path, expected_module: str) -> list[str]:
     """Extract canonical sorted export list from a Haskell module header."""
     raw = hs_path.read_text(encoding="utf-8")
     cleaned = strip_haskell_comments(raw)
+    return extract_module_exports_from_cleaned(hs_path, expected_module, cleaned)
 
+
+def extract_module_exports_from_cleaned(
+    hs_path: Path, expected_module: str, cleaned: str
+) -> list[str]:
+    """Extract canonical sorted export list from comment-stripped Haskell module source."""
     header_re = re.compile(r"\bmodule\s+([A-Z][A-Za-z0-9_.]*)\b")
     m = header_re.search(cleaned)
     if not m:
@@ -500,8 +721,14 @@ def normalize_export_item(raw: str) -> str:
     return collapsed
 
 
-def compute_surface_sha256(modules: dict[str, list[str]]) -> str:
-    canonical = json.dumps(modules, sort_keys=True, separators=(",", ":"))
+def compute_surface_sha256(
+    modules: dict[str, list[str]],
+    type_shapes: dict[str, dict[str, list[dict[str, Any]]]] | None = None,
+) -> str:
+    payload: dict[str, Any] = {"modules": modules}
+    if type_shapes:
+        payload["typeShapes"] = type_shapes
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -509,9 +736,9 @@ def compare_api_surface(
     current_packages: dict[str, dict[str, Any]],
     baseline_packages: dict[str, dict[str, Any]],
 ) -> tuple[list[str], list[str]]:
-    """Compare current module exports against baseline manifest.
+    """Compare current module exports and T (..) type shapes against baseline manifest.
 
-    Returns (breaking_removals, surface_drifts).
+    Returns (breaking_changes, surface_drifts).
     """
     breaking: list[str] = []
     drifts: list[str] = []
@@ -565,6 +792,25 @@ def compare_api_surface(
             drifts.append(
                 f"PVP_SURFACE_DRIFT: {pkg_name}: unrecorded exposed module '{added_mod}' added; bump PVP minor C (if releasing) and run python3 scripts/check-pvp.py --write-baseline"
             )
+
+        # Constructor- and record-field-level PVP check for exported T (..) types
+        cur_shapes: dict[str, dict[str, Any]] = cur.get("typeShapes", {})
+        base_shapes: dict[str, dict[str, Any]] = base.get("typeShapes", {})
+        for mod_name, base_mod_shapes in sorted(base_shapes.items()):
+            cur_mod_shapes = cur_shapes.get(mod_name, {})
+            for type_name, base_ctors in sorted(base_mod_shapes.items()):
+                cur_ctors = cur_mod_shapes.get(type_name)
+                if cur_ctors is None:
+                    continue
+                if cur_ctors != base_ctors:
+                    if not major_bumped:
+                        breaking.append(
+                            f"PVP_BREAKING_CHANGE: {pkg_name}: {mod_name}: exported type '{type_name} (..)' changed constructors or fields without bumping major series A.B (still {cur['majorSeries']})"
+                        )
+                    else:
+                        drifts.append(
+                            f"PVP_SURFACE_DRIFT: {pkg_name}: {mod_name}: exported type '{type_name} (..)' changed constructors or fields under bumped major series {cur['majorSeries']}; regenerate baseline with --write-baseline"
+                        )
 
         if (
             cur["version"] != base["version"]
@@ -743,12 +989,88 @@ def run_selftest() -> int:
     if br2 or not any("PVP_SURFACE_DRIFT" in msg for msg in dr2):
         failures.append(f"Expected PVP_SURFACE_DRIFT only, got breaking={br2} drift={dr2}")
 
+    # Probe 6: Added constructor on exported T (..) without major bump -> PVP_BREAKING_CHANGE
+    base_ctor_pkgs = {
+        "haskavel-core": {
+            "version": "0.2.0.0",
+            "majorSeries": "0.2",
+            "surfaceSha256": "ddd",
+            "modules": {"Haskavel.Cache": ["CacheBackendScope (..)"]},
+            "typeShapes": {
+                "Haskavel.Cache": {
+                    "CacheBackendScope": [
+                        {"constructor": "LocalProcessOnly", "arity": 0},
+                        {"constructor": "SharedPostgres", "arity": 0},
+                    ]
+                }
+            },
+        }
+    }
+    cur_ctor_added = {
+        "haskavel-core": {
+            "version": "0.2.0.0",
+            "majorSeries": "0.2",
+            "surfaceSha256": "eee",
+            "modules": {"Haskavel.Cache": ["CacheBackendScope (..)"]},
+            "typeShapes": {
+                "Haskavel.Cache": {
+                    "CacheBackendScope": [
+                        {"constructor": "LocalProcessOnly", "arity": 0},
+                        {"constructor": "SharedPostgres", "arity": 0},
+                        {"constructor": "SharedExternal", "arity": 1},
+                    ]
+                }
+            },
+        }
+    }
+    br3, dr3 = compare_api_surface(cur_ctor_added, base_ctor_pkgs)
+    if not any("PVP_BREAKING_CHANGE" in msg for msg in br3):
+        failures.append(f"Expected PVP_BREAKING_CHANGE for added constructor, got breaking={br3} drift={dr3}")
+
+    # Probe 7: Added record field on exported T (..) without major bump -> PVP_BREAKING_CHANGE
+    base_rec_pkgs = {
+        "haskavel-cli": {
+            "version": "0.2.0.0",
+            "majorSeries": "0.2",
+            "surfaceSha256": "fff",
+            "modules": {"Haskavel.Cli.New": ["NewOptions (..)"]},
+            "typeShapes": {
+                "Haskavel.Cli.New": {
+                    "NewOptions": [
+                        {"constructor": "NewOptions", "fields": ["newTargetDir", "newDbDialect"]}
+                    ]
+                }
+            },
+        }
+    }
+    cur_rec_added = {
+        "haskavel-cli": {
+            "version": "0.2.0.0",
+            "majorSeries": "0.2",
+            "surfaceSha256": "ggg",
+            "modules": {"Haskavel.Cli.New": ["NewOptions (..)"]},
+            "typeShapes": {
+                "Haskavel.Cli.New": {
+                    "NewOptions": [
+                        {
+                            "constructor": "NewOptions",
+                            "fields": ["newTargetDir", "newDbDialect", "newFrontend"],
+                        }
+                    ]
+                }
+            },
+        }
+    }
+    br4, dr4 = compare_api_surface(cur_rec_added, base_rec_pkgs)
+    if not any("PVP_BREAKING_CHANGE" in msg for msg in br4):
+        failures.append(f"Expected PVP_BREAKING_CHANGE for added record field, got breaking={br4} drift={dr4}")
+
     if failures:
         for f in failures:
             print(f"SELFTEST FAIL: {f}", file=sys.stderr)
         return 1
 
-    print("PVP selftest passed: 5/5 negative probes caught cleanly")
+    print("PVP selftest passed: 7/7 negative probes caught cleanly")
     return 0
 
 
@@ -911,8 +1233,11 @@ def main() -> int:
                 for err in dep_errs:
                     errors.append(f"{pkg_name} ({stanza_name}): {err}")
 
-        # Stage 3: Exposed module export-list extraction
+        # Stage 3: Exposed module export-list and T (..) type-shape extraction
         pkg_modules: dict[str, list[str]] = {}
+        pkg_declared_shapes: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        all_pkg_shapes: dict[str, list[dict[str, Any]]] = {}
+        ambiguous_shape_names: set[str] = set()
         for mod in sorted(parsed.exposed_modules):
             mod_rel = Path(*mod.split(".")).with_suffix(".hs")
             hs_path: Path | None = None
@@ -925,11 +1250,33 @@ def main() -> int:
                 errors.append(f"{pkg_name}: exposed module '{mod}' source file not found")
                 continue
             try:
-                exports = extract_module_exports(hs_path, mod)
+                exports, declared_shapes = extract_module_exports_and_shapes(hs_path, mod)
                 pkg_modules[mod] = exports
+                pkg_declared_shapes[mod] = declared_shapes
+                for tname, tshape in declared_shapes.items():
+                    if tname in all_pkg_shapes and all_pkg_shapes[tname] != tshape:
+                        ambiguous_shape_names.add(tname)
+                    else:
+                        all_pkg_shapes[tname] = tshape
                 total_exposed_modules += 1
             except ValueError as exc:
                 errors.append(f"{pkg_name}: {exc}")
+
+        pkg_type_shapes: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        for mod, exports in sorted(pkg_modules.items()):
+            mod_shapes: dict[str, list[dict[str, Any]]] = {}
+            local_shapes = pkg_declared_shapes.get(mod, {})
+            for exp in exports:
+                wm = re.match(r"^([A-Z][A-Za-z0-9_']*)\s*\(\.\.\)$", exp)
+                if not wm:
+                    continue
+                tname = wm.group(1)
+                if tname in local_shapes:
+                    mod_shapes[tname] = local_shapes[tname]
+                elif tname in all_pkg_shapes and tname not in ambiguous_shape_names:
+                    mod_shapes[tname] = all_pkg_shapes[tname]
+            if mod_shapes:
+                pkg_type_shapes[mod] = mod_shapes
 
         pkg_entry: dict[str, Any] = {
             "version": version,
@@ -940,8 +1287,10 @@ def main() -> int:
         if "vendoredDependencies" in pkg_cfg:
             pkg_entry["vendoredDependencies"] = pkg_cfg["vendoredDependencies"]
         pkg_entry["exposedModuleCount"] = len(pkg_modules)
-        pkg_entry["surfaceSha256"] = compute_surface_sha256(pkg_modules)
+        pkg_entry["trackedWildcardTypes"] = sum(len(v) for v in pkg_type_shapes.values())
+        pkg_entry["surfaceSha256"] = compute_surface_sha256(pkg_modules, pkg_type_shapes)
         pkg_entry["modules"] = pkg_modules
+        pkg_entry["typeShapes"] = pkg_type_shapes
         manifest_packages[pkg_name] = pkg_entry
 
     if len(versions_seen) != 1:

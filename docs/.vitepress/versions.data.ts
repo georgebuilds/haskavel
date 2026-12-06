@@ -9,6 +9,8 @@ export interface DocsVersionEntry {
   base: string
   isLatest: boolean
   status: string
+  gitRef?: string
+  packageVersion?: string
   canonicalBase?: string
 }
 

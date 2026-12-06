@@ -28,6 +28,23 @@ CLOUD_DENY_PREFIXES = (
     "mime-mail",
 )
 
+NETWORK_CLIENT_DENY_PREFIXES = (
+    "http-client",
+    "http-client-tls",
+    "tls",
+    "connection",
+    "crypton-connection",
+    "jose",
+    "jwt",
+    "websockets",
+)
+
+WASM_DENY_PREFIXES = (
+    "miso",
+    "jsaddle",
+    "ghc-experimental",
+)
+
 OPTIONAL_DRIVER_PREFIX = "haskavel-driver-"
 
 PERMISSIVE_TOKENS = {
@@ -112,7 +129,10 @@ def query_ghc_pkg_bulk(
     else:
         cmd.append("--global")
     cmd.extend(["field", "*", ",".join(fields)])
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        return []
     if proc.returncode != 0 or not proc.stdout.strip():
         return []
 
@@ -160,10 +180,13 @@ def detect_store_dir() -> Path | None:
         if p.is_dir():
             return p
 
-    proc = subprocess.run(
-        ["cabal", "-v0", "path", "--store-dir"], capture_output=True, text=True, check=False
-    )
-    if proc.returncode == 0 and proc.stdout.strip():
+    try:
+        proc = subprocess.run(
+            ["cabal", "-v0", "path", "--store-dir"], capture_output=True, text=True, check=False
+        )
+    except FileNotFoundError:
+        proc = None
+    if proc is not None and proc.returncode == 0 and proc.stdout.strip():
         p = Path(proc.stdout.strip().splitlines()[-1].strip())
         if p.is_dir():
             return p
@@ -416,6 +439,8 @@ def audit_plan(args: argparse.Namespace) -> int:
     hackage_map = load_hackage_licenses(find_index_tar(), unresolved) if unresolved else {}
 
     cloud_hits: list[str] = []
+    network_client_hits: list[str] = []
+    wasm_hits: list[str] = []
     optional_driver_hits: list[str] = []
     license_failures: list[dict[str, str]] = []
     license_counts: dict[str, int] = {}
@@ -429,6 +454,12 @@ def audit_plan(args: argparse.Namespace) -> int:
 
         if any(name.startswith(prefix) for prefix in CLOUD_DENY_PREFIXES):
             cloud_hits.append(pkg_id)
+
+        if any(name == prefix or name.startswith(prefix + "-") for prefix in NETWORK_CLIENT_DENY_PREFIXES):
+            network_client_hits.append(pkg_id)
+
+        if any(name == prefix or name.startswith(prefix + "-") for prefix in WASM_DENY_PREFIXES):
+            wasm_hits.append(pkg_id)
 
         if name.startswith(OPTIONAL_DRIVER_PREFIX):
             optional_driver_hits.append(pkg_id)
@@ -448,8 +479,10 @@ def audit_plan(args: argparse.Namespace) -> int:
         if not ok:
             license_failures.append({"package": pkg_id, "license": lic_str, "reason": reason})
 
+    allow_wasm = getattr(args, "allow_wasm", False)
     passed = (
-        (args.allow_cloud or (not cloud_hits and not optional_driver_hits))
+        (args.allow_cloud or (not cloud_hits and not network_client_hits and not optional_driver_hits))
+        and (allow_wasm or not wasm_hits)
         and not license_failures
     )
 
@@ -465,6 +498,8 @@ def audit_plan(args: argparse.Namespace) -> int:
             1 for v in seen_packages.values() if v["type"] != "pre-existing"
         ),
         "cloud_sdk_hits": sorted(cloud_hits),
+        "network_client_hits": sorted(network_client_hits),
+        "wasm_hits": sorted(wasm_hits),
         "optional_driver_hits": sorted(optional_driver_hits),
         "license_counts": dict(sorted(license_counts.items())),
         "license_failures": license_failures,
@@ -481,10 +516,22 @@ def audit_plan(args: argparse.Namespace) -> int:
         f"({report['configured_packages']} configured, {report['pre_existing_packages']} boot)"
     )
     print(f"Cloud/S3 packages found: {len(cloud_hits)}")
+    print(f"Network client packages found: {len(network_client_hits)}")
+    print(f"WASM/Miso packages found: {len(wasm_hits)}")
     print(f"Optional driver packages found: {len(optional_driver_hits)}")
     print(f"License distribution: {json.dumps(report['license_counts'])}")
     if cloud_hits and not args.allow_cloud:
         print(f"FAIL: Cloud SDK packages entered plan: {', '.join(cloud_hits)}", file=sys.stderr)
+    if network_client_hits and not args.allow_cloud:
+        print(
+            f"FAIL: Network client packages entered default plan: {', '.join(network_client_hits)}",
+            file=sys.stderr,
+        )
+    if wasm_hits and not allow_wasm:
+        print(
+            f"FAIL: WASM/Miso packages entered plan: {', '.join(wasm_hits)}",
+            file=sys.stderr,
+        )
     if optional_driver_hits and not args.allow_cloud:
         print(
             f"FAIL: Optional driver packages entered plan: {', '.join(optional_driver_hits)}",
@@ -500,6 +547,70 @@ def audit_plan(args: argparse.Namespace) -> int:
     return 0 if report["passed"] else 1
 
 
+def run_selftest() -> int:
+    """Verify negative probes for network-client and WASM deny lists."""
+    import tempfile
+
+    failures: list[str] = []
+
+    def probe(pkg_name: str, pkg_ver: str, allow_cloud: bool, allow_wasm: bool) -> int:
+        with tempfile.TemporaryDirectory(prefix="haskavel-audit-selftest-") as tmp:
+            tmp_path = Path(tmp)
+            pkg_dir = tmp_path / pkg_name
+            pkg_dir.mkdir(parents=True, exist_ok=True)
+            (pkg_dir / f"{pkg_name}.cabal").write_text(
+                f"cabal-version: 3.4\nname: {pkg_name}\nversion: {pkg_ver}\nlicense: BSD-3-Clause\n",
+                encoding="utf-8",
+            )
+            plan_path = tmp_path / "plan.json"
+            plan_doc = {
+                "compiler-id": "ghc-9.10.3",
+                "os": "linux",
+                "arch": "x86_64",
+                "install-plan": [
+                    {
+                        "id": f"{pkg_name}-{pkg_ver}-inplace",
+                        "type": "configured",
+                        "pkg-name": pkg_name,
+                        "pkg-version": pkg_ver,
+                        "pkg-src": {"type": "local", "path": str(pkg_dir)},
+                    }
+                ],
+            }
+            plan_path.write_text(json.dumps(plan_doc), encoding="utf-8")
+            ns = argparse.Namespace(
+                plan=plan_path,
+                store_dir=None,
+                ghc_pkg="ghc-pkg",
+                forbid_cloud=True,
+                allow_cloud=allow_cloud,
+                allow_mpl=False,
+                allow_wasm=allow_wasm,
+                json_out=None,
+            )
+            return audit_plan(ns)
+
+    for forbidden_default in ("http-client", "tls", "jose", "miso", "jsaddle"):
+        if probe(forbidden_default, "1.0.0", allow_cloud=False, allow_wasm=False) == 0:
+            failures.append(f"Default plan unexpectedly allowed forbidden package '{forbidden_default}'")
+
+    if probe("miso", "1.15.0.0", allow_cloud=True, allow_wasm=False) == 0:
+        failures.append("Drivers plan (--allow-cloud) unexpectedly allowed WASM package 'miso'")
+
+    if probe("http-client", "0.7.19", allow_cloud=True, allow_wasm=False) != 0:
+        failures.append("Drivers plan (--allow-cloud) unexpectedly rejected 'http-client'")
+
+    if probe("miso", "1.15.0.0", allow_cloud=False, allow_wasm=True) != 0:
+        failures.append("WASM plan (--allow-wasm) unexpectedly rejected 'miso'")
+
+    if failures:
+        for err in failures:
+            print(f"SELFTEST FAIL: {err}", file=sys.stderr)
+        return 1
+    print("audit-plan selftest passed: 8/8 isolation probes verified")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--plan", type=Path, default=None, help="Path to dist-newstyle/cache/plan.json")
@@ -513,10 +624,15 @@ def main() -> int:
     ap.add_argument(
         "--allow-cloud",
         action="store_true",
-        help="Allow cloud/S3 SDKs and optional drivers (for cabal.project.drivers)",
+        help="Allow cloud/S3 SDKs, network clients, and optional drivers (for cabal.project.drivers)",
     )
     ap.add_argument(
         "--allow-mpl", action="store_true", help="Allow MPL-2.0 (for optional S3 overlay only)"
+    )
+    ap.add_argument(
+        "--allow-wasm",
+        action="store_true",
+        help="Allow WASM/Miso packages (for isolated WASM Cabal overlays only)",
     )
     ap.add_argument("--json-out", type=Path, default=None, help="Write structured audit report JSON")
     ap.add_argument(
@@ -527,10 +643,18 @@ def main() -> int:
         default=None,
         help="Verify every shared constraint key pins the exact same version in both freeze files",
     )
+    ap.add_argument(
+        "--selftest",
+        action="store_true",
+        help="Run built-in negative probes verifying network-client and WASM deny lists",
+    )
     args = ap.parse_args()
 
+    if args.selftest:
+        return run_selftest()
+
     if args.plan is None and args.check_freeze_parity is None:
-        ap.error("Provide --plan, --check-freeze-parity, or both.")
+        ap.error("Provide --plan, --check-freeze-parity, --selftest, or a combination.")
 
     rc = 0
     if args.plan is not None:

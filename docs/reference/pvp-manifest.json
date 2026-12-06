@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "releaseVersion": "0.1.0.0",
-  "releaseTag": "v0.1.0.0",
+  "releaseVersion": "0.2.0.0",
+  "releaseTag": "v0.2.0.0",
   "toolchain": {
     "ghc": "9.10.3",
     "cabal": "3.16.1.0",
@@ -11,12 +11,13 @@
   },
   "packages": {
     "haskavel-core": {
-      "version": "0.1.0.0",
-      "majorSeries": "0.1",
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 38,
-      "surfaceSha256": "5e0acd68c616fea90948c8a6e596a2f68449535495ce529d1109b40abf47b598",
+      "trackedWildcardTypes": 210,
+      "surfaceSha256": "4ba3392f8ff5a5769291b881f92f8c5084eb24cf35bfa46563599bfd14af5304",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -928,15 +929,2921 @@
           "withRequestSessionMemoization",
           "xsrfCookieName"
         ]
+      },
+      "typeShapes": {
+        "Haskavel.Auth": {
+          "Principal": [
+            {
+              "constructor": "Principal",
+              "fields": [
+                "principalId",
+                "principalAccountId",
+                "principalEmail",
+                "principalDisplayName",
+                "principalRoles",
+                "principalEmailVerified",
+                "principalSessionId"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Auth.Password": {
+          "Argon2Params": [
+            {
+              "constructor": "Argon2Params",
+              "fields": [
+                "memoryKiB",
+                "iterations",
+                "parallelism",
+                "hashLengthBytes",
+                "saltLengthBytes"
+              ]
+            }
+          ],
+          "PasswordError": [
+            {
+              "constructor": "PasswordArgon2Failure",
+              "arity": 1
+            }
+          ],
+          "PasswordHasher": [
+            {
+              "constructor": "PasswordHasher",
+              "fields": [
+                "hasherParams",
+                "hashPassword",
+                "verifyPassword",
+                "verifyPasswordOrDummy",
+                "checkNeedsRehash"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Auth.Policy": {
+          "AccessContext": [
+            {
+              "constructor": "AccessContext",
+              "fields": [
+                "accessPrincipal",
+                "accessRenderError"
+              ]
+            }
+          ],
+          "PolicyError": [
+            {
+              "constructor": "PolicyUnauthenticated",
+              "arity": 1
+            },
+            {
+              "constructor": "PolicyForbidden",
+              "arity": 2
+            }
+          ],
+          "RouteAccessLevel": [
+            {
+              "constructor": "PublicAccess",
+              "arity": 0
+            },
+            {
+              "constructor": "GuestOnlyAccess",
+              "arity": 0
+            },
+            {
+              "constructor": "AuthenticatedAccess",
+              "arity": 0
+            },
+            {
+              "constructor": "VerifiedAccess",
+              "arity": 0
+            },
+            {
+              "constructor": "RoleAccess",
+              "arity": 1
+            }
+          ],
+          "RouteAccessValue": [
+            {
+              "constructor": "AccessPublic",
+              "arity": 0
+            },
+            {
+              "constructor": "AccessGuestOnly",
+              "arity": 0
+            },
+            {
+              "constructor": "AccessAuthenticated",
+              "arity": 0
+            },
+            {
+              "constructor": "AccessVerified",
+              "arity": 0
+            },
+            {
+              "constructor": "AccessRole",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Auth.Throttle": {
+          "LoginThrottle": [
+            {
+              "constructor": "LoginThrottle",
+              "fields": [
+                "checkLoginThrottle",
+                "recordLoginAttempt",
+                "clearLoginFailures",
+                "pruneOldAttempts"
+              ]
+            }
+          ],
+          "ThrottleConfig": [
+            {
+              "constructor": "ThrottleConfig",
+              "fields": [
+                "maxEmailIpAttempts",
+                "maxIpAttempts",
+                "windowSeconds"
+              ]
+            }
+          ],
+          "ThrottleDecision": [
+            {
+              "constructor": "ThrottleAllowed",
+              "arity": 0
+            },
+            {
+              "constructor": "ThrottleBlocked",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Auth.Tokens": {
+          "TokenHash": [
+            {
+              "constructor": "TokenHash",
+              "fields": [
+                "unTokenHash"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cache": {
+          "CacheBackendScope": [
+            {
+              "constructor": "LocalProcessOnly",
+              "arity": 0
+            },
+            {
+              "constructor": "SharedPostgres",
+              "arity": 0
+            }
+          ],
+          "CacheError": [
+            {
+              "constructor": "InvalidCacheKey",
+              "arity": 1
+            },
+            {
+              "constructor": "CacheInvalidTtl",
+              "arity": 1
+            },
+            {
+              "constructor": "CachePayloadDecodeError",
+              "arity": 2
+            }
+          ],
+          "CacheStore": [
+            {
+              "constructor": "CacheStore",
+              "fields": [
+                "cacheScope",
+                "cacheGet",
+                "cachePut",
+                "cacheDelete",
+                "cachePruneExpired"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Config": {
+          "AppEnvMode": [
+            {
+              "constructor": "Development",
+              "arity": 0
+            },
+            {
+              "constructor": "Test",
+              "arity": 0
+            },
+            {
+              "constructor": "Production",
+              "arity": 0
+            }
+          ],
+          "AuthConfig": [
+            {
+              "constructor": "AuthConfig",
+              "fields": [
+                "sessionDriver",
+                "sessionIdleTimeout",
+                "sessionAbsoluteLifetime",
+                "sessionTouchInterval",
+                "argon2MemoryKiB",
+                "argon2Iterations",
+                "argon2Parallelism",
+                "hashConcurrency",
+                "loginMaxAttempts",
+                "loginIpMaxAttempts",
+                "loginWindowSeconds",
+                "verifyTokenTtl",
+                "resetTokenTtl"
+              ]
+            }
+          ],
+          "CacheConfig": [
+            {
+              "constructor": "CacheConfig",
+              "fields": [
+                "cacheDriver",
+                "cacheDefaultTtlSeconds"
+              ]
+            }
+          ],
+          "CacheDriverMode": [
+            {
+              "constructor": "CacheDriverMemory",
+              "arity": 0
+            },
+            {
+              "constructor": "CacheDriverPostgres",
+              "arity": 0
+            }
+          ],
+          "ConfigError": [
+            {
+              "constructor": "ConfigError",
+              "fields": [
+                "errKind",
+                "errKey",
+                "errSource",
+                "errExpected",
+                "errMessage",
+                "errRedacted"
+              ]
+            }
+          ],
+          "ConfigErrorKind": [
+            {
+              "constructor": "MissingEnvVar",
+              "arity": 0
+            },
+            {
+              "constructor": "InvalidEnvValue",
+              "arity": 0
+            },
+            {
+              "constructor": "UnsafeProductionDefault",
+              "arity": 0
+            },
+            {
+              "constructor": "ExtensionConfigError",
+              "arity": 0
+            },
+            {
+              "constructor": "DotEnvParseError",
+              "arity": 0
+            }
+          ],
+          "ConfigFingerprint": [
+            {
+              "constructor": "ConfigFingerprint",
+              "fields": [
+                "unConfigFingerprint"
+              ]
+            }
+          ],
+          "ConfigSource": [
+            {
+              "constructor": "ConfigSource",
+              "fields": [
+                "lookupConfigKey"
+              ]
+            }
+          ],
+          "ConfigSourceKind": [
+            {
+              "constructor": "SourceProcessEnv",
+              "arity": 0
+            },
+            {
+              "constructor": "SourceDotEnv",
+              "arity": 1
+            },
+            {
+              "constructor": "SourceDefault",
+              "arity": 0
+            }
+          ],
+          "CoreConfig": [
+            {
+              "constructor": "CoreConfig",
+              "fields": [
+                "appEnv",
+                "appName",
+                "appBaseUrl",
+                "server",
+                "dbDialect",
+                "databaseUrl",
+                "dbBusyTimeoutMs",
+                "allowSqliteInProduction",
+                "sessionSecret",
+                "assetVersion",
+                "pool",
+                "logLevel",
+                "auth",
+                "mail",
+                "queue",
+                "schedule",
+                "cache",
+                "rateLimit",
+                "allowLocalStateInProduction",
+                "observability"
+              ]
+            }
+          ],
+          "DbDialect": [
+            {
+              "constructor": "DbPostgres",
+              "arity": 0
+            },
+            {
+              "constructor": "DbSqlite",
+              "arity": 0
+            }
+          ],
+          "EnvReader": [
+            {
+              "constructor": "EnvReader",
+              "fields": [
+                "unEnvReader"
+              ]
+            }
+          ],
+          "MailConfig": [
+            {
+              "constructor": "MailConfig",
+              "fields": [
+                "mailDriver",
+                "mailFromAddress",
+                "mailFromName",
+                "mailCaptureDir"
+              ]
+            }
+          ],
+          "MailDriverMode": [
+            {
+              "constructor": "MailLog",
+              "arity": 0
+            },
+            {
+              "constructor": "MailCaptureDir",
+              "arity": 1
+            },
+            {
+              "constructor": "MailExternal",
+              "arity": 1
+            }
+          ],
+          "ObservabilityConfig": [
+            {
+              "constructor": "ObservabilityConfig",
+              "fields": [
+                "obsServiceName",
+                "obsRequestLogs",
+                "obsTracingEnabled",
+                "obsReadinessTimeoutMs",
+                "obsExposeDebugErrors"
+              ]
+            }
+          ],
+          "PoolConfig": [
+            {
+              "constructor": "PoolConfig",
+              "fields": [
+                "maxConnections",
+                "idleSeconds",
+                "stripeCount"
+              ]
+            }
+          ],
+          "QueueConfig": [
+            {
+              "constructor": "QueueConfig",
+              "fields": [
+                "queueWorkersEnabled",
+                "queueNames",
+                "queueWorkerConcurrency",
+                "queuePollIntervalMs",
+                "queueLeaseSeconds",
+                "queueHeartbeatSeconds",
+                "queueDefaultMaxAttempts",
+                "queueDefaultTimeoutSeconds",
+                "queueBackoffBaseSeconds",
+                "queueBackoffMaxSeconds",
+                "queueDrainTimeoutSeconds"
+              ]
+            }
+          ],
+          "RateLimitConfig": [
+            {
+              "constructor": "RateLimitConfig",
+              "fields": [
+                "rateLimitDriver",
+                "apiMaxRequests",
+                "apiWindowSeconds",
+                "webMaxRequests",
+                "webWindowSeconds"
+              ]
+            }
+          ],
+          "RateLimitDriverMode": [
+            {
+              "constructor": "RateLimitDriverMemory",
+              "arity": 0
+            },
+            {
+              "constructor": "RateLimitDriverPostgres",
+              "arity": 0
+            }
+          ],
+          "ScheduleConfig": [
+            {
+              "constructor": "ScheduleConfig",
+              "fields": [
+                "schedulerDistributedLocks",
+                "schedulerTickSeconds",
+                "schedulerLeaseSeconds"
+              ]
+            }
+          ],
+          "ServerConfig": [
+            {
+              "constructor": "ServerConfig",
+              "fields": [
+                "host",
+                "port",
+                "requestTimeout",
+                "maxRequestBodyBytes",
+                "gracefulShutdownTimeout",
+                "trustProxyHeaders",
+                "trustedProxyCidrs"
+              ]
+            }
+          ],
+          "SessionDriver": [
+            {
+              "constructor": "SessionDriverPostgres",
+              "arity": 0
+            },
+            {
+              "constructor": "SessionDriverMemory",
+              "arity": 0
+            }
+          ]
+        },
+        "Haskavel.Config.Secret": {
+          "DbDialect": [
+            {
+              "constructor": "DbPostgres",
+              "arity": 0
+            },
+            {
+              "constructor": "DbSqlite",
+              "arity": 0
+            }
+          ]
+        },
+        "Haskavel.Contract": {
+          "FieldSpec": [
+            {
+              "constructor": "FieldSpec",
+              "fields": [
+                "fieldName",
+                "fieldType",
+                "fieldOptional"
+              ]
+            }
+          ],
+          "ManualContractMeta": [
+            {
+              "constructor": "ManualContractMeta",
+              "fields": [
+                "tsTypeName",
+                "tsDefinition",
+                "encodeManual",
+                "decodeManual",
+                "fixtureRelPath",
+                "goldenSamples"
+              ]
+            }
+          ],
+          "Patch": [
+            {
+              "constructor": "Keep",
+              "arity": 0
+            },
+            {
+              "constructor": "Clear",
+              "arity": 0
+            },
+            {
+              "constructor": "Set",
+              "arity": 1
+            }
+          ],
+          "SomeManualContract": [
+            {
+              "constructor": "SomeManualContract",
+              "gadt": true
+            }
+          ],
+          "TsDecl": [
+            {
+              "constructor": "TsBrandedId",
+              "arity": 1
+            },
+            {
+              "constructor": "TsInterface",
+              "arity": 2
+            },
+            {
+              "constructor": "TsTaggedUnion",
+              "arity": 3
+            },
+            {
+              "constructor": "TsManualOverride",
+              "arity": 3
+            }
+          ],
+          "TsType": [
+            {
+              "constructor": "TsString",
+              "arity": 0
+            },
+            {
+              "constructor": "TsNumber",
+              "arity": 0
+            },
+            {
+              "constructor": "TsBoolean",
+              "arity": 0
+            },
+            {
+              "constructor": "TsNullable",
+              "arity": 1
+            },
+            {
+              "constructor": "TsArray",
+              "arity": 1
+            },
+            {
+              "constructor": "TsRecord",
+              "arity": 1
+            },
+            {
+              "constructor": "TsNamed",
+              "arity": 1
+            },
+            {
+              "constructor": "TsLiteral",
+              "arity": 1
+            }
+          ],
+          "ValueContract": [
+            {
+              "constructor": "ValueContract",
+              "fields": [
+                "vcEncode",
+                "vcDecode",
+                "vcTsType",
+                "vcDecls"
+              ]
+            }
+          ],
+          "VariantTs": [
+            {
+              "constructor": "VariantTs",
+              "fields": [
+                "variantTag",
+                "variantFields"
+              ]
+            }
+          ],
+          "ViaContract": [
+            {
+              "constructor": "ViaContract",
+              "fields": [
+                "unViaContract"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Contract.TypeScript": {
+          "ContractEmitError": [
+            {
+              "constructor": "ConflictingDeclDefinition",
+              "arity": 3
+            }
+          ],
+          "DriftEntry": [
+            {
+              "constructor": "DriftEntry",
+              "fields": [
+                "driftFile",
+                "driftReason"
+              ]
+            }
+          ],
+          "GeneratedFiles": [
+            {
+              "constructor": "GeneratedFiles",
+              "fields": [
+                "scalarsTs",
+                "patchTs",
+                "typesTs",
+                "routesTs",
+                "manifestJson"
+              ]
+            }
+          ],
+          "ManualFixtureError": [
+            {
+              "constructor": "MissingManualFixture",
+              "arity": 2
+            },
+            {
+              "constructor": "EmptyGoldenSamples",
+              "arity": 2
+            },
+            {
+              "constructor": "InvalidFixtureJson",
+              "arity": 3
+            },
+            {
+              "constructor": "ManualDecodeFailed",
+              "arity": 3
+            },
+            {
+              "constructor": "ManualRoundTripMismatch",
+              "arity": 4
+            },
+            {
+              "constructor": "UnregisteredManualDecl",
+              "arity": 2
+            }
+          ],
+          "SomeManualContract": [
+            {
+              "constructor": "SomeManualContract",
+              "gadt": true
+            }
+          ]
+        },
+        "Haskavel.Core.App": {
+          "AppEnv": [
+            {
+              "constructor": "AppEnv",
+              "fields": [
+                "config",
+                "dbPool",
+                "clock",
+                "logger",
+                "mailer",
+                "storage",
+                "sessionStore",
+                "passwordHasher",
+                "loginThrottle",
+                "cache",
+                "rateLimiter",
+                "tracer",
+                "metrics",
+                "principalLoader",
+                "shutdown",
+                "assetVersion"
+              ]
+            }
+          ],
+          "AppHttpError": [
+            {
+              "constructor": "NotFoundError",
+              "arity": 1
+            },
+            {
+              "constructor": "ValidationError",
+              "arity": 1
+            },
+            {
+              "constructor": "FieldValidationError",
+              "arity": 1
+            },
+            {
+              "constructor": "UnauthorizedError",
+              "arity": 1
+            },
+            {
+              "constructor": "ForbiddenError",
+              "arity": 1
+            },
+            {
+              "constructor": "ConflictError",
+              "arity": 1
+            },
+            {
+              "constructor": "StaleVersionConflict",
+              "arity": 2
+            },
+            {
+              "constructor": "PageExpiredError",
+              "arity": 1
+            },
+            {
+              "constructor": "TooManyRequestsError",
+              "arity": 2
+            },
+            {
+              "constructor": "RedirectSeeOtherError",
+              "arity": 1
+            },
+            {
+              "constructor": "RequestTimeoutError",
+              "arity": 1
+            },
+            {
+              "constructor": "PayloadTooLargeError",
+              "arity": 1
+            }
+          ],
+          "AppM": [
+            {
+              "constructor": "AppM",
+              "fields": [
+                "unAppM"
+              ]
+            }
+          ],
+          "AppResources": [
+            {
+              "constructor": "AppResources",
+              "fields": [
+                "coreConfig",
+                "configFingerprint",
+                "dbPool",
+                "sessionStore",
+                "passwordHasher",
+                "loginThrottle",
+                "cache",
+                "rateLimiter",
+                "tracer",
+                "metrics",
+                "logger",
+                "shutdown",
+                "assetVersion"
+              ]
+            }
+          ],
+          "RequestContext": [
+            {
+              "constructor": "RequestContext",
+              "fields": [
+                "requestId",
+                "traceId",
+                "spanId",
+                "sessionHandle",
+                "csrfToken",
+                "requestDeadline",
+                "principal",
+                "clientIp",
+                "isHttpsRequest",
+                "isInertiaRequest",
+                "isHtmxRequest",
+                "rawRequest"
+              ]
+            }
+          ],
+          "WebM": [
+            {
+              "constructor": "WebM",
+              "fields": [
+                "unWebM"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Core.Dev": {
+          "DevHooks": [
+            {
+              "constructor": "DevHooks",
+              "fields": [
+                "devLoadCoreConfig",
+                "devConfigFingerprint",
+                "devEntityDefs",
+                "devAcquireResources",
+                "devBuildAppEnv",
+                "devBuildWaiApp",
+                "devDrainTimeoutUs"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Core.Dev.BootStore": {
+          "CompileDiagnostic": [
+            {
+              "constructor": "CompileDiagnostic",
+              "fields": [
+                "filePath",
+                "lineNum",
+                "colNum",
+                "message"
+              ]
+            }
+          ],
+          "InnerShell": [
+            {
+              "constructor": "InnerShell",
+              "fields": [
+                "layoutVersion",
+                "generation",
+                "poolRevision",
+                "inFlightRequests",
+                "statusVar",
+                "configFingerprint",
+                "schemaFingerprint",
+                "dbPool",
+                "releaseResources",
+                "scopedWorkers",
+                "currentWaiApp",
+                "innerPort",
+                "innerWarpThread"
+              ]
+            }
+          ],
+          "ReloadMode": [
+            {
+              "constructor": "InitialBoot",
+              "arity": 0
+            },
+            {
+              "constructor": "CompatibleSwap",
+              "arity": 0
+            },
+            {
+              "constructor": "DrainedRebuild",
+              "arity": 0
+            }
+          ],
+          "ReloadOutcome": [
+            {
+              "constructor": "ReloadOutcome",
+              "fields": [
+                "outcomeGeneration",
+                "outcomeMode",
+                "outcomeInnerPort",
+                "outcomePoolRevision",
+                "outcomeSwapMs",
+                "outcomeActiveWorkers",
+                "outcomeConfigFingerprint",
+                "outcomeSchemaFingerprint"
+              ]
+            }
+          ],
+          "ReloadStatus": [
+            {
+              "constructor": "Booting",
+              "arity": 0
+            },
+            {
+              "constructor": "ServingCurrent",
+              "arity": 2
+            },
+            {
+              "constructor": "Reloading",
+              "arity": 1
+            },
+            {
+              "constructor": "DrainingAndRebuilding",
+              "arity": 1
+            },
+            {
+              "constructor": "FailedPaused",
+              "arity": 2
+            },
+            {
+              "constructor": "FailedServingStale",
+              "arity": 2
+            },
+            {
+              "constructor": "BootFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "ShuttingDown",
+              "arity": 0
+            }
+          ]
+        },
+        "Haskavel.Core.Lifecycle": {
+          "BodyTooLargeException": [
+            {
+              "constructor": "BodyTooLargeException",
+              "arity": 1
+            }
+          ],
+          "DrainResult": [
+            {
+              "constructor": "DrainedCleanly",
+              "arity": 0
+            },
+            {
+              "constructor": "DrainTimedOut",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Data": {
+          "CursorError": [
+            {
+              "constructor": "InvalidCursorEncoding",
+              "arity": 0
+            },
+            {
+              "constructor": "InvalidCursorSignature",
+              "arity": 0
+            },
+            {
+              "constructor": "InvalidCursorPayload",
+              "arity": 0
+            }
+          ],
+          "CursorPage": [
+            {
+              "constructor": "CursorPage",
+              "fields": [
+                "items",
+                "nextCursor",
+                "hasMore",
+                "pageLimit"
+              ]
+            }
+          ],
+          "CursorParams": [
+            {
+              "constructor": "CursorParams",
+              "fields": [
+                "cursorAfter",
+                "cursorLimit",
+                "cursorMaxLimit"
+              ]
+            }
+          ],
+          "CursorToken": [
+            {
+              "constructor": "CursorToken",
+              "fields": [
+                "unCursorToken"
+              ]
+            }
+          ],
+          "DbConstraintError": [
+            {
+              "constructor": "UniqueConstraintViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "ForeignKeyViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "CheckConstraintViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "NotNullViolation",
+              "arity": 2
+            }
+          ],
+          "OffsetPage": [
+            {
+              "constructor": "OffsetPage",
+              "fields": [
+                "items",
+                "currentPage",
+                "perPage",
+                "totalCount",
+                "totalPages",
+                "hasNextPage",
+                "hasPrevPage"
+              ]
+            }
+          ],
+          "OffsetParams": [
+            {
+              "constructor": "OffsetParams",
+              "fields": [
+                "offsetPage",
+                "offsetPerPage",
+                "offsetMaxPerPage"
+              ]
+            }
+          ],
+          "OptimisticUpdateResult": [
+            {
+              "constructor": "OptimisticUpdated",
+              "arity": 1
+            },
+            {
+              "constructor": "OptimisticStaleVersion",
+              "arity": 1
+            },
+            {
+              "constructor": "OptimisticNotFound",
+              "arity": 0
+            }
+          ],
+          "QueryScope": [
+            {
+              "constructor": "QueryScope",
+              "fields": [
+                "runQueryScope"
+              ]
+            }
+          ],
+          "SortDirection": [
+            {
+              "constructor": "SortAsc",
+              "arity": 0
+            },
+            {
+              "constructor": "SortDesc",
+              "arity": 0
+            }
+          ],
+          "TxInfrastructureError": [
+            {
+              "constructor": "MissingDatabasePool",
+              "arity": 0
+            },
+            {
+              "constructor": "MissingUnderlyingPostgresConnection",
+              "arity": 0
+            },
+            {
+              "constructor": "PostgresOnlyOperationInSqlite",
+              "arity": 1
+            },
+            {
+              "constructor": "InvalidSavepointIdentifier",
+              "arity": 1
+            },
+            {
+              "constructor": "TxCommitOutcomeUnknown",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Data.Migrations": {
+          "AppliedMigration": [
+            {
+              "constructor": "AppliedMigration",
+              "fields": [
+                "version",
+                "filename",
+                "origin",
+                "checksum",
+                "transactional",
+                "state",
+                "appliedAt",
+                "executionMs"
+              ]
+            }
+          ],
+          "DiscoveredMigration": [
+            {
+              "constructor": "DiscoveredMigration",
+              "fields": [
+                "version",
+                "filename",
+                "origin",
+                "checksum",
+                "transactional",
+                "sql"
+              ]
+            }
+          ],
+          "MigrationConfig": [
+            {
+              "constructor": "MigrationConfig",
+              "fields": [
+                "databaseUrl",
+                "migrationSources",
+                "targetSchema",
+                "lockTimeoutMs"
+              ]
+            }
+          ],
+          "MigrationError": [
+            {
+              "constructor": "InvalidMigrationConfig",
+              "arity": 1
+            },
+            {
+              "constructor": "InvalidMigrationFilename",
+              "arity": 2
+            },
+            {
+              "constructor": "DuplicateMigrationVersion",
+              "arity": 5
+            },
+            {
+              "constructor": "MissingAppliedMigrationFile",
+              "arity": 2
+            },
+            {
+              "constructor": "MigrationChecksumMismatch",
+              "arity": 3
+            },
+            {
+              "constructor": "MigrationOutOfOrder",
+              "arity": 2
+            },
+            {
+              "constructor": "AdvisoryLockTimeout",
+              "arity": 1
+            },
+            {
+              "constructor": "MigrationSqlError",
+              "arity": 2
+            },
+            {
+              "constructor": "DirtyNonTransactionalMigration",
+              "arity": 4
+            },
+            {
+              "constructor": "MissingSqliteMigrationCompanion",
+              "arity": 2
+            },
+            {
+              "constructor": "OrphanSqliteMigration",
+              "arity": 2
+            }
+          ],
+          "MigrationOrigin": [
+            {
+              "constructor": "OriginDirectory",
+              "arity": 1
+            },
+            {
+              "constructor": "OriginEmbedded",
+              "arity": 1
+            }
+          ],
+          "MigrationRunReport": [
+            {
+              "constructor": "MigrationRunReport",
+              "fields": [
+                "databaseSchema",
+                "appliedFiles",
+                "lockWaitMs"
+              ]
+            }
+          ],
+          "MigrationSource": [
+            {
+              "constructor": "MigrationDirectory",
+              "arity": 1
+            },
+            {
+              "constructor": "MigrationEmbedded",
+              "arity": 1
+            }
+          ],
+          "MigrationStatusItem": [
+            {
+              "constructor": "MigrationStatusItem",
+              "fields": [
+                "version",
+                "filename",
+                "origin",
+                "status",
+                "transactional",
+                "checksumSha256",
+                "expectedChecksumSha256",
+                "checksumMatches",
+                "executionMs",
+                "appliedAt"
+              ]
+            }
+          ],
+          "MigrationStatusReport": [
+            {
+              "constructor": "MigrationStatusReport",
+              "fields": [
+                "databaseSchema",
+                "migrationSources",
+                "schemaFingerprint",
+                "summary",
+                "dirtyMigrations",
+                "migrations"
+              ]
+            }
+          ],
+          "MigrationStatusSummary": [
+            {
+              "constructor": "MigrationStatusSummary",
+              "fields": [
+                "appliedCount",
+                "pendingCount",
+                "dirtyCount",
+                "checksumMismatchCount"
+              ]
+            }
+          ],
+          "SqlErrorLocation": [
+            {
+              "constructor": "SqlErrorLocation",
+              "fields": [
+                "sqlState",
+                "message",
+                "detail",
+                "hint",
+                "statementPosition",
+                "lineNumber",
+                "columnNumber",
+                "statementIndex",
+                "statementExcerpt"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Data.SchemaCheck": {
+          "CatalogColumn": [
+            {
+              "constructor": "CatalogColumn",
+              "fields": [
+                "colName",
+                "colUdtName",
+                "colNullable"
+              ]
+            }
+          ],
+          "CatalogForeignKey": [
+            {
+              "constructor": "CatalogForeignKey",
+              "fields": [
+                "fkSourceColumns",
+                "fkTargetSchema",
+                "fkTargetTable",
+                "fkTargetColumns",
+                "fkDeleteRule"
+              ]
+            }
+          ],
+          "CatalogSnapshot": [
+            {
+              "constructor": "CatalogSnapshot",
+              "fields": [
+                "snapTables",
+                "snapColumns",
+                "snapPrimaryKeys",
+                "snapUniqueConstraints",
+                "snapForeignKeys"
+              ]
+            }
+          ],
+          "DraftSqlReport": [
+            {
+              "constructor": "DraftSqlReport",
+              "fields": [
+                "databaseSchema",
+                "suggestedSlug",
+                "hasChanges",
+                "draftSql",
+                "statementsCount",
+                "warnings"
+              ]
+            }
+          ],
+          "DraftSqlWarning": [
+            {
+              "constructor": "DraftSqlWarning",
+              "fields": [
+                "warnKind",
+                "warnTable",
+                "warnColumn",
+                "warnDetail"
+              ]
+            }
+          ],
+          "DriftFinding": [
+            {
+              "constructor": "DriftFinding",
+              "fields": [
+                "kind",
+                "tableName",
+                "columnName",
+                "expected",
+                "actual"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Data.Sqlite": {
+          "SqlitePragmaReport": [
+            {
+              "constructor": "SqlitePragmaReport",
+              "fields": [
+                "pragmaForeignKeys",
+                "pragmaJournalMode",
+                "pragmaSynchronous",
+                "pragmaBusyTimeoutMs"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Data.Tx": {
+          "DbConstraintError": [
+            {
+              "constructor": "UniqueConstraintViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "ForeignKeyViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "CheckConstraintViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "NotNullViolation",
+              "arity": 2
+            }
+          ],
+          "TxInfrastructureError": [
+            {
+              "constructor": "MissingDatabasePool",
+              "arity": 0
+            },
+            {
+              "constructor": "MissingUnderlyingPostgresConnection",
+              "arity": 0
+            },
+            {
+              "constructor": "PostgresOnlyOperationInSqlite",
+              "arity": 1
+            },
+            {
+              "constructor": "InvalidSavepointIdentifier",
+              "arity": 1
+            },
+            {
+              "constructor": "TxCommitOutcomeUnknown",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Data.Tx.Internal": {
+          "DbConstraintError": [
+            {
+              "constructor": "UniqueConstraintViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "ForeignKeyViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "CheckConstraintViolation",
+              "arity": 2
+            },
+            {
+              "constructor": "NotNullViolation",
+              "arity": 2
+            }
+          ],
+          "TxBackendHandle": [
+            {
+              "constructor": "TxPostgres",
+              "arity": 1
+            },
+            {
+              "constructor": "TxSqlite",
+              "arity": 0
+            }
+          ],
+          "TxEnv": [
+            {
+              "constructor": "TxEnv",
+              "fields": [
+                "sqlBackend",
+                "backendHandle",
+                "savepointSeq"
+              ]
+            }
+          ],
+          "TxInfrastructureError": [
+            {
+              "constructor": "MissingDatabasePool",
+              "arity": 0
+            },
+            {
+              "constructor": "MissingUnderlyingPostgresConnection",
+              "arity": 0
+            },
+            {
+              "constructor": "PostgresOnlyOperationInSqlite",
+              "arity": 1
+            },
+            {
+              "constructor": "InvalidSavepointIdentifier",
+              "arity": 1
+            },
+            {
+              "constructor": "TxCommitOutcomeUnknown",
+              "arity": 1
+            }
+          ],
+          "TxM": [
+            {
+              "constructor": "TxM",
+              "fields": [
+                "unTxM"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Extension": {
+          "CliCommand": [
+            {
+              "constructor": "CliCommand",
+              "fields": [
+                "cmdName",
+                "cmdSummary",
+                "cmdRun"
+              ]
+            }
+          ],
+          "Extension": [
+            {
+              "constructor": "Extension",
+              "fields": [
+                "extName",
+                "extRoutes",
+                "extCommands",
+                "extConfig",
+                "extMigrations",
+                "extAcquire"
+              ]
+            }
+          ],
+          "ExtensionError": [
+            {
+              "constructor": "EmptyExtensionName",
+              "arity": 0
+            },
+            {
+              "constructor": "DuplicateExtensionName",
+              "arity": 1
+            },
+            {
+              "constructor": "InvalidMountPrefix",
+              "arity": 2
+            },
+            {
+              "constructor": "DuplicateRoutePrefix",
+              "arity": 3
+            },
+            {
+              "constructor": "OverlappingRoutePrefix",
+              "arity": 4
+            },
+            {
+              "constructor": "EmptyCommandName",
+              "arity": 1
+            },
+            {
+              "constructor": "DuplicateCommandName",
+              "arity": 3
+            }
+          ],
+          "MigrationSource": [
+            {
+              "constructor": "MigrationDirectory",
+              "arity": 1
+            },
+            {
+              "constructor": "MigrationEmbedded",
+              "arity": 1
+            }
+          ],
+          "MountedWai": [
+            {
+              "constructor": "MountedWai",
+              "fields": [
+                "mountPrefix",
+                "mountLabel",
+                "mountApp"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Jobs.Store": {
+          "ClaimedJob": [
+            {
+              "constructor": "ClaimedJob",
+              "fields": [
+                "cjId",
+                "cjRowId",
+                "cjQueueName",
+                "cjJobType",
+                "cjPayloadVersion",
+                "cjPayload",
+                "cjIdempotencyKey",
+                "cjCorrelationId",
+                "cjAttempts",
+                "cjMaxAttempts",
+                "cjTimeoutSeconds",
+                "cjRunAt",
+                "cjLockedAt",
+                "cjLockedBy",
+                "cjLeaseExpiresAt"
+              ]
+            }
+          ],
+          "ReclaimSummary": [
+            {
+              "constructor": "ReclaimSummary",
+              "fields": [
+                "rsQuarantinedExpiredCount",
+                "rsQuarantinedJobIds"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Jobs.Types": {
+          "BackoffPolicy": [
+            {
+              "constructor": "BackoffPolicy",
+              "fields": [
+                "backoffBaseSeconds",
+                "backoffMaxSeconds",
+                "backoffJitterRatio"
+              ]
+            }
+          ],
+          "EnqueueOptions": [
+            {
+              "constructor": "EnqueueOptions",
+              "fields": [
+                "enqQueue",
+                "enqDelay",
+                "enqRunAt",
+                "enqMaxAttempts",
+                "enqTimeoutSeconds",
+                "enqIdempotencyKey",
+                "enqCorrelationId"
+              ]
+            }
+          ],
+          "JobContext": [
+            {
+              "constructor": "JobContext",
+              "fields": [
+                "jobCtxId",
+                "jobCtxQueue",
+                "jobCtxType",
+                "jobCtxPayloadVersion",
+                "jobCtxAttempt",
+                "jobCtxMaxAttempts",
+                "jobCtxCorrelationId",
+                "jobCtxTraceId",
+                "jobCtxDeadline"
+              ]
+            }
+          ],
+          "JobEnvelope": [
+            {
+              "constructor": "JobEnvelope",
+              "fields": [
+                "jobEnvId",
+                "jobEnvQueue",
+                "jobEnvType",
+                "jobEnvPayloadVersion",
+                "jobEnvPayload",
+                "jobEnvIdempotencyKey",
+                "jobEnvCorrelationId",
+                "jobEnvStatus",
+                "jobEnvAttempts",
+                "jobEnvMaxAttempts",
+                "jobEnvTimeoutSeconds",
+                "jobEnvRunAt",
+                "jobEnvLockedAt",
+                "jobEnvLockedBy",
+                "jobEnvLeaseExpiresAt",
+                "jobEnvLastError",
+                "jobEnvCompletedAt",
+                "jobEnvFailedAt",
+                "jobEnvCreatedAt",
+                "jobEnvUpdatedAt"
+              ]
+            }
+          ],
+          "JobError": [
+            {
+              "constructor": "JobPermanentError",
+              "arity": 1
+            },
+            {
+              "constructor": "JobTransientError",
+              "arity": 1
+            },
+            {
+              "constructor": "JobDecodeError",
+              "arity": 2
+            },
+            {
+              "constructor": "JobUnsupportedPayloadVersion",
+              "arity": 3
+            },
+            {
+              "constructor": "JobHandlerNotRegistered",
+              "arity": 1
+            },
+            {
+              "constructor": "JobTimedOut",
+              "arity": 1
+            },
+            {
+              "constructor": "JobLeaseLost",
+              "arity": 2
+            },
+            {
+              "constructor": "JobInvalidOption",
+              "arity": 1
+            },
+            {
+              "constructor": "JobStoreError",
+              "arity": 1
+            }
+          ],
+          "JobFailureRecord": [
+            {
+              "constructor": "JobFailureRecord",
+              "fields": [
+                "jfrKind",
+                "jfrMessage",
+                "jfrAttempt",
+                "jfrMaxAttempts",
+                "jfrWorkerId",
+                "jfrFailedAt"
+              ]
+            }
+          ],
+          "JobId": [
+            {
+              "constructor": "JobId",
+              "fields": [
+                "unJobId"
+              ]
+            }
+          ],
+          "JobStatus": [
+            {
+              "constructor": "JobQueued",
+              "arity": 0
+            },
+            {
+              "constructor": "JobRetry",
+              "arity": 0
+            },
+            {
+              "constructor": "JobLocked",
+              "arity": 0
+            },
+            {
+              "constructor": "JobCompleted",
+              "arity": 0
+            },
+            {
+              "constructor": "JobFailed",
+              "arity": 0
+            }
+          ]
+        },
+        "Haskavel.Jobs.Worker": {
+          "JobDefinition": [
+            {
+              "constructor": "JobDefinition",
+              "fields": [
+                "jobTypeName",
+                "jobPayloadVersion",
+                "jobDefaultQueue",
+                "jobDefaultMaxAttempts",
+                "jobDefaultTimeout",
+                "jobEncodePayload",
+                "jobDecodePayload",
+                "jobHandler"
+              ]
+            }
+          ],
+          "WorkerOptions": [
+            {
+              "constructor": "WorkerOptions",
+              "fields": [
+                "woQueues",
+                "woConcurrency",
+                "woPollIntervalMs",
+                "woLeaseSeconds",
+                "woHeartbeatSeconds",
+                "woDrainTimeout",
+                "woBackoffPolicy",
+                "woWorkerId"
+              ]
+            }
+          ],
+          "WorkerRunSummary": [
+            {
+              "constructor": "WorkerRunSummary",
+              "fields": [
+                "wrsWorkerId",
+                "wrsQueues",
+                "wrsProcessed",
+                "wrsSucceeded",
+                "wrsRetried",
+                "wrsFailed",
+                "wrsReclaimedExpired",
+                "wrsDrainedCleanly"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Mail": {
+          "CapturedMailMeta": [
+            {
+              "constructor": "CapturedMailMeta",
+              "fields": [
+                "captureId",
+                "capturedAt",
+                "captureTo",
+                "captureFrom",
+                "captureSubject",
+                "captureIdempotencyKey",
+                "captureHtmlBytes",
+                "captureTextBytes",
+                "captureHtmlFile",
+                "captureTextFile"
+              ]
+            }
+          ],
+          "MailError": [
+            {
+              "constructor": "InvalidMailAddress",
+              "arity": 1
+            },
+            {
+              "constructor": "HeaderInjectionDetected",
+              "arity": 2
+            },
+            {
+              "constructor": "EmptyRecipientList",
+              "arity": 0
+            },
+            {
+              "constructor": "BlankMailSubject",
+              "arity": 0
+            },
+            {
+              "constructor": "EmptyMailBody",
+              "arity": 1
+            },
+            {
+              "constructor": "MailCaptureIoError",
+              "arity": 1
+            },
+            {
+              "constructor": "MailEnvelopeDecodeError",
+              "arity": 1
+            },
+            {
+              "constructor": "MailExternalDriverNotWired",
+              "arity": 1
+            }
+          ],
+          "MailMessage": [
+            {
+              "constructor": "MailMessage",
+              "fields": [
+                "mailTo",
+                "mailFrom",
+                "mailSubject",
+                "mailHtmlBody",
+                "mailTextBody",
+                "mailIdempotencyKey"
+              ]
+            }
+          ],
+          "MailRenderContext": [
+            {
+              "constructor": "MailRenderContext",
+              "fields": [
+                "appName",
+                "appBaseUrl",
+                "defaultFromAddress",
+                "defaultFromName",
+                "buildAbsoluteUrl"
+              ]
+            }
+          ],
+          "MailSendJobV1": [
+            {
+              "constructor": "MailSendJobV1",
+              "fields": [
+                "jobType",
+                "payloadVersion",
+                "idempotencyKey",
+                "mailTo",
+                "mailFrom",
+                "mailSubject",
+                "mailHtmlBodyUtf8",
+                "mailTextBody"
+              ]
+            }
+          ],
+          "Mailer": [
+            {
+              "constructor": "Mailer",
+              "fields": [
+                "sendMail"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Observability": {
+          "ActiveSpan": [
+            {
+              "constructor": "ActiveSpan",
+              "fields": [
+                "activeSpanContext",
+                "endSpan"
+              ]
+            }
+          ],
+          "ErrorPageRenderer": [
+            {
+              "constructor": "ErrorPageRenderer",
+              "fields": [
+                "renderHtml500"
+              ]
+            }
+          ],
+          "ErrorReferenceId": [
+            {
+              "constructor": "ErrorReferenceId",
+              "fields": [
+                "unErrorReferenceId"
+              ]
+            }
+          ],
+          "HealthStatus": [
+            {
+              "constructor": "HealthOk",
+              "arity": 0
+            },
+            {
+              "constructor": "HealthReady",
+              "arity": 0
+            },
+            {
+              "constructor": "HealthDraining",
+              "arity": 0
+            },
+            {
+              "constructor": "HealthNotReady",
+              "arity": 0
+            }
+          ],
+          "MetricSample": [
+            {
+              "constructor": "MetricSample",
+              "fields": [
+                "metricName",
+                "metricTags",
+                "metricValue",
+                "metricTimestamp"
+              ]
+            }
+          ],
+          "MetricValue": [
+            {
+              "constructor": "MetricCounter",
+              "arity": 1
+            },
+            {
+              "constructor": "MetricGauge",
+              "arity": 1
+            },
+            {
+              "constructor": "MetricDurationMs",
+              "arity": 1
+            }
+          ],
+          "MetricsSink": [
+            {
+              "constructor": "MetricsSink",
+              "fields": [
+                "recordMetric"
+              ]
+            }
+          ],
+          "ReadinessCheck": [
+            {
+              "constructor": "ReadinessCheck",
+              "fields": [
+                "checkShutdown",
+                "checkDatabase"
+              ]
+            }
+          ],
+          "ReadinessReport": [
+            {
+              "constructor": "ReadinessReport",
+              "fields": [
+                "readinessStatus",
+                "readinessService",
+                "readinessChecks",
+                "readinessLatencyMs"
+              ]
+            }
+          ],
+          "RequestObservabilityRuntime": [
+            {
+              "constructor": "RequestObservabilityRuntime",
+              "fields": [
+                "obsAppEnv",
+                "obsConfig",
+                "obsClock",
+                "obsLogger",
+                "obsTracer",
+                "obsMetrics",
+                "obsSecretAudit",
+                "obsErrorRenderer"
+              ]
+            }
+          ],
+          "SpanContext": [
+            {
+              "constructor": "SpanContext",
+              "fields": [
+                "traceId",
+                "spanId",
+                "parentSpanId",
+                "sampled"
+              ]
+            }
+          ],
+          "SpanKind": [
+            {
+              "constructor": "SpanServer",
+              "arity": 0
+            },
+            {
+              "constructor": "SpanWorker",
+              "arity": 0
+            },
+            {
+              "constructor": "SpanScheduler",
+              "arity": 0
+            },
+            {
+              "constructor": "SpanInternal",
+              "arity": 0
+            }
+          ],
+          "SpanRecord": [
+            {
+              "constructor": "SpanRecord",
+              "fields": [
+                "spanContext",
+                "spanName",
+                "spanKind",
+                "spanStartedAt",
+                "spanEndedAt",
+                "spanDurationMs",
+                "spanStatus",
+                "spanAttributes"
+              ]
+            }
+          ],
+          "SpanStatus": [
+            {
+              "constructor": "SpanOk",
+              "arity": 0
+            },
+            {
+              "constructor": "SpanError",
+              "arity": 1
+            }
+          ],
+          "Tracer": [
+            {
+              "constructor": "Tracer",
+              "fields": [
+                "startSpan",
+                "withSpan"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Prelude": {
+          "AppM": [
+            {
+              "constructor": "AppM",
+              "fields": [
+                "unAppM"
+              ]
+            }
+          ],
+          "FieldErrors": [
+            {
+              "constructor": "FieldErrors",
+              "fields": [
+                "unFieldErrors"
+              ]
+            }
+          ],
+          "Patch": [
+            {
+              "constructor": "Keep",
+              "arity": 0
+            },
+            {
+              "constructor": "Clear",
+              "arity": 0
+            },
+            {
+              "constructor": "Set",
+              "arity": 1
+            }
+          ],
+          "Validation": [
+            {
+              "constructor": "VFailure",
+              "arity": 1
+            },
+            {
+              "constructor": "VSuccess",
+              "arity": 1
+            }
+          ],
+          "WebM": [
+            {
+              "constructor": "WebM",
+              "fields": [
+                "unWebM"
+              ]
+            }
+          ]
+        },
+        "Haskavel.RateLimit": {
+          "RateLimitDecision": [
+            {
+              "constructor": "RateLimitAllowed",
+              "arity": 2
+            },
+            {
+              "constructor": "RateLimitExceeded",
+              "arity": 1
+            }
+          ],
+          "RateLimitRule": [
+            {
+              "constructor": "RateLimitRule",
+              "fields": [
+                "ruleName",
+                "ruleMaxRequests",
+                "ruleWindowSeconds",
+                "ruleMatcher",
+                "ruleKeyExtractor"
+              ]
+            }
+          ],
+          "RateLimiter": [
+            {
+              "constructor": "RateLimiter",
+              "fields": [
+                "rateLimitScope",
+                "checkAndIncrementRateLimit",
+                "resetRateLimitKey",
+                "pruneExpiredBuckets"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Routing": {
+          "MountedWai": [
+            {
+              "constructor": "MountedWai",
+              "fields": [
+                "mountPrefix",
+                "mountLabel",
+                "mountApp"
+              ]
+            }
+          ],
+          "ParamMeta": [
+            {
+              "constructor": "ParamMeta",
+              "fields": [
+                "paramName",
+                "haskellType",
+                "tsType"
+              ]
+            }
+          ],
+          "QueryParamKind": [
+            {
+              "constructor": "QuerySingleOptional",
+              "arity": 0
+            },
+            {
+              "constructor": "QuerySingleRequired",
+              "arity": 0
+            },
+            {
+              "constructor": "QueryMulti",
+              "arity": 0
+            },
+            {
+              "constructor": "QueryBooleanFlag",
+              "arity": 0
+            }
+          ],
+          "QueryParamMeta": [
+            {
+              "constructor": "QueryParamMeta",
+              "fields": [
+                "queryName",
+                "queryHaskellType",
+                "queryTsType",
+                "queryKind"
+              ]
+            }
+          ],
+          "RouteMeta": [
+            {
+              "constructor": "RouteMeta",
+              "fields": [
+                "routeMethod",
+                "routeSegments",
+                "routeQueryParams",
+                "routeNameParts",
+                "routeSurface",
+                "routeAccess",
+                "inertiaComponent",
+                "requestContract",
+                "responseContract"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Schedule": {
+          "CronExpr": [
+            {
+              "constructor": "CronExpr",
+              "fields": [
+                "cronSource",
+                "cronMinutes",
+                "cronHours",
+                "cronDaysOfMonth",
+                "cronMonths",
+                "cronDaysOfWeek",
+                "cronDomWildcard",
+                "cronDowWildcard"
+              ]
+            }
+          ],
+          "CronField": [
+            {
+              "constructor": "CronMinute",
+              "arity": 0
+            },
+            {
+              "constructor": "CronHour",
+              "arity": 0
+            },
+            {
+              "constructor": "CronDayOfMonth",
+              "arity": 0
+            },
+            {
+              "constructor": "CronMonth",
+              "arity": 0
+            },
+            {
+              "constructor": "CronDayOfWeek",
+              "arity": 0
+            }
+          ],
+          "CronParseError": [
+            {
+              "constructor": "CronWrongFieldCount",
+              "arity": 1
+            },
+            {
+              "constructor": "CronInvalidField",
+              "arity": 3
+            }
+          ],
+          "OverlapPolicy": [
+            {
+              "constructor": "SkipIfRunning",
+              "arity": 0
+            },
+            {
+              "constructor": "AllowOverlap",
+              "arity": 0
+            }
+          ],
+          "ScheduleError": [
+            {
+              "constructor": "ScheduleSqliteDistributedUnsupported",
+              "arity": 1
+            },
+            {
+              "constructor": "ScheduleLocalForbiddenInProduction",
+              "arity": 1
+            },
+            {
+              "constructor": "ScheduleMissingDbPool",
+              "arity": 0
+            },
+            {
+              "constructor": "ScheduleInvalidTaskName",
+              "arity": 1
+            },
+            {
+              "constructor": "ScheduleDuplicateTask",
+              "arity": 1
+            }
+          ],
+          "ScheduleExecutionMode": [
+            {
+              "constructor": "ScheduleDistributedPostgres",
+              "arity": 0
+            },
+            {
+              "constructor": "ScheduleLocalDevOnly",
+              "arity": 0
+            }
+          ],
+          "ScheduleRunOutcome": [
+            {
+              "constructor": "ScheduleRunOutcome",
+              "fields": [
+                "outcomeTaskName",
+                "outcomeScheduledFor",
+                "outcomeCorrelationId",
+                "outcomeStatus",
+                "outcomeDurationMs"
+              ]
+            }
+          ],
+          "ScheduleRunStatus": [
+            {
+              "constructor": "RunSucceeded",
+              "arity": 0
+            },
+            {
+              "constructor": "RunFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "RunSkippedOverlap",
+              "arity": 0
+            },
+            {
+              "constructor": "RunSkippedAlreadyRan",
+              "arity": 0
+            },
+            {
+              "constructor": "RunTimedOut",
+              "arity": 0
+            }
+          ],
+          "ScheduleTickSummary": [
+            {
+              "constructor": "ScheduleTickSummary",
+              "fields": [
+                "tickEvaluatedAt",
+                "tickMode",
+                "tickAcquiredLeadership",
+                "tickOutcomes"
+              ]
+            }
+          ],
+          "ScheduledTask": [
+            {
+              "constructor": "ScheduledTask",
+              "fields": [
+                "taskName",
+                "taskDescription",
+                "taskCron",
+                "taskOverlapPolicy",
+                "taskLeaseSeconds",
+                "taskAction"
+              ]
+            }
+          ],
+          "ScheduledTaskContext": [
+            {
+              "constructor": "ScheduledTaskContext",
+              "fields": [
+                "schedTaskName",
+                "schedScheduledFor",
+                "schedCorrelationId",
+                "schedWorkerNode",
+                "schedLeaseExpiresAt"
+              ]
+            }
+          ],
+          "SchedulerLoopSummary": [
+            {
+              "constructor": "SchedulerLoopSummary",
+              "fields": [
+                "loopMode",
+                "loopTicksCompleted",
+                "loopTasksExecuted",
+                "loopDrainedCleanly"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Services": {
+          "Clock": [
+            {
+              "constructor": "Clock",
+              "fields": [
+                "nowUtc",
+                "monotonicNsec"
+              ]
+            }
+          ],
+          "LogCorrelation": [
+            {
+              "constructor": "LogCorrelation",
+              "fields": [
+                "corrRequestId",
+                "corrJobId",
+                "corrTraceId",
+                "corrSpanId"
+              ]
+            }
+          ],
+          "LogEntry": [
+            {
+              "constructor": "LogEntry",
+              "fields": [
+                "logTimestamp",
+                "logLevel",
+                "logMessage",
+                "logRequestId",
+                "logJobId",
+                "logTraceId",
+                "logFields"
+              ]
+            }
+          ],
+          "LogLevel": [
+            {
+              "constructor": "LogDebug",
+              "arity": 0
+            },
+            {
+              "constructor": "LogInfo",
+              "arity": 0
+            },
+            {
+              "constructor": "LogWarn",
+              "arity": 0
+            },
+            {
+              "constructor": "LogError",
+              "arity": 0
+            }
+          ],
+          "Logger": [
+            {
+              "constructor": "Logger",
+              "fields": [
+                "minLogLevel",
+                "writeLog"
+              ]
+            }
+          ],
+          "MailMessage": [
+            {
+              "constructor": "MailMessage",
+              "fields": [
+                "mailTo",
+                "mailFrom",
+                "mailSubject",
+                "mailHtmlBody",
+                "mailTextBody",
+                "mailIdempotencyKey"
+              ]
+            }
+          ],
+          "Mailer": [
+            {
+              "constructor": "Mailer",
+              "fields": [
+                "sendMail"
+              ]
+            }
+          ],
+          "Storage": [
+            {
+              "constructor": "Storage",
+              "fields": [
+                "storagePut",
+                "storagePutStream",
+                "storageGet",
+                "storageGetStream",
+                "storageDelete",
+                "storageExists"
+              ]
+            }
+          ],
+          "StorageError": [
+            {
+              "constructor": "ObjectNotFound",
+              "arity": 1
+            },
+            {
+              "constructor": "InvalidObjectKey",
+              "arity": 1
+            },
+            {
+              "constructor": "StorageLimitExceeded",
+              "arity": 1
+            },
+            {
+              "constructor": "StorageBackendError",
+              "arity": 1
+            }
+          ],
+          "StoredObjectMeta": [
+            {
+              "constructor": "StoredObjectMeta",
+              "fields": [
+                "storedObjectKey",
+                "storedByteSize",
+                "storedSha256Hex"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Storage.Upload": {
+          "ParsedMultipartUpload": [
+            {
+              "constructor": "ParsedMultipartUpload",
+              "fields": [
+                "multipartParams",
+                "multipartFile"
+              ]
+            }
+          ],
+          "UploadError": [
+            {
+              "constructor": "UploadTooLarge",
+              "arity": 2
+            },
+            {
+              "constructor": "UploadDisallowedMime",
+              "arity": 1
+            },
+            {
+              "constructor": "UploadMimeSpoofed",
+              "arity": 2
+            },
+            {
+              "constructor": "UploadMissingFile",
+              "arity": 1
+            },
+            {
+              "constructor": "UploadTooManyFiles",
+              "arity": 1
+            },
+            {
+              "constructor": "UploadStorageFailure",
+              "arity": 1
+            }
+          ],
+          "UploadPolicy": [
+            {
+              "constructor": "UploadPolicy",
+              "fields": [
+                "maxFileSizeBytes",
+                "maxRequestEnvelope",
+                "maxFilesPerRequest",
+                "allowedMimeTypes",
+                "requireMagicByteMatch"
+              ]
+            }
+          ],
+          "UploadedFile": [
+            {
+              "constructor": "UploadedFile",
+              "fields": [
+                "uploadedFieldName",
+                "uploadedObjectKey",
+                "uploadedOriginalFilename",
+                "uploadedContentType",
+                "uploadedByteSize",
+                "uploadedSha256Hex"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Validation": {
+          "ConstraintKind": [
+            {
+              "constructor": "ConstraintUnique",
+              "arity": 0
+            },
+            {
+              "constructor": "ConstraintForeignKey",
+              "arity": 0
+            },
+            {
+              "constructor": "ConstraintCheck",
+              "arity": 0
+            },
+            {
+              "constructor": "ConstraintNotNull",
+              "arity": 0
+            }
+          ],
+          "ConstraintRule": [
+            {
+              "constructor": "ConstraintRule",
+              "fields": [
+                "ruleKind",
+                "ruleConstraintName",
+                "ruleFieldName",
+                "ruleMessage"
+              ]
+            }
+          ],
+          "FieldErrors": [
+            {
+              "constructor": "FieldErrors",
+              "fields": [
+                "unFieldErrors"
+              ]
+            }
+          ],
+          "Validation": [
+            {
+              "constructor": "VFailure",
+              "arity": 1
+            },
+            {
+              "constructor": "VSuccess",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Views": {
+          "FieldSpec": [
+            {
+              "constructor": "FieldSpec",
+              "fields": [
+                "fieldId",
+                "fieldName",
+                "fieldLabel",
+                "fieldValue",
+                "fieldType",
+                "fieldError",
+                "fieldRequired",
+                "fieldHelp"
+              ]
+            }
+          ],
+          "FlashBanner": [
+            {
+              "constructor": "FlashBanner",
+              "fields": [
+                "flashSuccessText",
+                "flashNoticeText",
+                "flashErrorText"
+              ]
+            }
+          ],
+          "HtmlResponse": [
+            {
+              "constructor": "HtmlResponse",
+              "fields": [
+                "htmlStatus",
+                "htmlHeaders",
+                "htmlBody"
+              ]
+            }
+          ],
+          "HtmlView": [
+            {
+              "constructor": "HtmlView",
+              "fields": [
+                "renderHtmlView"
+              ]
+            }
+          ],
+          "PageLayout": [
+            {
+              "constructor": "PageLayout",
+              "fields": [
+                "pageTitle",
+                "viteConfig",
+                "viteManifest",
+                "flashBanner"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Views.Vite": {
+          "ViteConfig": [
+            {
+              "constructor": "ViteConfig",
+              "fields": [
+                "viteMode",
+                "viteBuildDir",
+                "vitePublicBase",
+                "viteEntry"
+              ]
+            }
+          ],
+          "ViteManifest": [
+            {
+              "constructor": "ViteManifest",
+              "fields": [
+                "manifestEntries",
+                "manifestRawSha256"
+              ]
+            }
+          ],
+          "ViteManifestEntry": [
+            {
+              "constructor": "ViteManifestEntry",
+              "fields": [
+                "entryFile",
+                "entryCss",
+                "entryImports",
+                "entryIsEntry"
+              ]
+            }
+          ],
+          "ViteManifestError": [
+            {
+              "constructor": "ViteManifestMissing",
+              "arity": 1
+            },
+            {
+              "constructor": "ViteManifestInvalidJson",
+              "arity": 2
+            },
+            {
+              "constructor": "ViteManifestMissingEntry",
+              "arity": 2
+            }
+          ],
+          "ViteMode": [
+            {
+              "constructor": "ViteDev",
+              "arity": 1
+            },
+            {
+              "constructor": "ViteProd",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Web.Security": {
+          "BodyLimitOverride": [
+            {
+              "constructor": "BodyLimitOverride",
+              "fields": [
+                "bloMethod",
+                "bloPathMatcher",
+                "bloMaxBytes",
+                "bloLabel"
+              ]
+            }
+          ],
+          "BrowserSecurityConfig": [
+            {
+              "constructor": "BrowserSecurityConfig",
+              "fields": [
+                "coreConfig",
+                "parsedProxyCidrs",
+                "sessionStore",
+                "logger",
+                "securityHeaders",
+                "bodyLimitOverrides",
+                "csrfExemptMatcher",
+                "isRequestAuthed",
+                "csrfErrorResponseHook"
+              ]
+            }
+          ],
+          "CsrfRejectionReason": [
+            {
+              "constructor": "CrossSiteFetchMetadata",
+              "arity": 1
+            },
+            {
+              "constructor": "OriginMismatch",
+              "arity": 1
+            },
+            {
+              "constructor": "MissingOrInvalidCsrfToken",
+              "arity": 0
+            }
+          ],
+          "IpAddr": [
+            {
+              "constructor": "IpV4",
+              "arity": 1
+            },
+            {
+              "constructor": "IpV6",
+              "arity": 4
+            }
+          ],
+          "ParsedCidr": [
+            {
+              "constructor": "CidrV4",
+              "arity": 2
+            },
+            {
+              "constructor": "CidrV6",
+              "arity": 5
+            }
+          ],
+          "ProxyResolution": [
+            {
+              "constructor": "ProxyResolution",
+              "fields": [
+                "resolvedClientIp",
+                "resolvedIsHttps",
+                "peerWasTrustedProxy"
+              ]
+            }
+          ],
+          "SecretAuditConfig": [
+            {
+              "constructor": "SecretAuditConfig",
+              "fields": [
+                "forbiddenKeySubstrings",
+                "allowedExactKeys",
+                "canarySecretValues"
+              ]
+            }
+          ],
+          "SecretLeakFinding": [
+            {
+              "constructor": "ForbiddenKeyLeak",
+              "arity": 2
+            },
+            {
+              "constructor": "SecretValueLeak",
+              "arity": 2
+            }
+          ],
+          "SecurityHeadersConfig": [
+            {
+              "constructor": "SecurityHeadersConfig",
+              "fields": [
+                "contentTypeOptions",
+                "frameOptions",
+                "referrerPolicy",
+                "authCacheControl",
+                "strictTransportSecurity"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Web.Session": {
+          "ActiveSessionState": [
+            {
+              "constructor": "ActiveSessionState",
+              "fields": [
+                "activeSessionId",
+                "activeCsrfToken",
+                "activeAccountId",
+                "activeRevoked",
+                "activeMaterialized"
+              ]
+            }
+          ],
+          "FlashBag": [
+            {
+              "constructor": "FlashBag",
+              "fields": [
+                "flashSuccess",
+                "flashNotice",
+                "flashError",
+                "pendingErrors",
+                "oldInput",
+                "intendedUrl"
+              ]
+            }
+          ],
+          "SessionConfig": [
+            {
+              "constructor": "SessionConfig",
+              "fields": [
+                "idleTimeout",
+                "absoluteLifetime",
+                "touchInterval",
+                "secureCookies"
+              ]
+            }
+          ],
+          "SessionHandle": [
+            {
+              "constructor": "SessionHandle",
+              "fields": [
+                "activeStateRef",
+                "store",
+                "secret",
+                "errorBag",
+                "requestIp",
+                "requestUserAgent",
+                "sessionConfig",
+                "requestCache"
+              ]
+            }
+          ],
+          "SessionId": [
+            {
+              "constructor": "SessionId",
+              "fields": [
+                "unSessionId"
+              ]
+            }
+          ],
+          "SessionRecord": [
+            {
+              "constructor": "SessionRecord",
+              "fields": [
+                "sessionHash",
+                "accountId",
+                "csrfToken",
+                "flashBag",
+                "ipAddress",
+                "userAgent",
+                "lastActivityAt",
+                "expiresAt",
+                "createdAt"
+              ]
+            }
+          ],
+          "SessionStore": [
+            {
+              "constructor": "SessionStore",
+              "fields": [
+                "loadSession",
+                "createSession",
+                "saveFlash",
+                "popFlash",
+                "rotateSession",
+                "bindAccount",
+                "revokeSession",
+                "revokeAccountSessions",
+                "pruneExpiredSessions"
+              ]
+            }
+          ]
+        }
       }
     },
     "haskavel-inertia": {
-      "version": "0.1.0.0",
-      "majorSeries": "0.1",
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 2,
-      "surfaceSha256": "e044942aff1044aa7c092872e5c3616f7218170839a7301c73b186203aae5a20",
+      "trackedWildcardTypes": 10,
+      "surfaceSha256": "16773dc07c9a6e1b21cb97353fc77a5b3a632887f4806d828cded28f85b5d54f",
       "modules": {
         "Haskavel.Inertia": [
           "BrowserAction (..)",
@@ -999,15 +3906,126 @@
           "sharedPropsToObject",
           "varyInertiaAcceptValue"
         ]
+      },
+      "typeShapes": {
+        "Haskavel.Inertia": {
+          "BrowserAction": [
+            {
+              "constructor": "RedirectSeeOther",
+              "fields": [
+                "redirectLocation"
+              ]
+            }
+          ],
+          "InertiaRuntime": [
+            {
+              "constructor": "InertiaRuntime",
+              "fields": [
+                "appEnvMode",
+                "assetVersion",
+                "sessionHandle",
+                "csrfToken",
+                "principal",
+                "extraSharedProps",
+                "secureCookies",
+                "secretAudit",
+                "htmlCompanionShell",
+                "renderRootShell"
+              ]
+            }
+          ],
+          "Page": [
+            {
+              "constructor": "Page",
+              "fields": [
+                "unPage"
+              ]
+            }
+          ],
+          "PageEntry": [
+            {
+              "constructor": "PageEntry",
+              "fields": [
+                "pageComponent",
+                "pagePropsContractName",
+                "pageDecls"
+              ]
+            }
+          ],
+          "PageRegistry": [
+            {
+              "constructor": "PageRegistry",
+              "fields": [
+                "unPageRegistry"
+              ]
+            }
+          ],
+          "PageRegistryError": [
+            {
+              "constructor": "EmptyPageComponentName",
+              "arity": 0
+            },
+            {
+              "constructor": "DuplicatePageComponent",
+              "arity": 3
+            }
+          ]
+        },
+        "Haskavel.Inertia.Protocol": {
+          "SharedAuth": [
+            {
+              "constructor": "SharedAuth",
+              "fields": [
+                "user"
+              ]
+            }
+          ],
+          "SharedFlash": [
+            {
+              "constructor": "SharedFlash",
+              "fields": [
+                "success",
+                "notice",
+                "error",
+                "oldInput"
+              ]
+            }
+          ],
+          "SharedProps": [
+            {
+              "constructor": "SharedProps",
+              "fields": [
+                "auth",
+                "flash",
+                "errors",
+                "csrfToken",
+                "extra"
+              ]
+            }
+          ],
+          "SharedUser": [
+            {
+              "constructor": "SharedUser",
+              "fields": [
+                "id",
+                "email",
+                "displayName",
+                "roles",
+                "emailVerified"
+              ]
+            }
+          ]
+        }
       }
     },
     "haskavel-test": {
-      "version": "0.1.0.0",
-      "majorSeries": "0.1",
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 10,
-      "surfaceSha256": "a3e40932add82df40fd32be9f8fe39f47fdd81a5eebdba8b8a0d9627fe5eda06",
+      "trackedWildcardTypes": 12,
+      "surfaceSha256": "c021668be54e1810b7acebc83d58636e41586f737728c2483966f5116a059688",
       "modules": {
         "Haskavel.Test": [
           "module Haskavel.Test.CompileFail",
@@ -1155,15 +4173,155 @@
           "withMultipartContentType",
           "withRemoteHost"
         ]
+      },
+      "typeShapes": {
+        "Haskavel.Test.CompileFail": {
+          "GhcFixtureSpec": [
+            {
+              "constructor": "GhcFixtureSpec",
+              "fields": [
+                "ghcFixturePath",
+                "ghcExtraArgs",
+                "ghcExpectedSubstrings"
+              ]
+            }
+          ],
+          "TsChecker": [
+            {
+              "constructor": "RunTsc",
+              "arity": 0
+            },
+            {
+              "constructor": "RunVueTsc",
+              "arity": 0
+            }
+          ],
+          "TscFixtureSpec": [
+            {
+              "constructor": "TscFixtureSpec",
+              "fields": [
+                "tscWorkDir",
+                "tscBaseConfig",
+                "tscFixtureFiles",
+                "tscChecker",
+                "tscExpectedSubstrings"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Test.Database": {
+          "QueryRecord": [
+            {
+              "constructor": "QueryRecord",
+              "fields": [
+                "querySql",
+                "queryParams"
+              ]
+            }
+          ],
+          "RollbackTestEnv": [
+            {
+              "constructor": "RollbackTestEnv",
+              "fields": [
+                "rollbackSchemaName",
+                "rollbackQueryCounter",
+                "rollbackTestHandles"
+              ]
+            }
+          ],
+          "SqliteTestConfig": [
+            {
+              "constructor": "SqliteTestConfig",
+              "fields": [
+                "sqliteMigrationSources",
+                "sqliteTarget",
+                "sqliteMaxConnections",
+                "sqliteBusyTimeoutMs"
+              ]
+            }
+          ],
+          "SqliteTestTarget": [
+            {
+              "constructor": "SqliteTempFile",
+              "arity": 0
+            },
+            {
+              "constructor": "SqliteInMemory",
+              "arity": 0
+            }
+          ],
+          "TestDbConfig": [
+            {
+              "constructor": "TestDbConfig",
+              "fields": [
+                "adminDatabaseUrl",
+                "migrationSources",
+                "isolation",
+                "maxConnections",
+                "lockTimeoutMs"
+              ]
+            }
+          ],
+          "TestDbEnv": [
+            {
+              "constructor": "TestDbEnv",
+              "fields": [
+                "schemaName",
+                "appName",
+                "adminUrl",
+                "scopedUrl",
+                "migrationCfg",
+                "dbPool",
+                "appEnv",
+                "testHandles",
+                "queryCounter"
+              ]
+            }
+          ],
+          "TestDbIsolation": [
+            {
+              "constructor": "IsolatedSchema",
+              "arity": 1
+            },
+            {
+              "constructor": "IsolatedDatabase",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Test.Factory": {
+          "Factory": [
+            {
+              "constructor": "Factory",
+              "fields": [
+                "runFactory"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Test.Inertia": {
+          "InertiaPageSnapshot": [
+            {
+              "constructor": "InertiaPageSnapshot",
+              "fields": [
+                "pageComponent",
+                "pageProps",
+                "pageUrl",
+                "pageVersion"
+              ]
+            }
+          ]
+        }
       }
     },
     "haskavel-cli": {
-      "version": "0.1.0.0",
-      "majorSeries": "0.1",
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 11,
-      "surfaceSha256": "c9add3c4f028b2db3c42c13005a0fdfbe941bd473068ceb0f66f0b7c04935b5e",
+      "trackedWildcardTypes": 38,
+      "surfaceSha256": "c03c11e4dcdb8cb08f355bc55abf48613eeb5e7bbb3575c7f691104b158a2ebb",
       "modules": {
         "Haskavel.Cli.Command": [
           "CommandListEntry (..)",
@@ -1272,6 +4430,7 @@
           "nextMigrationFilename"
         ],
         "Haskavel.Cli.New": [
+          "FrontendPreset (..)",
           "NewOptions (..)",
           "NewProjectResult (..)",
           "derivePackageNameFromPath",
@@ -1344,15 +4503,472 @@
           "runTinkerCommand",
           "tinkerUsageText"
         ]
+      },
+      "typeShapes": {
+        "Haskavel.Cli.Command": {
+          "CommandListEntry": [
+            {
+              "constructor": "CommandListEntry",
+              "fields": [
+                "entryName",
+                "entryScope",
+                "entrySummary"
+              ]
+            }
+          ],
+          "CommandRegistry": [
+            {
+              "constructor": "CommandRegistry",
+              "fields": [
+                "unCommandRegistry"
+              ]
+            }
+          ],
+          "CommandScope": [
+            {
+              "constructor": "ScopeWorkspace",
+              "arity": 0
+            },
+            {
+              "constructor": "ScopeProject",
+              "arity": 0
+            },
+            {
+              "constructor": "ScopeExtension",
+              "arity": 0
+            }
+          ],
+          "ContractGenConfig": [
+            {
+              "constructor": "ContractGenConfig",
+              "fields": [
+                "cgProjectRoot",
+                "cgDefaultOutDir",
+                "cgRoutes",
+                "cgPageRegistry",
+                "cgExtraDecls",
+                "cgManualContracts"
+              ]
+            }
+          ],
+          "MigrateCliConfig": [
+            {
+              "constructor": "MigrateCliConfig",
+              "fields": [
+                "loadMigrationConfig",
+                "appEntityDefs",
+                "extraFrameworkTables",
+                "defaultMigrationsDir"
+              ]
+            }
+          ],
+          "QueueCliConfig": [
+            {
+              "constructor": "QueueCliConfig",
+              "fields": [
+                "qccLoadAppEnv",
+                "qccJobRegistry"
+              ]
+            }
+          ],
+          "ScheduleCliConfig": [
+            {
+              "constructor": "ScheduleCliConfig",
+              "fields": [
+                "sccLoadAppEnv",
+                "sccRegistry"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Dev": {
+          "ChangeKind": [
+            {
+              "constructor": "ChangedHaskell",
+              "arity": 0
+            },
+            {
+              "constructor": "ChangedHamlet",
+              "arity": 0
+            },
+            {
+              "constructor": "ChangedDotEnv",
+              "arity": 0
+            },
+            {
+              "constructor": "ChangedCabal",
+              "arity": 0
+            }
+          ],
+          "CompileErrorPolicy": [
+            {
+              "constructor": "PauseOnError",
+              "arity": 0
+            },
+            {
+              "constructor": "ServeStaleOnError",
+              "arity": 0
+            }
+          ],
+          "DevOptions": [
+            {
+              "constructor": "DevOptions",
+              "fields": [
+                "devHost",
+                "devPort",
+                "devViteUrl",
+                "devOnError",
+                "devNoVite",
+                "devDrainTimeoutMs",
+                "devHelp"
+              ]
+            }
+          ],
+          "SupervisorState": [
+            {
+              "constructor": "SupervisorState",
+              "fields": [
+                "reloadStatus",
+                "lastGoodGen",
+                "innerPort",
+                "poolRevision",
+                "lastReloadMode",
+                "recompiledModules",
+                "recompLines",
+                "lastDetectMs",
+                "lastGhcMs",
+                "lastSwapMs",
+                "lastDurationMs",
+                "lastDiagnostic",
+                "ghciPid",
+                "ghcLiveBytes",
+                "activeScopedWorkers",
+                "inFlightRequests"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Json": {
+          "CliJsonError": [
+            {
+              "constructor": "CliJsonError",
+              "fields": [
+                "cliErrorCode",
+                "cliErrorDetails"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Make": {
+          "MakeControllerOptions": [
+            {
+              "constructor": "MakeControllerOptions",
+              "fields": [
+                "mcName",
+                "mcResource",
+                "mcHtml",
+                "mcForce",
+                "mcJson"
+              ]
+            }
+          ],
+          "MakeJobOptions": [
+            {
+              "constructor": "MakeJobOptions",
+              "fields": [
+                "mjName",
+                "mjForce",
+                "mjJson"
+              ]
+            }
+          ],
+          "MakeModelOptions": [
+            {
+              "constructor": "MakeModelOptions",
+              "fields": [
+                "mmName",
+                "mmGroup",
+                "mmMigration",
+                "mmTimestamp",
+                "mmForce",
+                "mmJson"
+              ]
+            }
+          ],
+          "MakeRequestOptions": [
+            {
+              "constructor": "MakeRequestOptions",
+              "fields": [
+                "mrName",
+                "mrForce",
+                "mrJson"
+              ]
+            }
+          ],
+          "MakeResult": [
+            {
+              "constructor": "MakeResult",
+              "fields": [
+                "makeCommandName",
+                "makeCreatedFiles",
+                "makeNonDestructiveDraft",
+                "makeSnippets"
+              ]
+            }
+          ],
+          "RegistrationSnippet": [
+            {
+              "constructor": "RegistrationSnippet",
+              "fields": [
+                "snippetFile",
+                "snippetContent"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Migrate": {
+          "MigrateCliConfig": [
+            {
+              "constructor": "MigrateCliConfig",
+              "fields": [
+                "loadMigrationConfig",
+                "appEntityDefs",
+                "extraFrameworkTables",
+                "defaultMigrationsDir"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.New": {
+          "FrontendPreset": [
+            {
+              "constructor": "FrontendVue",
+              "arity": 0
+            },
+            {
+              "constructor": "FrontendReact",
+              "arity": 0
+            }
+          ],
+          "NewOptions": [
+            {
+              "constructor": "NewOptions",
+              "fields": [
+                "newTargetDir",
+                "newPackageName",
+                "newDbDialect",
+                "newFrontend",
+                "newFrameworkPath",
+                "newForce",
+                "newJson",
+                "newHelp"
+              ]
+            }
+          ],
+          "NewProjectResult": [
+            {
+              "constructor": "NewProjectResult",
+              "fields": [
+                "resTargetDir",
+                "resPackageName",
+                "resDbDialect",
+                "resFrontend",
+                "resCreatedFiles"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Project": {
+          "ProjectContext": [
+            {
+              "constructor": "ProjectContext",
+              "fields": [
+                "projRoot",
+                "projCabalProjectRoot",
+                "projCabalFile",
+                "projPackageName",
+                "projLibTarget",
+                "projCliTarget",
+                "projServerTarget",
+                "projHasVite"
+              ]
+            }
+          ],
+          "ProjectDiscoveryError": [
+            {
+              "constructor": "ProjectNotFound",
+              "arity": 1
+            },
+            {
+              "constructor": "MissingCliExecutable",
+              "arity": 1
+            },
+            {
+              "constructor": "InvalidCabalManifest",
+              "arity": 2
+            }
+          ]
+        },
+        "Haskavel.Cli.Queue": {
+          "FailedCliOptions": [
+            {
+              "constructor": "FailedCliOptions",
+              "fields": [
+                "fcoQueue",
+                "fcoLimit",
+                "fcoJson",
+                "fcoHelp"
+              ]
+            }
+          ],
+          "QueueCliConfig": [
+            {
+              "constructor": "QueueCliConfig",
+              "fields": [
+                "qccLoadAppEnv",
+                "qccJobRegistry"
+              ]
+            }
+          ],
+          "RetryCliOptions": [
+            {
+              "constructor": "RetryCliOptions",
+              "fields": [
+                "rcoTarget",
+                "rcoJson",
+                "rcoHelp"
+              ]
+            }
+          ],
+          "RetryTarget": [
+            {
+              "constructor": "RetrySingle",
+              "arity": 1
+            },
+            {
+              "constructor": "RetryAll",
+              "arity": 0
+            }
+          ],
+          "WorkCliOptions": [
+            {
+              "constructor": "WorkCliOptions",
+              "fields": [
+                "wcoQueues",
+                "wcoConcurrency",
+                "wcoOnce",
+                "wcoPollMs",
+                "wcoLeaseSeconds",
+                "wcoDrainSeconds",
+                "wcoJson",
+                "wcoHelp"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Schedule": {
+          "CachePruneOptions": [
+            {
+              "constructor": "CachePruneOptions",
+              "fields": [
+                "cpoJson",
+                "cpoHelp"
+              ]
+            }
+          ],
+          "ScheduleCliConfig": [
+            {
+              "constructor": "ScheduleCliConfig",
+              "fields": [
+                "sccLoadAppEnv",
+                "sccRegistry"
+              ]
+            }
+          ],
+          "ScheduleListOptions": [
+            {
+              "constructor": "ScheduleListOptions",
+              "fields": [
+                "sloJson",
+                "sloHelp"
+              ]
+            }
+          ],
+          "ScheduleRunOptions": [
+            {
+              "constructor": "ScheduleRunOptions",
+              "fields": [
+                "sroLocal",
+                "sroJson",
+                "sroHelp"
+              ]
+            }
+          ],
+          "ScheduleWorkOptions": [
+            {
+              "constructor": "ScheduleWorkOptions",
+              "fields": [
+                "swoTickSeconds",
+                "swoJson",
+                "swoHelp"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Skills": {
+          "SkillFinding": [
+            {
+              "constructor": "SkillFinding",
+              "fields": [
+                "findingSkill",
+                "findingLine",
+                "findingRule",
+                "findingDetail"
+              ]
+            }
+          ],
+          "SkillsCheckOptions": [
+            {
+              "constructor": "SkillsCheckOptions",
+              "fields": [
+                "scRoot",
+                "scJson"
+              ]
+            }
+          ],
+          "SkillsCheckReport": [
+            {
+              "constructor": "SkillsCheckReport",
+              "fields": [
+                "reportSkillsRoot",
+                "reportCheckedSkills",
+                "reportFindings"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Tinker": {
+          "TinkerOptions": [
+            {
+              "constructor": "TinkerOptions",
+              "fields": [
+                "tinkerTarget",
+                "tinkerEval",
+                "tinkerHelp"
+              ]
+            }
+          ]
+        }
       }
     },
     "haskavel-driver-s3": {
-      "version": "0.1.0.0",
-      "majorSeries": "0.1",
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
       "license": "MIT",
       "plan": "drivers",
       "exposedModuleCount": 1,
-      "surfaceSha256": "9c4a8c55ed4df0bf5317e73d5a9217128695d24e28a0213d4f1fcb658f6fdcc6",
+      "trackedWildcardTypes": 1,
+      "surfaceSha256": "c6b2239e923417d6fa173e2ad0cbb77c34c4cba1ed1046600a1e5f13126c4259",
       "modules": {
         "Haskavel.Driver.S3": [
           "S3Config (..)",
@@ -1369,18 +4985,38 @@
           "s3ExtensionWithConfig",
           "validateS3PathStyle"
         ]
+      },
+      "typeShapes": {
+        "Haskavel.Driver.S3": {
+          "S3Config": [
+            {
+              "constructor": "S3Config",
+              "fields": [
+                "s3Endpoint",
+                "s3Region",
+                "s3Bucket",
+                "s3AccessKey",
+                "s3SecretKey",
+                "s3UseSsl",
+                "s3PathStyle",
+                "s3KeyPrefix"
+              ]
+            }
+          ]
+        }
       }
     },
     "haskavel-driver-smtp": {
-      "version": "0.1.0.0",
-      "majorSeries": "0.1",
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
       "license": "MIT",
       "plan": "drivers",
       "vendoredDependencies": [
         "vendor/smtp-mail-0.3.0.0"
       ],
       "exposedModuleCount": 1,
-      "surfaceSha256": "6c9b9852e62c65753a89c120b29b220b5bff6f9a4440556d79de82356be33dbc",
+      "trackedWildcardTypes": 4,
+      "surfaceSha256": "7dfb036b92a0ad8e57816564a4477a5eb2c87647f2e23b35b1810b85fc45616f",
       "modules": {
         "Haskavel.Driver.Smtp": [
           "SmtpConfig (..)",
@@ -1396,6 +5032,76 @@
           "smtpExtension",
           "smtpExtensionWithConfig"
         ]
+      },
+      "typeShapes": {
+        "Haskavel.Driver.Smtp": {
+          "SmtpConfig": [
+            {
+              "constructor": "SmtpConfig",
+              "fields": [
+                "smtpHost",
+                "smtpPort",
+                "smtpUsername",
+                "smtpPassword",
+                "smtpTlsMode",
+                "smtpTimeoutSeconds",
+                "smtpHeloDomain",
+                "smtpDefaultFrom"
+              ]
+            }
+          ],
+          "SmtpDeliveryError": [
+            {
+              "constructor": "SmtpDeliveryError",
+              "fields": [
+                "smtpErrKind",
+                "smtpErrHost",
+                "smtpErrPort",
+                "smtpErrMessage"
+              ]
+            }
+          ],
+          "SmtpErrorKind": [
+            {
+              "constructor": "SmtpConnectionError",
+              "arity": 0
+            },
+            {
+              "constructor": "SmtpTlsError",
+              "arity": 0
+            },
+            {
+              "constructor": "SmtpAuthError",
+              "arity": 0
+            },
+            {
+              "constructor": "SmtpProtocolError",
+              "arity": 0
+            },
+            {
+              "constructor": "SmtpTimeoutError",
+              "arity": 0
+            },
+            {
+              "constructor": "SmtpUnsafeProductionTls",
+              "arity": 0
+            }
+          ],
+          "SmtpTlsMode": [
+            {
+              "constructor": "SmtpStartTls",
+              "arity": 0
+            },
+            {
+              "constructor": "SmtpImplicitTls",
+              "arity": 0
+            },
+            {
+              "constructor": "SmtpPlainDevOnly",
+              "arity": 0
+            }
+          ]
+        }
       }
     }
   }

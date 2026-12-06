@@ -2,7 +2,8 @@
   "schemaVersion": 1,
   "supportFiles": [
     "docs/snippets/frontend/cookbook-routes.ts",
-    "docs/snippets/frontend/cookbook-types.ts"
+    "docs/snippets/frontend/cookbook-types.ts",
+    "docs/snippets/frontend/react-inertia-snippet.d.ts"
   ],
   "snippets": [
     {
@@ -102,6 +103,13 @@
       "scope": "frontend",
       "source": "docs/guide/frontend-and-views.md",
       "wrapper": "docs/snippets/frontend/vue-01-inertia-patch-form.vue"
+    },
+    {
+      "id": "tsx-01-inertia-patch-form",
+      "language": "tsx",
+      "scope": "frontend",
+      "source": "docs/guide/react-inertia.md",
+      "wrapper": "docs/snippets/frontend/tsx-01-inertia-patch-form.tsx"
     }
   ]
 }

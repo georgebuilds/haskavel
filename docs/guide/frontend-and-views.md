@@ -15,7 +15,7 @@ Both paths share the same Servant named routes (`Routes.Web`), `HasContract` req
 
 The workspace keeps frontend tooling strictly separated from the reusable Haskell packages:
 
-- `packages/haskavel-inertia/` is MIT-licensed and does not depend on Vue, React, Node.js, `starter/`, `shakespeare`, `blaze-html`, or Template Haskell. Future starters (such as a React starter in Stage 5) can reuse this package without changing server code.
+- `packages/haskavel-inertia/` is MIT-licensed and does not depend on Vue, React, Node.js, `starter/`, `shakespeare`, `blaze-html`, or Template Haskell. Both the default Vue 3 starter (`--frontend vue`) and the [React 19 + Inertia v3 starter](/guide/react-inertia) (`--frontend react`) reuse this package without changing server code.
 - `packages/haskavel-core/src/Haskavel/Views.hs` and `Haskavel.Views.Vite` use generic Shakespeare `Render r` functions over Servant links and do not import `Yesod`, `RenderRoute`, or `WidgetFor`.
 - `starter/app/Views/` accepts pure view-model records only and does not import `Models.*`, `Database.Persist`, or `Haskavel.Data.Tx`.
 

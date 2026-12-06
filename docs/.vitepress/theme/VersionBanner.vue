@@ -23,7 +23,7 @@ const latestPageHref = computed(() => {
   >
     <span class="lh-version-banner-pill">Snapshot {{ versionsData.currentVersion.id }}</span>
     <span class="lh-version-banner-copy">
-      Snapshot {{ versionsData.currentVersion.id }} ({{ versionsData.packageVersion }}): You are reading a pinned documentation snapshot.
+      Snapshot {{ versionsData.currentVersion.id }} ({{ versionsData.currentVersion.packageVersion ?? versionsData.packageVersion }}): You are reading a pinned documentation snapshot.
     </span>
     <a class="lh-version-banner-link" :href="latestPageHref" target="_self">
       View latest documentation
