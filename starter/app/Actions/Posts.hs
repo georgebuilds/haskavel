@@ -4,13 +4,16 @@ module Actions.Posts (
   createPostAction,
   updatePostAction,
   publishPostAction,
+  publishPostActionWithCorrelation,
   deletePostAction,
 ) where
 
-import Control.Monad (forM_, replicateM)
+import Control.Monad (forM_, replicateM, void)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (asks)
+import Data.Aeson (Value (..))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KM
 import Data.Char (isAsciiLower, isDigit)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
@@ -20,6 +23,7 @@ import Data.Text qualified as T
 import Database.Persist (Entity (..), delete, get, insert)
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Domain.Posts (
+  DomainPost (..),
   PostId (..),
   PostStatus (..),
   PublishError (..),
@@ -40,9 +44,16 @@ import Haskavel.Core.App (
   policyErrorToAppHttpError,
  )
 import Haskavel.Data (DbConstraintError (..), runSql, transaction, tryConstraint)
+import Haskavel.Jobs (
+  EnqueueOptions (..),
+  JobDefinition (..),
+  defaultEnqueueOptions,
+  enqueueRawJobTx,
+ )
 import Haskavel.Services (Clock (..), LogLevel (..), Storage (..), logWithLevel, mkObjectKey)
 import Haskavel.Validation (FieldErrors)
 import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..), toPostDto)
+import Jobs.NotifyPostPublished (NotifyPostPublishedPayload (..), notifyPostPublishedJob)
 import Models.Accounts (AccountRecordId)
 import Models.Attachments (PostAttachmentRecord (..), listAttachmentsForPost)
 import Models.Publishing (
@@ -178,7 +189,15 @@ updatePostAction actor pid validPatch = do
               Right ent -> pure (Right (postEntityToDto ent))
 
 publishPostAction :: Principal -> PostId -> AppM (Either ActionError PostDto)
-publishPostAction actor pid = do
+publishPostAction actor pid = publishPostActionWithCorrelation actor pid Nothing Nothing
+
+publishPostActionWithCorrelation ::
+  Principal ->
+  PostId ->
+  Maybe Text ->
+  Maybe Text ->
+  AppM (Either ActionError PostDto)
+publishPostActionWithCorrelation actor pid mCorrelationId mTraceparent = do
   now <- asks (.clock) >>= liftIO . (.nowUtc)
   transaction $ do
     mDom <- runSql (loadDomainPost pid)
@@ -194,6 +213,31 @@ publishPostAction actor pid = do
               Left pubErr -> pure (Left (ActionDomainError pubErr))
               Right publishedDom -> do
                 runSql (persistPublishedState publishedDom)
+                let basePayload =
+                      notifyPostPublishedJob.jobEncodePayload
+                        NotifyPostPublishedPayload
+                          { nppPostId = pid
+                          , nppRecipientAccountId = publishedDom.authorId.unUserId
+                          , nppNotifyChannel = "email"
+                          }
+                    jobPayload =
+                      case (basePayload, mTraceparent) of
+                        (Object obj, Just tp) -> Object (KM.insert "traceparent" (String tp) obj)
+                        _ -> basePayload
+                    enqOpts =
+                      defaultEnqueueOptions
+                        { enqCorrelationId = mCorrelationId
+                        , enqIdempotencyKey = Just ("publish-post:" <> T.pack (show pid.unPostId))
+                        }
+                void $
+                  enqueueRawJobTx
+                    notifyPostPublishedJob.jobDefaultQueue
+                    notifyPostPublishedJob.jobTypeName
+                    notifyPostPublishedJob.jobPayloadVersion
+                    jobPayload
+                    enqOpts
+                    notifyPostPublishedJob.jobDefaultMaxAttempts
+                    (max 1 (ceiling notifyPostPublishedJob.jobDefaultTimeout))
                 let key :: PostRecordId
                     key = toSqlKey pid.unPostId
                 mReloaded <- runSql (get key)

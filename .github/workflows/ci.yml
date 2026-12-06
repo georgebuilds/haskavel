@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -379,3 +380,154 @@ jobs:
             echo "smoke-blog verification failed (cabal_rc=$CABAL_RC, frontend_rc=$FRONTEND_RC)" >&2
             exit 1
           fi
+
+  container-image-check:
+    name: Container image build and smoke check (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: haskavel_prod
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build default production container image (ENABLE_DRIVERS=false)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          load: true
+          tags: haskavel:default
+          build-args: |
+            ENABLE_DRIVERS=false
+            CABAL_JOBS=2
+          cache-from: type=gha,scope=haskavel-container-default
+          cache-to: type=gha,mode=max,scope=haskavel-container-default
+
+      - name: Verify non-root UID, shared-library closure, absent build tools, size budget, and fail-fast guards
+        run: |
+          set -euo pipefail
+          ID_OUT="$(docker run --rm --entrypoint id haskavel:default)"
+          echo "$ID_OUT" | grep -q "uid=10001(app) gid=10001(app)"
+
+          docker run --rm --entrypoint /bin/sh haskavel:default -c '
+            for bin in ghc cabal node npm gcc; do
+              if command -v "$bin" >/dev/null 2>&1; then
+                echo "Forbidden build tool found in runtime image: $bin" >&2
+                exit 1
+              fi
+            done
+            ! ldd /app/bin/application | grep -q "not found"
+            ! ldd /app/bin/starter-cli | grep -q "not found"
+            test -f /app/public/build/manifest.json
+          '
+
+          COMP_BYTES="$(docker save haskavel:default | gzip -c | wc -c | tr -d " ")"
+          UNCOMP_BYTES="$(docker image inspect -f "{{.Size}}" haskavel:default)"
+          echo "Compressed size bytes: ${COMP_BYTES}; Uncompressed size bytes: ${UNCOMP_BYTES}"
+          python3 -c "assert ${COMP_BYTES} < 180 * 1024 * 1024, 'Compressed image exceeds 180 MiB'; assert ${UNCOMP_BYTES} < 350 * 1024 * 1024, 'Uncompressed image exceeds 350 MiB'"
+
+          set +e
+          docker run --rm haskavel:default invalid-role >/dev/null 2>&1
+          RC_ROLE=$?
+          docker run --rm \
+            -e APP_ENV=production \
+            -e APP_BASE_URL=https://app.example.com \
+            -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/haskavel_prod \
+            -e SESSION_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
+            haskavel:default web >/dev/null 2>&1
+          RC_UNSAFE=$?
+          set -e
+          test "$RC_ROLE" -eq 2
+          test "$RC_UNSAFE" -eq 2
+
+      - name: Smoke-test migrate, drift check, /healthz, /readyz, Vite /build/ asset, and SIGTERM drain
+        run: |
+          set -euo pipefail
+          DB_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_prod"
+          SECRET="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+
+          docker run --rm --network host \
+            -e APP_ENV=production \
+            -e APP_BASE_URL=http://127.0.0.1:3000 \
+            -e APP_ALLOW_INSECURE_BASE_URL=true \
+            -e DATABASE_URL="$DB_URL" \
+            -e SESSION_SECRET="$SECRET" \
+            -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
+            haskavel:default migrate --json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==9"
+
+          docker run --rm --network host \
+            -e APP_ENV=production \
+            -e APP_BASE_URL=http://127.0.0.1:3000 \
+            -e APP_ALLOW_INSECURE_BASE_URL=true \
+            -e DATABASE_URL="$DB_URL" \
+            -e SESSION_SECRET="$SECRET" \
+            -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
+            haskavel:default cli migrate:check-drift --json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findings']==[]"
+
+          docker run -d --name ci-web-smoke --network host \
+            -e APP_ENV=production \
+            -e APP_BASE_URL=http://127.0.0.1:3000 \
+            -e APP_ALLOW_INSECURE_BASE_URL=true \
+            -e DATABASE_URL="$DB_URL" \
+            -e SESSION_SECRET="$SECRET" \
+            -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
+            -e SHUTDOWN_READINESS_GRACE_MS=1500 \
+            haskavel:default web
+
+          cleanup() { docker rm -f ci-web-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.25
+          done
+
+          curl -fsS http://127.0.0.1:3000/healthz | python3 -c "import json,sys; assert json.load(sys.stdin)['status']=='ok'"
+          curl -fsS http://127.0.0.1:3000/readyz | python3 -c "import json,sys; assert json.load(sys.stdin)['status']=='ready'"
+
+          ASSET_PATH="$(docker run --rm --entrypoint cat haskavel:default /app/public/build/manifest.json | python3 -c "import json,sys; print(json.load(sys.stdin)['resources/js/app.ts']['file'])")"
+          curl -fsS "http://127.0.0.1:3000/build/${ASSET_PATH}" >/dev/null
+
+          docker kill --signal=TERM ci-web-smoke >/dev/null
+          sleep 0.15
+          READY_CODE="$(curl -sS -o /tmp/readyz-drain.json -w '%{http_code}' http://127.0.0.1:3000/readyz)"
+          test "$READY_CODE" -eq 503
+          python3 -c "import json; assert json.load(open('/tmp/readyz-drain.json'))['status']=='draining'"
+          RC_WEB="$(docker wait ci-web-smoke)"
+          test "$RC_WEB" -eq 0
+
+      - name: Build optional drivers container image on main or manual dispatch (ENABLE_DRIVERS=true)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          load: true
+          tags: haskavel:drivers
+          build-args: |
+            ENABLE_DRIVERS=true
+            CABAL_JOBS=2
+          cache-from: |
+            type=gha,scope=haskavel-container-drivers
+            type=gha,scope=haskavel-container-default
+          cache-to: type=gha,mode=max,scope=haskavel-container-drivers

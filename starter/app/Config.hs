@@ -109,6 +109,7 @@ data StarterConfig = StarterConfig
   , vite :: !StarterViteConfig
   , devRuntimeTemplates :: !Bool
   , explicitAssetVersion :: !(Maybe Text)
+  , shutdownReadinessGraceMs :: !Int
   }
   deriving stock (Show)
 
@@ -319,23 +320,47 @@ decodeExplicitAssetVersion = EnvReader $ \src ->
             then Right Nothing
             else Right (Just trimmed)
 
+decodeShutdownReadinessGraceMs :: EnvReader Int
+decodeShutdownReadinessGraceMs = EnvReader $ \src ->
+  case src.lookupConfigKey "SHUTDOWN_READINESS_GRACE_MS" of
+    Nothing -> Right 0
+    Just (kind, raw) ->
+      let trimmed = T.strip raw
+       in if T.null trimmed
+            then Right 0
+            else case readMaybe @Int (T.unpack trimmed) of
+              Just ms | ms >= 0 -> Right ms
+              _ ->
+                Left
+                  [ ConfigError
+                      { errKind = InvalidEnvValue
+                      , errKey = "SHUTDOWN_READINESS_GRACE_MS"
+                      , errSource = kind
+                      , errExpected = "non-negative integer milliseconds (>= 0)"
+                      , errMessage = "Invalid SHUTDOWN_READINESS_GRACE_MS: " <> T.pack (show trimmed)
+                      , errRedacted = False
+                      }
+                  ]
+
 decodeStarterConfig :: ExtensionRegistry -> ConfigSource -> Either [ConfigError] StarterConfig
 decodeStarterConfig exts src =
   let coreResult = runEnvReader src decodeCoreConfig
       effectiveMode = either (const Development) (.appEnv) coreResult
       restResult =
         runEnvReader src $
-          (\sup perPage stCfg viteCfg devRt expVer -> (sup, perPage, stCfg, viteCfg, devRt, expVer))
+          ( \sup perPage stCfg viteCfg devRt expVer graceMs -> (sup, perPage, stCfg, viteCfg, devRt, expVer, graceMs)
+          )
             <$> defText "SUPPORT_EMAIL" "support@example.test"
             <*> defPositiveInt "POSTS_PER_PAGE" 20
             <*> decodeStorageConfig
             <*> decodeStarterViteConfig effectiveMode
             <*> decodeDevRuntimeTemplates effectiveMode
             <*> decodeExplicitAssetVersion
+            <*> decodeShutdownReadinessGraceMs
       driverGuardErrs =
         let s3Guard =
               case restResult of
-                Right (_, _, stCfg, _, _, _)
+                Right (_, _, stCfg, _, _, _, _)
                   | stCfg.storageDriver == StorageDriverS3 && not compiledWithS3Driver ->
                       let srcKind = maybe SourceProcessEnv fst (src.lookupConfigKey "STORAGE_DRIVER")
                        in [ ConfigError
@@ -368,7 +393,7 @@ decodeStarterConfig exts src =
          in s3Guard <> smtpGuard
       appResult =
         case (coreResult, restResult) of
-          (Right coreCfg, Right (sup, perPage, stCfg, viteCfg, devRt, expVer))
+          (Right coreCfg, Right (sup, perPage, stCfg, viteCfg, devRt, expVer, graceMs))
             | null driverGuardErrs ->
                 Right
                   StarterConfig
@@ -379,6 +404,7 @@ decodeStarterConfig exts src =
                     , vite = viteCfg
                     , devRuntimeTemplates = devRt
                     , explicitAssetVersion = expVer
+                    , shutdownReadinessGraceMs = graceMs
                     }
             | otherwise -> Left driverGuardErrs
           (Left e1, Left e2) -> Left (e1 <> e2 <> driverGuardErrs)

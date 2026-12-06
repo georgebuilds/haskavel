@@ -1,0 +1,17 @@
+.git/
+dist-newstyle/
+dist-newstyle-drivers/
+**/node_modules/
+.notes/
+.quality-pass/
+spike/
+starter/storage/
+storage/
+starter/public/build/
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
+.env

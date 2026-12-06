@@ -31,7 +31,8 @@ import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (asks)
 import Crypto.Random (getRandomBytes)
-import Data.Aeson (ToJSON (..), Value, object, (.=))
+import Data.Aeson (ToJSON (..), Value (..), object, (.=))
+import Data.Aeson.KeyMap qualified as KM
 import Data.Bits (shiftL, (.|.))
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
@@ -90,6 +91,7 @@ import Haskavel.Mail (
 import Haskavel.Observability (
   SpanContext (..),
   SpanKind (SpanWorker),
+  parseTraceparent,
   runWithSpan,
  )
 import Haskavel.Services (
@@ -442,10 +444,18 @@ runWorkerLoop env reg opts = do
     whenSlot0 0 act = act
     whenSlot0 _ _ = pure ()
 
+extractPayloadTraceparent :: Value -> Maybe SpanContext
+extractPayloadTraceparent (Object obj) =
+  case KM.lookup "traceparent" obj of
+    Just (String tp) -> parseTraceparent tp
+    _ -> Nothing
+extractPayloadTraceparent _ = Nothing
+
 executeClaimedJob ::
   AppEnv -> Pool SqlBackend -> JobRegistry -> WorkerOptions -> ClaimedJob -> IO JobExecOutcome
 executeClaimedJob env pool (JobRegistry reg) opts claimed = do
-  let spanAttrs =
+  let mParentSpan = extractPayloadTraceparent claimed.cjPayload
+      spanAttrs =
         Map.fromList $
           [ ("attempt", toJSON claimed.cjAttempts)
           , ("jobId", toJSON claimed.cjId.unJobId)
@@ -454,7 +464,7 @@ executeClaimedJob env pool (JobRegistry reg) opts claimed = do
           , ("workerId", toJSON opts.woWorkerId)
           ]
             <> [("requestId", toJSON cid) | Just cid <- [claimed.cjCorrelationId]]
-  runWithSpan env.tracer SpanWorker ("job." <> claimed.cjJobType) Nothing spanAttrs $ \spanCtx -> do
+  runWithSpan env.tracer SpanWorker ("job." <> claimed.cjJobType) mParentSpan spanAttrs $ \spanCtx -> do
     logJobEvent env (Just spanCtx) LogInfo claimed opts "job.claimed" Map.empty
     case Map.lookup claimed.cjJobType reg of
       Nothing ->

@@ -12,6 +12,7 @@ import Application (
 import Config (StarterConfig (..), loadStarterConfig)
 import Control.Concurrent (threadDelay)
 import Control.Exception (throwIO)
+import Control.Monad (when)
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (object, withObject, (.:), (.:?), (.=))
 import Data.Aeson.Types (parseEither)
@@ -104,6 +105,7 @@ data TestSleepDrillPayload = TestSleepDrillPayload
   { tsdSleepMs :: !Int
   , tsdAttempt1SleepMs :: !(Maybe Int)
   , tsdReadyFile :: !(Maybe FilePath)
+  , tsdFailIfFile :: !(Maybe FilePath)
   }
 
 testSleepDrillJob :: JobDefinition TestSleepDrillPayload
@@ -117,6 +119,7 @@ testSleepDrillJob =
     , jobEncodePayload = \p ->
         object
           [ "attempt1SleepMs" .= p.tsdAttempt1SleepMs
+          , "failIfFile" .= p.tsdFailIfFile
           , "readyFile" .= p.tsdReadyFile
           , "sleepMs" .= p.tsdSleepMs
           ]
@@ -131,10 +134,14 @@ testSleepDrillJob =
                       <$> o .: "sleepMs"
                       <*> o .:? "attempt1SleepMs"
                       <*> o .:? "readyFile"
+                      <*> o .:? "failIfFile"
                 )
                 val
     , jobHandler = \ctx payload -> liftIO $ do
         for_ payload.tsdReadyFile $ \fp -> writeFile fp ("attempt:" <> show ctx.jobCtxAttempt)
+        for_ payload.tsdFailIfFile $ \fp -> do
+          shouldFail <- doesFileExist fp
+          when shouldFail (throwIO (JobTransientError ("Injected fault file present: " <> T.pack fp)))
         let waitMs =
               case (ctx.jobCtxAttempt, payload.tsdAttempt1SleepMs) of
                 (1, Just firstMs) -> firstMs

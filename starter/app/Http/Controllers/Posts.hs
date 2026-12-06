@@ -31,7 +31,7 @@ import Actions.Posts (
   actionErrorToAppHttpError,
   createPostAction,
   deletePostAction,
-  publishPostAction,
+  publishPostActionWithCorrelation,
   updatePostAction,
  )
 import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVarIO, stateTVar)
@@ -110,6 +110,7 @@ import Haskavel.Data (
   transaction,
  )
 import Haskavel.Inertia (BrowserAction, Page, page, redirectSeeOther)
+import Haskavel.Observability (SpanContext (..), formatTraceparent)
 import Haskavel.Services (Clock (..))
 import Haskavel.Storage.Upload (UploadPolicy (..), defaultAttachmentUploadPolicy)
 import Haskavel.Validation (
@@ -562,11 +563,17 @@ savePostPatchService postStore actor pid vp = do
                                         nextStored = sp {domainPost = updatedDom}
                                      in (Right (toPostDto updatedDom), Map.insert pid nextStored m)
 
-publishPostService :: PostStore -> Principal -> PostId -> AppM (Either ActionError PostDto)
-publishPostService postStore actor pid = do
+publishPostService ::
+  PostStore ->
+  Principal ->
+  PostId ->
+  Maybe Text ->
+  Maybe Text ->
+  AppM (Either ActionError PostDto)
+publishPostService postStore actor pid mCorrId mTraceparent = do
   mPool <- asks (.dbPool)
   case mPool of
-    Just _ -> publishPostAction actor pid
+    Just _ -> publishPostActionWithCorrelation actor pid mCorrId mTraceparent
     Nothing -> do
       clk <- asks (.clock)
       now <- liftIO clk.nowUtc
@@ -731,7 +738,9 @@ update postStore pid rawInput = do
 publish :: PostStore -> PostId -> EmptyBody -> WebM BrowserAction
 publish postStore pid _ = do
   principal <- requireVerifiedBrowser webLinks.auth.loginPage webLinks.auth.verifyNotice
-  res <- liftApp (publishPostService postStore principal pid)
+  reqCtx <- askRequestContext
+  let tp = formatTraceparent (SpanContext reqCtx.traceId reqCtx.spanId Nothing True)
+  res <- liftApp (publishPostService postStore principal pid (Just reqCtx.requestId) (Just tp))
   case res of
     Left (ActionDomainError EmptyBodyCannotPublish) -> do
       flashErrors (Map.singleton "body" "Post body cannot be empty when publishing.")
@@ -1360,7 +1369,8 @@ htmlPublish postStore viewRt pid = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookieHdrs redirPath)
     Right principal -> do
       cookieHdrs <- webCookieHeaders
-      res <- liftApp (publishPostService postStore principal pid)
+      let tp = formatTraceparent (SpanContext reqCtx.traceId reqCtx.spanId Nothing True)
+      res <- liftApp (publishPostService postStore principal pid (Just reqCtx.requestId) (Just tp))
       case res of
         Right _ -> do
           flashSuccess "Post published."
@@ -1426,7 +1436,9 @@ apiPatch postStore pid (ViaContract rawInput) = do
 apiPublish :: PostStore -> PostId -> WebM (ViaContract PostDto)
 apiPublish postStore pid = do
   principal <- requireAuthenticatedApi
-  res <- liftApp (publishPostService postStore principal pid)
+  reqCtx <- askRequestContext
+  let tp = formatTraceparent (SpanContext reqCtx.traceId reqCtx.spanId Nothing True)
+  res <- liftApp (publishPostService postStore principal pid (Just reqCtx.requestId) (Just tp))
   case res of
     Right dto -> pure (ViaContract dto)
     Left actErr -> liftIO (throwIO (actionErrorToAppHttpError actErr))
