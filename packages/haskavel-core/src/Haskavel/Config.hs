@@ -46,6 +46,9 @@ module Haskavel.Config (
   RateLimitDriverMode (..),
   RateLimitConfig (..),
   defaultRateLimitConfig,
+  ObservabilityConfig (..),
+  defaultObservabilityConfig,
+  slugifyServiceName,
   CoreConfig (..),
   ConfigFingerprint (..),
   defaultCoreConfig,
@@ -800,6 +803,36 @@ defaultRateLimitConfig mode =
     , webWindowSeconds = 60
     }
 
+data ObservabilityConfig = ObservabilityConfig
+  { obsServiceName :: !Text
+  , obsRequestLogs :: !Bool
+  , obsTracingEnabled :: !Bool
+  , obsReadinessTimeoutMs :: !Int
+  , obsExposeDebugErrors :: !Bool
+  }
+  deriving stock (Eq, Show)
+
+slugifyServiceName :: Text -> Text
+slugifyServiceName raw =
+  let lower = T.toLower (T.strip raw)
+      mapped =
+        T.map
+          (\c -> if isAsciiLower c || isDigit c || c == '.' || c == '_' || c == '-' then c else '-')
+          lower
+      collapsed = T.intercalate "-" (filter (not . T.null) (T.splitOn "-" mapped))
+      trimmed = T.take 64 (T.dropWhileEnd (== '-') (T.dropWhile (== '-') collapsed))
+   in if T.null trimmed then "haskavel" else trimmed
+
+defaultObservabilityConfig :: AppEnvMode -> Text -> ObservabilityConfig
+defaultObservabilityConfig mode appNameVal =
+  ObservabilityConfig
+    { obsServiceName = slugifyServiceName appNameVal
+    , obsRequestLogs = True
+    , obsTracingEnabled = True
+    , obsReadinessTimeoutMs = 1500
+    , obsExposeDebugErrors = mode /= Production
+    }
+
 data CoreConfig = CoreConfig
   { appEnv :: !AppEnvMode
   , appName :: !Text
@@ -820,6 +853,7 @@ data CoreConfig = CoreConfig
   , cache :: !CacheConfig
   , rateLimit :: !RateLimitConfig
   , allowLocalStateInProduction :: !Bool
+  , observability :: !ObservabilityConfig
   }
   deriving stock (Show)
 
@@ -877,6 +911,7 @@ defaultCoreConfig =
     , cache = defaultCacheConfig Development
     , rateLimit = defaultRateLimitConfig Development
     , allowLocalStateInProduction = False
+    , observability = defaultObservabilityConfig Development "Haskavel"
     }
 
 decodeCoreConfig :: EnvReader CoreConfig
@@ -913,6 +948,8 @@ decodeAppEnv src =
 decodeCoreFields :: AppEnvMode -> EnvReader CoreConfig
 decodeCoreFields mode = EnvReader $ \src ->
   let effectiveDialect = inferDialectForDefaults src
+      appNameRes = runEnvReader src (defText "APP_NAME" "Haskavel")
+      effectiveAppName = either (const "Haskavel") id appNameRes
       allowLocalRes = runEnvReader src (defBool "ALLOW_LOCAL_STATE_IN_PRODUCTION" False)
       effectiveAllowLocal = either (const False) id allowLocalRes
       buildCore
@@ -930,7 +967,8 @@ decodeCoreFields mode = EnvReader $ \src ->
         schedCfg
         cacheCfg
         rlCfg
-        allowLocalProd =
+        allowLocalProd
+        obsCfg =
           CoreConfig
             { appEnv = mode
             , appName = name
@@ -954,10 +992,11 @@ decodeCoreFields mode = EnvReader $ \src ->
             , cache = cacheCfg
             , rateLimit = rlCfg
             , allowLocalStateInProduction = allowLocalProd
+            , observability = obsCfg
             }
    in runEnvReader src $
         buildCore
-          <$> defText "APP_NAME" "Haskavel"
+          <$> EnvReader (const appNameRes)
           <*> decodeAppBaseUrl mode
           <*> decodeServerConfig mode
           <*> decodeDatabaseSettings mode
@@ -972,6 +1011,7 @@ decodeCoreFields mode = EnvReader $ \src ->
           <*> decodeCacheConfig mode effectiveAllowLocal
           <*> decodeRateLimitConfig mode effectiveAllowLocal
           <*> EnvReader (const allowLocalRes)
+          <*> decodeObservabilityConfig mode effectiveAppName
 
 inferDialectForDefaults :: ConfigSource -> DbDialect
 inferDialectForDefaults src =
@@ -2289,6 +2329,71 @@ decodeRateLimitDriver mode allowLocalInProd fallback = EnvReader $ \src ->
                 False
             )
 
+decodeObservabilityConfig :: AppEnvMode -> Text -> EnvReader ObservabilityConfig
+decodeObservabilityConfig mode appNameVal =
+  let d = defaultObservabilityConfig mode appNameVal
+   in ObservabilityConfig
+        <$> decodeObsServiceName d.obsServiceName
+        <*> defBool "OBS_REQUEST_LOGS" d.obsRequestLogs
+        <*> defBool "OBS_TRACING_ENABLED" d.obsTracingEnabled
+        <*> decodeBoundedInt "OBS_READINESS_TIMEOUT_MS" 100 30000 d.obsReadinessTimeoutMs
+        <*> decodeObsExposeDebugErrors mode d.obsExposeDebugErrors
+
+decodeObsServiceName :: Text -> EnvReader Text
+decodeObsServiceName fallback = EnvReader $ \src ->
+  case src.lookupConfigKey "OBS_SERVICE_NAME" of
+    Nothing -> Right fallback
+    Just (kind, raw)
+      | hasMailControlChar raw ->
+          Left
+            ( mkErr
+                InvalidEnvValue
+                "OBS_SERVICE_NAME"
+                kind
+                "non-blank ASCII [a-z0-9._-] (max 64 chars)"
+                "OBS_SERVICE_NAME must not contain control characters"
+                False
+            )
+      | otherwise ->
+          let trimmed = T.strip raw
+           in if T.null trimmed
+                || T.length trimmed > 64
+                || not (T.all isAllowedObsServiceChar trimmed)
+                then
+                  Left
+                    ( mkErr
+                        InvalidEnvValue
+                        "OBS_SERVICE_NAME"
+                        kind
+                        "non-blank ASCII [a-z0-9._-] (max 64 chars)"
+                        ("Invalid OBS_SERVICE_NAME: " <> T.pack (show trimmed))
+                        False
+                    )
+                else Right trimmed
+  where
+    isAllowedObsServiceChar c =
+      isAsciiLower c || isDigit c || c == '.' || c == '_' || c == '-'
+
+decodeObsExposeDebugErrors :: AppEnvMode -> Bool -> EnvReader Bool
+decodeObsExposeDebugErrors mode fallback = EnvReader $ \src ->
+  case src.lookupConfigKey "OBS_EXPOSE_DEBUG_ERRORS" of
+    Nothing -> Right fallback
+    Just (kind, raw) ->
+      case parseBoolField "OBS_EXPOSE_DEBUG_ERRORS" kind raw of
+        Left errs -> Left errs
+        Right True
+          | mode == Production ->
+              Left
+                ( mkErr
+                    UnsafeProductionDefault
+                    "OBS_EXPOSE_DEBUG_ERRORS"
+                    kind
+                    "false in Production"
+                    "OBS_EXPOSE_DEBUG_ERRORS=true is forbidden in Production so internal exceptions are never exposed"
+                    False
+                )
+        Right b -> Right b
+
 loadCoreConfig :: Maybe FilePath -> IO (Either [ConfigError] CoreConfig)
 loadCoreConfig mEnvPath = do
   srcResult <- loadConfigSource mEnvPath
@@ -2353,6 +2458,11 @@ computeConfigFingerprint cfg =
           , BS8.pack (show cfg.rateLimit.webMaxRequests)
           , BS8.pack (show cfg.rateLimit.webWindowSeconds)
           , BS8.pack (show cfg.allowLocalStateInProduction)
+          , TE.encodeUtf8 cfg.observability.obsServiceName
+          , BS8.pack (show cfg.observability.obsRequestLogs)
+          , BS8.pack (show cfg.observability.obsTracingEnabled)
+          , BS8.pack (show cfg.observability.obsReadinessTimeoutMs)
+          , BS8.pack (show cfg.observability.obsExposeDebugErrors)
           ]
    in ConfigFingerprint (convertToBase Base16 (hashWith SHA256 raw))
 
@@ -2440,5 +2550,10 @@ renderRedactedSummary cfg =
         <> "/"
         <> T.pack (show cfg.rateLimit.webWindowSeconds)
     , "  allowLocalProd:  " <> T.pack (show cfg.allowLocalStateInProduction)
+    , "  obsServiceName:  " <> cfg.observability.obsServiceName
+    , "  obsRequestLogs:  " <> T.pack (show cfg.observability.obsRequestLogs)
+    , "  obsTracing:      " <> T.pack (show cfg.observability.obsTracingEnabled)
+    , "  obsReadyTimeout: " <> T.pack (show cfg.observability.obsReadinessTimeoutMs) <> "ms"
+    , "  obsDebugErrors:  " <> T.pack (show cfg.observability.obsExposeDebugErrors)
     , "  logLevel:        " <> T.pack (show cfg.logLevel)
     ]

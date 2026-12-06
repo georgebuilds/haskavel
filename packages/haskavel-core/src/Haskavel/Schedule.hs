@@ -80,7 +80,18 @@ import Haskavel.Core.Lifecycle (
   waitForShutdownOrDelay,
  )
 import Haskavel.Data.Tx.Internal (TxBackendHandle (..), resolveTxBackendHandle)
-import Haskavel.Services (Clock (..), LogLevel (..), logWithClock)
+import Haskavel.Observability (
+  SpanContext (..),
+  SpanKind (SpanScheduler),
+  runWithSpan,
+ )
+import Haskavel.Services (
+  Clock (..),
+  LogCorrelation (..),
+  LogLevel (..),
+  logWithClock,
+  logWithCorrelation,
+ )
 import System.Posix.Process (getProcessID)
 import System.Posix.Unistd (SystemID (..), getSystemID)
 import Text.Read (readMaybe)
@@ -602,7 +613,7 @@ runTaskDistributed env pool workerNode now scheduledFor task = do
         schedulerOverlapLockClassId
         (Right task.taskName)
         ( do
-            logTaskEvent env LogInfo ctx "scheduler.task.skipped_overlap" Map.empty
+            logTaskEvent env Nothing LogInfo ctx "scheduler.task.skipped_overlap" Map.empty
             pure
               ScheduleRunOutcome
                 { outcomeTaskName = task.taskName
@@ -680,7 +691,7 @@ claimAndExecutePg env conn task ctx initialStatus checkActiveOnConflict leaseSec
             case status of
               RunSkippedOverlap -> "scheduler.task.skipped_overlap"
               _ -> "scheduler.task.skipped_already_ran"
-      logTaskEvent env LogInfo ctx evName Map.empty
+      logTaskEvent env Nothing LogInfo ctx evName Map.empty
       pure
         ScheduleRunOutcome
           { outcomeTaskName = ctx.schedTaskName
@@ -746,63 +757,80 @@ updateRunStatusPg conn runId status finishedAt durationMs = do
 executeTaskAction ::
   AppEnv -> ScheduledTask -> ScheduledTaskContext -> NominalDiffTime -> IO (ScheduleRunStatus, Int64)
 executeTaskAction env task ctx leaseSecs = do
-  logTaskEvent env LogInfo ctx "scheduler.task.started" Map.empty
-  t0 <- env.clock.monotonicNsec
-  res <-
-    try @SomeException
-      (raceWithDeadline leaseSecs (runAppM env (task.taskAction ctx)))
-  t1 <- env.clock.monotonicNsec
-  let durationMs :: Int64
-      durationMs =
-        if t1 >= t0
-          then fromIntegral ((t1 - t0) `div` 1_000_000)
-          else 0
-  case res of
-    Right (Just ()) -> do
-      logTaskEvent
-        env
-        LogInfo
-        ctx
-        "scheduler.task.succeeded"
-        (Map.singleton "durationMs" (toJSON durationMs))
-      pure (RunSucceeded, durationMs)
-    Right Nothing -> do
-      logTaskEvent
-        env
-        LogWarn
-        ctx
-        "scheduler.task.timed_out"
-        (Map.singleton "durationMs" (toJSON durationMs))
-      pure (RunTimedOut, durationMs)
-    Left ex
-      | isAsyncException ex -> throwIO ex
-      | otherwise -> do
-          let errTxt = T.pack (show ex)
-          logTaskEvent
-            env
-            LogError
-            ctx
-            "scheduler.task.failed"
-            ( Map.fromList
-                [ ("durationMs", toJSON durationMs)
-                , ("error", toJSON errTxt)
-                ]
-            )
-          pure (RunFailed errTxt, durationMs)
+  let spanAttrs =
+        Map.fromList
+          [ ("requestId", toJSON ctx.schedCorrelationId)
+          , ("scheduledFor", toJSON ctx.schedScheduledFor)
+          , ("taskName", toJSON ctx.schedTaskName)
+          , ("workerNode", toJSON ctx.schedWorkerNode)
+          ]
+  runWithSpan env.tracer SpanScheduler ("schedule." <> task.taskName) Nothing spanAttrs $ \spanCtx -> do
+    logTaskEvent env (Just spanCtx) LogInfo ctx "scheduler.task.started" Map.empty
+    t0 <- env.clock.monotonicNsec
+    res <-
+      try @SomeException
+        (raceWithDeadline leaseSecs (runAppM env (task.taskAction ctx)))
+    t1 <- env.clock.monotonicNsec
+    let durationMs :: Int64
+        durationMs =
+          if t1 >= t0
+            then fromIntegral ((t1 - t0) `div` 1_000_000)
+            else 0
+    case res of
+      Right (Just ()) -> do
+        logTaskEvent
+          env
+          (Just spanCtx)
+          LogInfo
+          ctx
+          "scheduler.task.succeeded"
+          (Map.singleton "durationMs" (toJSON durationMs))
+        pure (RunSucceeded, durationMs)
+      Right Nothing -> do
+        logTaskEvent
+          env
+          (Just spanCtx)
+          LogWarn
+          ctx
+          "scheduler.task.timed_out"
+          (Map.singleton "durationMs" (toJSON durationMs))
+        pure (RunTimedOut, durationMs)
+      Left ex
+        | isAsyncException ex -> throwIO ex
+        | otherwise -> do
+            let errTxt = T.pack (show ex)
+            logTaskEvent
+              env
+              (Just spanCtx)
+              LogError
+              ctx
+              "scheduler.task.failed"
+              ( Map.fromList
+                  [ ("durationMs", toJSON durationMs)
+                  , ("error", toJSON errTxt)
+                  ]
+              )
+            pure (RunFailed errTxt, durationMs)
 
 logTaskEvent ::
   AppEnv ->
+  Maybe SpanContext ->
   LogLevel ->
   ScheduledTaskContext ->
   Text ->
   Map.Map Text Value ->
   IO ()
-logTaskEvent env level ctx eventName extraFields =
-  logWithClock
+logTaskEvent env mSpanCtx level ctx eventName extraFields =
+  logWithCorrelation
     env.clock
     env.logger
     level
-    (Just ctx.schedCorrelationId)
+    LogCorrelation
+      { corrRequestId = Just ctx.schedCorrelationId
+      , corrJobId = Nothing
+      , corrTraceId = fmap (.traceId) mSpanCtx
+      , corrSpanId = fmap (.spanId) mSpanCtx
+      }
     eventName
     ( Map.union
         extraFields

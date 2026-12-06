@@ -66,6 +66,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Queues and background jobs', link: '/guide/queues-and-jobs' },
     { text: 'Scheduling, cache, and rate limits', link: '/guide/scheduling-cache-and-rate-limits' },
     { text: 'Production drivers (S3 & SMTP)', link: '/guide/production-drivers' },
+    { text: 'Observability and health probes', link: '/guide/observability-and-health' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Stage 0 spike walkthrough', link: '/guide/stage-0-walkthrough' },

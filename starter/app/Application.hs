@@ -11,6 +11,8 @@ module Application (
   starterJobRegistry,
   starterRateLimitRules,
   starterAppMounts,
+  healthRoutesMeta,
+  starterErrorPageRenderer,
   uploadAttachmentBodyOverride,
   starterBodyLimitOverrides,
   starterPrincipalLoader,
@@ -79,6 +81,7 @@ import Haskavel.Config (
   CoreConfig (..),
   MailConfig (..),
   MailDriverMode (..),
+  ObservabilityConfig (..),
   RateLimitConfig,
   ServerConfig (..),
   computeConfigFingerprint,
@@ -118,6 +121,14 @@ import Haskavel.Extension (
 import Haskavel.Inertia (InertiaRuntime (..), hXInertia, isInertiaRequest, renderInertiaError)
 import Haskavel.Jobs (JobRegistry, emptyJobRegistry, registerJob, registerMailSendJob)
 import Haskavel.Mail (devMailPreviewMount, mailerFromConfig)
+import Haskavel.Observability (
+  ErrorPageRenderer (..),
+  ErrorReferenceId (..),
+  RequestObservabilityRuntime (..),
+  healthzResponse,
+  readyzWaiApp,
+  withRequestObservabilityMiddleware,
+ )
 import Haskavel.RateLimit (
   RateLimitRule,
   defaultApiRateLimitRule,
@@ -131,7 +142,15 @@ import Haskavel.Routing (
   mountWai,
   validateMountedPrefixes,
  )
-import Haskavel.Services (Logger, Mailer, Storage, localDiskStorage, logInfo, systemClock)
+import Haskavel.Services (
+  Clock (..),
+  Logger,
+  Mailer,
+  Storage,
+  localDiskStorage,
+  logInfo,
+  systemClock,
+ )
 import Haskavel.Storage.Upload (UploadPolicy (..))
 import Haskavel.Views (
   ViteConfig (..),
@@ -337,6 +356,7 @@ starterBodyLimitOverrides maxReqBytes = [mkUploadAttachmentBodyOverride maxReqBy
 
 type RootApi =
   (Access 'PublicAccess :> "healthz" :> Get '[JSON] Value)
+    :<|> (Access 'PublicAccess :> "readyz" :> Get '[JSON] Value)
     :<|> (Access 'PublicAccess :> "api" :> "health" :> Get '[JSON] Value)
     :<|> NamedRoutes WebRoutes
     :<|> NamedRoutes ApiRoutes
@@ -344,6 +364,7 @@ type RootApi =
 healthRoutesMeta :: [RouteMeta]
 healthRoutesMeta =
   [ RouteMeta "GET" [Left "healthz"] [] ["healthz"] "api:json" "public" Nothing Nothing Nothing
+  , RouteMeta "GET" [Left "readyz"] [] ["readyz"] "api:json" "public" Nothing Nothing Nothing
   , RouteMeta
       "GET"
       [Left "api", Left "health"]
@@ -355,6 +376,23 @@ healthRoutesMeta =
       Nothing
       Nothing
   ]
+
+starterErrorPageRenderer :: StarterViewRuntime -> ErrorPageRenderer
+starterErrorPageRenderer viewRt =
+  ErrorPageRenderer
+    { renderHtml500 = \errRef _reqId mDebug ->
+        renderHtml $
+          renderStatusErrorPage
+            StatusErrorViewModel
+              { statusCodeNum = 500
+              , heading = "500 Internal Server Error"
+              , message = "An unexpected error occurred while processing your request."
+              , errorReference = Just errRef.unErrorReferenceId
+              , debugDetail = mDebug
+              , viteConfig = viewRt.viteConfig
+              , viteManifest = viewRt.viteManifest
+              }
+    }
 
 buildStarterAppEnv :: AppResources -> IO AppEnv
 buildStarterAppEnv = buildStarterAppEnvWithStorage defaultStorageConfig
@@ -376,6 +414,8 @@ buildStarterAppEnvWithStorage storageCfg resources = do
       , loginThrottle = resources.loginThrottle
       , cache = resources.cache
       , rateLimiter = resources.rateLimiter
+      , tracer = resources.tracer
+      , metrics = resources.metrics
       , principalLoader = starterPrincipalLoader resources.dbPool
       , shutdown = resources.shutdown
       , assetVersion = resources.assetVersion
@@ -447,6 +487,8 @@ buildStarterAppEnvWithSource scope src storageCfg resources = do
       , loginThrottle = resources.loginThrottle
       , cache = resources.cache
       , rateLimiter = resources.rateLimiter
+      , tracer = resources.tracer
+      , metrics = resources.metrics
       , principalLoader = starterPrincipalLoader resources.dbPool
       , shutdown = resources.shutdown
       , assetVersion = resources.assetVersion
@@ -473,6 +515,8 @@ acquireStarterAppEnvWithSource scope src cfg = do
           , loginThrottle = resources.loginThrottle
           , cache = resources.cache
           , rateLimiter = resources.rateLimiter
+          , tracer = resources.tracer
+          , metrics = resources.metrics
           , logger = resources.logger
           , shutdown = resources.shutdown
           , assetVersion = resolvedAssetVer
@@ -679,6 +723,8 @@ renderAccessPolicyError viewRt runtime reqCtx secureFlag _servReq _levelVal poli
                               { statusCodeNum = 403
                               , heading = "403 Forbidden"
                               , message = publicReason
+                              , errorReference = Nothing
+                              , debugDetail = Nothing
                               , viteConfig = viewRt.viteConfig
                               , viteManifest = viewRt.viteManifest
                               }
@@ -739,8 +785,24 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
       Left err -> ioError (userError (T.unpack err))
       Right list -> pure list
   postStore <- PostsController.newStarterPostStore
+  startedMonoNsec <- env.clock.monotonicNsec
   let healthzHandler :: Handler Value
-      healthzHandler = pure (object ["status" .= ("ok" :: Text), "app" .= env.config.appName])
+      healthzHandler =
+        pure
+          ( object
+              [ "service" .= env.config.observability.obsServiceName
+              , "status" .= ("ok" :: Text)
+              , "uptimeSeconds" .= (0 :: Double)
+              ]
+          )
+      readyzHandler :: Handler Value
+      readyzHandler =
+        pure
+          ( object
+              [ "service" .= env.config.observability.obsServiceName
+              , "status" .= ("ready" :: Text)
+              ]
+          )
       apiHealthHandler :: Handler Value
       apiHealthHandler = pure (object ["status" .= ("ok" :: Text)])
       renderShell pageVal mComp =
@@ -804,16 +866,21 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
       primaryServantApp :: Wai.Application
       primaryServantApp req respond
         | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
-            && Wai.pathInfo req == ["healthz"] =
-            let body =
-                  if Wai.requestMethod req == methodHead
-                    then LBS.empty
-                    else encode (object ["status" .= ("ok" :: Text), "app" .= env.config.appName])
-             in respond $
-                  Wai.responseLBS
-                    status200
-                    [(hContentType, "application/json; charset=utf-8")]
-                    body
+            && Wai.pathInfo req == ["healthz"] = do
+            nowMono <- env.clock.monotonicNsec
+            let uptimeSecs :: Double
+                uptimeSecs =
+                  if nowMono >= startedMonoNsec
+                    then fromIntegral (nowMono - startedMonoNsec) / 1_000_000_000.0
+                    else 0.0
+                fullResp = healthzResponse env.config.observability.obsServiceName uptimeSecs
+            if Wai.requestMethod req == methodHead
+              then
+                respond (Wai.responseLBS (Wai.responseStatus fullResp) (Wai.responseHeaders fullResp) LBS.empty)
+              else respond fullResp
+        | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
+            && Wai.pathInfo req == ["readyz"] =
+            readyzWaiApp env.config.observability env.clock env.shutdown env.dbPool req respond
         | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
             && Wai.pathInfo req == ["api", "health"] =
             let body =
@@ -850,12 +917,13 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
                     ctxProxy
                     (hoistWebMToHandler env reqCtx)
                     (apiRoutesServer postStore)
-                rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
+                rootServer = healthzHandler :<|> readyzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
                 isBrowserFallbackPath =
                   case Wai.pathInfo req of
                     ("api" : _) -> False
                     ("html" : _) -> False
                     ["healthz"] -> False
+                    ["readyz"] -> False
                     _ -> True
                 alreadyRenderedForBrowser respHdrs =
                   lookup hXInertia respHdrs == Just "true"
@@ -890,8 +958,20 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
           }
       rlKeyFn = principalOrIpRateLimitKey env.config env.sessionStore parsedCidrs
       rlRules = starterRateLimitRules env.config.rateLimit rlKeyFn
+      obsRuntime =
+        RequestObservabilityRuntime
+          { obsAppEnv = env.config.appEnv
+          , obsConfig = env.config.observability
+          , obsClock = env.clock
+          , obsLogger = env.logger
+          , obsTracer = env.tracer
+          , obsMetrics = env.metrics
+          , obsSecretAudit = baseAuditCfg
+          , obsErrorRenderer = starterErrorPageRenderer viewRt
+          }
   pure
-    $ withRateLimitMiddleware env.rateLimiter env.clock env.logger rlRules
+    $ withRequestObservabilityMiddleware obsRuntime
+      . withRateLimitMiddleware env.rateLimiter env.clock env.logger rlRules
       . withBrowserSecurityDefaults secCfg
       . withRequestTimeout env.config.server.requestTimeout env.logger
     $ mountSubApp allMounts primaryServantApp

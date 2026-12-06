@@ -30,6 +30,7 @@ import Feature.InertiaStarterSpec qualified
 import Feature.MailSpec qualified
 import Feature.ManualOverrideSpec qualified
 import Feature.MigrationRunnerSpec qualified
+import Feature.ObservabilitySpec qualified
 import Feature.QualityRegressionSpec qualified
 import Feature.QueueWorkerSpec qualified
 import Feature.RoutingAndMountSpec qualified
@@ -183,4 +184,5 @@ main = hspec $ do
   Feature.QueueWorkerSpec.spec
   Feature.ScheduleCacheRateLimitSpec.spec
   Feature.DriverWiringSpec.spec
+  Feature.ObservabilitySpec.spec
   Properties.ContractPropertySpec.spec

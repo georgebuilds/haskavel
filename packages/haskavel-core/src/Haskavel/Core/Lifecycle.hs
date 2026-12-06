@@ -8,6 +8,7 @@ module Haskavel.Core.Lifecycle (
   ShutdownHandle,
   DrainResult (..),
   newShutdownHandle,
+  markDraining,
   requestShutdown,
   isShuttingDown,
   waitForShutdown,
@@ -15,6 +16,8 @@ module Haskavel.Core.Lifecycle (
   currentInFlightCount,
   spawnScopedTask,
   drainInFlight,
+  isHealthProbeRequest,
+  trackInFlightMiddlewareWithBypass,
   trackInFlightMiddleware,
   withRequestTimeout,
   BodyTooLargeException (..),
@@ -78,6 +81,8 @@ import Network.HTTP.Types (
   hAccept,
   hContentLength,
   hContentType,
+  methodGet,
+  methodHead,
   status413,
   status503,
   status504,
@@ -375,6 +380,13 @@ newShutdownHandle =
     <*> newTVarIO []
     <*> newTVarIO Nothing
 
+{- | Marks ShutdownHandle as draining without closing the Warp listening socket yet.
+Useful for Kubernetes preStop readiness-flip windows and deterministic WAI/live-socket tests
+before requestShutdown closes the listener and begins final in-flight drain.
+-}
+markDraining :: ShutdownHandle -> IO ()
+markDraining handle = atomically (writeTVar handle.shutdownRequestedVar True)
+
 requestShutdown :: ShutdownHandle -> IO ()
 requestShutdown handle = do
   mClose <- atomically $ do
@@ -444,27 +456,45 @@ drainInFlight timeout handle = do
           then pure (DrainTimedOut inFlight)
           else retry
 
+-- | Matches GET or HEAD requests to /healthz or /readyz.
+isHealthProbeRequest :: Wai.Request -> Bool
+isHealthProbeRequest req =
+  (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
+    && (Wai.pathInfo req == ["healthz"] || Wai.pathInfo req == ["readyz"])
+
+shutdown503Response :: Wai.Response
+shutdown503Response =
+  Wai.responseLBS
+    status503
+    [ (hContentType, "application/json; charset=utf-8")
+    , ("Connection", "close")
+    ]
+    (encode (object ["error" .= ("Server is shutting down" :: Text)]))
+
+{- | Like trackInFlightMiddleware, except requests matching shouldBypass:
+  1. Are allowed through even after shutdownRequestedVar == True (so /healthz returns 200
+     and /readyz returns structured 503 draining on keep-alive or pre-close connections).
+  2. Do not increment inFlightVar (so continuous health probes never stall drainInFlight).
+-}
+trackInFlightMiddlewareWithBypass :: (Wai.Request -> Bool) -> ShutdownHandle -> Wai.Middleware
+trackInFlightMiddlewareWithBypass shouldBypass handle app req respond
+  | shouldBypass req = app req respond
+  | otherwise = do
+      acquired <- atomically $ do
+        shuttingDown <- readTVar handle.shutdownRequestedVar
+        if shuttingDown
+          then pure False
+          else do
+            modifyTVar' handle.inFlightVar (+ 1)
+            pure True
+      if not acquired
+        then respond shutdown503Response
+        else
+          app req respond
+            `finally` atomically (modifyTVar' handle.inFlightVar (\n -> max 0 (n - 1)))
+
 trackInFlightMiddleware :: ShutdownHandle -> Wai.Middleware
-trackInFlightMiddleware handle app req respond = do
-  acquired <- atomically $ do
-    shuttingDown <- readTVar handle.shutdownRequestedVar
-    if shuttingDown
-      then pure False
-      else do
-        modifyTVar' handle.inFlightVar (+ 1)
-        pure True
-  if not acquired
-    then
-      respond $
-        Wai.responseLBS
-          status503
-          [ (hContentType, "application/json; charset=utf-8")
-          , ("Connection", "close")
-          ]
-          (encode (object ["error" .= ("Server is shutting down" :: Text)]))
-    else
-      app req respond
-        `finally` atomically (modifyTVar' handle.inFlightVar (\n -> max 0 (n - 1)))
+trackInFlightMiddleware = trackInFlightMiddlewareWithBypass (const False)
 
 installShutdownHandlers :: ShutdownHandle -> Logger -> IO ()
 installShutdownHandlers handle logger = do
@@ -497,7 +527,7 @@ runServerWithGracefulShutdown cfg handle logger app = do
               writeTVar handle.closeSocketVar (Just closeSocket)
               pure False
         if already then closeSocket else pure ()
-  Warp.runSettings settings (trackInFlightMiddleware handle app) `finally` do
+  Warp.runSettings settings (trackInFlightMiddlewareWithBypass isHealthProbeRequest handle app) `finally` do
     drainRes <- drainInFlight cfg.gracefulShutdownTimeout handle
     cancelScopedTasks handle
     case drainRes of

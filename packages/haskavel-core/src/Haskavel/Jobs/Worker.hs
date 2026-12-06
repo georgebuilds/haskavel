@@ -87,12 +87,19 @@ import Haskavel.Mail (
   mailPayloadVersionV1,
   mailQueueName,
  )
+import Haskavel.Observability (
+  SpanContext (..),
+  SpanKind (SpanWorker),
+  runWithSpan,
+ )
 import Haskavel.Services (
   Clock (..),
+  LogCorrelation (..),
   LogLevel (..),
   MailMessage (..),
   Mailer (..),
   logWithClock,
+  logWithCorrelation,
  )
 import System.Posix.Process (getProcessID)
 import System.Posix.Unistd (SystemID (..), getSystemID)
@@ -438,82 +445,99 @@ runWorkerLoop env reg opts = do
 executeClaimedJob ::
   AppEnv -> Pool SqlBackend -> JobRegistry -> WorkerOptions -> ClaimedJob -> IO JobExecOutcome
 executeClaimedJob env pool (JobRegistry reg) opts claimed = do
-  logJobEvent env LogInfo claimed opts "job.claimed" Map.empty
-  case Map.lookup claimed.cjJobType reg of
-    Nothing ->
-      handleJobFailure env pool opts claimed (JobHandlerNotRegistered claimed.cjJobType)
-    Just (RegisteredJob def) ->
-      case def.jobDecodePayload claimed.cjPayloadVersion claimed.cjPayload of
-        Left decodeErr ->
-          handleJobFailure env pool opts claimed decodeErr
-        Right payload -> do
-          now <- env.clock.nowUtc
-          let effectiveTimeout :: NominalDiffTime
-              effectiveTimeout = fromIntegral (max 1 claimed.cjTimeoutSeconds)
-              ctx =
-                JobContext
-                  { jobCtxId = claimed.cjId
-                  , jobCtxQueue = claimed.cjQueueName
-                  , jobCtxType = claimed.cjJobType
-                  , jobCtxPayloadVersion = claimed.cjPayloadVersion
-                  , jobCtxAttempt = claimed.cjAttempts
-                  , jobCtxMaxAttempts = claimed.cjMaxAttempts
-                  , jobCtxCorrelationId = claimed.cjCorrelationId
-                  , jobCtxTraceId = Nothing
-                  , jobCtxDeadline = addUTCTime effectiveTimeout now
-                  }
-              heartbeatLoop :: IO ()
-              heartbeatLoop = do
-                delayNominalDiffTime opts.woHeartbeatSeconds
-                renewRes <-
-                  try @SomeException
-                    (renewJobLeasePg pool claimed.cjId opts.woWorkerId opts.woLeaseSeconds)
-                case renewRes of
-                  Left ex
-                    | isAsyncException ex -> throwIO ex
-                    | otherwise -> do
-                        logJobEvent
-                          env
-                          LogWarn
-                          claimed
-                          opts
-                          "job.heartbeat_error"
-                          (Map.singleton "error" (toJSON (T.pack (show ex))))
-                        heartbeatLoop
-                  Right True -> heartbeatLoop
-                  Right False ->
-                    logJobEvent env LogWarn claimed opts "job.lease_lost" Map.empty
+  let spanAttrs =
+        Map.fromList $
+          [ ("attempt", toJSON claimed.cjAttempts)
+          , ("jobId", toJSON claimed.cjId.unJobId)
+          , ("jobType", toJSON claimed.cjJobType)
+          , ("queue", toJSON claimed.cjQueueName)
+          , ("workerId", toJSON opts.woWorkerId)
+          ]
+            <> [("requestId", toJSON cid) | Just cid <- [claimed.cjCorrelationId]]
+  runWithSpan env.tracer SpanWorker ("job." <> claimed.cjJobType) Nothing spanAttrs $ \spanCtx -> do
+    logJobEvent env (Just spanCtx) LogInfo claimed opts "job.claimed" Map.empty
+    case Map.lookup claimed.cjJobType reg of
+      Nothing ->
+        handleJobFailure env (Just spanCtx) pool opts claimed (JobHandlerNotRegistered claimed.cjJobType)
+      Just (RegisteredJob def) ->
+        case def.jobDecodePayload claimed.cjPayloadVersion claimed.cjPayload of
+          Left decodeErr ->
+            handleJobFailure env (Just spanCtx) pool opts claimed decodeErr
+          Right payload -> do
+            now <- env.clock.nowUtc
+            let effectiveTimeout :: NominalDiffTime
+                effectiveTimeout = fromIntegral (max 1 claimed.cjTimeoutSeconds)
+                ctx =
+                  JobContext
+                    { jobCtxId = claimed.cjId
+                    , jobCtxQueue = claimed.cjQueueName
+                    , jobCtxType = claimed.cjJobType
+                    , jobCtxPayloadVersion = claimed.cjPayloadVersion
+                    , jobCtxAttempt = claimed.cjAttempts
+                    , jobCtxMaxAttempts = claimed.cjMaxAttempts
+                    , jobCtxCorrelationId = claimed.cjCorrelationId
+                    , jobCtxTraceId = Just spanCtx.traceId
+                    , jobCtxDeadline = addUTCTime effectiveTimeout now
+                    }
+                heartbeatLoop :: IO ()
+                heartbeatLoop = do
+                  delayNominalDiffTime opts.woHeartbeatSeconds
+                  renewRes <-
+                    try @SomeException
+                      (renewJobLeasePg pool claimed.cjId opts.woWorkerId opts.woLeaseSeconds)
+                  case renewRes of
+                    Left ex
+                      | isAsyncException ex -> throwIO ex
+                      | otherwise -> do
+                          logJobEvent
+                            env
+                            (Just spanCtx)
+                            LogWarn
+                            claimed
+                            opts
+                            "job.heartbeat_error"
+                            (Map.singleton "error" (toJSON (T.pack (show ex))))
+                          heartbeatLoop
+                    Right True -> heartbeatLoop
+                    Right False ->
+                      logJobEvent env (Just spanCtx) LogWarn claimed opts "job.lease_lost" Map.empty
 
-              runHandlerGuarded :: IO (Either JobError ())
-              runHandlerGuarded = do
-                outcome <-
-                  try @SomeException
-                    (raceWithDeadline effectiveTimeout (runAppM env (def.jobHandler ctx payload)))
-                case outcome of
-                  Right (Just ()) -> pure (Right ())
-                  Right Nothing -> pure (Left (JobTimedOut effectiveTimeout))
-                  Left ex
-                    | isAsyncException ex -> throwIO ex
-                    | Just (je :: JobError) <- fromException ex -> pure (Left je)
-                    | otherwise -> pure (Left (JobTransientError (T.pack (show ex))))
-          raceRes <- race heartbeatLoop runHandlerGuarded
-          case raceRes of
-            Left () -> pure OutcomeLeaseLost
-            Right (Right ()) -> do
-              completed <- completeJobPg pool claimed.cjId opts.woWorkerId
-              if completed
-                then do
-                  logJobEvent env LogInfo claimed opts "job.completed" Map.empty
-                  pure OutcomeSucceeded
-                else do
-                  logJobEvent env LogWarn claimed opts "job.lease_lost" Map.empty
-                  pure OutcomeLeaseLost
-            Right (Left jobErr) ->
-              handleJobFailure env pool opts claimed jobErr
+                runHandlerGuarded :: IO (Either JobError ())
+                runHandlerGuarded = do
+                  outcome <-
+                    try @SomeException
+                      (raceWithDeadline effectiveTimeout (runAppM env (def.jobHandler ctx payload)))
+                  case outcome of
+                    Right (Just ()) -> pure (Right ())
+                    Right Nothing -> pure (Left (JobTimedOut effectiveTimeout))
+                    Left ex
+                      | isAsyncException ex -> throwIO ex
+                      | Just (je :: JobError) <- fromException ex -> pure (Left je)
+                      | otherwise -> pure (Left (JobTransientError (T.pack (show ex))))
+            raceRes <- race heartbeatLoop runHandlerGuarded
+            case raceRes of
+              Left () -> pure OutcomeLeaseLost
+              Right (Right ()) -> do
+                completed <- completeJobPg pool claimed.cjId opts.woWorkerId
+                if completed
+                  then do
+                    logJobEvent env (Just spanCtx) LogInfo claimed opts "job.completed" Map.empty
+                    pure OutcomeSucceeded
+                  else do
+                    logJobEvent env (Just spanCtx) LogWarn claimed opts "job.lease_lost" Map.empty
+                    pure OutcomeLeaseLost
+              Right (Left jobErr) ->
+                handleJobFailure env (Just spanCtx) pool opts claimed jobErr
 
 handleJobFailure ::
-  AppEnv -> Pool SqlBackend -> WorkerOptions -> ClaimedJob -> JobError -> IO JobExecOutcome
-handleJobFailure env pool opts claimed err = do
+  AppEnv ->
+  Maybe SpanContext ->
+  Pool SqlBackend ->
+  WorkerOptions ->
+  ClaimedJob ->
+  JobError ->
+  IO JobExecOutcome
+handleJobFailure env mSpanCtx pool opts claimed err = do
   now <- env.clock.nowUtc
   let (errKind, errMsg) = describeJobError err
       failureRec =
@@ -534,6 +558,7 @@ handleJobFailure env pool opts claimed err = do
         then do
           logJobEvent
             env
+            mSpanCtx
             LogWarn
             claimed
             opts
@@ -546,7 +571,7 @@ handleJobFailure env pool opts claimed err = do
             )
           pure OutcomeRetried
         else do
-          logJobEvent env LogWarn claimed opts "job.lease_lost" Map.empty
+          logJobEvent env mSpanCtx LogWarn claimed opts "job.lease_lost" Map.empty
           pure OutcomeLeaseLost
     else do
       updated <- markJobFailedPg pool claimed.cjId opts.woWorkerId failureRec
@@ -554,6 +579,7 @@ handleJobFailure env pool opts claimed err = do
         then do
           logJobEvent
             env
+            mSpanCtx
             LogError
             claimed
             opts
@@ -565,7 +591,7 @@ handleJobFailure env pool opts claimed err = do
             )
           pure OutcomeFailed
         else do
-          logJobEvent env LogWarn claimed opts "job.lease_lost" Map.empty
+          logJobEvent env mSpanCtx LogWarn claimed opts "job.lease_lost" Map.empty
           pure OutcomeLeaseLost
 
 describeJobError :: JobError -> (Text, Text)
@@ -594,13 +620,25 @@ describeJobError err = case err of
   JobStoreError msg -> ("store_error", msg)
 
 logJobEvent ::
-  AppEnv -> LogLevel -> ClaimedJob -> WorkerOptions -> Text -> Map Text Value -> IO ()
-logJobEvent env level claimed opts eventName extraFields =
-  logWithClock
+  AppEnv ->
+  Maybe SpanContext ->
+  LogLevel ->
+  ClaimedJob ->
+  WorkerOptions ->
+  Text ->
+  Map Text Value ->
+  IO ()
+logJobEvent env mSpanCtx level claimed opts eventName extraFields =
+  logWithCorrelation
     env.clock
     env.logger
     level
-    claimed.cjCorrelationId
+    LogCorrelation
+      { corrRequestId = claimed.cjCorrelationId
+      , corrJobId = Just claimed.cjId.unJobId
+      , corrTraceId = fmap (.traceId) mSpanCtx
+      , corrSpanId = fmap (.spanId) mSpanCtx
+      }
     eventName
     ( Map.union
         extraFields

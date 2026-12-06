@@ -21,8 +21,10 @@ Haskavel separates **expected** failures, which are values your code returns or 
 | `419 Page Expired` | `PageExpiredError`, or a browser/API mutation with a missing or wrong CSRF token | `Errors/Status` (`X-Inertia: true` + `Vary: X-Inertia, Accept`) on Inertia requests, `{"error": "CSRF token mismatch."}` JSON on `/api/*`, or a `419 Page Expired` HTML document on `/html/*` |
 | `422 Unprocessable Entity` | `ValidationError fields` or `FieldValidationError fe` | `{"errors": {"field": "message"}}` (plus `"fieldErrors"` for `FieldValidationError`) |
 | `422 Unprocessable Entity` | A `BrowserForm` body that does not match its contract | `Errors/Status` with `X-Inertia: true` on Inertia requests, or `{"error": "<decoder message>"}` for non-Inertia clients |
-| `429 Too Many Requests` | `TooManyRequestsError retryAfter msg` | `{"error": msg, "retryAfterSeconds": N}` with `Retry-After` header |
-| `503 Service Unavailable` | A request that arrives after shutdown begins | `{"error": "Server is shutting down"}`, with `Connection: close` |
+| `429 Too Many Requests` | `TooManyRequestsError retryAfter msg` or `withRateLimitMiddleware` | `{"error": msg, "retryAfterSeconds": N}` with `Retry-After` header |
+| `500 Internal Server Error` | Unhandled synchronous exception caught by `withRequestObservabilityMiddleware` | Redacted HTML (`StatusErrorViewModel`), Inertia JSON (`Vary: X-Inertia, Accept`), or API JSON with `errorReference` (`err_<16-hex>`), `requestId`, `X-Error-Reference`, `X-Request-Id`, and `Cache-Control: no-store` |
+| `503 Service Unavailable` | `GET /readyz` during shutdown drain or database unreachability/timeout | `{"status":"draining",...}` or `{"status":"not_ready",...}` with `Cache-Control: no-store` |
+| `503 Service Unavailable` | An ordinary request that arrives after shutdown begins | `{"error": "Server is shutting down"}`, with `Connection: close` |
 | `503 Service Unavailable` | `haskavel dev` while the last reload failed under `pause` | HTML or JSON compile diagnostic |
 | `504 Gateway Timeout` | `withRequestTimeout`, or `RequestTimeoutError` | `{"error": "Request timed out"}` or plain text |
 
@@ -119,9 +121,19 @@ When an Inertia request (`X-Inertia: true`) arrives with an `X-Inertia-Version` 
 
 `withRequestTimeout` races every request against `HTTP_REQUEST_TIMEOUT_SECONDS`. On timeout it cancels the handler thread, which runs any `bracket` cleanups and rolls back an open transaction, logs an `http.request.timeout` warning with the method, path, and limit, and responds exactly once. Requests that send `X-Inertia: true` or accept `application/json` get `{"error": "Request timed out"}`. Other requests get a plain-text `Request timed out`.
 
-## Shutdown: `503`
+## Unhandled exceptions: `500` and `ErrorReferenceId`
 
-After `SIGINT` or `SIGTERM`, `trackInFlightMiddleware` answers new requests with `503`, a `Connection: close` header, and `{"error": "Server is shutting down"}`, while in-flight requests finish within `SHUTDOWN_TIMEOUT_SECONDS`. Load balancers treat the `503` as a signal to route elsewhere.
+`withRequestObservabilityMiddleware` catches **only synchronous** `SomeException` values that escape downstream handlers (`SomeAsyncException` such as `AsyncCancelled` and `ThreadKilled` always propagates untouched). For each unhandled synchronous exception, it:
+
+1. Mints a CSPRNG `ErrorReferenceId` (`err_<16 lowercase hex>`) via `mkErrorReferenceId`.
+2. Scrubs `SecretAuditConfig` canaries from the exception text using `scrubSecretsText` and logs `http.request.unhandled_exception` at `LogError` with matching `requestId`, `traceId`, `spanId`, and `errorReference`.
+3. Responds with HTTP `500`, `X-Request-Id`, `X-Error-Reference`, and `Cache-Control: no-store`:
+   - **Production (`APP_ENV=production`)**: Never exposes stack traces, SQL statements, file paths, or exception messages. API and Inertia requests receive `{"error":"Internal server error.","errorReference":"err_...","requestId":"..."}`; browser requests receive `StatusErrorViewModel` showing the reference token only.
+   - **Development / Test (`OBS_EXPOSE_DEBUG_ERRORS=true`)**: Includes a secret-scrubbed diagnostic summary (`"debug"` in JSON responses and HTML-escaped `.lh-error-debug` in browser responses). Setting `OBS_EXPOSE_DEBUG_ERRORS=true` in `Production` is rejected at startup with `UnsafeProductionDefault`.
+
+## Shutdown and readiness: `503`
+
+After `SIGINT`, `SIGTERM`, or `markDraining`, `trackInFlightMiddlewareWithBypass isHealthProbeRequest` answers ordinary new requests with `503`, a `Connection: close` header, and `{"error": "Server is shutting down"}`, while in-flight requests finish within `SHUTDOWN_TIMEOUT_SECONDS`. `GET`/`HEAD` requests to `/healthz` (`200`) and `/readyz` (`503` with `{"status":"draining","checks":{"shutdown":"draining","database":"skipped"}}` and `Cache-Control: no-store`) bypass the shutdown gate and `inFlightVar` so load balancers and Kubernetes probes observe the readiness transition cleanly. See [Observability and health probes](/guide/observability-and-health).
 
 ## Development compile errors
 
@@ -158,6 +170,7 @@ Configuration error(s) detected (2):
 
 ## Related pages
 
+- [Observability and health probes](/guide/observability-and-health) covers `ErrorReferenceId`, `withRequestObservabilityMiddleware`, `/healthz`, and `/readyz`.
 - [AppM, WebM, and TxM](/concepts/appm-webm-txm) explains where each error type belongs.
 - [Environment variables](/reference/configuration) lists the limits that drive `413` and `504`.
 - [Troubleshooting](/reference/troubleshooting) helps when one of these responses is unexpected.

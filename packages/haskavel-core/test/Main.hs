@@ -11,6 +11,7 @@ import Haskavel.ExtensionSpec qualified as ExtensionSpec
 import Haskavel.JobsSpec qualified as JobsSpec
 import Haskavel.LifecycleSpec qualified as LifecycleSpec
 import Haskavel.MailSpec qualified as MailSpec
+import Haskavel.ObservabilitySpec qualified as ObservabilitySpec
 import Haskavel.PolicySpec qualified as PolicySpec
 import Haskavel.PreludeCompatSpec qualified as PreludeCompatSpec
 import Haskavel.QualifiedImportsSpec qualified as QualifiedImportsSpec
@@ -38,6 +39,7 @@ main = hspec $ do
   JobsSpec.spec
   LifecycleSpec.spec
   MailSpec.spec
+  ObservabilitySpec.spec
   PolicySpec.spec
   PreludeCompatSpec.spec
   QualifiedImportsSpec.spec
