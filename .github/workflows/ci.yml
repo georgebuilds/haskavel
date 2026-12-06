@@ -67,7 +67,30 @@ jobs:
         run: cabal build all
 
       - name: Run default non-Postgres test suites
+        if: matrix.os != 'ubuntu-24.04'
         run: cabal test all --test-show-details=direct --test-option='--skip=Postgres'
+
+      - name: Run default non-Postgres test suites with HPC coverage
+        if: matrix.os == 'ubuntu-24.04'
+        run: cabal test all --enable-coverage --builddir=dist-newstyle-coverage --test-show-details=direct --test-option='--skip=Postgres'
+
+      - name: Convert HPC coverage to LCOV
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          python3 scripts/hpc-to-lcov.py --selftest
+          python3 scripts/hpc-to-lcov.py \
+            --builddir dist-newstyle-coverage \
+            --output coverage.lcov
+
+      - name: Upload Haskell coverage to Codecov
+        if: matrix.os == 'ubuntu-24.04'
+        uses: codecov/codecov-action@v6
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.lcov
+          disable_search: true
+          flags: backend
+          fail_ci_if_error: false
 
       - name: Audit default plan.json for cloud SDK isolation and MIT compatibility
         run: |

@@ -12,6 +12,7 @@ cabal.project.*.local~
 .ghc.environment.*
 *.tix
 .hpc/
+coverage.lcov
 
 # Frontend local dependencies and build artifacts.
 node_modules/
