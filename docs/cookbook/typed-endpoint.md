@@ -226,7 +226,7 @@ Commit the regenerated files with the Haskell change. If you forget, `contract:g
 
 The generated helper and type make the client call checked end to end:
 
-```ts
+```ts snippet=ts-02-typed-endpoint
 import { routes } from "@/generated/routes";
 import type { PostId, PostSummaryDto } from "@/generated/types";
 import { parseDecimalBigInt } from "@/generated/scalars";

@@ -39,6 +39,13 @@ Migration `0009_create_scheduler_cache_and_rate_limits.sql` (with its SQLite 3 c
 - Follows POSIX day-of-month / day-of-week matching: when both fields are restricted (neither is `*`), a timestamp matches when either condition holds; when either field is `*`, both must hold.
 - Evaluates strictly in UTC via `isDueAt` and minute boundaries via `floorToMinute`.
 
+```haskell snippet=hs-11-cron-schedule
+checkQuarterHourSchedule :: UTCTime -> Either CronParseError Bool
+checkQuarterHourSchedule now = do
+  expr <- parseCronExpr "*/15 * * * *"
+  pure (isDueAt expr now)
+```
+
 ### Registering tasks
 
 The starter defines four recurring tasks in `starter/app/Schedule/Tasks.hs` (`starterScheduleRegistry`):
@@ -78,7 +85,7 @@ haskavel schedule:work --tick-seconds 15 --json
 
 `Haskavel.Cache` exposes a small typed JSON cache capability embedded in `AppEnv.cache`:
 
-```haskell
+```haskell snippet=hs-07-schedule-cache-obs
 key <- either (liftIO . throwIO) pure (mkCacheKey "posts:published:count")
 total <- rememberCached key 300 $ do
   runTxReadOnly countPublishedPostsTx

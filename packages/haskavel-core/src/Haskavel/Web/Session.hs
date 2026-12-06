@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Web.Session
+Description : Server-backed SQL and in-memory sessions, signed cookies, CSRF, and flash bags.
+License     : MIT
+
+Provides signed session cookies, privilege-change session rotation, flash and
+old-input bags with secret scrubbing, constant-time CSRF verification, and
+per-request session lookup memoization.
+-}
 module Haskavel.Web.Session (
   SessionId (..),
   SessionConfig (..),
@@ -7,6 +16,7 @@ module Haskavel.Web.Session (
   SessionRecord (..),
   SessionStore (..),
   ActiveSessionState (..),
+  RequestSessionCache,
   SessionHandle (..),
   sessionCookieName,
   xsrfCookieName,
@@ -231,6 +241,7 @@ data ActiveSessionState = ActiveSessionState
   }
   deriving stock (Eq, Show)
 
+-- | Opaque per-request memoization cache stored in @Wai.vault@ to avoid duplicate session loads.
 data RequestSessionCache = RequestSessionCache
   { cachedInitialLookup :: !(IORef (Maybe (Maybe (SessionId, SessionRecord))))
   , cachedPostAuthState :: !(IORef (Maybe Bool))
@@ -240,7 +251,7 @@ data RequestSessionCache = RequestSessionCache
 requestSessionCacheKey :: Vault.Key RequestSessionCache
 requestSessionCacheKey = unsafePerformIO Vault.newKey
 
-{- | Installs a per-request session lookup cache into 'Wai.vault' so rate
+{- | Installs a per-request session lookup cache into @Wai.vault@ so rate
 limiting, CSRF verification, request context creation, and security headers
 share a single session-store lookup per request without serving stale state
 after rotation or revocation.

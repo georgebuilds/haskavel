@@ -127,7 +127,7 @@ isLowerHexChar :: Char -> Bool
 isLowerHexChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 {- | Strict W3C traceparent parser:
-Accepts strictly @"00-<32 lower hex>-<16 lower hex>-<2 lower hex>"@ with
+Accepts strictly @"00-\<32 lower hex\>-\<16 lower hex\>-\<2 lower hex\>"@ with
 non-zero trace-id and non-zero parent-id. Rejects uppercase, version @"ff"@,
 extra segments, whitespace/CRLF injection, or wrong lengths by returning @Nothing@.
 -}

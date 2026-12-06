@@ -12,7 +12,7 @@ Haskavel separates wire decoding from domain invariants: controllers decode raw 
 
 Unlike `Either`, `Validation e a` intentionally omits a `Monad` instance so callers cannot accidentally short-circuit independent field checks with `do`-notation. Combining validators with `<$>` and `<*>` accumulates every failure in a single pass using `Semigroup FieldErrors`:
 
-```haskell
+```haskell snippet=hs-03-validation-smart
 validateUpdatePost :: UpdatePostInput -> Validation FieldErrors ValidatedPostPatch
 validateUpdatePost inp =
   ValidatedPostPatch

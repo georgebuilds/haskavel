@@ -74,9 +74,9 @@ import Haskavel.Services (ObjectKey)
 import Text.Read (readMaybe)
 
 {- | Three-state partial update field:
-  * absent JSON key  <-> Keep  (TypeScript property omitted)
-  * explicit null    <-> Clear (TypeScript property set to null)
-  * non-null value   <-> Set a (TypeScript property set to T)
+  * absent JSON key  \<-\> Keep  (TypeScript property omitted)
+  * explicit null    \<-\> Clear (TypeScript property set to null)
+  * non-null value   \<-\> Set a (TypeScript property set to T)
 -}
 data Patch a
   = Keep

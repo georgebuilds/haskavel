@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Driver.Smtp
+Description : Optional MIT STARTTLS and implicit TLS SMTP Mailer driver for Haskavel.
+License     : MIT
+
+Implements 'Haskavel.Services.Mailer' with RFC 2046 multipart MIME rendering,
+fail-closed header validation, strict TLS modes, bounded send deadlines, and
+@mail:smtp-status@ / @mail:smtp-check@ CLI probes.
+-}
 module Haskavel.Driver.Smtp (
   SmtpTlsMode (..),
   SmtpConfig (..),

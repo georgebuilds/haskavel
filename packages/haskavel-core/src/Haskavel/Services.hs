@@ -250,7 +250,7 @@ sensitiveMailQueryKeys =
   Set.fromList ["token", "signature", "sig", "code", "secret", "key", "reset", "verify"]
 
 {- | Redacts sensitive query parameter values (token, signature, sig, code,
-secret, key, reset, verify; case-insensitive) to <REDACTED> for structured logs.
+secret, key, reset, verify; case-insensitive) to @\<REDACTED\>@ for structured logs.
 -}
 redactSensitiveQueryParams :: Text -> Text
 redactSensitiveQueryParams input = go True input

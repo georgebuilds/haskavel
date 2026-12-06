@@ -8,7 +8,7 @@ A Laravel application usually keeps three descriptions of the same payload: a PH
 
 ## One instance, three outputs
 
-```haskell
+```haskell snippet=hs-02-contract-patch
 -- starter/app/Http/Requests/StorePost.hs
 data UpdatePostInput = UpdatePostInput
   { title :: !Text
@@ -35,7 +35,7 @@ From that single definition:
 2. **Decoding.** `deriving FromJSON via ViaContract` parses with the same field rules, so a client cannot send a shape the server would not itself produce.
 3. **TypeScript.** `haskavel contract:generate` renders the declaration into `starter/resources/js/generated/types.ts`:
 
-```ts
+```ts snippet=ts-01-contract-dto
 export interface UpdatePostInput {
   readonly title: string;
   readonly subtitle?: string | null;

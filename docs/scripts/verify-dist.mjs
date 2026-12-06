@@ -3,7 +3,24 @@ import { dirname, join, normalize, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const BASE = '/haskavel/'
-const DIST = resolve(dirname(fileURLToPath(import.meta.url)), '../.vitepress/dist')
+const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
+const DOCS_DIR = resolve(SCRIPTS_DIR, '..')
+const REPO_ROOT = resolve(DOCS_DIR, '..')
+const DIST = resolve(DOCS_DIR, '.vitepress/dist')
+const VERSIONS_PATH = join(DOCS_DIR, 'versions.json')
+
+const args = new Set(process.argv.slice(2))
+const skipApi = args.has('--skip-api')
+const skipSnapshots = args.has('--skip-snapshots')
+
+const MIT_API_PACKAGES = [
+  'haskavel-core',
+  'haskavel-inertia',
+  'haskavel-test',
+  'haskavel-cli',
+  'haskavel-driver-s3',
+  'haskavel-driver-smtp',
+]
 
 const REQUIRED_PAGES = [
   'index.html',
@@ -67,9 +84,7 @@ const REQUIRED_PAGES = [
   'reference/roadmap.html',
 ]
 
-// Future extension point: unified Haddock (/api/) and minor-version
-// snapshots (/v0.x/) stay deferred and must not be linked as active anchors yet.
-const RESERVED_FUTURE_PREFIXES = ['/haskavel/api/', '/haskavel/v0.']
+const REQUIRED_SNAPSHOT_HTML = REQUIRED_PAGES.filter((rel) => rel.endsWith('.html'))
 
 const REQUIRED_SEARCH_TERMS = [
   'Haskavel',
@@ -97,11 +112,14 @@ const REQUIRED_SEARCH_TERMS = [
   'CHANGELOG.md',
 ]
 
-function walkHtml(dir, out = []) {
+const UMBRELLA_BRAND_RE = /\b(?:Caravel|GeorgeBuilds framework family)\b/i
+
+function walkFiles(dir, predicate, out = []) {
+  if (!existsSync(dir)) return out
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name)
-    if (entry.isDirectory()) walkHtml(full, out)
-    else if (entry.isFile() && entry.name.endsWith('.html')) out.push(full)
+    if (entry.isDirectory()) walkFiles(full, predicate, out)
+    else if (entry.isFile() && predicate(entry.name, full)) out.push(full)
   }
   return out
 }
@@ -114,11 +132,79 @@ function safeDecodeFragment(raw) {
   }
 }
 
+function verify404ClientBundle(siteRoot, siteBase, relLabel, requireVersionBanner, errors) {
+  const file404 = join(siteRoot, '404.html')
+  if (!existsSync(file404)) return
+  const html = readFileSync(file404, 'utf8')
+  const appScriptMatch = html.match(/<script type="module" src="([^"]+)"/)
+  if (!appScriptMatch) {
+    errors.push(`${relLabel}: missing client app module script`)
+    return
+  }
+  const appRel = appScriptMatch[1].startsWith(siteBase)
+    ? appScriptMatch[1].slice(siteBase.length)
+    : appScriptMatch[1]
+  const appFile = join(siteRoot, appRel)
+  if (!existsSync(appFile)) {
+    errors.push(`${relLabel}: missing app bundle ${appRel}`)
+    return
+  }
+  const appBundle = readFileSync(appFile, 'utf8')
+  const chunksDir = join(siteRoot, 'assets', 'chunks')
+  const themeChunks = existsSync(chunksDir)
+    ? readdirSync(chunksDir)
+        .filter((f) => f.startsWith('theme.') && f.endsWith('.js'))
+        .map((f) => readFileSync(join(chunksDir, f), 'utf8'))
+    : []
+  const combinedClientBundle = [appBundle, ...themeChunks].join('\n')
+  if (
+    !combinedClientBundle.includes('lh-alpha-banner') ||
+    !combinedClientBundle.includes('Pre-1.0 Alpha') ||
+    !combinedClientBundle.includes('Independent Laravel-inspired framework for Haskell.')
+  ) {
+    errors.push(
+      `${relLabel}: client app/theme bundle does not include persistent pre-1.0 alpha banner or non-affiliation notice`,
+    )
+  }
+  if (requireVersionBanner && !combinedClientBundle.includes('lh-version-banner')) {
+    errors.push(`${relLabel}: client app/theme bundle does not include snapshot version banner`)
+  }
+}
+
 const errors = []
 if (!existsSync(DIST)) {
   console.error(`Missing build output directory: ${DIST}`)
   process.exit(1)
 }
+
+// 1. Validate docs/versions.json and 6-package version parity
+let versionsManifest = null
+if (!existsSync(VERSIONS_PATH)) {
+  errors.push('Missing docs/versions.json version manifest')
+} else {
+  versionsManifest = JSON.parse(readFileSync(VERSIONS_PATH, 'utf8'))
+  if (versionsManifest.schemaVersion !== 1) {
+    errors.push(`docs/versions.json: expected schemaVersion 1, got ${versionsManifest.schemaVersion}`)
+  }
+  const latestEntry = versionsManifest.versions?.find((v) => v.isLatest)
+  if (!latestEntry || latestEntry.base !== BASE) {
+    errors.push(`docs/versions.json: expected latest entry with base ${BASE}`)
+  }
+  for (const pkg of MIT_API_PACKAGES) {
+    const cabalPath = join(REPO_ROOT, 'packages', pkg, `${pkg}.cabal`)
+    if (existsSync(cabalPath)) {
+      const m = readFileSync(cabalPath, 'utf8').match(/^version:[ \t]*(\S+)/m)
+      if (!m || m[1] !== versionsManifest.packageVersion) {
+        errors.push(
+          `docs/versions.json: packageVersion (${versionsManifest.packageVersion}) does not match ${pkg}.cabal (${m?.[1] ?? 'missing'})`,
+        )
+      }
+    }
+  }
+}
+
+const snapshotEntries = (versionsManifest?.versions ?? []).filter((v) => !v.isLatest)
+const snapshotIds = new Set(snapshotEntries.map((v) => v.id))
 
 for (const rel of REQUIRED_PAGES) {
   const full = join(DIST, rel)
@@ -127,57 +213,149 @@ for (const rel of REQUIRED_PAGES) {
   }
 }
 
-const htmlFiles = walkHtml(DIST)
-const pageIds = new Map()
-for (const file of htmlFiles) {
-  const html = readFileSync(file, 'utf8')
-  const relFile = relative(DIST, file)
-  const ids = new Set()
-  for (const m of html.matchAll(/\bid="([^"]+)"/g)) ids.add(m[1])
-  pageIds.set(file, ids)
-
-  if (relFile === '404.html') {
-    // VitePress renders 404.html client-side into #app using the main app bundle
-    // and shared theme chunk, mounting DefaultTheme.Layout with the layout-top AlphaBanner.
-    const appScriptMatch = html.match(/<script type="module" src="([^"]+)"/)
-    if (!appScriptMatch) {
-      errors.push('404.html: missing client app module script')
-    } else {
-      const appRel = appScriptMatch[1].startsWith(BASE)
-        ? appScriptMatch[1].slice(BASE.length)
-        : appScriptMatch[1]
-      const appFile = join(DIST, appRel)
-      if (!existsSync(appFile)) {
-        errors.push(`404.html: missing app bundle ${appRel}`)
-      } else {
-        const appBundle = readFileSync(appFile, 'utf8')
-        const chunksDirFor404 = join(DIST, 'assets', 'chunks')
-        const themeChunks = existsSync(chunksDirFor404)
-          ? readdirSync(chunksDirFor404)
-              .filter((f) => f.startsWith('theme.') && f.endsWith('.js'))
-              .map((f) => readFileSync(join(chunksDirFor404, f), 'utf8'))
-          : []
-        const combinedClientBundle = [appBundle, ...themeChunks].join('\n')
-        if (
-          !combinedClientBundle.includes('lh-alpha-banner') ||
-          !combinedClientBundle.includes('Pre-1.0 Alpha') ||
-          !combinedClientBundle.includes('Independent Laravel-inspired framework for Haskell.')
-        ) {
-          errors.push(
-            '404.html: client app/theme bundle does not include persistent pre-1.0 alpha banner or non-affiliation notice',
-          )
-        }
-      }
+// 2. Verify /haskavel/api/ Haddock portal (unless --skip-api)
+const apiRoot = join(DIST, 'api')
+let apiHtmlCount = 0
+if (!skipApi) {
+  const requiredApiFiles = [
+    'api/index.html',
+    'api/doc-index.html',
+    'api/doc-index.json',
+    'api/quick-jump.min.js',
+    ...MIT_API_PACKAGES.map((pkg) => `api/${pkg}/index.html`),
+  ]
+  for (const rel of requiredApiFiles) {
+    const full = join(DIST, rel)
+    if (!existsSync(full) || statSync(full).size === 0) {
+      errors.push(`Missing or empty required Haddock API file: ${rel}`)
     }
-  } else if (
-    !html.includes('lh-alpha-banner') ||
-    !html.includes('Pre-1.0 Alpha') ||
-    !html.includes('Independent Laravel-inspired framework for Haskell.')
-  ) {
+  }
+
+  for (const excluded of ['smtp-mail', 'application']) {
+    if (existsSync(join(apiRoot, excluded))) {
+      errors.push(`dist/api/${excluded} must be excluded from the unified Haddock API portal`)
+    }
+  }
+
+  const remainingHaddockBins = walkFiles(apiRoot, (name) => name.endsWith('.haddock'))
+  if (remainingHaddockBins.length > 0) {
     errors.push(
-      `${relFile}: missing persistent pre-1.0 alpha banner or non-affiliation notice`,
+      `Found ${remainingHaddockBins.length} leftover *.haddock binary file(s) under dist/api/`,
     )
   }
+
+  const apiIndexPath = join(apiRoot, 'index.html')
+  if (existsSync(apiIndexPath)) {
+    const apiIndexHtml = readFileSync(apiIndexPath, 'utf8')
+    if (/\bsmtp-mail\b/i.test(apiIndexHtml)) {
+      errors.push('dist/api/index.html must not list vendored smtp-mail')
+    }
+  }
+
+  const crossLinkChecks = [
+    {
+      rel: 'api/haskavel-test/Haskavel-Test-Database.html',
+      needle: '../haskavel-core/',
+      label: 'haskavel-test -> ../haskavel-core/',
+    },
+    {
+      rel: 'api/haskavel-cli/Haskavel-Cli-Command.html',
+      needle: '../haskavel-inertia/',
+      label: 'haskavel-cli -> ../haskavel-inertia/',
+    },
+    {
+      rel: 'api/haskavel-driver-s3/Haskavel-Driver-S3.html',
+      needle: '../haskavel-core/',
+      label: 'haskavel-driver-s3 -> ../haskavel-core/',
+    },
+    {
+      rel: 'api/haskavel-driver-s3/src/Haskavel.Driver.S3.html',
+      needle: '../../haskavel-core/src/',
+      label: 'haskavel-driver-s3/src -> ../../haskavel-core/src/',
+    },
+    {
+      rel: 'api/haskavel-core/Haskavel-Prelude.html',
+      needle: 'https://hackage.haskell.org/package/',
+      label: 'haskavel-core -> Hackage external dependency docs',
+    },
+  ]
+  for (const check of crossLinkChecks) {
+    const full = join(DIST, check.rel)
+    if (!existsSync(full)) {
+      errors.push(`Missing Haddock cross-link check target: ${check.rel}`)
+    } else if (!readFileSync(full, 'utf8').includes(check.needle)) {
+      errors.push(`${check.rel}: missing expected cross-link (${check.label}: ${check.needle})`)
+    }
+  }
+}
+
+// 3. Verify versioned snapshots under /haskavel/<id>/ (unless --skip-snapshots)
+let snapshotHtmlCount = 0
+if (!skipSnapshots) {
+  if (snapshotEntries.length === 0) {
+    errors.push('docs/versions.json must register at least one versioned snapshot (e.g. v0.1)')
+  }
+  for (const snap of snapshotEntries) {
+    const snapRoot = join(DIST, snap.id)
+    if (!existsSync(snapRoot)) {
+      errors.push(`Missing snapshot directory: ${snap.id}/`)
+      continue
+    }
+    for (const rel of REQUIRED_SNAPSHOT_HTML) {
+      const full = join(snapRoot, rel)
+      if (!existsSync(full) || statSync(full).size === 0) {
+        errors.push(`Missing or empty snapshot page: ${snap.id}/${rel}`)
+      }
+    }
+    for (const forbidden of ['sitemap.xml', 'llms.txt', 'llms-full.txt']) {
+      if (existsSync(join(snapRoot, forbidden))) {
+        errors.push(`Snapshot ${snap.id}/ must not ship duplicate ${forbidden}`)
+      }
+    }
+    const snapChunksDir = join(snapRoot, 'assets', 'chunks')
+    const snapSearchChunks = existsSync(snapChunksDir)
+      ? readdirSync(snapChunksDir).filter(
+          (f) => f.includes('localSearchIndex') && f.endsWith('.js'),
+        )
+      : []
+    if (
+      snapSearchChunks.length === 0 ||
+      snapSearchChunks.every((f) => statSync(join(snapChunksDir, f)).size === 0)
+    ) {
+      errors.push(`Snapshot ${snap.id}/ is missing non-empty local static search index chunk`)
+    }
+    verify404ClientBundle(snapRoot, snap.base, `${snap.id}/404.html`, true, errors)
+  }
+}
+
+// 4. Scan all HTML files (latest, snapshots, and /api/)
+const allHtmlFiles = walkFiles(DIST, (name) => name.endsWith('.html'))
+const pageIds = new Map()
+let latestHtmlCount = 0
+
+function classifyHtml(relFile) {
+  const firstSeg = relFile.split('/')[0]
+  if (firstSeg === 'api') return { kind: 'api', snapshot: null }
+  if (snapshotIds.has(firstSeg)) {
+    return {
+      kind: 'snapshot',
+      snapshot: snapshotEntries.find((s) => s.id === firstSeg),
+    }
+  }
+  return { kind: 'latest', snapshot: null }
+}
+
+for (const file of allHtmlFiles) {
+  const html = readFileSync(file, 'utf8')
+  const relFile = relative(DIST, file).replace(/\\/g, '/')
+  const ids = new Set()
+  for (const m of html.matchAll(/\bid="([^"]+)"/g)) ids.add(m[1])
+  for (const m of html.matchAll(/<a\b[^>]*\bname="([^"]+)"/gi)) ids.add(m[1])
+  pageIds.set(file, ids)
+
+  const { kind, snapshot } = classifyHtml(relFile)
+  if (kind === 'api' && skipApi) continue
+  if (kind === 'snapshot' && skipSnapshots) continue
 
   if (/<meta\b[^>]*name=["']keywords["']/i.test(html)) {
     errors.push(`${relFile}: must not emit <meta name="keywords">`)
@@ -185,21 +363,116 @@ for (const file of htmlFiles) {
   if (html.includes('src/Laravel/')) {
     errors.push(`${relFile}: contains stale src/Laravel/ path (expected src/Haskavel/)`)
   }
+  if (UMBRELLA_BRAND_RE.test(html)) {
+    errors.push(`${relFile}: contains forbidden umbrella brand string`)
+  }
   if (
     !html.includes('analytics.georgebuilds.com/') ||
     !/setSiteId["'],\s*["']8["']/.test(html)
   ) {
     errors.push(`${relFile}: missing Matomo Site ID 8 tracking snippet`)
   }
+
+  if (kind === 'api') {
+    apiHtmlCount += 1
+    if (!html.includes('lh-api-bar') || !html.includes(`href="${BASE}"`)) {
+      errors.push(`${relFile}: missing lh-api-bar navigation linking back to ${BASE}`)
+    }
+    continue
+  }
+
+  if (kind === 'snapshot') {
+    snapshotHtmlCount += 1
+    const snapRel = relFile.slice(snapshot.id.length + 1)
+    if (!/<meta\b[^>]*name=["']robots["'][^>]*content=["'][^"']*noindex/i.test(html)) {
+      errors.push(`${relFile}: snapshot page must emit <meta name="robots" content="noindex">`)
+    }
+    if (snapRel !== '404.html') {
+      const canonicalMatch = html.match(/<link\b[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)["']/i)
+      if (!canonicalMatch) {
+        errors.push(`${relFile}: snapshot page missing canonical link to latest docs`)
+      } else {
+        const canonicalPath = new URL(canonicalMatch[1]).pathname
+        if (!canonicalPath.startsWith(BASE) || canonicalPath.startsWith(snapshot.base)) {
+          errors.push(
+            `${relFile}: snapshot canonical URL must point to latest (${BASE}), got ${canonicalMatch[1]}`,
+          )
+        }
+      }
+      if (!html.includes('lh-version-banner')) {
+        errors.push(`${relFile}: snapshot page missing lh-version-banner`)
+      }
+      if (
+        !html.includes('lh-alpha-banner') ||
+        !html.includes('Pre-1.0 Alpha') ||
+        !html.includes('Independent Laravel-inspired framework for Haskell.')
+      ) {
+        errors.push(
+          `${relFile}: missing persistent pre-1.0 alpha banner or non-affiliation notice`,
+        )
+      }
+      if (!html.includes('lh-version-switcher') || !html.includes(`${BASE}api/index.html`)) {
+        errors.push(`${relFile}: missing top-nav Version Switcher or static API Reference link`)
+      }
+      if (!html.includes('Siblings')) {
+        errors.push(`${relFile}: missing preserved Siblings dropdown in top navigation`)
+      }
+    }
+    continue
+  }
+
+  // Latest HTML pages
+  latestHtmlCount += 1
+  if (relFile === '404.html') {
+    verify404ClientBundle(DIST, BASE, '404.html', false, errors)
+  } else {
+    if (
+      !html.includes('lh-alpha-banner') ||
+      !html.includes('Pre-1.0 Alpha') ||
+      !html.includes('Independent Laravel-inspired framework for Haskell.')
+    ) {
+      errors.push(
+        `${relFile}: missing persistent pre-1.0 alpha banner or non-affiliation notice`,
+      )
+    }
+    if (!html.includes('lh-version-switcher') || !html.includes(`${BASE}api/index.html`)) {
+      errors.push(`${relFile}: missing top-nav Version Switcher or static API Reference link`)
+    }
+    if (!html.includes('Siblings')) {
+      errors.push(`${relFile}: missing preserved Siblings dropdown in top navigation`)
+    }
+  }
 }
 
+// 5. Link, fragment, asset, and base-path compliance check across all scanned HTML files
 let rootRelativeBypassCount = 0
 let brokenLinkOrFragmentCount = 0
 let missingAssetCount = 0
 
-for (const file of htmlFiles) {
-  const html = readFileSync(file, 'utf8')
-  const relFile = relative(DIST, file)
+const UPSTREAM_BASE_PRELUDE_REEXPORT_TARGETS = new Set([
+  'List.html',
+  'Foldable.html',
+  'Data.html',
+  'B.html',
+  'System-Random-Stateful.html',
+  '=)',
+])
+
+for (const file of allHtmlFiles) {
+  const relFile = relative(DIST, file).replace(/\\/g, '/')
+  const { kind } = classifyHtml(relFile)
+  if (kind === 'api' && skipApi) continue
+  if (kind === 'snapshot' && skipSnapshots) continue
+
+  let html = readFileSync(file, 'utf8')
+  if (kind === 'api') {
+    // Haddock 2.31.1 emits self-links and inherited method anchors inside
+    // derived/external instance blocks whose targets live in external packages.
+    html = html
+      .replace(/<div class="subs methods">[\s\S]*?<\/div>/g, '')
+      .replace(/<a\b[^>]*href="#[^"]+"[^>]*class="selflink"[^>]*>#<\/a>/g, '')
+  }
+
   for (const m of html.matchAll(/\b(href|src)="([^"]+)"/g)) {
     const attr = m[1]
     const raw = m[2].trim()
@@ -208,10 +481,20 @@ for (const file of htmlFiles) {
     const [pathOnly] = pathWithQuery.split('?')
 
     if (!pathOnly) {
+      if (kind === 'api' && relFile.includes('/src/') && /^local-\d+$/.test(fragment ?? '')) {
+        continue
+      }
       if (fragment && !pageIds.get(file)?.has(safeDecodeFragment(fragment))) {
         brokenLinkOrFragmentCount += 1
         errors.push(`${relFile}: missing same-page anchor #${fragment}`)
       }
+      continue
+    }
+
+    if (
+      relFile === 'api/haskavel-core/Haskavel-Prelude.html' &&
+      UPSTREAM_BASE_PRELUDE_REEXPORT_TARGETS.has(pathOnly)
+    ) {
       continue
     }
 
@@ -222,9 +505,10 @@ for (const file of htmlFiles) {
         errors.push(`${relFile}: root-relative URL bypasses base (${BASE}): ${raw}`)
         continue
       }
-      if (RESERVED_FUTURE_PREFIXES.some((p) => pathOnly.startsWith(p))) {
-        brokenLinkOrFragmentCount += 1
-        errors.push(`${relFile}: active link points to deferred Stage 4 Square 4.2 path: ${raw}`)
+      if (skipApi && pathOnly.startsWith(`${BASE}api/`)) {
+        continue
+      }
+      if (skipSnapshots && snapshotEntries.some((s) => pathOnly.startsWith(s.base))) {
         continue
       }
       candidate = join(DIST, pathOnly.slice(BASE.length))
@@ -256,20 +540,29 @@ for (const file of htmlFiles) {
       const decoded = safeDecodeFragment(fragment)
       if (!targetIds || !targetIds.has(decoded)) {
         brokenLinkOrFragmentCount += 1
-        errors.push(`${relFile}: broken fragment #${fragment} on target ${relative(DIST, resolved)}`)
+        errors.push(
+          `${relFile}: broken fragment #${fragment} on target ${relative(DIST, resolved)}`,
+        )
       }
     }
   }
 }
 
+// 6. Verify root sitemap.xml excludes noindex snapshots
 let sitemapUrlCount = 0
 const sitemapPath = join(DIST, 'sitemap.xml')
 if (existsSync(sitemapPath)) {
   const sitemap = readFileSync(sitemapPath, 'utf8')
   for (const m of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)) {
     sitemapUrlCount += 1
-    if (!new URL(m[1]).pathname.startsWith(BASE)) {
+    const pathname = new URL(m[1]).pathname
+    if (!pathname.startsWith(BASE)) {
       errors.push(`sitemap.xml: URL outside base ${BASE}: ${m[1]}`)
+    }
+    for (const snap of snapshotEntries) {
+      if (pathname.startsWith(snap.base)) {
+        errors.push(`sitemap.xml: must exclude noindex snapshot URL ${m[1]}`)
+      }
     }
   }
   if (sitemapUrlCount === 0) {
@@ -277,7 +570,7 @@ if (existsSync(sitemapPath)) {
   }
 }
 
-// Verify llms.txt and llms-full.txt per https://llmstxt.org/
+// 7. Verify llms.txt and llms-full.txt per https://llmstxt.org/
 const llmsPath = join(DIST, 'llms.txt')
 const llmsFullPath = join(DIST, 'llms-full.txt')
 let llmsLinkCount = 0
@@ -309,6 +602,9 @@ if (existsSync(llmsPath)) {
   if (!llmsText.includes(`${BASE}llms-full.txt`)) {
     errors.push(`llms.txt: missing link to ${BASE}llms-full.txt`)
   }
+  if (!llmsText.includes(`${BASE}api/index.html`)) {
+    errors.push(`llms.txt: missing link to unified Haddock API reference ${BASE}api/index.html`)
+  }
   if (/[\u2014\u2015]/.test(llmsText)) {
     errors.push('llms.txt: contains forbidden em-dash or horizontal bar')
   }
@@ -325,10 +621,14 @@ if (existsSync(llmsPath)) {
       errors.push(`llms.txt: URL outside base ${BASE}: ${m[1]}`)
       continue
     }
+    if (skipApi && parsed.pathname.startsWith(`${BASE}api/`)) {
+      continue
+    }
     const relTarget = parsed.pathname.slice(BASE.length)
-    const candidate = relTarget === '' || relTarget.endsWith('/')
-      ? join(DIST, relTarget, 'index.html')
-      : join(DIST, relTarget)
+    const candidate =
+      relTarget === '' || relTarget.endsWith('/')
+        ? join(DIST, relTarget, 'index.html')
+        : join(DIST, relTarget)
     if (!existsSync(candidate) || statSync(candidate).size === 0) {
       errors.push(`llms.txt: canonical link target missing in dist: ${m[1]}`)
     }
@@ -361,6 +661,7 @@ if (existsSync(llmsFullPath)) {
   }
 }
 
+// 8. Verify latest VitePress local search index
 const chunksDir = join(DIST, 'assets', 'chunks')
 const searchChunks = existsSync(chunksDir)
   ? readdirSync(chunksDir).filter((f) => f.includes('localSearchIndex') && f.endsWith('.js'))
@@ -392,10 +693,11 @@ if (errors.length > 0) {
   process.exit(1)
 }
 
+const totalHtmlScanned = latestHtmlCount + snapshotHtmlCount + apiHtmlCount
 console.log(
   [
     `verify-dist passed:`,
-    `${htmlFiles.length} HTML pages scanned`,
+    `${totalHtmlScanned} HTML pages scanned (latest=${latestHtmlCount}, snapshots=${snapshotHtmlCount}, api=${apiHtmlCount})`,
     `${REQUIRED_PAGES.length} required routes verified`,
     `${sitemapUrlCount} sitemap URLs under ${BASE}`,
     `${rootRelativeBypassCount} base-path bypasses`,

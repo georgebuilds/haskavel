@@ -53,6 +53,25 @@ Driver selection is controlled at runtime by `STORAGE_DRIVER` (`local` or `s3`) 
 | Drivers (`cabal.project.drivers`) | `local` (default) | `capture` / `log` | Boots cleanly without requiring `S3_*` or `SMTP_*` environment variables. |
 | Drivers (`cabal.project.drivers`) | `s3` | `smtp` | Validates `S3_*` and `SMTP_*` applicatively, wires `newS3Storage` and `newSmtpMailer` inside `ResourceScope`, and exposes driver CLI probes. |
 
+Compose the optional extensions in your application composition root and acquire driver capabilities inside a `ResourceScope`:
+
+```haskell snippet=hs-08-drivers-s3-smtp
+driverExtensions :: [Extension]
+driverExtensions = [s3Extension, smtpExtension]
+
+acquireDriverCapabilities ::
+  ResourceScope ->
+  AppEnvMode ->
+  Logger ->
+  S3Config ->
+  SmtpConfig ->
+  IO (Storage, Mailer)
+acquireDriverCapabilities scope mode logger s3Cfg smtpCfg = do
+  s3Storage <- newS3Storage scope s3Cfg
+  smtpMailer <- newSmtpMailer scope mode logger smtpCfg
+  pure (s3Storage, smtpMailer)
+```
+
 ## Streaming S3 and MinIO storage (`haskavel-driver-s3`)
 
 `Haskavel.Driver.S3.newS3Storage` implements every method of `Haskavel.Services.Storage` with the same behavioral contract as `localDiskStorage`, so starter attachment controllers work unchanged on S3 or MinIO:

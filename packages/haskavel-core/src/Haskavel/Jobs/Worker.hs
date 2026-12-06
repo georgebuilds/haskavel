@@ -197,7 +197,7 @@ data WorkerOptions = WorkerOptions
   , woDrainTimeout :: !NominalDiffTime
   , woBackoffPolicy :: !BackoffPolicy
   , woWorkerId :: !Text
-  -- ^ "<hostname>:<pid>:<8-hex>"
+  -- ^ @\<hostname\>:\<pid\>:\<8-hex\>@
   }
   deriving stock (Eq, Show)
 

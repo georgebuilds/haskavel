@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Cli.New
+Description : Deterministic @haskavel new@ project scaffolder for SQLite and PostgreSQL apps.
+License     : MIT
+
+Generates standalone Haskavel application workspaces with zero-Docker SQLite
+defaults, optional PostgreSQL 16 profiles, dual-dialect migrations, and pinned
+framework references.
+-}
 module Haskavel.Cli.New (
   NewOptions (..),
   NewProjectResult (..),

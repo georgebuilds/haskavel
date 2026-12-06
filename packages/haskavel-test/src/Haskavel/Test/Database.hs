@@ -120,7 +120,7 @@ resolveDefaultMigrationsDir = do
       inStarter <- doesDirectoryExist "starter/database/migrations"
       pure (if inStarter then "starter/database/migrations" else "database/migrations")
 
-{- | Reads TEST_DATABASE_URL <|> DATABASE_URL <|> default local URL
+{- | Reads TEST_DATABASE_URL, DATABASE_URL, or the default local URL
 ("postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test").
 Default isolation: IsolatedSchema "test_s1_", maxConnections = 4, lockTimeoutMs = 30000.
 -}

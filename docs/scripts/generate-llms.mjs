@@ -680,6 +680,12 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
         fullParts.push('')
       }
     }
+    if (section.title === 'Reference') {
+      const apiIndexUrl = new URL('api/index.html', siteUrl).href
+      indexLines.push(
+        `- [Unified Haddock API Reference](${apiIndexUrl}): Cross-linked Haddock module documentation, type signatures, hyperlinked sources, and QuickJump index across all six MIT framework packages (haskavel-core, haskavel-inertia, haskavel-test, haskavel-cli, haskavel-driver-s3, and haskavel-driver-smtp).`,
+      )
+    }
     indexLines.push('')
   }
 

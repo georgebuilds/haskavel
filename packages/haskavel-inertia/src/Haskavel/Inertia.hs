@@ -7,6 +7,15 @@
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
 
+{- |
+Module      : Haskavel.Inertia
+Description : Framework-agnostic Inertia v3 server adapter and Servant route combinators.
+License     : MIT
+
+Provides type-checked Inertia v3 'Page' responses, 'InertiaGet' and
+'BrowserForm' route combinators, compile-time 'PageRegistry' discovery, and
+'InertiaRuntime' protocol negotiation without frontend runtime dependencies.
+-}
 module Haskavel.Inertia (
   Page (..),
   page,

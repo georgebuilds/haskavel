@@ -1,3 +1,12 @@
+{- |
+Module      : Haskavel.Test
+Description : Umbrella re-export of Haskavel testing helpers, fakes, factories, and assertions.
+License     : MIT
+
+Re-exports deterministic capability fakes, SQLite and PostgreSQL test runners,
+query-count budgets, factories, contract round-trip checks, compile-fail
+harnesses, and Inertia, jobs, mail, observability, and security assertions.
+-}
 module Haskavel.Test (
   module Haskavel.Test.Fakes,
   module Haskavel.Test.CompileFail,

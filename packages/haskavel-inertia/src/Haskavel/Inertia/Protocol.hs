@@ -257,7 +257,7 @@ filterPartialProps isInertia compName hdrs baseObj
       Set.fromList . filter (not . T.null) . map T.strip . T.splitOn "," . TE.decodeUtf8Lenient
 
 {- | Escapes '<', '>', '&', U+2028, and U+2029 inside JSON bytes embedded in
-<script type="application/json" data-page="app"> so HTML parsers cannot break
+@\<script type="application/json" data-page="app"\>@ so HTML parsers cannot break
 out of the script element and JSON round-trips verbatim.
 -}
 escapeJsonForScriptTag :: LazyByteString -> LazyByteString

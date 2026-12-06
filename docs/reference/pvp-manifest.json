@@ -16,7 +16,7 @@
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 38,
-      "surfaceSha256": "5c99cc318a0512a3f49f3df83d99bb050b66a4e43e3790de6472d140365c7c1e",
+      "surfaceSha256": "5e0acd68c616fea90948c8a6e596a2f68449535495ce529d1109b40abf47b598",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -685,6 +685,7 @@
           "ParamMeta (..)",
           "QueryParamKind (..)",
           "QueryParamMeta (..)",
+          "QueryParamModsKind (..)",
           "RouteMeta (..)",
           "StreamDownload",
           "mountSubApp",
@@ -882,6 +883,7 @@
         "Haskavel.Web.Session": [
           "ActiveSessionState (..)",
           "FlashBag (..)",
+          "RequestSessionCache",
           "SessionConfig (..)",
           "SessionHandle (..)",
           "SessionId (..)",

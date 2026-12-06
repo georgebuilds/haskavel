@@ -778,9 +778,9 @@ findMigrationWithSlug dir slug = do
 {- | Chooses the next migration path in a directory for a slug.
 
 When @useTimestamp@ is False and the directory does not contain any 14-digit timestamp
-migrations, the result is the next 4-digit sequential name (@%04d_<slug>.sql@, starting at
+migrations, the result is the next 4-digit sequential name (@%04d_\<slug\>.sql@, starting at
 @0001@). Otherwise (or once @9999@ is exhausted) it formats the current UTC time as
-@YYYYMMDDHHMMSS_<slug>.sql@, bumped past the newest existing timestamp version so the new
+@YYYYMMDDHHMMSS_\<slug\>.sql@, bumped past the newest existing timestamp version so the new
 file always sorts last.
 -}
 nextMigrationFilename :: FilePath -> Text -> Bool -> IO FilePath

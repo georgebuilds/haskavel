@@ -5,6 +5,14 @@
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
 
+{- |
+Module      : Haskavel.Routing
+Description : Servant route inventory, typed relative links, WAI mounting, and routes.ts rendering.
+License     : MIT
+
+Route metadata extraction, prefix-safe 'MountedWai' sub-application routing,
+typed link rendering, and deterministic TypeScript route helper generation.
+-}
 module Haskavel.Routing (
   MountedWai (..),
   mountWai,
@@ -15,6 +23,7 @@ module Haskavel.Routing (
   renderRelativeLink,
   ParamMeta (..),
   QueryParamKind (..),
+  QueryParamModsKind (..),
   QueryParamMeta (..),
   RouteMeta (..),
   StreamDownload,
@@ -325,6 +334,7 @@ instance {-# OVERLAPPABLE #-} Typeable a => HasParamTsType a where
   paramHaskellType p = T.pack (show (typeRep p))
   paramTsType p = T.pack (show (typeRep p))
 
+-- | Type-level classification of Servant @QueryParam'@ modifier lists into 'QueryParamKind'.
 class QueryParamModsKind (mods :: [Type]) where
   queryParamModsKind :: Proxy mods -> QueryParamKind
 
