@@ -3,6 +3,7 @@
 ## 0.2.0.0 -- 2026-12-06
 
 * Aligned with the `0.2.0.0` lockstep release train.
+* Added `Haskavel.Test.Broadcast` (`CapturingBroadcastBroker` and broadcast assertions) and `Haskavel.Test.Notifications` (`CapturingNotificationSpy` and notification channel assertions).
 
 ## 0.1.0.0 -- 2026-12-06
 

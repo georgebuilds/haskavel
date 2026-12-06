@@ -936,8 +936,12 @@ esac
 
 
 def patch_pilot_b_wiring(pilot_dir: Path, pg_url: str) -> None:
-    write_file(pilot_dir / "database" / "migrations" / "0010_create_incidents.sql", MIGRATION_0010_PG)
-    write_file(pilot_dir / "database" / "migrations" / "sqlite" / "0010_create_incidents.sql", MIGRATION_0010_SQLITE)
+    generated_incidents = sorted((pilot_dir / "database" / "migrations").glob("*_create_incidents.sql"))
+    if len(generated_incidents) != 1:
+        raise RuntimeError(f"Expected 1 generated *_create_incidents.sql migration, found: {generated_incidents}")
+    inc_mig_name = generated_incidents[0].name
+    write_file(pilot_dir / "database" / "migrations" / inc_mig_name, MIGRATION_0010_PG)
+    write_file(pilot_dir / "database" / "migrations" / "sqlite" / inc_mig_name, MIGRATION_0010_SQLITE)
 
     write_file(pilot_dir / "app" / "Models" / "Incident.hs", MODELS_INCIDENT_HS)
     write_file(pilot_dir / "app" / "Jobs" / "EscalateIncident.hs", JOBS_ESCALATE_INCIDENT_HS)
@@ -1312,9 +1316,10 @@ def run_pilot_b_container_smoke(
                     "--json",
                 ]
             )
+            expected_pg_migs = len(list((pilot_dir / "database" / "migrations").glob("*.sql")))
             ctr_mig_json = parse_json_stdout(ctr_mig, "pilot-b container migrate")
-            if ctr_mig_json.get("appliedCount") != 10:
-                raise RuntimeError(f"Expected 10 applied migrations in container, got: {ctr_mig_json}")
+            if ctr_mig_json.get("appliedCount") != expected_pg_migs:
+                raise RuntimeError(f"Expected {expected_pg_migs} applied migrations in container, got: {ctr_mig_json}")
 
             # Boot live web container
             run_cmd(
@@ -1476,11 +1481,12 @@ def run_pilot_b(
         )
 
         # 7. PostgreSQL 16 migrate, migrate:status, migrate:check-drift
+        expected_pg_migs = len(list((pilot_dir / "database" / "migrations").glob("*.sql")))
         pg_env = {"DATABASE_URL": pg_url, "TEST_DATABASE_URL": pg_admin_url}
         mig_res = run_cmd([str(cli_bin), "migrate", "--json"], cwd=pilot_dir, env=pg_env)
         mig_json = parse_json_stdout(mig_res, "pilot-b migrate")
-        if mig_json.get("appliedCount") != 10:
-            raise RuntimeError(f"Expected 10 applied PG16 migrations, got: {mig_json}")
+        if mig_json.get("appliedCount") != expected_pg_migs:
+            raise RuntimeError(f"Expected {expected_pg_migs} applied PG16 migrations, got: {mig_json}")
 
         status_res = run_cmd([str(cli_bin), "migrate:status", "--json"], cwd=pilot_dir, env=pg_env)
         status_json = parse_json_stdout(status_res, "pilot-b migrate:status")

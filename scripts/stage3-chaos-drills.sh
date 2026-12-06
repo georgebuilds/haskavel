@@ -431,19 +431,21 @@ run_ch01() {
   wait "${pid_a}"
   wait "${pid_b}"
 
-  python3 - "${out_a}" "${out_b}" <<'PY'
+  expected_mig_count="$(find "${mig_dir}" -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')"
+  python3 - "${out_a}" "${out_b}" "${expected_mig_count}" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
 b = json.load(open(sys.argv[2]))
-assert a["appliedCount"] + b["appliedCount"] == 9, (a, b)
-assert 9 in (a["appliedCount"], b["appliedCount"]), (a, b)
+expected = int(sys.argv[3])
+assert a["appliedCount"] + b["appliedCount"] == expected, (a, b, expected)
+assert expected in (a["appliedCount"], b["appliedCount"]), (a, b, expected)
 PY
-  [[ "$(psql_exec "${db}" "SELECT count(*) FROM schema_migrations;")" == "9" ]]
+  [[ "$(psql_exec "${db}" "SELECT count(*) FROM schema_migrations;")" == "${expected_mig_count}" ]]
   [[ "$(psql_exec "${db}" "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = 1819436652::oid;")" == "0" ]]
 
   # Deliberately failing migration rollback
-  printf 'CREATE TABLE ch01_partial_canary (id INT NOT NULL);\nSELECT 1 / 0;\n' > "${mig_dir}/0010_ch01_fail.sql"
-  chmod a+r "${mig_dir}/0010_ch01_fail.sql"
+  printf 'CREATE TABLE ch01_partial_canary (id INT NOT NULL);\nSELECT 1 / 0;\n' > "${mig_dir}/9999_ch01_fail.sql"
+  chmod a+r "${mig_dir}/9999_ch01_fail.sql"
 
   set +e
   docker run --rm --network "${net}" -v "${mig_dir}:/tmp/migs:ro" \
@@ -454,7 +456,7 @@ PY
   [[ "${rc_fail}" -ne 0 ]]
   [[ "$(psql_exec "${db}" "SELECT to_regclass('public.ch01_partial_canary') IS NOT NULL;")" == "f" ]]
 
-  rm -f "${mig_dir}/0010_ch01_fail.sql"
+  rm -f "${mig_dir}/9999_ch01_fail.sql"
   docker run --rm --network "${net}" -v "${mig_dir}:/tmp/migs:ro" \
     -e APP_ENV=test -e DATABASE_URL="${db_url}" \
     "${DEFAULT_IMAGE}" migrate --migrations-dir /tmp/migs --json \

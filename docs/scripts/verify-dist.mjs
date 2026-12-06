@@ -45,6 +45,7 @@ const REQUIRED_PAGES = [
   'guide/scheduling-cache-and-rate-limits.html',
   'guide/production-drivers.html',
   'guide/redis-valkey-drivers.html',
+  'guide/realtime-and-notifications.html',
   'guide/observability-and-health.html',
   'guide/deployment-and-operations.html',
   'guide/operator-diagnostics.html',
@@ -95,6 +96,7 @@ const REQUIRED_PAGES = [
 const POST_V01_PAGES = new Set([
   'guide/react-inertia.html',
   'guide/redis-valkey-drivers.html',
+  'guide/realtime-and-notifications.html',
   'tutorial/react-variant.html',
 ])
 
@@ -138,6 +140,8 @@ const REQUIRED_SEARCH_TERMS = [
   'renderReactRefreshPreamble',
   'redisSessionStore',
   'readyzWaiAppWithProbes',
+  'broadcastStreamWaiApp',
+  'enqueueNotificationTx',
 ]
 
 const UMBRELLA_BRAND_RE = /\b(?:Caravel|GeorgeBuilds framework family)\b/i

@@ -4,6 +4,7 @@ import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (forConcurrently)
 import Control.Concurrent.STM (
   atomically,
+  isEmptyTBQueue,
   modifyTVar',
   newTQueueIO,
   newTVarIO,
@@ -21,12 +22,20 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, isJust)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime (..), addUTCTime, fromGregorian, secondsToDiffTime)
 import Database.Redis qualified as R
 import Haskavel.Auth.Tokens (exposeOpaqueToken, generateOpaqueToken)
+import Haskavel.Broadcast (
+  BroadcastMessage (..),
+  ChannelType (..),
+  mkChannel,
+  publishBroadcast,
+  subscribeBrokerChannel,
+ )
 import Haskavel.Cache (
   CacheBackendScope (..),
   CacheError (..),
@@ -60,7 +69,7 @@ import Haskavel.RateLimit (
   RateLimiter (..),
   withRateLimitMiddlewareWithPolicy,
  )
-import Haskavel.Services (Clock (..), LogEntry (..), LogLevel (..), Logger (..))
+import Haskavel.Services (Clock (..), LogEntry (..), LogLevel (..), Logger (..), noopLogger)
 import Haskavel.Web.Security (defaultSecretAuditConfig)
 import Haskavel.Web.Session (
   FlashBag (..),
@@ -499,6 +508,33 @@ spec = do
               case mMsg of
                 Just ("posts.updated", "{\"id\":42}") -> pure True
                 _ -> pure False
+          gotIt `shouldBe` True
+          unsub
+
+    it
+      "S5.3-06: acquireRedisBroadcastBroker adapts RedisPubSubConn onto BroadcastTransport over live Valkey 8"
+      $ withLiveValkey "broadcast"
+      $ \cfg conn _ ->
+        withResourceScope $ \innerScope -> do
+          ps <- acquireRedisPubSubConn innerScope cfg noopLogger
+          broker <- acquireRedisBroadcastBroker innerScope conn ps noopLogger
+          ready <- waitPubSubReady ps 3
+          ready `shouldBe` True
+          ch <- either (fail . T.unpack) pure (mkChannel PublicChannel "announcements")
+          (evQ, unsub) <- subscribeBrokerChannel broker (Set.singleton ch) Nothing 16
+          let msg =
+                BroadcastMessage
+                  { broadcastChannel = ch
+                  , broadcastEvent = "valkey.ping"
+                  , broadcastProps = Nothing
+                  , broadcastPayload = Just (String "ok")
+                  , broadcastExcludeSocketId = Nothing
+                  }
+          publishBroadcast broker msg
+          gotIt <-
+            waitUntil 40 50_000 $ do
+              emptyQ <- atomically (isEmptyTBQueue evQ)
+              pure (not emptyQ)
           gotIt `shouldBe` True
           unsub
 

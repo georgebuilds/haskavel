@@ -49,6 +49,7 @@ library
     Haskavel.Auth.Policy
     Haskavel.Auth.Throttle
     Haskavel.Auth.Tokens
+    Haskavel.Broadcast
     Haskavel.Cache
     Haskavel.Config
     Haskavel.Config.Secret
@@ -70,6 +71,7 @@ library
     Haskavel.Jobs.Types
     Haskavel.Jobs.Worker
     Haskavel.Mail
+    Haskavel.Notifications
     Haskavel.Observability
     Haskavel.Prelude
     Haskavel.RateLimit
@@ -139,6 +141,7 @@ test-suite haskavel-core-test
     Haskavel.AuthPasswordSpec
     Haskavel.AuthThrottleSpec
     Haskavel.AuthTokensSpec
+    Haskavel.BroadcastSpec
     Haskavel.CacheSpec
     Haskavel.ConfigSpec
     Haskavel.Core.DevSpec
@@ -147,6 +150,7 @@ test-suite haskavel-core-test
     Haskavel.JobsSpec
     Haskavel.LifecycleSpec
     Haskavel.MailSpec
+    Haskavel.NotificationsSpec
     Haskavel.ObservabilitySpec
     Haskavel.PolicySpec
     Haskavel.PreludeCompatSpec
@@ -189,3 +193,4 @@ test-suite haskavel-core-test
     , unix            >= 2.7  && < 2.9
     , wai             >= 3.2  && < 3.3
     , wai-extra       >= 3.1  && < 3.2
+    , warp            >= 3.3  && < 3.6

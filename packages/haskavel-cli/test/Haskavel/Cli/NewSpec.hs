@@ -200,12 +200,17 @@ spec = describe "Haskavel.Cli.New" $ do
                 >>= (`shouldBe` True)
               doesFileExist (targetDir </> "database/migrations/0009_create_scheduler_cache_and_rate_limits.sql")
                 >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/migrations/0010_create_notifications.sql")
+                >>= (`shouldBe` True)
               doesFileExist (targetDir </> "database/migrations/sqlite/0001_create_accounts_and_posts.sql")
                 >>= (`shouldBe` True)
               doesFileExist (targetDir </> "database/migrations/sqlite/0005_create_auth_sessions_and_tokens.sql")
                 >>= (`shouldBe` True)
               doesFileExist
                 (targetDir </> "database/migrations/sqlite/0009_create_scheduler_cache_and_rate_limits.sql")
+                >>= (`shouldBe` True)
+              doesFileExist
+                (targetDir </> "database/migrations/sqlite/0010_create_notifications.sql")
                 >>= (`shouldBe` True)
               licenseTxt <- TIO.readFile (targetDir </> "LICENSE")
               licenseTxt `shouldSatisfy` T.isInfixOf "Copyright (c) 2026 Application Author"

@@ -11,6 +11,7 @@ module Haskavel.Data.Tx.Internal (
   evaluateStrictEither,
   runTxPoolWithCommit,
   runRollbackTxOnBackend,
+  registerTxPostCommitHook,
   unsafeLiftTxSyncIO,
 ) where
 
@@ -27,7 +28,7 @@ import Control.Exception (
  )
 import Control.Monad.Reader (ReaderT (..), runReaderT)
 import Data.ByteString (ByteString)
-import Data.IORef (IORef, newIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Pool (LocalPool, Pool, destroyResource, putResource, takeResource)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -45,6 +46,7 @@ data TxEnv = TxEnv
   { sqlBackend :: !SqlBackend
   , backendHandle :: !TxBackendHandle
   , savepointSeq :: !(IORef Word)
+  , postCommitHooks :: !(IORef [IO ()])
   }
 
 {- | Opaque single-connection transaction monad.
@@ -121,9 +123,24 @@ evaluateStrictEither :: Either e a -> IO (Either e a)
 evaluateStrictEither (Left !e) = evaluate (Left e)
 evaluateStrictEither (Right !a) = evaluate (Right a)
 
+-- | Internal framework hook invoked in FIFO order strictly after COMMIT succeeds and the DB connection returns to the pool.
+registerTxPostCommitHook :: IO () -> TxM ()
+registerTxPostCommitHook hook = TxM . ReaderT $ \env ->
+  atomicModifyIORef' env.postCommitHooks (\hooks -> (hook : hooks, ()))
+
 -- | Test-only escape hatch for synchronizing pre-COMMIT cancellation drills (TX-04).
 unsafeLiftTxSyncIO :: IO a -> TxM a
 unsafeLiftTxSyncIO io = TxM (ReaderT (\_ -> io))
+
+runPostCommitHooks :: [IO ()] -> IO ()
+runPostCommitHooks [] = pure ()
+runPostCommitHooks (h : hs) = do
+  res <- try @SomeException h
+  case res of
+    Left ex
+      | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+      | otherwise -> runPostCommitHooks hs
+    Right () -> runPostCommitHooks hs
 
 {- | Executes TxM on one checked-out connection with an injectable commit hook.
 Rethrows SomeAsyncException directly on commit failure instead of wrapping
@@ -147,7 +164,8 @@ runTxPoolWithCommit commitFn pool action = mask $ \restore -> do
           uninterruptibleMask_ (destroyResource pool localPool backend) >> throwIO beginErr
         Right () -> do
           spRef <- newIORef 0
-          let env = TxEnv backend handle spRef
+          hooksRef <- newIORef []
+          let env = TxEnv backend handle spRef hooksRef
           outcome <- try (restore (runReaderT action.unTxM env >>= evaluateStrictEither))
           case outcome of
             Left (ex :: SomeException) ->
@@ -157,8 +175,11 @@ runTxPoolWithCommit commitFn pool action = mask $ \restore -> do
             Right (Right value) -> do
               commitRes <- try (restore (commitTxHandle commitFn backend handle))
               case commitRes of
-                Right () ->
-                  uninterruptibleMask_ (putResource localPool backend) >> pure (Right value)
+                Right () -> do
+                  uninterruptibleMask_ (putResource localPool backend)
+                  hooks <- reverse <$> readIORef hooksRef
+                  restore (runPostCommitHooks hooks)
+                  pure (Right value)
                 Left (commitEx :: SomeException) -> do
                   uninterruptibleMask_ (destroyResource pool localPool backend)
                   case fromException @SomeAsyncException commitEx of
@@ -182,7 +203,8 @@ runRollbackTxOnBackend backend action = mask $ \restore -> do
   handle <- resolveTxBackendHandle backend
   beginTxHandle backend handle
   spRef <- newIORef 0
-  let env = TxEnv backend handle spRef
+  hooksRef <- newIORef []
+  let env = TxEnv backend handle spRef hooksRef
   outcome <- try (restore (runReaderT action.unTxM env >>= evaluate))
   uninterruptibleMask_ $ do
     _ <- try (rollbackTxHandle backend handle) :: IO (Either SomeException ())

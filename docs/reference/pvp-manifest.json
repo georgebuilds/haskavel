@@ -15,9 +15,9 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 38,
-      "trackedWildcardTypes": 211,
-      "surfaceSha256": "3cd3d1db93e04bee4e98b0004c9b07b5535fe267bb355f038dae6ba2e9f3f1d0",
+      "exposedModuleCount": 40,
+      "trackedWildcardTypes": 231,
+      "surfaceSha256": "2c65c3cba4622adb2c407d329d5c8a18ea8f2ab434f94cde61374f27b3075387",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -76,6 +76,56 @@
           "hashTokenSha256",
           "mkOpaqueToken",
           "verifyTokenHash"
+        ],
+        "Haskavel.Broadcast": [
+          "BroadcastBroker (..)",
+          "BroadcastConfig (..)",
+          "BroadcastDriverMode (..)",
+          "BroadcastError (..)",
+          "BroadcastMessage (..)",
+          "BroadcastStreamConfig (..)",
+          "BroadcastTransport (..)",
+          "Channel (..)",
+          "ChannelAuthDecision (..)",
+          "ChannelAuthRule (..)",
+          "ChannelAuthorizer",
+          "ChannelRegistry (..)",
+          "ChannelType (..)",
+          "LocalSubscriber",
+          "StreamEvent (..)",
+          "acquireBroadcastBroker",
+          "authorizeChannelRequest",
+          "broadcastStreamMount",
+          "broadcastStreamWaiApp",
+          "broadcastTx",
+          "channelTypeText",
+          "channelWireKey",
+          "closeBroadcastBroker",
+          "decodeBroadcastEnvelopeBytes",
+          "defaultBroadcastConfig",
+          "defaultBroadcastStreamConfig",
+          "defaultMaxBroadcastPayloadBytes",
+          "emptyChannelRegistry",
+          "encodeBroadcastEnvelopeBytes",
+          "formatSseComment",
+          "formatSseEvent",
+          "hXSocketId",
+          "mkChannel",
+          "newBroadcastBrokerFromTransport",
+          "newInMemoryBroadcastBroker",
+          "newPgNotifyBroadcastBroker",
+          "parseBroadcastConfigForMode",
+          "parseChannelType",
+          "parseChannelWireKey",
+          "pgNotifyChannelName",
+          "pgNotifyListenerPid",
+          "publishBroadcast",
+          "registerPrivateChannel",
+          "registerPublicChannel",
+          "requestSocketId",
+          "subscribeBrokerChannel",
+          "subscribeBrokerResync",
+          "triggerBrokerResync"
         ],
         "Haskavel.Cache": [
           "CacheBackendScope (..)",
@@ -331,6 +381,7 @@
           "withMaxRequestBody",
           "withMaxRequestBodyPolicy",
           "withRequestTimeout",
+          "withRequestTimeoutExcept",
           "withResourceScope"
         ],
         "Haskavel.Data": [
@@ -464,6 +515,7 @@
           "evaluateStrictEither",
           "execControlSql",
           "extractSimpleConn",
+          "registerTxPostCommitHook",
           "resolveTxBackendHandle",
           "runRollbackTxOnBackend",
           "runTxPoolWithCommit",
@@ -581,6 +633,25 @@
           "validateMailHeader",
           "validateMailMessage"
         ],
+        "Haskavel.Notifications": [
+          "NotificationBroadcastJobV1 (..)",
+          "NotificationChannel (..)",
+          "NotificationDispatchResult (..)",
+          "NotificationError (..)",
+          "NotificationId (..)",
+          "NotificationRecord (..)",
+          "NotificationSpec (..)",
+          "countUnreadNotificationsTx",
+          "enqueueNotificationTx",
+          "listNotificationsForRecipientTx",
+          "markNotificationReadOr404",
+          "markNotificationReadTx",
+          "notificationBroadcastIdempotencyKey",
+          "notificationBroadcastJobDefinition",
+          "notificationBroadcastJobType",
+          "notificationMailIdempotencyKey",
+          "pruneReadNotificationsTx"
+        ],
         "Haskavel.Observability": [
           "ActiveSpan (..)",
           "ErrorPageRenderer (..)",
@@ -669,8 +740,10 @@
           "RateLimiter (..)",
           "clientIpRateLimitKey",
           "defaultApiRateLimitRule",
+          "defaultBroadcastRateLimitRule",
           "defaultLocalRateLimitMaxEntries",
           "defaultWebRateLimitRule",
+          "isBroadcastStreamRequest",
           "isRateLimitExemptRequest",
           "mkRateLimitBucketKey",
           "newBoundedLocalMemoryRateLimiter",
@@ -1087,6 +1160,172 @@
               "fields": [
                 "unTokenHash"
               ]
+            }
+          ]
+        },
+        "Haskavel.Broadcast": {
+          "BroadcastBroker": [
+            {
+              "constructor": "BroadcastBroker",
+              "fields": [
+                "brokerTransport",
+                "brokerMaxPayloadBytes",
+                "brokerLogger",
+                "brokerSubscribersVar",
+                "brokerResyncVar",
+                "brokerNextIdVar",
+                "brokerUnsubscribeTransport",
+                "brokerClose",
+                "brokerListenerPid"
+              ]
+            }
+          ],
+          "BroadcastConfig": [
+            {
+              "constructor": "BroadcastConfig",
+              "fields": [
+                "broadcastDriver",
+                "broadcastHeartbeatInterval",
+                "broadcastRevocationCheckInterval",
+                "broadcastAuthTimeout",
+                "broadcastMaxPayloadBytes",
+                "broadcastSubscriberQueueSize",
+                "broadcastRetryMs"
+              ]
+            }
+          ],
+          "BroadcastDriverMode": [
+            {
+              "constructor": "BroadcastInMemory",
+              "arity": 0
+            },
+            {
+              "constructor": "BroadcastPgNotify",
+              "arity": 0
+            },
+            {
+              "constructor": "BroadcastExternal",
+              "arity": 1
+            }
+          ],
+          "BroadcastError": [
+            {
+              "constructor": "BroadcastPayloadTooLarge",
+              "arity": 2
+            },
+            {
+              "constructor": "BroadcastPgBouncerUnsupported",
+              "arity": 1
+            },
+            {
+              "constructor": "BroadcastDriverUnsupported",
+              "arity": 1
+            },
+            {
+              "constructor": "BroadcastTransportError",
+              "arity": 1
+            }
+          ],
+          "BroadcastMessage": [
+            {
+              "constructor": "BroadcastMessage",
+              "fields": [
+                "broadcastChannel",
+                "broadcastEvent",
+                "broadcastProps",
+                "broadcastPayload",
+                "broadcastExcludeSocketId"
+              ]
+            }
+          ],
+          "BroadcastStreamConfig": [
+            {
+              "constructor": "BroadcastStreamConfig",
+              "fields": [
+                "streamBroker",
+                "streamRegistry",
+                "streamAppEnv",
+                "streamConfig",
+                "streamShutdown",
+                "streamMountPath"
+              ]
+            }
+          ],
+          "BroadcastTransport": [
+            {
+              "constructor": "BroadcastTransport",
+              "fields": [
+                "transportScope",
+                "transportPublish",
+                "transportSubscribe",
+                "transportOnResync",
+                "transportSupportsNativePgNotify"
+              ]
+            }
+          ],
+          "Channel": [
+            {
+              "constructor": "Channel",
+              "fields": [
+                "channelType",
+                "channelName"
+              ]
+            }
+          ],
+          "ChannelAuthDecision": [
+            {
+              "constructor": "ChannelAllowed",
+              "arity": 0
+            },
+            {
+              "constructor": "ChannelUnauthenticated",
+              "arity": 1
+            },
+            {
+              "constructor": "ChannelForbidden",
+              "arity": 1
+            },
+            {
+              "constructor": "ChannelAuthUnavailable",
+              "arity": 1
+            }
+          ],
+          "ChannelAuthRule": [
+            {
+              "constructor": "ChannelAuthRule",
+              "fields": [
+                "ruleChannelType",
+                "ruleMatchesName",
+                "ruleAuthorize"
+              ]
+            }
+          ],
+          "ChannelRegistry": [
+            {
+              "constructor": "ChannelRegistry",
+              "fields": [
+                "registryRules"
+              ]
+            }
+          ],
+          "ChannelType": [
+            {
+              "constructor": "PublicChannel",
+              "arity": 0
+            },
+            {
+              "constructor": "PrivateChannel",
+              "arity": 0
+            }
+          ],
+          "StreamEvent": [
+            {
+              "constructor": "StreamMessage",
+              "arity": 1
+            },
+            {
+              "constructor": "StreamResync",
+              "arity": 0
             }
           ]
         },
@@ -2366,7 +2605,8 @@
               "fields": [
                 "sqlBackend",
                 "backendHandle",
-                "savepointSeq"
+                "savepointSeq",
+                "postCommitHooks"
               ]
             }
           ],
@@ -2803,6 +3043,104 @@
               "constructor": "Mailer",
               "fields": [
                 "sendMail"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Notifications": {
+          "NotificationBroadcastJobV1": [
+            {
+              "constructor": "NotificationBroadcastJobV1",
+              "fields": [
+                "nbjPayloadVersion",
+                "nbjNotificationId",
+                "nbjRecipientId",
+                "nbjNotificationType",
+                "nbjNotificationVersion",
+                "nbjChannel",
+                "nbjEvent",
+                "nbjPayload",
+                "nbjExcludeSocketId"
+              ]
+            }
+          ],
+          "NotificationChannel": [
+            {
+              "constructor": "NotifyDatabase",
+              "arity": 0
+            },
+            {
+              "constructor": "NotifyMail",
+              "arity": 0
+            },
+            {
+              "constructor": "NotifyBroadcast",
+              "arity": 1
+            }
+          ],
+          "NotificationDispatchResult": [
+            {
+              "constructor": "NotificationDispatchResult",
+              "fields": [
+                "dispatchRecord",
+                "dispatchMailJobId",
+                "dispatchBroadcastJobIds"
+              ]
+            }
+          ],
+          "NotificationError": [
+            {
+              "constructor": "NotificationInvalidSpec",
+              "arity": 1
+            },
+            {
+              "constructor": "NotificationMailEnqueueFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "NotificationJobEnqueueFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "NotificationStorageError",
+              "arity": 1
+            }
+          ],
+          "NotificationId": [
+            {
+              "constructor": "NotificationId",
+              "fields": [
+                "unNotificationId"
+              ]
+            }
+          ],
+          "NotificationRecord": [
+            {
+              "constructor": "NotificationRecord",
+              "fields": [
+                "notifId",
+                "notifVersion",
+                "notifRecipientId",
+                "notifType",
+                "notifPayload",
+                "notifReadAt",
+                "notifCreatedAt"
+              ]
+            }
+          ],
+          "NotificationSpec": [
+            {
+              "constructor": "NotificationSpec",
+              "fields": [
+                "specRecipientId",
+                "specType",
+                "specVersion",
+                "specPayload",
+                "specChannels",
+                "specMailMessage",
+                "specBroadcastEvent",
+                "specExcludeSocketId",
+                "specCorrelationId"
               ]
             }
           ]
@@ -3870,8 +4208,8 @@
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 2,
-      "trackedWildcardTypes": 10,
-      "surfaceSha256": "16773dc07c9a6e1b21cb97353fc77a5b3a632887f4806d828cded28f85b5d54f",
+      "trackedWildcardTypes": 12,
+      "surfaceSha256": "afa155dc26136c354f98c9b8378471c90fb054a7b4d2752689a326905d5ea132",
       "modules": {
         "Haskavel.Inertia": [
           "BrowserAction (..)",
@@ -3903,6 +4241,8 @@
           "renderInertiaError"
         ],
         "Haskavel.Inertia.Protocol": [
+          "LiveListenerSpec (..)",
+          "LivePropSpec (..)",
           "SharedAuth (..)",
           "SharedFlash (..)",
           "SharedProps (..)",
@@ -3928,11 +4268,14 @@
           "inertiaVersionHeader",
           "isAssetVersionMismatch",
           "isInertiaRequest",
+          "liveProp",
+          "livePropWithThrottle",
           "mergeSharedProps",
           "renderInertiaDocument",
           "sharedAuthFromPrincipal",
           "sharedPropsToObject",
-          "varyInertiaAcceptValue"
+          "varyInertiaAcceptValue",
+          "withLivePropsEnvelope"
         ]
       },
       "typeShapes": {
@@ -4000,6 +4343,24 @@
           ]
         },
         "Haskavel.Inertia.Protocol": {
+          "LiveListenerSpec": [
+            {
+              "constructor": "LiveListenerSpec",
+              "fields": [
+                "liveChannel",
+                "liveEvents"
+              ]
+            }
+          ],
+          "LivePropSpec": [
+            {
+              "constructor": "LivePropSpec",
+              "fields": [
+                "liveListeners",
+                "liveThrottleMs"
+              ]
+            }
+          ],
           "SharedAuth": [
             {
               "constructor": "SharedAuth",
@@ -4051,11 +4412,12 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 10,
-      "trackedWildcardTypes": 12,
-      "surfaceSha256": "c021668be54e1810b7acebc83d58636e41586f737728c2483966f5116a059688",
+      "exposedModuleCount": 12,
+      "trackedWildcardTypes": 14,
+      "surfaceSha256": "f81645200b0696c7cb58daa15d9be9686da390082f5c177ef7df1a7e3d1f46df",
       "modules": {
         "Haskavel.Test": [
+          "module Haskavel.Test.Broadcast",
           "module Haskavel.Test.CompileFail",
           "module Haskavel.Test.Contract",
           "module Haskavel.Test.Database",
@@ -4064,8 +4426,19 @@
           "module Haskavel.Test.Inertia",
           "module Haskavel.Test.Jobs",
           "module Haskavel.Test.Mail",
+          "module Haskavel.Test.Notifications",
           "module Haskavel.Test.Observability",
           "module Haskavel.Test.Security"
+        ],
+        "Haskavel.Test.Broadcast": [
+          "CapturingBroadcastBroker (..)",
+          "assertBroadcastCount",
+          "assertBroadcastOnChannel",
+          "assertNoBroadcasts",
+          "clearCapturedBroadcasts",
+          "newCapturingBroadcastBroker",
+          "readCapturedBroadcasts",
+          "withScopedBroadcastFake"
         ],
         "Haskavel.Test.CompileFail": [
           "GhcFixtureSpec (..)",
@@ -4169,6 +4542,17 @@
           "findMailSentTo",
           "withScopedMailFake"
         ],
+        "Haskavel.Test.Notifications": [
+          "CapturingNotificationSpy (..)",
+          "assertNotificationChannels",
+          "assertNotificationCount",
+          "assertNotificationSentTo",
+          "clearCapturedNotifications",
+          "newCapturingNotificationSpy",
+          "readCapturedNotifications",
+          "recordCapturedNotification",
+          "withScopedNotificationSpy"
+        ],
         "Haskavel.Test.Observability": [
           "CapturingMetrics",
           "CapturingTracer",
@@ -4203,6 +4587,17 @@
         ]
       },
       "typeShapes": {
+        "Haskavel.Test.Broadcast": {
+          "CapturingBroadcastBroker": [
+            {
+              "constructor": "CapturingBroadcastBroker",
+              "fields": [
+                "capturingBroker",
+                "capturedMessagesVar"
+              ]
+            }
+          ]
+        },
         "Haskavel.Test.CompileFail": {
           "GhcFixtureSpec": [
             {
@@ -4336,6 +4731,16 @@
                 "pageProps",
                 "pageUrl",
                 "pageVersion"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Test.Notifications": {
+          "CapturingNotificationSpy": [
+            {
+              "constructor": "CapturingNotificationSpy",
+              "fields": [
+                "capturedSpecsVar"
               ]
             }
           ]
@@ -5137,17 +5542,22 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "drivers",
-      "exposedModuleCount": 7,
+      "exposedModuleCount": 8,
       "trackedWildcardTypes": 6,
-      "surfaceSha256": "c7f35cdf3728eb72bf941135b066508c69c06c17c29ba737e92f5f5e8f2ea4d6",
+      "surfaceSha256": "76c3f0bbc28764fe94dc2e6f383a92573ae86bb7433222c58597e6df1fcaaf9c",
       "modules": {
         "Haskavel.Driver.Redis": [
+          "module Haskavel.Driver.Redis.Broadcast",
           "module Haskavel.Driver.Redis.Cache",
           "module Haskavel.Driver.Redis.Config",
           "module Haskavel.Driver.Redis.Extension",
           "module Haskavel.Driver.Redis.PubSub",
           "module Haskavel.Driver.Redis.RateLimit",
           "module Haskavel.Driver.Redis.Session"
+        ],
+        "Haskavel.Driver.Redis.Broadcast": [
+          "acquireRedisBroadcastBroker",
+          "redisBroadcastTransport"
         ],
         "Haskavel.Driver.Redis.Cache": [
           "redisCacheFullKey",

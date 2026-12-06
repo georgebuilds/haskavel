@@ -26,6 +26,7 @@ import Feature.ActionPolicySpec qualified
 import Feature.AttachmentUploadSpec qualified
 import Feature.AuthFeatureSpec qualified
 import Feature.AuthorizationSpec qualified
+import Feature.BroadcastNotificationsSpec qualified
 import Feature.CompileFailSpec qualified
 import Feature.CrossPathConsistencySpec qualified
 import Feature.DataLayerSpec qualified
@@ -198,6 +199,7 @@ main = hspec $ do
   Policies.PostSpec.spec
   Feature.AuthorizationSpec.spec
   Feature.ActionPolicySpec.spec
+  Feature.BroadcastNotificationsSpec.spec
   Feature.AttachmentUploadSpec.spec
   Feature.SecurityMiddlewareSpec.spec
   Feature.QualityRegressionSpec.spec

@@ -20,6 +20,7 @@ module Haskavel.Core.Lifecycle (
   trackInFlightMiddlewareWithBypass,
   trackInFlightMiddleware,
   withRequestTimeout,
+  withRequestTimeoutExcept,
   BodyTooLargeException (..),
   withMaxRequestBody,
   withMaxRequestBodyPolicy,
@@ -171,53 +172,61 @@ delayNominalDiffTime dt =
 cleanups, logs a warning, and sends HTTP 504 without ever calling respond twice.
 -}
 withRequestTimeout :: NominalDiffTime -> Logger -> Wai.Middleware
-withRequestTimeout timeout logger app req respond = do
-  respondedVar <- newTVarIO (Nothing :: Maybe (Maybe Wai.ResponseReceived))
-  let guardedRespond resp =
-        mask $ \restore -> do
-          claimed <- atomically $ do
+withRequestTimeout = withRequestTimeoutExcept (const False)
+
+{- | Additive request timeout middleware that bypasses timeout cancellation when
+the request satisfies the supplied predicate (for example long-lived SSE streams).
+-}
+withRequestTimeoutExcept :: (Wai.Request -> Bool) -> NominalDiffTime -> Logger -> Wai.Middleware
+withRequestTimeoutExcept isExempt timeout logger app req respond
+  | isExempt req = app req respond
+  | otherwise = do
+      respondedVar <- newTVarIO (Nothing :: Maybe (Maybe Wai.ResponseReceived))
+      let guardedRespond resp =
+            mask $ \restore -> do
+              claimed <- atomically $ do
+                st <- readTVar respondedVar
+                case st of
+                  Nothing -> do
+                    writeTVar respondedVar (Just Nothing)
+                    pure True
+                  Just _ -> pure False
+              if claimed
+                then do
+                  rr <- restore (respond resp)
+                  atomically (writeTVar respondedVar (Just (Just rr)))
+                  pure rr
+                else throwIO AsyncCancelled
+      outcome <- race (delayNominalDiffTime timeout) (app req guardedRespond)
+      case outcome of
+        Right rr -> pure rr
+        Left () -> do
+          -- Handler thread has already been cancelled and its bracket cleanups completed.
+          claimStatus <- atomically $ do
             st <- readTVar respondedVar
             case st of
               Nothing -> do
                 writeTVar respondedVar (Just Nothing)
-                pure True
-              Just _ -> pure False
-          if claimed
-            then do
-              rr <- restore (respond resp)
+                pure (Left ())
+              Just mRr -> pure (Right mRr)
+          case claimStatus of
+            Left () -> do
+              logWithLevel
+                logger
+                LogWarn
+                Nothing
+                "http.request.timeout"
+                ( Map.fromList
+                    [ ("method", toJSONText (TE.decodeUtf8Lenient (Wai.requestMethod req)))
+                    , ("path", toJSONText (TE.decodeUtf8Lenient (Wai.rawPathInfo req)))
+                    , ("timeoutSeconds", toJSONText (T.pack (show timeout)))
+                    ]
+                )
+              rr <- respond (mkTimeoutResponse req)
               atomically (writeTVar respondedVar (Just (Just rr)))
               pure rr
-            else throwIO AsyncCancelled
-  outcome <- race (delayNominalDiffTime timeout) (app req guardedRespond)
-  case outcome of
-    Right rr -> pure rr
-    Left () -> do
-      -- Handler thread has already been cancelled and its bracket cleanups completed.
-      claimStatus <- atomically $ do
-        st <- readTVar respondedVar
-        case st of
-          Nothing -> do
-            writeTVar respondedVar (Just Nothing)
-            pure (Left ())
-          Just mRr -> pure (Right mRr)
-      case claimStatus of
-        Left () -> do
-          logWithLevel
-            logger
-            LogWarn
-            Nothing
-            "http.request.timeout"
-            ( Map.fromList
-                [ ("method", toJSONText (TE.decodeUtf8Lenient (Wai.requestMethod req)))
-                , ("path", toJSONText (TE.decodeUtf8Lenient (Wai.rawPathInfo req)))
-                , ("timeoutSeconds", toJSONText (T.pack (show timeout)))
-                ]
-            )
-          rr <- respond (mkTimeoutResponse req)
-          atomically (writeTVar respondedVar (Just (Just rr)))
-          pure rr
-        Right (Just rr) -> pure rr
-        Right Nothing -> throwIO AsyncCancelled
+            Right (Just rr) -> pure rr
+            Right Nothing -> throwIO AsyncCancelled
   where
     toJSONText = fromString . T.unpack
 

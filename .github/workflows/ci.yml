@@ -251,8 +251,9 @@ jobs:
           CLI_BIN="$(cabal list-bin -v0 exe:starter-cli)"
           "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is True and d['writtenPath'] is None"
           test "$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")" = "0"
-          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==9"
-          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==9 and d['summary']['pendingCount']==0"
+          EXPECTED_PG_MIGS="$(find database/migrations -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')"
+          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==${EXPECTED_PG_MIGS}"
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==${EXPECTED_PG_MIGS} and d['summary']['pendingCount']==0"
           "$CLI_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findings']==[]"
           "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is False"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE TABLE ci_drift_canary (id INT)"
@@ -400,11 +401,12 @@ jobs:
           package smoke-blog
             ghc-options: -Werror +RTS -A64m -n2m -RTS
           EOF
-          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['summary']['appliedCount']==0 and d['summary']['pendingCount']==9"
+          EXPECTED_SQLITE_MIGS="$(find database/migrations/sqlite -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')"
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['summary']['appliedCount']==0 and d['summary']['pendingCount']==${EXPECTED_SQLITE_MIGS}"
           test ! -f database/database.sqlite
-          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['appliedCount']==9"
+          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['appliedCount']==${EXPECTED_SQLITE_MIGS}"
           test -f database/database.sqlite
-          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==9 and d['summary']['pendingCount']==0"
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==${EXPECTED_SQLITE_MIGS} and d['summary']['pendingCount']==0"
           "$CLI_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findingCount']==0"
           "$CLI_BIN" make:controller Comments --resource --html --json > /dev/null
           "$CLI_BIN" make:request StoreComment --json > /dev/null
@@ -535,6 +537,7 @@ jobs:
           DB_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_prod"
           SECRET="$(openssl rand -hex 32)"
 
+          EXPECTED_CTR_MIGS="$(find starter/database/migrations -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')"
           docker run --rm --network host \
             -e APP_ENV=production \
             -e APP_BASE_URL=http://127.0.0.1:3000 \
@@ -543,7 +546,7 @@ jobs:
             -e SESSION_SECRET="$SECRET" \
             -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
             haskavel:default migrate --json \
-            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==9"
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==${EXPECTED_CTR_MIGS}"
 
           docker run --rm --network host \
             -e APP_ENV=production \
@@ -886,3 +889,60 @@ jobs:
       - name: Run live plaintext, TLS, cluster, outage, and CLI Valkey 8 verification
         run: |
           bash scripts/verify-valkey-driver.sh --json-out /tmp/valkey-driver-report.json
+
+  realtime-oauth-inertia-v3-check:
+    name: Realtime SSE, notifications, OAuth, and Inertia v3 (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: haskavel_realtime_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          project-local-file: cabal.project.local
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Verify sseLiveTransport.ts against @inertiajs/core 3.11.0 contract
+        run: |
+          npm --prefix starter ci
+          npm --prefix starter run typecheck
+          node scripts/verify-sse-live-transport.mjs
+
+      - name: Run Track 5.3a SSE longevity, revocation, PG16 LISTEN/NOTIFY reconnect, and TxM notification suites
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_realtime_ci
+        run: |
+          cabal test haskavel-core-test --test-show-details=direct --test-option='--match=Broadcast'
+          cabal test haskavel-core-test --test-show-details=direct --test-option='--match=Notifications'
+          cabal test haskavel-inertia-test --test-show-details=direct
+          cabal test application-test --test-show-details=direct --test-option='--match=BroadcastNotificationsSpec'
