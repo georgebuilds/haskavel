@@ -8,7 +8,7 @@ An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.
 
 Haskavel pairs familiar full-stack web ergonomics with static guarantees from GHC: cycle-free Servant named routes, one contract definition driving both Aeson JSON codecs and generated TypeScript declarations, single-connection database transactions, dual SQLite and PostgreSQL 16 support, durable background job workers, overlap-safe scheduling, typed caching, shared rate limiting, correlated observability and health probes, opt-in S3 and SMTP drivers, multi-stage non-root container deployment, and a supervised GHCi + Vite development server.
 
-> **Pre-1.0 status:** Haskavel is in active pre-1.0 alpha development. The full application and operational stack is working and tested (core runtime, routing, contracts, migrations, authentication, validation, authorization policies, browser security defaults, streaming uploads, typed mail with local capture, durable PostgreSQL 16 queues, overlap-safe scheduling, typed cache, shared HTTP/API rate limiting, opt-in S3 and SMTP drivers, correlated JSON observability, `/healthz` and `/readyz` probes, multi-stage non-root containers with chaos and RSS/GC drills, and the Inertia/Vue 3 + Hamlet starter). Public-beta milestones ahead include the supported toolchain matrix and PVP compatibility guarantees, unified Haddock API reference (`/api/`), versioned documentation snapshots (`/v0.1/`), and external pilot applications.
+> **Public Beta (v0.1) status:** Haskavel is in Public Beta (`v0.1`). The full application and operational stack is shipped and verified across six MIT-licensed packages: core runtime, typed Servant routes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 conformance fixtures and Hamlet/HTMX views, SQL-first migrations with drift checks, authentication, applicative validation with 3-state `Patch`, route policies and browser security defaults, streaming uploads, typed mail with `/_dev/mail` capture, durable PostgreSQL 16 queues, overlap-safe cron scheduling, typed caching, shared HTTP/API rate limits, opt-in S3 and SMTP drivers, correlated JSON observability with `/healthz` and `/readyz` probes, multi-stage non-root container deployment, unified Haddock API docs (`/api/`), versioned documentation snapshots (`/v0.1/`), external `haskavel new` pilot apps, and automated operator failure-diagnosis drills.
 >
 > **Documentation:** [https://georgebuilds.github.io/haskavel/](https://georgebuilds.github.io/haskavel/)
 
@@ -99,7 +99,7 @@ npm --prefix docs run dev
 
 | Project | Language | Status | Links |
 | --- | --- | --- | --- |
-| **Haskavel** | Haskell | Pre-1.0 alpha | [Docs](https://georgebuilds.github.io/haskavel/) · [GitHub](https://github.com/georgebuilds/haskavel) |
+| **Haskavel** | Haskell | Public Beta (v0.1) | [Docs](https://georgebuilds.github.io/haskavel/) · [GitHub](https://github.com/georgebuilds/haskavel) |
 | **Camavel** | OCaml | In development | [More projects](https://georgebuilds.github.io/) |
 
 ## License

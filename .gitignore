@@ -1,6 +1,10 @@
 # Local planning documents and all future notes.
 /.notes/
 
+# Local Orca workspace configuration and thin wrappers.
+/orca.yaml
+/scripts/orca-*.sh
+
 # Haskell / Cabal local build outputs and machine-local overrides.
 dist-newstyle/
 dist-newstyle-*/
