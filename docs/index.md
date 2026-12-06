@@ -4,7 +4,7 @@ title: Haskavel
 titleTemplate: false
 search: false
 markdownStyles: false
-description: "An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection transactions, SQL-first migrations, accounts, policies, uploads, typed mail, and durable queues."
+description: "An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection transactions, accounts, policies, durable queues, scheduling, cache, shared rate limiting, and opt-in S3 and SMTP drivers."
 ---
 
 <script setup lang="ts">
@@ -19,7 +19,7 @@ const link = (path: string) => withBase(path)
       <p class="lh-stage">Pre-1.0 Alpha</p>
       <h1>Hask<span>avel</span></h1>
       <p class="lh-lede">An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.</p>
-      <p class="lh-intro">Typed Servant routes, one contract for JSON and TypeScript, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, durable background workers, and a supervised GHCi + Vite 6 reload loop.</p>
+      <p class="lh-intro">Typed Servant routes, shared JSON and TypeScript contracts, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, durable queues, scheduling, cache, shared rate limiting, opt-in S3/SMTP drivers, and a supervised GHCi + Vite 6 reload loop.</p>
       <div class="lh-actions">
         <a class="lh-button" :href="link('/guide/getting-started.html')">Quickstart</a>
         <a class="lh-button lh-button-secondary" :href="link('/tutorial/')">7-Chapter Tutorial</a>
@@ -50,8 +50,8 @@ const link = (path: string) => withBase(path)
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
-        <h3>Accounts, sessions &amp; throttling</h3>
-        <p>Argon2id password hashing over <code>crypton</code>, server-backed SQL sessions (<code>postgresSessionStore</code>), privilege-change rotation, verification/reset tokens, and sliding-window login throttling.</p>
+        <h3>Accounts, policies &amp; browser security</h3>
+        <p>Argon2id password hashing (<code>crypton</code>), server-backed SQL sessions (<code>postgresSessionStore</code>) with rotation and login throttling, type-level <code>Access</code> routes, pure <code>Policies.*</code> checks, CIDR-validated proxies, CSRF (<code>419</code>), and <code>Secret</code> redaction.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
@@ -60,13 +60,13 @@ const link = (path: string) => withBase(path)
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
-        <h3>Policies &amp; browser security</h3>
-        <p>Type-level <code>Access</code> route combinators, pure <code>Policies.*</code> functions, action-layer rechecks, CIDR-validated proxies, CSRF protection (<code>419</code>), per-route body limits, and <code>Secret</code> redaction.</p>
+        <h3>Durable queues, scheduler &amp; rate limits</h3>
+        <p>PostgreSQL 16 <code>SKIP LOCKED</code> workers with lease heartbeats, overlap-safe POSIX cron scheduling over advisory locks, typed <code>Haskavel.Cache</code> with <code>Clock</code> TTLs, and shared HTTP/API rate limiting.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
-        <h3>Streaming uploads, mail &amp; durable queues</h3>
-        <p>Magic-byte verified multipart uploads with atomic local storage, Hamlet + plain-text <code>Mailable</code> emails with <code>/_dev/mail</code> preview, and PostgreSQL 16 <code>SKIP LOCKED</code> background workers.</p>
+        <h3>Streaming uploads, typed mail &amp; opt-in S3/SMTP</h3>
+        <p>Magic-byte verified local storage and Hamlet + plain-text <code>Mailable</code> capture (<code>/_dev/mail</code>) by default, plus isolated streaming <code>haskavel-driver-s3</code> and MIT <code>haskavel-driver-smtp</code> under <code>cabal.project.drivers</code>.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
@@ -74,7 +74,7 @@ const link = (path: string) => withBase(path)
         <p>Single-source <code>HasContract</code> TypeScript and route generation, dual Vue 3 and server-rendered Hamlet + HTMX views, supervised <code>haskavel dev</code> reloads, offline <code>tinker</code>, and <code>make:*</code> generators.</p>
       </li>
     </ul>
-    <p class="lh-note">This is a pre-1.0 alpha release. Scheduled jobs, optional production S3/SMTP drivers, unified Haddock API reference (<code>/api/</code>), and versioned snapshots (<code>/v0.1/</code>) are tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
+    <p class="lh-note">This is a pre-1.0 alpha release. Observability, tracing, and health probes, containerized deployment packaging, unified Haddock API reference (<code>/api/</code>), and versioned snapshots (<code>/v0.1/</code>) are tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
   </section>
 
   <section class="lh-section" aria-labelledby="proof">
@@ -120,6 +120,9 @@ const link = (path: string) => withBase(path)
         <ul>
           <li><a :href="link('/guide/database-backends.html')">SQLite &amp; PostgreSQL backends</a></li>
           <li><a :href="link('/guide/policies-and-security.html')">Policies and browser security</a></li>
+          <li><a :href="link('/guide/queues-and-jobs.html')">Queues and background jobs</a></li>
+          <li><a :href="link('/guide/scheduling-cache-and-rate-limits.html')">Scheduling, cache, and rate limits</a></li>
+          <li><a :href="link('/guide/production-drivers.html')">Production drivers (S3 &amp; SMTP)</a></li>
           <li><a :href="link('/cookbook/typed-endpoint.html')">Recipe: Add a typed API endpoint</a></li>
           <li><a :href="link('/cookbook/n-plus-one-free-queries.html')">Recipe: N+1-free list queries</a></li>
         </ul>

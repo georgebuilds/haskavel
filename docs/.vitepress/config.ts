@@ -111,7 +111,7 @@ const mainSidebar: DefaultTheme.SidebarItem[] = [
 export default defineConfig({
   title: 'Haskavel',
   description:
-    'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 contracts, single-connection transactions, SQL-first migrations, and zero-Docker SQLite dev with PostgreSQL 16 production parity.',
+    'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 contracts, single-connection transactions, SQL-first migrations, durable queues, scheduling, cache, shared rate limiting, and opt-in S3/SMTP drivers.',
   lang: 'en-US',
   base,
   ignoreDeadLinks: false,
@@ -132,7 +132,7 @@ export default defineConfig({
         '@type': 'SoftwareSourceCode',
         name: 'Haskavel',
         description:
-          'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell with typed Servant routes, Inertia v3 + Vue 3 and Hamlet/HTMX frontends, single-connection SQL transactions, SQL-first migrations, and durable PostgreSQL 16 queues.',
+          'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell with typed Servant routes, Inertia v3 + Vue 3 and Hamlet/HTMX frontends, single-connection SQL transactions, durable PostgreSQL 16 queues, scheduling, typed cache, shared rate limiting, and opt-in S3 and SMTP drivers.',
         url: siteUrl.href,
         codeRepository: 'https://github.com/georgebuilds/haskavel',
         programmingLanguage: ['Haskell', 'TypeScript', 'SQL'],
