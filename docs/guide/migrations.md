@@ -4,23 +4,23 @@ description: Write reviewed SQL migrations, apply them safely with migrate, insp
 
 # Migrations
 
-Laravel Haskell changes the database schema only through reviewed SQL files that you commit to the repository and apply with an explicit command. The migration engine lives in `Laravel.Data.Migrations` and `Laravel.Data.SchemaCheck` inside `laravel-hs-core`, the reusable command builders live in `Laravel.Cli.Migrate` inside `laravel-hs-cli`, and the starter wires them into `starter-cli` (and therefore into `laravel-hs`).
+Haskavel changes the database schema only through reviewed SQL files that you commit to the repository and apply with an explicit command. The migration engine lives in `Haskavel.Data.Migrations` and `Haskavel.Data.SchemaCheck` inside `haskavel-core`, the reusable command builders live in `Haskavel.Cli.Migrate` inside `haskavel-cli`, and the starter wires them into `starter-cli` (and therefore into `haskavel`).
 
 ::: warning Server boot does not migrate
-The HTTP server, `laravel-hs dev`, and `Laravel.Core.App` do not run migrations, Persistent's `runMigration`, or any other automatic DDL. A deploy that forgets to run `migrate` fails loudly through `migrate:check-drift` in CI instead of silently rewriting a production schema.
+The HTTP server, `haskavel dev`, and `Haskavel.Core.App` do not run migrations, Persistent's `runMigration`, or any other automatic DDL. A deploy that forgets to run `migrate` fails loudly through `migrate:check-drift` in CI instead of silently rewriting a production schema.
 :::
 
 ## How the pieces fit
 
 | Piece | Package | Responsibility |
 | --- | --- | --- |
-| `Laravel.Data.Migrations` | `laravel-hs-core` | Discovers files from every source, verifies SHA-256 history, takes the advisory lock, runs SQL with precise error locations, records dirty markers, and computes the schema fingerprint. |
-| `Laravel.Data.SchemaCheck` | `laravel-hs-core` | Reads the live PostgreSQL catalog, compares it with your Persistent `EntityDef` list, and renders draft SQL without executing it. |
-| `Laravel.Cli.Migrate` | `laravel-hs-cli` | Builds the `migrate`, `migrate:status`, `migrate:check-drift`, and `migrate:draft` commands with flags, JSON output, and exit codes. |
-| `starter/database/migrations/` | `starter` | The application's reviewed SQL files (`0001` through `0004` in the starter). |
+| `Haskavel.Data.Migrations` | `haskavel-core` | Discovers files from every source, verifies SHA-256 history, takes the advisory lock, runs SQL with precise error locations, records dirty markers, and computes the schema fingerprint. |
+| `Haskavel.Data.SchemaCheck` | `haskavel-core` | Reads the live PostgreSQL or SQLite catalog, compares it with your Persistent `EntityDef` list, and renders draft SQL without executing it. |
+| `Haskavel.Cli.Migrate` | `haskavel-cli` | Builds the `migrate`, `migrate:status`, `migrate:check-drift`, and `migrate:draft` commands with flags, JSON output, and exit codes. |
+| `starter/database/migrations/` | `starter` | The application's reviewed SQL files (`0001` through `0009`, with SQLite companions under `sqlite/`). |
 | `starter/cmd/CliMain.hs` | `starter` | Binds the starter configuration, extension registry, and `allStarterEntityDefs` to the commands. |
 
-Neither `laravel-hs-core` nor `laravel-hs-cli` depends on `starter/`. Your own application wires the same builders in the same way (see [Wiring the commands into your application](#wiring-the-commands-into-your-application)).
+Neither `haskavel-core` nor `haskavel-cli` depends on `starter/`. Your own application wires the same builders in the same way (see [Wiring the commands into your application](#wiring-the-commands-into-your-application)).
 
 ## Writing a migration
 
@@ -30,7 +30,7 @@ Every migration is a `.sql` file whose name starts with a version and continues 
 
 | Style | Pattern | Example |
 | --- | --- | --- |
-| Sequential | `^[0-9]{4}_[a-z0-9_]+\.sql$` | `0005_add_post_tags.sql` |
+| Sequential | `^[0-9]{4}_[a-z0-9_]+\.sql$` | `0008_add_post_tags.sql` |
 | UTC timestamp | `^[0-9]{14}_[a-z0-9_]+\.sql$` | `20261204130000_add_audit_log.sql` |
 
 The runner sorts every discovered file by `(version, filename)` across all sources and applies pending files in that order. A filename that does not match either pattern stops the run with `InvalidMigrationFilename` (exit `1`) before any SQL executes. Two files that share a version, whether they live in the same directory or come from different sources, stop the run with `DuplicateMigrationVersion` (exit `1`), also before any SQL executes.
@@ -76,7 +76,7 @@ Blocks that contain only comments or blank lines are skipped, so `statementIndex
 
 ### Forward-only history
 
-Migrations are forward-only. Laravel Haskell does not generate down migrations, because automatic reversal of destructive DDL is not safe to promise. To undo a change, write a new migration.
+Migrations are forward-only. Haskavel does not generate down migrations, because automatic reversal of destructive DDL is not safe to promise. To undo a change, write a new migration.
 
 Never edit or delete a migration after it has been applied anywhere that matters. The runner stores a SHA-256 checksum of each applied file (computed over UTF-8 content with `\r\n` normalized to `\n`) and refuses to continue when the file changes or disappears.
 
@@ -99,19 +99,19 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 `origin` records where each file came from, such as `directory:database/migrations` or `embedded:source-2`. History tables created by the Stage 0 spike do not have this column; `migrate` adds it with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` under the lock before it reads history, and the read-only `migrate:status` reports the default origin until then.
 
-`schema_migrations`, `job_queue`, and `job_outbox` are framework-owned tables. Drift checks ignore them (see `frameworkOwnedTables`).
+`schema_migrations`, `job_queue`, `job_outbox`, `auth_session`, `auth_token`, `login_attempt`, `scheduled_task_run`, `app_cache_entry`, and `rate_limit_bucket` are framework-owned tables. Drift checks ignore them (see `frameworkOwnedTables`).
 
 ## Running the commands
 
-Run the commands through `laravel-hs` from anywhere inside the repository. It discovers the starter project and delegates to `starter-cli`, passing arguments through and returning the exit code verbatim:
+Run the commands through `haskavel` from anywhere inside the repository. It discovers the starter project and delegates to `starter-cli`, passing arguments through and returning the exit code verbatim:
 
 ```sh
-export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_dev
+export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/haskavel_dev
 
-cabal run -v0 exe:laravel-hs -- migrate
-cabal run -v0 exe:laravel-hs -- migrate:status
-cabal run -v0 exe:laravel-hs -- migrate:check-drift
-cabal run -v0 exe:laravel-hs -- migrate:draft
+cabal run -v0 exe:haskavel -- migrate
+cabal run -v0 exe:haskavel -- migrate:status
+cabal run -v0 exe:haskavel -- migrate:check-drift
+cabal run -v0 exe:haskavel -- migrate:draft
 ```
 
 You can also call the starter binary directly, which is what CI does:
@@ -121,7 +121,7 @@ CLI_BIN="$(cabal list-bin -v0 exe:starter-cli)"
 (cd starter && "$CLI_BIN" migrate --json)
 ```
 
-The commands read `DATABASE_URL` through the starter's typed configuration (live environment variables take precedence over a `.env` file in the working directory). Configuration errors exit `1`. `laravel-hs list --json` shows all four commands with `"scope": "project"`.
+The commands read `DATABASE_URL` through the starter's typed configuration (live environment variables take precedence over a `.env` file in the working directory). Configuration errors exit `1`. `haskavel list --json` shows all four commands with `"scope": "project"`.
 
 ### Command reference
 
@@ -158,12 +158,17 @@ With `--json`, stdout receives exactly one JSON document followed by a newline, 
 
 ```json [migrate]
 {
-  "appliedCount": 4,
+  "appliedCount": 9,
   "appliedFiles": [
     "0001_create_accounts_and_posts.sql",
     "0002_create_job_queue.sql",
     "0003_add_post_subtitle_and_editor_fk.sql",
-    "0004_posts_published_idx_concurrent.sql"
+    "0004_posts_published_idx_concurrent.sql",
+    "0005_create_auth_sessions_and_tokens.sql",
+    "0006_add_post_slug_and_version.sql",
+    "0007_create_post_attachments.sql",
+    "0008_add_job_queue_correlation_and_lease_idx.sql",
+    "0009_create_scheduler_cache_and_rate_limits.sql"
   ],
   "databaseSchema": "public",
   "lockWaitMs": 1,
@@ -193,7 +198,7 @@ With `--json`, stdout receives exactly one JSON document followed by a newline, 
   "schemaFingerprint": "sha256:17bdb2b15e0b9ebb039e3c29c99f7493e2e09aeaffe425d0fc0cc18c12a0e177",
   "schemaVersion": 1,
   "summary": {
-    "appliedCount": 4,
+    "appliedCount": 9,
     "checksumMismatchCount": 0,
     "dirtyCount": 0,
     "pendingCount": 0
@@ -330,7 +335,7 @@ Until someone cleans up, every `migrate` and `migrate:status` run fails fast wit
 
 ## Migrations from extensions
 
-Extensions contribute migrations through `extMigrations`, using the `MigrationSource` type from `Laravel.Extension`:
+Extensions contribute migrations through `extMigrations`, using the `MigrationSource` type from `Haskavel.Extension`:
 
 ```haskell
 data MigrationSource
@@ -341,7 +346,7 @@ data MigrationSource
 `withExtensionMigrations` appends every source registered in an `ExtensionRegistry` after the application's own sources:
 
 ```haskell
-import Laravel.Data.Migrations (defaultMigrationConfig, withExtensionMigrations)
+import Haskavel.Data.Migrations (defaultMigrationConfig, withExtensionMigrations)
 
 migrationConfig :: DatabaseUrl -> ExtensionRegistry -> MigrationConfig
 migrationConfig url registry =
@@ -367,7 +372,7 @@ All sources share one version space. The runner sorts files from every directory
 | `MissingForeignKeyConstraint` | A reference field or `Foreign` declaration does not have a matching foreign key. |
 | `ForeignKeyDeleteRuleMismatch` | The foreign key exists but its `ON DELETE` rule differs from the model's `OnDeleteCascade`, `OnDeleteSetNull`, and so on. |
 
-Tables listed in `frameworkOwnedTables` (`schema_migrations`, `job_queue`, `job_outbox`) are ignored. An application can ignore more tables through `extraFrameworkTables` in `MigrateCliConfig`.
+Tables listed in `frameworkOwnedTables` (`schema_migrations`, `job_queue`, `job_outbox`, `auth_session`, `auth_token`, `login_attempt`, `scheduled_task_run`, `app_cache_entry`, and `rate_limit_bucket`) are ignored. An application can ignore more tables through `extraFrameworkTables` in `MigrateCliConfig`.
 
 ## Drafting SQL from your models
 
@@ -396,33 +401,33 @@ Persistent's metadata covers less than PostgreSQL's DDL, so the draft follows fi
 
 With `--write`, the command saves the draft as a new file in the migrations directory and reports the path in `writtenPath`:
 
-- If the directory does not contain 14-digit timestamp files and `--timestamp` is not set, the file gets the next sequential number (`0005_add_post_subtitle.sql` after `0004`).
+- If the directory does not contain 14-digit timestamp files and `--timestamp` is not set, the file gets the next sequential number (`0010_add_post_tags.sql` after `0009`).
 - Otherwise the file gets the current UTC time as `YYYYMMDDHHMMSS_<slug>.sql`, moved past the newest existing timestamp if necessary so it always sorts last.
 - The command refuses to overwrite an existing file, and it also refuses when a migration with the same slug already exists in the directory. Both cases exit `1` with `MigrationFileExists`.
 - When the schema already matches the models, nothing is written and `writtenPath` is `null`.
 
-The same filename rule is available to other tools as `Laravel.Cli.Migrate.nextMigrationFilename`.
+The same filename rule is available to other tools as `Haskavel.Cli.Migrate.nextMigrationFilename`.
 
 A typical loop looks like this:
 
 ```sh
 # 1. Change a Persistent model, then draft SQL against your development database.
-cabal run -v0 exe:laravel-hs -- migrate:draft --write --name add_post_tags
+cabal run -v0 exe:haskavel -- migrate:draft --write --name add_post_tags
 
-# 2. Review and edit starter/database/migrations/0005_add_post_tags.sql.
+# 2. Review and edit starter/database/migrations/0008_add_post_tags.sql.
 
 # 3. Apply it and confirm that the catalog matches the models.
-cabal run -v0 exe:laravel-hs -- migrate
-cabal run -v0 exe:laravel-hs -- migrate:check-drift
+cabal run -v0 exe:haskavel -- migrate
+cabal run -v0 exe:haskavel -- migrate:check-drift
 ```
 
 ## The schema fingerprint
 
-`migrate:status` reports `schemaFingerprint`, a `sha256:` digest over the ordered `(version, checksum, state)` history rows and a canonical witness of your models (`modelWitness`). `readSchemaFingerprint` returns the same value, and `laravel-hs dev` uses it to rebuild the database pool whenever either the SQL history or the model metadata changes.
+`migrate:status` reports `schemaFingerprint`, a `sha256:` digest over the ordered `(version, checksum, state)` history rows and a canonical witness of your models (`modelWitness`). `readSchemaFingerprint` returns the same value, and `haskavel dev` uses it to rebuild the database pool whenever either the SQL history or the model metadata changes.
 
 ## Wiring the commands into your application
 
-`Laravel.Cli.Migrate` (re-exported by `Laravel.Cli.Command`) exposes one record and four builders:
+`Haskavel.Cli.Migrate` (re-exported by `Haskavel.Cli.Command`) exposes one record and four builders:
 
 ```haskell
 data MigrateCliConfig = MigrateCliConfig
@@ -457,14 +462,14 @@ let migrationsDir = normalise (starterRoot </> "database" </> "migrations")
 
 ## Testing and CI
 
-The starter's PostgreSQL suites prove the guarantees on this page against a real PostgreSQL 16 server. `Feature.MigrationRunnerSpec` covers probes `M-01` through `M-11` (fresh install, idempotent rerun, tamper and missing-file rejection, two racing `starter-cli migrate` processes, rollback diagnostics, dirty recovery, JSON contracts, extension sources, an upgrade from the committed `starter/test/Fixtures/Migrations/snapshot_0002.sql`, and draft non-execution) plus `laravel-hs` delegation of exit codes `0` through `4`. `Feature.SchemaDriftSpec` covers drift probes `D-01` through `D-05`. Each probe runs in its own disposable schema from `Laravel.Test.Database.withEmptyTestSchema`, without a wrapping transaction, so `CREATE INDEX CONCURRENTLY` and multi-process locking behave as they do in production:
+The starter's PostgreSQL suites prove the guarantees on this page against a real PostgreSQL 16 server. `Feature.MigrationRunnerSpec` covers probes `M-01` through `M-11` (fresh install, idempotent rerun, tamper and missing-file rejection, two racing `starter-cli migrate` processes, rollback diagnostics, dirty recovery, JSON contracts, extension sources, an upgrade from the committed `starter/test/Fixtures/Migrations/snapshot_0002.sql`, and draft non-execution) plus `haskavel` delegation of exit codes `0` through `4`. `Feature.SchemaDriftSpec` covers drift probes `D-01` through `D-05`. Each probe runs in its own disposable schema from `Haskavel.Test.Database.withEmptyTestSchema`, without a wrapping transaction, so `CREATE INDEX CONCURRENTLY` and multi-process locking behave as they do in production:
 
 ```sh
-export TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
+export TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
 cabal test application-test --test-show-details=direct --test-option='--match=Postgres Feature.MigrationRunnerSpec'
 cabal test application-test --test-show-details=direct --test-option='--match=Postgres Feature.SchemaDriftSpec'
 ```
 
 Every PostgreSQL-dependent group has `Postgres` in its name, so `--test-option='--skip=Postgres'` runs the remaining suites without a database.
 
-In CI, the `postgres-integration` job runs `cabal test all` against a `postgres:16` service container and then checks the CLI on a fresh database: `migrate:draft` proposes changes without creating tables, `migrate` applies four files, `migrate:status` reports four applied and zero pending, `migrate:check-drift` reports zero findings, `migrate:draft` reports `hasChanges: false`, and an unmapped canary table makes `migrate:check-drift` exit `4`. Add the same `migrate:check-drift --json` step to your own pipeline to block pull requests whose models and migrations disagree.
+In CI, the `postgres-integration` job runs `cabal test all` against a `postgres:16` service container and then checks the CLI on a fresh database: `migrate:draft` proposes changes without creating tables, `migrate` applies nine files (`0001..0009`), `migrate:status` reports nine applied and zero pending, `migrate:check-drift` reports zero findings, `migrate:draft` reports `hasChanges: false`, and an unmapped canary table makes `migrate:check-drift` exit `4`. Add the same `migrate:check-drift --json` step to your own pipeline to block pull requests whose models and migrations disagree.

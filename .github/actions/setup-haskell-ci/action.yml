@@ -1,0 +1,337 @@
+name: Setup Haskell CI Environment
+description: >-
+  Installs missing native C dependencies, caches GHCup and the pinned Hackage index,
+  writes CI Cabal project local flags, restores the Cabal store, restores git commit mtimes,
+  and restores or saves the incremental dist build cache.
+
+inputs:
+  os-label:
+    description: Runner OS image label for strict GHCup cache keys (e.g. macos-15 or ubuntu-24.04)
+    required: true
+  ghc-version:
+    description: Exact GHC version to install via GHCup
+    required: true
+  cabal-version:
+    description: Exact Cabal version to install via GHCup
+    required: true
+  extra-apt-packages:
+    description: Optional space-separated extra apt packages to install on Linux
+    required: false
+    default: ""
+  project-local-file:
+    description: Local Cabal project file to generate (cabal.project.local or cabal.project.drivers.local)
+    required: false
+    default: "cabal.project.local"
+  store-cache-profile:
+    description: Cabal store cache profile (default or drivers)
+    required: false
+    default: "default"
+  store-cache-mode:
+    description: Store cache mode (read-write or restore)
+    required: false
+    default: "restore"
+  save-toolchain-caches:
+    description: Whether this job writes the GHCup and Hackage index caches on miss
+    required: false
+    default: "false"
+  restore-dist-cache:
+    description: Whether to restore git mtimes and incremental dist build cache
+    required: false
+    default: "true"
+  save-dist-cache:
+    description: Whether this job saves incremental dist build cache on pushes to main
+    required: false
+    default: "false"
+
+outputs:
+  cabal-store:
+    description: Path to the Cabal store directory configured by haskell-actions/setup
+    value: ${{ steps.setup-haskell.outputs.cabal-store }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install native C dependencies (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install pkgconf libpq zlib openssl@3
+        echo "$(brew --prefix libpq)/bin" >> "$GITHUB_PATH"
+        echo "PKG_CONFIG_PATH=$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+
+    - name: Install missing native C dependencies (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        EXTRA_APT_PACKAGES: ${{ inputs.extra-apt-packages }}
+      run: |
+        REQUIRED_PKGS=(pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev)
+        if [ -n "${EXTRA_APT_PACKAGES}" ]; then
+          read -r -a EXTRA_PKGS <<< "${EXTRA_APT_PACKAGES}"
+          REQUIRED_PKGS+=("${EXTRA_PKGS[@]}")
+        fi
+        MISSING=()
+        for pkg in "${REQUIRED_PKGS[@]}"; do
+          if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+            MISSING+=("$pkg")
+          fi
+        done
+        if [ "${#MISSING[@]}" -gt 0 ]; then
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends --no-upgrade "${MISSING[@]}"
+        fi
+
+    - name: Determine GHCup root
+      id: ghcup-dir
+      shell: bash
+      run: |
+        ghcup_base="${GHCUP_INSTALL_BASE_PREFIX:-$HOME}"
+        echo "root=${ghcup_base%/}/.ghcup" >> "$GITHUB_OUTPUT"
+
+    - name: Cache GHC toolchain
+      id: ghcup-cache-rw
+      if: inputs.save-toolchain-caches == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
+        key: ghcup-v2-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}
+
+    - name: Restore GHC toolchain
+      id: ghcup-cache-ro
+      if: inputs.save-toolchain-caches != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
+        key: ghcup-v2-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}
+
+    - name: Setup GHC and Cabal via GHCup
+      id: setup-haskell
+      uses: haskell-actions/setup@v2
+      with:
+        ghc-version: ${{ inputs.ghc-version }}
+        cabal-version: ${{ inputs.cabal-version }}
+        cabal-update: false
+
+    - name: Prune unused GHC Haddock docs before caching
+      if: steps.ghcup-cache-rw.outputs.cache-hit != 'true' && steps.ghcup-cache-ro.outputs.cache-hit != 'true'
+      shell: bash
+      run: rm -rf "${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}/share/doc"
+
+    - name: Expose GHC versioned binaries on PATH
+      shell: bash
+      run: |
+        GHC_BIN_DIR="${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}/bin"
+        GHCUP_BIN_DIR="${{ steps.ghcup-dir.outputs.root }}/bin"
+        echo "${GHC_BIN_DIR}" >> "$GITHUB_PATH"
+        echo "${GHCUP_BIN_DIR}" >> "$GITHUB_PATH"
+        export PATH="${GHC_BIN_DIR}:${GHCUP_BIN_DIR}:$PATH"
+        ghc-${{ inputs.ghc-version }} --version
+        cabal --version
+
+    - name: Resolve Hackage cache directory and index state
+      id: cabal-paths
+      shell: bash
+      run: |
+        remote_cache="$(cabal -v0 path --remote-repo-cache | tail -n 1)"
+        index_state="$(awk '/^[[:space:]]*index-state:/ {print $2; exit}' cabal.project | tr ':' '-')"
+        echo "remote-repo-cache=${remote_cache}" >> "$GITHUB_OUTPUT"
+        echo "index-state=${index_state:-unknown}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache pinned Hackage index
+      if: inputs.save-toolchain-caches == 'true'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.tar
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.cache
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.tar.idx
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.timestamp
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/*.json
+        key: hackage-index-v1-${{ runner.os }}-${{ steps.cabal-paths.outputs.index-state }}
+
+    - name: Restore pinned Hackage index
+      if: inputs.save-toolchain-caches != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.tar
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.cache
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.tar.idx
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.timestamp
+          ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/*.json
+        key: hackage-index-v1-${{ runner.os }}-${{ steps.cabal-paths.outputs.index-state }}
+
+    - name: Populate Hackage index on cache miss
+      shell: bash
+      run: |
+        if [ ! -f "${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.cache" ]; then
+          cabal update
+        fi
+
+    - name: Write CI Cabal project local settings
+      shell: bash
+      env:
+        PROJECT_LOCAL_FILE: ${{ inputs.project-local-file }}
+        RUNNER_OS_NAME: ${{ runner.os }}
+      run: |
+        {
+          echo 'jobs: $ncpus'
+          if [ "${RUNNER_OS_NAME}" != "macOS" ]; then
+            echo 'semaphore: True'
+          fi
+          cat <<'EOF'
+
+        package haskavel-core
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
+        package haskavel-inertia
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
+        package haskavel-test
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
+        package haskavel-cli
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
+        package application
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
+        package haskavel-driver-s3
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
+        package haskavel-driver-smtp
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
+        EOF
+        } > "${PROJECT_LOCAL_FILE}"
+
+    - name: Cache Cabal store (default)
+      if: inputs.store-cache-profile == 'default' && inputs.store-cache-mode == 'read-write'
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.setup-haskell.outputs.cabal-store }}
+        key: cabal-default-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
+        restore-keys: |
+          cabal-default-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
+          cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
+
+    - name: Restore Cabal store (default, read-only)
+      if: inputs.store-cache-profile == 'default' && inputs.store-cache-mode != 'read-write'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.setup-haskell.outputs.cabal-store }}
+        key: cabal-default-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
+        restore-keys: |
+          cabal-default-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
+          cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
+
+    - name: Cache Cabal store (drivers)
+      if: inputs.store-cache-profile == 'drivers'
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.setup-haskell.outputs.cabal-store }}
+        key: cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze') }}
+        restore-keys: |
+          cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
+          cabal-default-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
+
+    - name: Restore git commit mtimes for incremental GHC builds
+      if: inputs.restore-dist-cache == 'true'
+      shell: bash
+      env:
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        python3 - <<'PY'
+        import os
+        import subprocess
+
+        out = subprocess.check_output(
+            ["git", "log", "--format=COMMIT %ct", "--name-only", "-z"], text=True
+        )
+        seen = set()
+        ts = None
+        for raw_tok in out.split("\0"):
+            tok = raw_tok.lstrip("\n")
+            if tok.startswith("COMMIT "):
+                ts = int(tok.split()[1])
+            elif tok and ts is not None and tok not in seen:
+                seen.add(tok)
+                if os.path.isfile(tok) and not os.path.islink(tok):
+                    os.utime(tok, (ts, ts))
+
+        if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+            base_ref = os.environ.get("GITHUB_BASE_REF") or "main"
+            remote_ref = f"origin/{base_ref}"
+            has_ref = (
+                subprocess.run(
+                    ["git", "rev-parse", "--verify", "--quiet", remote_ref],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                ).returncode
+                == 0
+            )
+            if not has_ref:
+                subprocess.run(
+                    ["git", "fetch", "--no-tags", "--depth=1", "origin", base_ref],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                has_ref = (
+                    subprocess.run(
+                        ["git", "rev-parse", "--verify", "--quiet", remote_ref],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    ).returncode
+                    == 0
+                )
+            diff_base = remote_ref if has_ref else os.environ.get("PR_BASE_SHA", "")
+            if diff_base:
+                diff_proc = subprocess.run(
+                    ["git", "diff", "--name-only", "-z", diff_base, "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if diff_proc.returncode == 0:
+                    for path in diff_proc.stdout.split("\0"):
+                        if path and os.path.isfile(path) and not os.path.islink(path):
+                            os.utime(path, None)
+        PY
+
+    - name: Cache incremental dist-newstyle build (main write)
+      if: inputs.restore-dist-cache == 'true' && inputs.store-cache-profile == 'default' && inputs.save-dist-cache == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@v6
+      with:
+        path: |
+          dist-newstyle/build
+          dist-newstyle/packagedb
+        key: dist-default-v1-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.freeze', 'cabal.project.local') }}-${{ github.sha }}
+        restore-keys: |
+          dist-default-v1-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.freeze', 'cabal.project.local') }}-
+
+    - name: Restore incremental dist-newstyle build (read-only)
+      if: inputs.restore-dist-cache == 'true' && inputs.store-cache-profile == 'default' && (inputs.save-dist-cache != 'true' || github.ref != 'refs/heads/main')
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          dist-newstyle/build
+          dist-newstyle/packagedb
+        key: dist-default-v1-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.freeze', 'cabal.project.local') }}-${{ github.sha }}
+        restore-keys: |
+          dist-default-v1-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.freeze', 'cabal.project.local') }}-
+
+    - name: Cache incremental dist-newstyle-drivers build (main write)
+      if: inputs.restore-dist-cache == 'true' && inputs.store-cache-profile == 'drivers' && inputs.save-dist-cache == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@v6
+      with:
+        path: |
+          dist-newstyle-drivers/build
+          dist-newstyle-drivers/packagedb
+        key: dist-drivers-v1-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze', 'cabal.project.drivers.local') }}-${{ github.sha }}
+        restore-keys: |
+          dist-drivers-v1-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze', 'cabal.project.drivers.local') }}-
+
+    - name: Restore incremental dist-newstyle-drivers build (read-only)
+      if: inputs.restore-dist-cache == 'true' && inputs.store-cache-profile == 'drivers' && (inputs.save-dist-cache != 'true' || github.ref != 'refs/heads/main')
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          dist-newstyle-drivers/build
+          dist-newstyle-drivers/packagedb
+        key: dist-drivers-v1-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze', 'cabal.project.drivers.local') }}-${{ github.sha }}
+        restore-keys: |
+          dist-drivers-v1-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze', 'cabal.project.drivers.local') }}-

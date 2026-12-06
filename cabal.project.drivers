@@ -1,10 +1,18 @@
 import: cabal.project
 
 packages:
-  packages/laravel-hs-driver-s3
+  packages/haskavel-driver-s3
+  packages/haskavel-driver-smtp
+  vendor/smtp-mail-0.3.0.0
 
 package application
-  flags: +with-s3
+  flags: +with-s3 +with-smtp
 
-package laravel-hs-driver-s3
+package haskavel-driver-s3
   optimization: False
+
+package haskavel-driver-smtp
+  optimization: False
+
+package smtp-mail
+  ghc-options: -Wwarn

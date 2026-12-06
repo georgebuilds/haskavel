@@ -42,6 +42,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, addUTCTime)
 import Database.Persist (Entity (..), get)
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
@@ -50,6 +51,70 @@ import Domain.Accounts (
   unDisplayName,
   unEmailAddress,
   unPlainPassword,
+ )
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Password (PasswordHasher (..))
+import Haskavel.Auth.Throttle (LoginThrottle (..), ThrottleDecision (..))
+import Haskavel.Auth.Tokens (
+  TokenHash (..),
+  exposeOpaqueToken,
+  generateOpaqueToken,
+  hashOpaqueToken,
+  hashTokenSha256,
+ )
+import Haskavel.Config (AuthConfig (..), CoreConfig (..))
+import Haskavel.Contract (ViaContract (..))
+import Haskavel.Core.App (
+  AppEnv (..),
+  AppHttpError (..),
+  RequestContext (..),
+  WebM,
+  askAppEnv,
+  askRequestContext,
+  askWaiRequest,
+  currentPrincipal,
+  flashError,
+  flashErrors,
+  flashNotice,
+  flashOldInput,
+  flashSuccess,
+  liftApp,
+  requireAuthenticatedApi,
+  requireAuthenticatedBrowser,
+  requireAuthenticatedWeb,
+  requireGuestBrowser,
+  requireGuestWeb,
+ )
+import Haskavel.Data (runSql, transaction, transaction_)
+import Haskavel.Inertia (BrowserAction, Page, page, redirectSeeOther)
+import Haskavel.Mail (
+  Mailable (..),
+  mkMailAddress,
+  mkMailRenderContext,
+  sendMailAfterCommit,
+ )
+import Haskavel.Services (Clock (..))
+import Haskavel.Views (
+  HtmlResponse,
+  PageLayout (..),
+  emptyFlashBanner,
+  flashBannerFromBag,
+  htmxOrRedirectResponse,
+  renderHtmlResponse,
+  renderHtmxOrLayout,
+ )
+import Haskavel.Web.Security (effectiveSecureCookies)
+import Haskavel.Web.Session (
+  ActiveSessionState (..),
+  FlashBag (..),
+  SessionId (..),
+  checkRequestOrFormCsrf,
+  peekFlashBag,
+  popFlashBag,
+  popIntendedUrl,
+  revokeHandleSession,
+  rotateHandleSession,
+  sessionSetCookieHeadersFromHandle,
  )
 import Http.Controllers.Posts (StarterViewRuntime (..))
 import Http.Requests.Auth (
@@ -78,67 +143,6 @@ import Http.Requests.Auth (
   validateResetPasswordInput,
  )
 import Http.Requests.StorePost (parseUrlEncodedForm)
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Password (PasswordHasher (..))
-import Laravel.Auth.Throttle (LoginThrottle (..), ThrottleDecision (..))
-import Laravel.Auth.Tokens (
-  TokenHash (..),
-  exposeOpaqueToken,
-  generateOpaqueToken,
-  hashOpaqueToken,
-  hashTokenSha256,
- )
-import Laravel.Config (AuthConfig (..), CoreConfig (..))
-import Laravel.Contract (ViaContract (..))
-import Laravel.Core.App (
-  AppEnv (..),
-  AppHttpError (..),
-  RequestContext (..),
-  WebM,
-  askAppEnv,
-  askRequestContext,
-  askWaiRequest,
-  currentPrincipal,
-  flashError,
-  flashErrors,
-  flashNotice,
-  flashOldInput,
-  flashSuccess,
-  liftApp,
-  requireAuthenticatedApi,
-  requireAuthenticatedBrowser,
-  requireAuthenticatedWeb,
-  requireGuestBrowser,
-  requireGuestWeb,
- )
-import Laravel.Data (runSql, transaction, transaction_)
-import Laravel.Inertia (BrowserAction, Page, page, redirectSeeOther)
-import Laravel.Mail (
-  Mailable (..),
-  mkMailAddress,
-  mkMailRenderContext,
-  sendMailAfterCommit,
- )
-import Laravel.Services (Clock (..))
-import Laravel.Views (
-  HtmlResponse,
-  PageLayout (..),
-  emptyFlashBanner,
-  flashBannerFromBag,
-  htmxOrRedirectResponse,
-  renderHtmlResponse,
-  renderHtmxOrLayout,
- )
-import Laravel.Web.Security (effectiveSecureCookies)
-import Laravel.Web.Session (
-  FlashBag (..),
-  checkRequestOrFormCsrf,
-  popFlashBag,
-  popIntendedUrl,
-  revokeHandleSession,
-  rotateHandleSession,
-  sessionSetCookieHeadersFromHandle,
- )
 import Mail.ResetPassword (ResetPasswordMail (..))
 import Mail.VerifyEmail (VerifyEmailMail (..))
 import Mail.Welcome (WelcomeMail (..))
@@ -156,7 +160,7 @@ import Models.Accounts (
   revokeAccountSessionsTx,
   updatePasswordHashTx,
  )
-import Network.HTTP.Types (Header, mkStatus, status200, status422)
+import Network.HTTP.Types (Header, methodHead, mkStatus, status200, status422)
 import Network.Wai qualified as Wai
 import Routes.Web (
   AuthWebRoutes (..),
@@ -166,6 +170,8 @@ import Routes.Web (
   WebRoutes (..),
   webLinks,
  )
+import Servant.API (Headers, addHeader, noHeader)
+import Servant.API qualified as ServantApi
 import Text.Blaze.Html5 qualified as H
 import Views.Auth (
   ForgotPasswordViewModel (..),
@@ -586,6 +592,13 @@ submitResetPassword rawInput = do
 
 -- * Server HTML / HTMX Companion WebM handlers
 
+readHtmlFlashBag :: RequestContext -> WebM (FlashBag, Text)
+readHtmlFlashBag reqCtx =
+  liftIO $
+    if Wai.requestMethod reqCtx.rawRequest == methodHead
+      then peekFlashBag reqCtx.sessionHandle
+      else popFlashBag reqCtx.sessionHandle
+
 htmlShowLogin :: StarterViewRuntime -> WebM HtmlResponse
 htmlShowLogin viewRt = do
   reqCtx <- askRequestContext
@@ -596,7 +609,7 @@ htmlShowLogin viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             LoginViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -611,7 +624,7 @@ htmlShowLogin viewRt = do
           reqCtx.isHtmxRequest
           status200
           cookies
-          (renderLoginPage (mkLayout "Sign in - Laravel Haskell" viewRt bag) vm)
+          (renderLoginPage (mkLayout "Sign in - Haskavel" viewRt bag) vm)
           (renderLoginFragment vm)
 
 htmlSubmitLogin :: StarterViewRuntime -> WebM HtmlResponse
@@ -682,7 +695,7 @@ htmlShowRegister viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             RegisterViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -698,7 +711,7 @@ htmlShowRegister viewRt = do
           reqCtx.isHtmxRequest
           status200
           cookies
-          (renderRegisterPage (mkLayout "Create account - Laravel Haskell" viewRt bag) vm)
+          (renderRegisterPage (mkLayout "Create account - Haskavel" viewRt bag) vm)
           (renderRegisterFragment vm)
 
 htmlSubmitRegister :: StarterViewRuntime -> WebM HtmlResponse
@@ -788,7 +801,7 @@ htmlShowVerifyEmail viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies loginPath)
     Right principal -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             VerifyEmailViewModel
               { emailText = fromMaybe "" principal.principalEmail
@@ -803,7 +816,7 @@ htmlShowVerifyEmail viewRt = do
         renderHtmlResponse
           status200
           cookies
-          (renderVerifyEmailPage (mkLayout "Verify email - Laravel Haskell" viewRt bag) vm)
+          (renderVerifyEmailPage (mkLayout "Verify email - Haskavel" viewRt bag) vm)
 
 htmlConsumeVerifyEmail :: Text -> WebM HtmlResponse
 htmlConsumeVerifyEmail rawToken = do
@@ -879,7 +892,7 @@ htmlShowForgotPassword viewRt = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             ForgotPasswordViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -894,7 +907,7 @@ htmlShowForgotPassword viewRt = do
           reqCtx.isHtmxRequest
           status200
           cookies
-          (renderForgotPasswordPage (mkLayout "Forgot password - Laravel Haskell" viewRt bag) vm)
+          (renderForgotPasswordPage (mkLayout "Forgot password - Haskavel" viewRt bag) vm)
           (renderForgotPasswordFragment vm)
 
 htmlSubmitForgotPassword :: StarterViewRuntime -> WebM HtmlResponse
@@ -950,7 +963,7 @@ htmlShowResetPassword viewRt tokenParam = do
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
       cookies <- currentCookieHeaders
-      (bag, csrf) <- liftIO (popFlashBag reqCtx.sessionHandle)
+      (bag, csrf) <- readHtmlFlashBag reqCtx
       let vm =
             ResetPasswordViewModel
               { tokenValue = tokenParam
@@ -965,7 +978,7 @@ htmlShowResetPassword viewRt tokenParam = do
           reqCtx.isHtmxRequest
           status200
           cookies
-          (renderResetPasswordPage (mkLayout "Reset password - Laravel Haskell" viewRt bag) vm)
+          (renderResetPasswordPage (mkLayout "Reset password - Haskavel" viewRt bag) vm)
           (renderResetPasswordFragment vm)
 
 htmlSubmitResetPassword :: StarterViewRuntime -> WebM HtmlResponse
@@ -1024,11 +1037,20 @@ apiMe = do
   principal <- requireAuthenticatedApi
   pure (ViaContract (currentUserDtoFromPrincipal principal))
 
-apiLogin :: ViaContract LoginInput -> WebM (ViaContract CurrentUserDto)
+apiLogin ::
+  ViaContract LoginInput ->
+  WebM
+    ( Headers
+        '[ ServantApi.Header "Set-Cookie" Text
+         , ServantApi.Header "Set-Cookie" Text
+         ]
+        (ViaContract CurrentUserDto)
+    )
 apiLogin (ViaContract rawInput) =
   case validateLoginInput rawInput of
     Left fieldErrs -> liftIO (throwIO (ValidationError fieldErrs))
     Right vl -> do
+      reqCtx <- askRequestContext
       outcome <- executeLoginAttempt vl
       case outcome of
         LoginThrottled retryAfter ->
@@ -1036,5 +1058,14 @@ apiLogin (ViaContract rawInput) =
         LoginInvalidCredentials ->
           liftIO (throwIO (UnauthorizedError neutralLoginErrorMessage))
         LoginSucceeded acctKey acctRec -> do
-          let principal = accountRecordToPrincipal acctKey acctRec Nothing
-          pure (ViaContract (currentUserDtoFromPrincipal principal))
+          rotated <- liftIO (rotateHandleSession reqCtx.sessionHandle (Just (fromSqlKey acctKey)))
+          cookieHdrs <- currentCookieHeaders
+          let principal =
+                accountRecordToPrincipal acctKey acctRec (Just rotated.activeSessionId.unSessionId)
+              body = ViaContract (currentUserDtoFromPrincipal principal)
+              cookieTexts = [TE.decodeUtf8Lenient v | (_, v) <- cookieHdrs]
+          pure $
+            case cookieTexts of
+              [c1, c2] -> addHeader c1 (addHeader c2 body)
+              [c1] -> addHeader c1 (noHeader body)
+              _ -> noHeader (noHeader body)

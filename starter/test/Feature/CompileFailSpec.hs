@@ -1,6 +1,6 @@
 module Feature.CompileFailSpec (spec) where
 
-import Laravel.Test (
+import Haskavel.Test (
   GhcFixtureSpec (..),
   TsChecker (..),
   TscFixtureSpec (..),
@@ -9,7 +9,7 @@ import Laravel.Test (
  )
 import System.Directory (doesFileExist)
 import System.FilePath ((</>))
-import Test.Hspec (Spec, describe, it)
+import Test.Hspec (Spec, describe, it, parallel)
 
 resolveStarterDir :: IO FilePath
 resolveStarterDir = do
@@ -21,19 +21,15 @@ starterGhcPkgArgs =
   [ "-package"
   , "application"
   , "-package"
-  , "laravel-hs-core"
+  , "haskavel-core"
   , "-package"
-  , "laravel-hs-inertia"
-  , "-package"
-  , "servant"
-  , "-package"
-  , "servant-server"
+  , "haskavel-inertia"
   , "-package"
   , "text"
   ]
 
 spec :: Spec
-spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
+spec = parallel $ describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
   it "S1.3-09: rejects StaleHaskellLink.hs with TeamSlug and PostId mismatch diagnostics" $ do
     dir <- resolveStarterDir
     assertGhcCompileFails
@@ -141,8 +137,8 @@ spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
     let coreFixture =
           if dir == "."
             then
-              ".." </> "packages" </> "laravel-hs-core" </> "test" </> "CompileFail" </> "SecretToJsonFail.hs"
-            else "packages" </> "laravel-hs-core" </> "test" </> "CompileFail" </> "SecretToJsonFail.hs"
+              ".." </> "packages" </> "haskavel-core" </> "test" </> "CompileFail" </> "SecretToJsonFail.hs"
+            else "packages" </> "haskavel-core" </> "test" </> "CompileFail" </> "SecretToJsonFail.hs"
     assertGhcCompileFails
       GhcFixtureSpec
         { ghcFixturePath = coreFixture
@@ -157,7 +153,7 @@ spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
         { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "SecretHasContractFail.hs"
         , ghcExtraArgs = starterGhcPkgArgs
         , ghcExpectedSubstrings =
-            ["Secret values cannot be used in a Laravel Haskell contract", "HasContract (Secret a)"]
+            ["Secret values cannot be used in a Haskavel contract", "HasContract (Secret a)"]
         }
 
   it "CF-02: rejects DatabaseUrlHasContractFail.hs with HasContract DatabaseUrl TypeError" $ do
@@ -167,7 +163,7 @@ spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
         { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "DatabaseUrlHasContractFail.hs"
         , ghcExtraArgs = starterGhcPkgArgs
         , ghcExpectedSubstrings =
-            ["DatabaseUrl values cannot be used in a Laravel Haskell contract", "HasContract DatabaseUrl"]
+            ["DatabaseUrl values cannot be used in a Haskavel contract", "HasContract DatabaseUrl"]
         }
 
   it "CF-03: rejects PasswordHashToJsonFail.hs with ToJSON PasswordHash TypeError" $ do
@@ -175,7 +171,7 @@ spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
     assertGhcCompileFails
       GhcFixtureSpec
         { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "PasswordHashToJsonFail.hs"
-        , ghcExtraArgs = ["-package", "laravel-hs-core", "-package", "bytestring"]
+        , ghcExtraArgs = ["-package", "haskavel-core", "-package", "bytestring"]
         , ghcExpectedSubstrings = ["PasswordHash values cannot be serialized via ToJSON"]
         }
 
@@ -187,7 +183,7 @@ spec = describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)" $ do
             dir </> "test" </> "Fixtures" </> "CompileFail" </> "PasswordHashHasContractFail.hs"
         , ghcExtraArgs = starterGhcPkgArgs
         , ghcExpectedSubstrings =
-            ["PasswordHash values cannot be used in a Laravel Haskell contract", "HasContract PasswordHash"]
+            ["PasswordHash values cannot be used in a Haskavel contract", "HasContract PasswordHash"]
         }
 
   it "CF-05: rejects UndeclaredAccessRouteFail.hs with RequireDeclaredAccess TypeError" $ do

@@ -1,0 +1,27 @@
+codecov:
+  require_ci_to_pass: false
+
+comment: false
+
+coverage:
+  precision: 2
+  round: down
+  status:
+    project:
+      default: off
+    patch:
+      default: off
+
+ignore:
+  - "packages/*/test/**"
+  - "packages/haskavel-cli/app/**"
+  - "packages/haskavel-cli/src/Haskavel/Cli/New/Templates.hs"
+  - "starter/cmd/**"
+  - "starter/database/seeders/**"
+  - "starter/resources/js/generated/**"
+  - "starter/test/**"
+  - "docs/**"
+  - "spike/**"
+  - "vendor/**"
+  - "deploy/**"
+  - "scripts/**"

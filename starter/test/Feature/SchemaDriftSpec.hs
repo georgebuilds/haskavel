@@ -3,14 +3,14 @@ module Feature.SchemaDriftSpec (spec) where
 import Application (allStarterEntityDefs)
 import Data.Aeson (Value)
 import Data.Text (Text)
-import Laravel.Data.Migrations (MigrationConfig (..), applyMigrations)
-import Laravel.Data.SchemaCheck (
+import Haskavel.Data.Migrations (MigrationConfig (..), applyMigrations)
+import Haskavel.Data.SchemaCheck (
   DriftFinding (..),
   checkSchemaDrift,
   checkSchemaDriftWith,
   frameworkOwnedTables,
  )
-import Laravel.Test.Database (defaultTestDbConfig, withEmptyTestSchema)
+import Haskavel.Test.Database (defaultTestDbConfig, withEmptyTestSchema)
 import Support.MigrationHarness
 import System.Exit (ExitCode (..))
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldContain)
@@ -55,7 +55,7 @@ kinds = map (\(k, t, c, _, _) -> (k, t, c))
 
 spec :: Spec
 spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
-  it "D-01: reports zero findings after 0001..0007 while ignoring framework-owned tables" $
+  it "D-01: reports zero findings after 0001..0009 while ignoring framework-owned tables" $
     withMigratedSchema canonicalMigrationFiles $ \cfg -> do
       (rc, findings) <- cliDrift cfg
       rc `shouldBe` ExitSuccess
@@ -68,13 +68,19 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
                    , "auth_session"
                    , "auth_token"
                    , "login_attempt"
+                   , "scheduled_task_run"
+                   , "app_cache_entry"
+                   , "rate_limit_bucket"
                    ]
       unignored <- checkSchemaDriftWith cfg allStarterEntityDefs []
       map (\f -> (f.kind, f.tableName)) unignored
-        `shouldBe` [ ("UnmappedDatabaseTable", "auth_session")
+        `shouldBe` [ ("UnmappedDatabaseTable", "app_cache_entry")
+                   , ("UnmappedDatabaseTable", "auth_session")
                    , ("UnmappedDatabaseTable", "auth_token")
                    , ("UnmappedDatabaseTable", "job_queue")
                    , ("UnmappedDatabaseTable", "login_attempt")
+                   , ("UnmappedDatabaseTable", "rate_limit_bucket")
+                   , ("UnmappedDatabaseTable", "scheduled_task_run")
                    , ("UnmappedDatabaseTable", "schema_migrations")
                    ]
 

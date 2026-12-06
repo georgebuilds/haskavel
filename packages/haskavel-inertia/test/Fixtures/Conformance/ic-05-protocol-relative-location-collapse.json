@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-05",
+  "title": "Protocol-relative leading double slashes collapse to a single slash in X-Inertia-Location",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "protocol-relative-409-collapse",
+      "method": "GET",
+      "path": "//evil.example/path?next=1",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "stale-version"
+      },
+      "body": "",
+      "expectStatus": 409,
+      "expectHeaders": {
+        "X-Inertia-Location": "/evil.example/path?next=1",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectBodyEmpty": true
+    }
+  ]
+}

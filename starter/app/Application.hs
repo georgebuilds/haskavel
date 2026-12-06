@@ -3,15 +3,23 @@
 
 module Application (
   withS3DriverEnabled,
+  withSmtpDriverEnabled,
   allStarterEntityDefs,
   starterExtensionList,
   starterRegistry,
   starterExtensions,
+  starterJobRegistry,
+  starterRateLimitRules,
   starterAppMounts,
+  healthRoutesMeta,
+  starterErrorPageRenderer,
   uploadAttachmentBodyOverride,
   starterBodyLimitOverrides,
   starterPrincipalLoader,
   acquireStarterAppEnv,
+  acquireStarterAppEnvWithSource,
+  acquireStarterWorkerAppEnv,
+  acquireStarterWorkerAppEnvWithSource,
   buildStarterAppEnv,
   buildStarterAppEnvWithStorage,
   buildWaiApplication,
@@ -33,6 +41,10 @@ module Application (
 import Config (
   StarterConfig (..),
   StorageConfig (..),
+  StorageDriverMode (..),
+  compiledWithS3Driver,
+  compiledWithSmtpDriver,
+  decodeStarterConfig,
   defaultStorageConfig,
   loadStarterConfig,
   resolveStarterAssetVersion,
@@ -41,7 +53,9 @@ import Config (
  )
 import Data.Aeson (Object, Value, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
+import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Int (Int64)
 import Data.Maybe (maybeToList)
@@ -53,12 +67,8 @@ import Data.Text.Encoding qualified as TE
 import Data.Word (Word64)
 import Database.Persist (EntityDef)
 import Database.Persist.Sql (SqlBackend)
-import Http.Controllers.Attachments qualified as AttachmentsController
-import Http.Controllers.Auth qualified as AuthController
-import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
-import Http.Controllers.Posts qualified as PostsController
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Policy (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Policy (
   Access,
   AccessContext (..),
   PolicyError (..),
@@ -66,16 +76,21 @@ import Laravel.Auth.Policy (
   RouteAccessValue,
   assertAllRoutesDeclareAccess,
  )
-import Laravel.Config (
+import Haskavel.Config (
   AppEnvMode (Production),
+  ConfigSource,
   CoreConfig (..),
   MailConfig (..),
+  MailDriverMode (..),
+  ObservabilityConfig (..),
+  RateLimitConfig,
   ServerConfig (..),
   computeConfigFingerprint,
+  loadConfigSource,
   renderConfigErrors,
   renderRedactedSummary,
  )
-import Laravel.Core.App (
+import Haskavel.Core.App (
   AppEnv (..),
   AppM,
   AppResources (..),
@@ -85,41 +100,67 @@ import Laravel.Core.App (
   acquireCoreResources,
   acquireExtensions,
   hoistWebMToHandler,
-  mkRequestContext,
+  mkLazyRequestContext,
  )
-import Laravel.Core.Dev (
+import Haskavel.Core.Dev (
   DevHooks (..),
   ReloadOutcome,
  )
-import Laravel.Core.Dev qualified as CoreDev
-import Laravel.Core.Lifecycle (
+import Haskavel.Core.Dev qualified as CoreDev
+import Haskavel.Core.Lifecycle (
   ResourceScope,
+  newResourceScope,
   withRequestTimeout,
  )
-import Laravel.Data.Tx (TxM, runTxPool)
-import Laravel.Extension (
+import Haskavel.Data.Tx (TxM, runTxPool)
+import Haskavel.Extension (
   Extension (..),
   ExtensionError,
   ExtensionRegistry,
   MountedWai (..),
   composeExtensions,
  )
-import Laravel.Inertia (InertiaRuntime (..), renderInertiaError)
-import Laravel.Mail (devMailPreviewMount, mailerFromConfig)
-import Laravel.Routing (
+import Haskavel.Inertia (InertiaRuntime (..), hXInertia, isInertiaRequest, renderInertiaError)
+import Haskavel.Jobs (JobRegistry, emptyJobRegistry, registerJob, registerMailSendJob)
+import Haskavel.Mail (devMailPreviewMount, mailerFromConfig)
+import Haskavel.Observability (
+  ErrorPageRenderer (..),
+  ErrorReferenceId (..),
+  RequestObservabilityRuntime (..),
+  healthzResponse,
+  readyzWaiApp,
+  withRequestObservabilityMiddleware,
+ )
+import Haskavel.RateLimit (
+  RateLimitRule,
+  defaultApiRateLimitRule,
+  defaultWebRateLimitRule,
+  principalOrIpRateLimitKey,
+  withRateLimitMiddleware,
+ )
+import Haskavel.Routing (
   RouteMeta (..),
   mountSubApp,
   mountWai,
   validateMountedPrefixes,
  )
-import Laravel.Services (localDiskStorage, logInfo, systemClock)
-import Laravel.Storage.Upload (UploadPolicy (..))
-import Laravel.Views (
+import Haskavel.Services (
+  Clock (..),
+  Logger,
+  Mailer,
+  Storage,
+  localDiskStorage,
+  logInfo,
+  systemClock,
+ )
+import Haskavel.Storage.Upload (UploadPolicy (..))
+import Haskavel.Views (
   ViteConfig (..),
+  hHxRedirect,
   resolveViteRuntime,
   viteStaticAssetsMount,
  )
-import Laravel.Web.Security (
+import Haskavel.Web.Security (
   BodyLimitOverride (..),
   BrowserSecurityConfig (..),
   SecretAuditConfig (..),
@@ -128,13 +169,20 @@ import Laravel.Web.Security (
   effectiveSecureCookies,
   isRequestSessionAuthenticated,
   parseTrustedProxyCidrs,
-  withBrowserSecurityDefaults,
+  withBrowserCsrfAndBodyLimits,
+  withSecurityHeaders,
  )
-import Laravel.Web.Session (
+import Haskavel.Web.Session (
   putFlashNotice,
   putIntendedUrl,
   sessionSetCookieHeadersFromHandle,
+  withRequestSessionMemoization,
  )
+import Http.Controllers.Attachments qualified as AttachmentsController
+import Http.Controllers.Auth qualified as AuthController
+import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
+import Http.Controllers.Posts qualified as PostsController
+import Jobs.NotifyPostPublished (notifyPostPublishedJob)
 import Models.Accounts qualified as Accounts
 import Models.Attachments qualified as Attachments
 import Models.Publishing qualified as Publishing
@@ -144,6 +192,7 @@ import Network.HTTP.Types (
   methodGet,
   methodHead,
   methodPost,
+  mkStatus,
   status200,
   status403,
   statusCode,
@@ -160,6 +209,7 @@ import Routes.Web (
   webLinks,
   webRouteInventory,
  )
+import Schedule.Tasks (dailyDigestJob)
 import Servant.API (Get, JSON, NamedRoutes, (:<|>) (..), (:>))
 import Servant.Server (
   Context (..),
@@ -182,35 +232,37 @@ import Views.Posts (
  )
 
 #ifdef WITH_S3_DRIVER
-import Laravel.Config.Secret (mkSecret)
-import Laravel.Driver.S3 (S3Config (..), s3Extension)
+import Haskavel.Driver.S3 (newS3Storage, parseS3ConfigForMode, s3Extension)
+#endif
+#ifdef WITH_SMTP_DRIVER
+import Haskavel.Driver.Smtp (newSmtpMailer, parseSmtpConfigForMode, smtpExtension)
 #endif
 
 withS3DriverEnabled :: Bool
-#ifdef WITH_S3_DRIVER
-withS3DriverEnabled = True
-#else
-withS3DriverEnabled = False
-#endif
+withS3DriverEnabled = compiledWithS3Driver
+
+withSmtpDriverEnabled :: Bool
+withSmtpDriverEnabled = compiledWithSmtpDriver
 
 allStarterEntityDefs :: [EntityDef]
 allStarterEntityDefs = Accounts.entityDefs <> Publishing.entityDefs <> Attachments.entityDefs
 
-starterExtensionList :: [Extension]
+s3ExtensionEntries :: [Extension]
 #ifdef WITH_S3_DRIVER
-starterExtensionList =
-  [ s3Extension
-      S3Config
-        { s3Endpoint = "http://127.0.0.1:9000"
-        , s3Region = "us-east-1"
-        , s3Bucket = "laravel-hs-dev"
-        , s3AccessKey = mkSecret "minioadmin"
-        , s3SecretKey = mkSecret "minioadmin"
-        }
-  ]
+s3ExtensionEntries = [s3Extension]
 #else
-starterExtensionList = []
+s3ExtensionEntries = []
 #endif
+
+smtpExtensionEntries :: [Extension]
+#ifdef WITH_SMTP_DRIVER
+smtpExtensionEntries = [smtpExtension]
+#else
+smtpExtensionEntries = []
+#endif
+
+starterExtensionList :: [Extension]
+starterExtensionList = s3ExtensionEntries <> smtpExtensionEntries
 
 starterRegistry :: Either [ExtensionError] ExtensionRegistry
 starterRegistry = composeExtensions starterExtensionList
@@ -220,6 +272,20 @@ starterExtensions =
   case starterRegistry of
     Left errs -> error ("Invalid starter extension configuration: " <> show errs)
     Right reg -> reg
+
+starterJobRegistry :: JobRegistry
+starterJobRegistry =
+  case registerMailSendJob emptyJobRegistry
+    >>= registerJob notifyPostPublishedJob
+    >>= registerJob dailyDigestJob of
+    Left err -> error ("Invalid starter job registry: " <> show err)
+    Right reg -> reg
+
+starterRateLimitRules :: RateLimitConfig -> (Wai.Request -> IO Text) -> [RateLimitRule]
+starterRateLimitRules rlCfg keyFn =
+  [ defaultApiRateLimitRule rlCfg keyFn
+  , defaultWebRateLimitRule rlCfg keyFn
+  ]
 
 starterPrincipalLoader :: Maybe (Pool SqlBackend) -> PrincipalLoader
 starterPrincipalLoader mPool acctId =
@@ -294,6 +360,7 @@ starterBodyLimitOverrides maxReqBytes = [mkUploadAttachmentBodyOverride maxReqBy
 
 type RootApi =
   (Access 'PublicAccess :> "healthz" :> Get '[JSON] Value)
+    :<|> (Access 'PublicAccess :> "readyz" :> Get '[JSON] Value)
     :<|> (Access 'PublicAccess :> "api" :> "health" :> Get '[JSON] Value)
     :<|> NamedRoutes WebRoutes
     :<|> NamedRoutes ApiRoutes
@@ -301,6 +368,7 @@ type RootApi =
 healthRoutesMeta :: [RouteMeta]
 healthRoutesMeta =
   [ RouteMeta "GET" [Left "healthz"] [] ["healthz"] "api:json" "public" Nothing Nothing Nothing
+  , RouteMeta "GET" [Left "readyz"] [] ["readyz"] "api:json" "public" Nothing Nothing Nothing
   , RouteMeta
       "GET"
       [Left "api", Left "health"]
@@ -312,6 +380,23 @@ healthRoutesMeta =
       Nothing
       Nothing
   ]
+
+starterErrorPageRenderer :: StarterViewRuntime -> ErrorPageRenderer
+starterErrorPageRenderer viewRt =
+  ErrorPageRenderer
+    { renderHtml500 = \errRef _reqId mDebug ->
+        renderHtml $
+          renderStatusErrorPage
+            StatusErrorViewModel
+              { statusCodeNum = 500
+              , heading = "500 Internal Server Error"
+              , message = "An unexpected error occurred while processing your request."
+              , errorReference = Just errRef.unErrorReferenceId
+              , debugDetail = mDebug
+              , viteConfig = viewRt.viteConfig
+              , viteManifest = viewRt.viteManifest
+              }
+    }
 
 buildStarterAppEnv :: AppResources -> IO AppEnv
 buildStarterAppEnv = buildStarterAppEnvWithStorage defaultStorageConfig
@@ -331,13 +416,90 @@ buildStarterAppEnvWithStorage storageCfg resources = do
       , sessionStore = resources.sessionStore
       , passwordHasher = resources.passwordHasher
       , loginThrottle = resources.loginThrottle
+      , cache = resources.cache
+      , rateLimiter = resources.rateLimiter
+      , tracer = resources.tracer
+      , metrics = resources.metrics
       , principalLoader = starterPrincipalLoader resources.dbPool
       , shutdown = resources.shutdown
       , assetVersion = resources.assetVersion
       }
 
-acquireStarterAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
-acquireStarterAppEnv scope cfg = do
+resolveS3StorageFromEnv :: ResourceScope -> AppEnvMode -> ConfigSource -> IO Storage
+#ifdef WITH_S3_DRIVER
+resolveS3StorageFromEnv scope mode src =
+  case parseS3ConfigForMode mode src of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    Right s3Cfg -> newS3Storage scope s3Cfg
+#else
+resolveS3StorageFromEnv _scope _mode _src =
+  ioError
+    ( userError
+        "STORAGE_DRIVER=s3 requires a binary compiled with haskavel-driver-s3 (build with --project-file=cabal.project.drivers and +with-s3)"
+    )
+#endif
+
+resolveSmtpMailerFromEnv :: ResourceScope -> AppEnvMode -> ConfigSource -> Logger -> IO Mailer
+#ifdef WITH_SMTP_DRIVER
+resolveSmtpMailerFromEnv scope mode src logger =
+  case parseSmtpConfigForMode mode src of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    Right smtpCfg -> newSmtpMailer scope mode logger smtpCfg
+#else
+resolveSmtpMailerFromEnv _scope _mode _src _logger =
+  ioError
+    ( userError
+        "MAIL_DRIVER=smtp requires a binary compiled with haskavel-driver-smtp (build with --project-file=cabal.project.drivers and +with-smtp)"
+    )
+#endif
+
+resolveStarterStorage ::
+  ResourceScope -> AppEnvMode -> ConfigSource -> StorageConfig -> IO Storage
+resolveStarterStorage scope mode src storageCfg =
+  case storageCfg.storageDriver of
+    StorageDriverLocal -> localDiskStorage storageCfg.localRoot
+    StorageDriverS3 -> resolveS3StorageFromEnv scope mode src
+
+resolveStarterMailer ::
+  ResourceScope -> AppEnvMode -> ConfigSource -> MailConfig -> Logger -> IO Mailer
+resolveStarterMailer scope mode src mailCfg logger =
+  case mailCfg.mailDriver of
+    MailExternal "smtp" -> resolveSmtpMailerFromEnv scope mode src logger
+    _ -> mailerFromConfig mailCfg systemClock logger
+
+buildStarterAppEnvWithSource ::
+  ResourceScope -> ConfigSource -> StorageConfig -> AppResources -> IO AppEnv
+buildStarterAppEnvWithSource scope src storageCfg resources = do
+  storage <- resolveStarterStorage scope resources.coreConfig.appEnv src storageCfg
+  mailer <-
+    resolveStarterMailer
+      scope
+      resources.coreConfig.appEnv
+      src
+      resources.coreConfig.mail
+      resources.logger
+  pure
+    AppEnv
+      { config = resources.coreConfig
+      , dbPool = resources.dbPool
+      , clock = systemClock
+      , logger = resources.logger
+      , mailer = mailer
+      , storage = storage
+      , sessionStore = resources.sessionStore
+      , passwordHasher = resources.passwordHasher
+      , loginThrottle = resources.loginThrottle
+      , cache = resources.cache
+      , rateLimiter = resources.rateLimiter
+      , tracer = resources.tracer
+      , metrics = resources.metrics
+      , principalLoader = starterPrincipalLoader resources.dbPool
+      , shutdown = resources.shutdown
+      , assetVersion = resources.assetVersion
+      }
+
+acquireStarterAppEnvWithSource :: ResourceScope -> ConfigSource -> StarterConfig -> IO AppEnv
+acquireStarterAppEnvWithSource scope src cfg = do
   let viteCfg = starterViteToViteConfig cfg.vite
   viteRes <- resolveViteRuntime viteCfg
   mManifest <-
@@ -355,13 +517,40 @@ acquireStarterAppEnv scope cfg = do
           , sessionStore = resources.sessionStore
           , passwordHasher = resources.passwordHasher
           , loginThrottle = resources.loginThrottle
+          , cache = resources.cache
+          , rateLimiter = resources.rateLimiter
+          , tracer = resources.tracer
+          , metrics = resources.metrics
           , logger = resources.logger
           , shutdown = resources.shutdown
           , assetVersion = resolvedAssetVer
           }
-  env <- buildStarterAppEnvWithStorage cfg.storage resourcesWithVersion
+  env <- buildStarterAppEnvWithSource scope src cfg.storage resourcesWithVersion
   logInfo env.logger Nothing (renderRedactedSummary cfg.core)
   pure env
+
+acquireStarterAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
+acquireStarterAppEnv scope cfg = do
+  srcRes <- loadConfigSource Nothing
+  case srcRes of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    Right src -> acquireStarterAppEnvWithSource scope src cfg
+
+{- | Acquires AppEnv for background queue workers and CLI operations without
+requiring built Vite frontend assets on disk.
+-}
+acquireStarterWorkerAppEnvWithSource :: ResourceScope -> ConfigSource -> StarterConfig -> IO AppEnv
+acquireStarterWorkerAppEnvWithSource scope src cfg = do
+  resources <- acquireCoreResources scope cfg.core
+  acquireExtensions starterExtensions cfg.core scope
+  buildStarterAppEnvWithSource scope src cfg.storage resources
+
+acquireStarterWorkerAppEnv :: ResourceScope -> StarterConfig -> IO AppEnv
+acquireStarterWorkerAppEnv scope cfg = do
+  srcRes <- loadConfigSource Nothing
+  case srcRes of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+    Right src -> acquireStarterWorkerAppEnvWithSource scope src cfg
 
 webRoutesServer ::
   PostsController.PostStore ->
@@ -495,11 +684,24 @@ renderAccessPolicyError viewRt runtime reqCtx secureFlag _servReq _levelVal poli
               verifyPath = if isHtml then webLinks.htmlAuth.verifyNotice else webLinks.auth.verifyNotice
               redirectWith loc = do
                 cookieHdrs <- sessionSetCookieHeadersFromHandle secureFlag reqCtx.sessionHandle
-                pure
-                  err303
-                    { errBody = ""
-                    , errHeaders = (hLocation, TE.encodeUtf8 loc) : cookieHdrs
-                    }
+                if isHtml && reqCtx.isHtmxRequest
+                  then
+                    pure
+                      ServerError
+                        { errHTTPCode = 200
+                        , errReasonPhrase = "OK"
+                        , errBody = ""
+                        , errHeaders =
+                            (hContentType, "text/html; charset=utf-8")
+                              : (hHxRedirect, TE.encodeUtf8 loc)
+                              : cookieHdrs
+                        }
+                  else
+                    pure
+                      err303
+                        { errBody = ""
+                        , errHeaders = (hLocation, TE.encodeUtf8 loc) : cookieHdrs
+                        }
            in case policyErr of
                 PolicyUnauthenticated _ -> do
                   let m = Wai.requestMethod req
@@ -525,6 +727,8 @@ renderAccessPolicyError viewRt runtime reqCtx secureFlag _servReq _levelVal poli
                               { statusCodeNum = 403
                               , heading = "403 Forbidden"
                               , message = publicReason
+                              , errorReference = Nothing
+                              , debugDetail = Nothing
                               , viteConfig = viewRt.viteConfig
                               , viteManifest = viewRt.viteManifest
                               }
@@ -585,8 +789,24 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
       Left err -> ioError (userError (T.unpack err))
       Right list -> pure list
   postStore <- PostsController.newStarterPostStore
+  startedMonoNsec <- env.clock.monotonicNsec
   let healthzHandler :: Handler Value
-      healthzHandler = pure (object ["status" .= ("ok" :: Text), "app" .= env.config.appName])
+      healthzHandler =
+        pure
+          ( object
+              [ "service" .= env.config.observability.obsServiceName
+              , "status" .= ("ok" :: Text)
+              , "uptimeSeconds" .= (0 :: Double)
+              ]
+          )
+      readyzHandler :: Handler Value
+      readyzHandler =
+        pure
+          ( object
+              [ "service" .= env.config.observability.obsServiceName
+              , "status" .= ("ready" :: Text)
+              ]
+          )
       apiHealthHandler :: Handler Value
       apiHealthHandler = pure (object ["status" .= ("ok" :: Text)])
       renderShell pageVal mComp =
@@ -601,50 +821,86 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
       isRequestAuthenticated :: Wai.Request -> IO Bool
       isRequestAuthenticated = isRequestSessionAuthenticated env.config env.sessionStore
       baseAuditCfg = defaultSecretAuditConfig env.config
+      buildInertiaRuntime :: RequestContext -> InertiaRuntime
+      buildInertiaRuntime reqCtx =
+        let secureFlag = effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest
+            sessionCanaries =
+              [ sid
+              | Just p <- [reqCtx.principal]
+              , Just sid <- [p.principalSessionId]
+              ]
+            mSecretAudit =
+              if env.config.appEnv == Production
+                then Nothing
+                else
+                  Just
+                    ( baseAuditCfg
+                        { canarySecretValues = baseAuditCfg.canarySecretValues <> sessionCanaries
+                        }
+                    , env.logger
+                    )
+         in InertiaRuntime
+              { appEnvMode = env.config.appEnv
+              , assetVersion = env.assetVersion
+              , sessionHandle = reqCtx.sessionHandle
+              , csrfToken = reqCtx.csrfToken
+              , principal = reqCtx.principal
+              , extraSharedProps = extraPropsFn
+              , secureCookies = secureFlag
+              , secretAudit = mSecretAudit
+              , htmlCompanionShell = const (pure Nothing)
+              , renderRootShell = renderShell
+              }
+      inertiaCsrfErrorHook :: Wai.Request -> IO (Maybe Wai.Response)
+      inertiaCsrfErrorHook req =
+        case Wai.pathInfo req of
+          ("api" : _) -> pure Nothing
+          ("html" : _) -> pure Nothing
+          _
+            | isInertiaRequest (Wai.requestHeaders req) -> do
+                reqCtx <- mkLazyRequestContext env req
+                let runtime = buildInertiaRuntime reqCtx
+                resp <-
+                  renderInertiaError
+                    runtime
+                    req
+                    (mkStatus 419 "Page Expired")
+                    "CSRF token mismatch (419 Page Expired)."
+                pure (Just resp)
+            | otherwise -> pure Nothing
       primaryServantApp :: Wai.Application
       primaryServantApp req respond
-        | Wai.requestMethod req == methodGet && Wai.pathInfo req == ["healthz"] =
-            respond $
-              Wai.responseLBS
-                status200
-                [(hContentType, "application/json; charset=utf-8")]
-                (encode (object ["status" .= ("ok" :: Text), "app" .= env.config.appName]))
-        | Wai.requestMethod req == methodGet && Wai.pathInfo req == ["api", "health"] =
-            respond $
-              Wai.responseLBS
-                status200
-                [(hContentType, "application/json; charset=utf-8")]
-                (encode (object ["status" .= ("ok" :: Text)]))
+        | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
+            && Wai.pathInfo req == ["healthz"] = do
+            nowMono <- env.clock.monotonicNsec
+            let uptimeSecs :: Double
+                uptimeSecs =
+                  if nowMono >= startedMonoNsec
+                    then fromIntegral (nowMono - startedMonoNsec) / 1_000_000_000.0
+                    else 0.0
+                fullResp = healthzResponse env.config.observability.obsServiceName uptimeSecs
+            if Wai.requestMethod req == methodHead
+              then
+                respond (Wai.responseLBS (Wai.responseStatus fullResp) (Wai.responseHeaders fullResp) LBS.empty)
+              else respond fullResp
+        | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
+            && Wai.pathInfo req == ["readyz"] =
+            readyzWaiApp env.config.observability env.clock env.shutdown env.dbPool req respond
+        | (Wai.requestMethod req == methodGet || Wai.requestMethod req == methodHead)
+            && Wai.pathInfo req == ["api", "health"] =
+            let body =
+                  if Wai.requestMethod req == methodHead
+                    then LBS.empty
+                    else encode (object ["status" .= ("ok" :: Text)])
+             in respond $
+                  Wai.responseLBS
+                    status200
+                    [(hContentType, "application/json; charset=utf-8")]
+                    body
         | otherwise = do
-            reqCtx <- mkRequestContext env req
+            reqCtx <- mkLazyRequestContext env req
             let secureFlag = effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest
-                sessionCanaries =
-                  [ sid
-                  | Just p <- [reqCtx.principal]
-                  , Just sid <- [p.principalSessionId]
-                  ]
-                mSecretAudit =
-                  if env.config.appEnv == Production
-                    then Nothing
-                    else
-                      Just
-                        ( baseAuditCfg
-                            { canarySecretValues = baseAuditCfg.canarySecretValues <> sessionCanaries
-                            }
-                        , env.logger
-                        )
-                runtime =
-                  InertiaRuntime
-                    { assetVersion = env.assetVersion
-                    , sessionHandle = reqCtx.sessionHandle
-                    , csrfToken = reqCtx.csrfToken
-                    , principal = reqCtx.principal
-                    , extraSharedProps = extraPropsFn
-                    , secureCookies = secureFlag
-                    , secretAudit = mSecretAudit
-                    , htmlCompanionShell = const (pure Nothing)
-                    , renderRootShell = renderShell
-                    }
+                runtime = buildInertiaRuntime reqCtx
                 accessCtx =
                   AccessContext
                     { accessPrincipal = reqCtx.principal
@@ -666,8 +922,34 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
                     ctxProxy
                     (hoistWebMToHandler env reqCtx)
                     (apiRoutesServer postStore)
-                rootServer = healthzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
-            serveWithContext (Proxy @RootApi) ctx rootServer req respond
+                rootServer = healthzHandler :<|> readyzHandler :<|> apiHealthHandler :<|> webServer :<|> apiServer
+                isBrowserFallbackPath =
+                  case Wai.pathInfo req of
+                    ("api" : _) -> False
+                    ("html" : _) -> False
+                    ["healthz"] -> False
+                    ["readyz"] -> False
+                    _ -> True
+                alreadyRenderedForBrowser respHdrs =
+                  lookup hXInertia respHdrs == Just "true"
+                    || maybe False ("text/html" `BS.isInfixOf`) (lookup hContentType respHdrs)
+                defaultStatusHeadline code =
+                  case code of
+                    400 -> "Bad Request"
+                    404 -> "Not Found"
+                    405 -> "Method Not Allowed"
+                    _ -> "Request Failed"
+            serveWithContext (Proxy @RootApi) ctx rootServer req $ \resp ->
+              let st = Wai.responseStatus resp
+                  code = statusCode st
+                  respHdrs = Wai.responseHeaders resp
+               in if isBrowserFallbackPath
+                    && code `elem` [400, 404, 405]
+                    && not (alreadyRenderedForBrowser respHdrs)
+                    then do
+                      inertiaResp <- renderInertiaError runtime req st (defaultStatusHeadline code)
+                      respond inertiaResp
+                    else respond resp
       secCfg =
         ( defaultBrowserSecurityConfig
             env.config
@@ -677,9 +959,27 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
             isRequestAuthenticated
         )
           { bodyLimitOverrides = starterBodyLimitOverrides viewRt.uploadPolicy.maxRequestEnvelope
+          , csrfErrorResponseHook = Just inertiaCsrfErrorHook
+          }
+      rlKeyFn = principalOrIpRateLimitKey env.config env.sessionStore parsedCidrs
+      rlRules = starterRateLimitRules env.config.rateLimit rlKeyFn
+      obsRuntime =
+        RequestObservabilityRuntime
+          { obsAppEnv = env.config.appEnv
+          , obsConfig = env.config.observability
+          , obsClock = env.clock
+          , obsLogger = env.logger
+          , obsTracer = env.tracer
+          , obsMetrics = env.metrics
+          , obsSecretAudit = baseAuditCfg
+          , obsErrorRenderer = starterErrorPageRenderer viewRt
           }
   pure
-    $ withBrowserSecurityDefaults secCfg
+    $ withRequestSessionMemoization
+      . withSecurityHeaders secCfg.securityHeaders secCfg.isRequestAuthed
+      . withRequestObservabilityMiddleware obsRuntime
+      . withRateLimitMiddleware env.rateLimiter env.clock env.logger rlRules
+      . withBrowserCsrfAndBodyLimits secCfg
       . withRequestTimeout env.config.server.requestTimeout env.logger
     $ mountSubApp allMounts primaryServantApp
 
@@ -724,7 +1024,16 @@ starterDevHooks =
         resources <- acquireCoreResources scope coreCfg
         acquireExtensions starterExtensions coreCfg scope
         pure resources
-    , devBuildAppEnv = buildStarterAppEnv
+    , devBuildAppEnv = \resources -> do
+        srcRes <- loadConfigSource Nothing
+        src <- either (ioError . userError . T.unpack . renderConfigErrors) pure srcRes
+        starterCfg <-
+          either
+            (ioError . userError . T.unpack . renderConfigErrors)
+            pure
+            (decodeStarterConfig starterExtensions src)
+        scope <- newResourceScope
+        buildStarterAppEnvWithSource scope src starterCfg.storage resources
     , devBuildWaiApp = \env -> do
         res <- loadStarterConfig starterExtensions
         case res of

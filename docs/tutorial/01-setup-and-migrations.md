@@ -1,18 +1,18 @@
 ---
-description: Scaffold a fresh Laravel Haskell project, inspect and apply migrations 0001 through 0004, seed starter accounts and posts, launch laravel-hs dev, and evaluate domain functions in tinker.
+description: Scaffold a fresh Haskavel project, inspect and apply migrations 0001 through 0004, seed starter accounts and posts, launch haskavel dev, and evaluate domain functions in tinker.
 ---
 
 # Chapter 1: Setup and migrations
 
 ## Goal and prerequisites
 
-In this chapter you will scaffold a fresh Laravel Haskell application, inspect the first four numbered SQL migrations (`0001..0004`) along with their SQLite companions, run migrations and schema drift verification, seed initial accounts and posts, boot the dual GHCi + Vite 6 development server, and evaluate pure domain code in `laravel-hs tinker`.
+In this chapter you will scaffold a fresh Haskavel application, inspect the first four numbered SQL migrations (`0001..0004`) along with their SQLite companions, run migrations and schema drift verification, seed initial accounts and posts, boot the dual GHCi + Vite 6 development server, and evaluate pure domain code in `haskavel tinker`.
 
-Make sure you have completed [Getting started](/guide/getting-started) and built `exe:laravel-hs` from the repository root:
+Make sure you have completed [Getting started](/guide/getting-started) and built `exe:haskavel` from the repository root:
 
 ```sh
 cabal build all --ghc-options="-Werror"
-CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
 ```
 
 ## Files touched
@@ -30,18 +30,18 @@ In a freshly scaffolded project (`./team-press`) and in the reference `starter/`
 
 ### 1. Scaffold the application
 
-Create a fresh application outside the repository checkout. By default `laravel-hs new` configures local SQLite (`--db sqlite`) so you do not need Docker; pass `--db postgres` if you prefer PostgreSQL 16 from the start:
+Create a fresh application outside the repository checkout. By default `haskavel new` configures local SQLite (`--db sqlite`) so you do not need Docker; pass `--db postgres` if you prefer PostgreSQL 16 from the start:
 
 ::: code-group
 
 ```sh [SQLite default (zero Docker)]
-"$CLI_BIN" new ./team-press --framework-path /path/to/laravel-haskell
+"$CLI_BIN" new ./team-press --framework-path /path/to/haskavel
 cd ./team-press
 npm install
 ```
 
 ```sh [PostgreSQL 16]
-"$CLI_BIN" new ./team-press --db postgres --framework-path /path/to/laravel-haskell
+"$CLI_BIN" new ./team-press --db postgres --framework-path /path/to/haskavel
 cd ./team-press
 # Confirm DATABASE_URL in .env points to an existing PostgreSQL 16 database
 npm install
@@ -49,11 +49,11 @@ npm install
 
 :::
 
-Inspect `.env`: `laravel-hs new` generates a fresh 64-character CSPRNG `SESSION_SECRET` automatically alongside `.env.example`.
+Inspect `.env`: `haskavel new` generates a fresh 64-character CSPRNG `SESSION_SECRET` automatically alongside `.env.example`.
 
 ### 2. Review migrations `0001` through `0004`
 
-Laravel Haskell uses SQL-first numbered migrations rather than destructive auto-migration. Inspect the first four migrations under `database/migrations/` (and their matching SQLite companions under `database/migrations/sqlite/`):
+Haskavel uses SQL-first numbered migrations rather than destructive auto-migration. Inspect the first four migrations under `database/migrations/` (and their matching SQLite companions under `database/migrations/sqlite/`):
 
 | Migration file | Purpose | Transaction mode |
 | --- | --- | --- |
@@ -84,14 +84,14 @@ List every declared Servant route and mounted WAI prefix without starting the se
 "$CLI_BIN" route:list
 ```
 
-In the reference `starter/` workspace, seed the idempotent development accounts (`editor@example.test` and `author@example.test`, both with verified emails and development password `laravel-hs-dev-password`) and initial posts via `Database.Seeders.Starter`:
+In the reference `starter/` workspace, seed the idempotent development accounts (`editor@example.test` and `author@example.test`, both with verified emails and development password `haskavel-dev-password`) and initial posts via `Database.Seeders.Starter`:
 
 ```sh
 # From the repository root (against SQLite or PostgreSQL configured in .env)
-cabal run -v0 exe:laravel-hs -- tinker --eval 'Dev.runTinker Database.Seeders.Starter.runStarterSeeders'
+cabal run -v0 exe:haskavel -- tinker --eval 'Dev.runTinker Database.Seeders.Starter.runStarterSeeders'
 ```
 
-### 5. Boot `laravel-hs dev` and test `tinker`
+### 5. Boot `haskavel dev` and test `tinker`
 
 Start the supervised GHCi + Vite 6 development loop (add `--no-vite` if you want backend-only work without Vite HMR):
 
@@ -99,7 +99,7 @@ Start the supervised GHCi + Vite 6 development loop (add `--no-vite` if you want
 "$CLI_BIN" dev --port 3000 --vite-url http://127.0.0.1:5173
 ```
 
-The outer HTTP gate keeps `http://127.0.0.1:3000` bound while GHCi compiles individual changed modules and swaps the inner WAI application in place. In a second terminal, open `laravel-hs tinker` to evaluate pure domain constructors offline without connecting to the database:
+The outer HTTP gate keeps `http://127.0.0.1:3000` bound while GHCi compiles individual changed modules and swaps the inner WAI application in place. In a second terminal, open `haskavel tinker` to evaluate pure domain constructors offline without connecting to the database:
 
 ```sh
 "$CLI_BIN" tinker --eval 'Domain.Posts.mkPostTitle "Shipping Team Press"'
@@ -122,7 +122,7 @@ Confirm every assertion below exits cleanly before moving to Chapter 2:
    curl -fsS http://127.0.0.1:3000/__dev/reload-status
    ```
 3. **Both frontend paths render**:
-   - Visit `http://127.0.0.1:3000/posts` in a browser to see the Inertia v3 + Vue 3 posts index (in `starter/`, sign in first with `editor@example.test` / `laravel-hs-dev-password`, covered in Chapter 2).
+   - Visit `http://127.0.0.1:3000/posts` in a browser to see the Inertia v3 + Vue 3 posts index (in `starter/`, sign in first with `editor@example.test` / `haskavel-dev-password`, covered in Chapter 2).
    - Visit `http://127.0.0.1:3000/html/posts` to verify the server-rendered Hamlet + HTMX companion renders the exact same posts list.
 4. **Offline domain evaluation in tinker**:
    ```sh

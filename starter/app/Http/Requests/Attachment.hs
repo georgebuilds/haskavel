@@ -13,7 +13,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (UTCTime)
 import Domain.Posts (PostId (..), postIdContract)
-import Laravel.Contract (
+import Haskavel.Contract (
   HasContract (..),
   ValueContract,
   ViaContract (..),
@@ -24,7 +24,7 @@ import Laravel.Contract (
   rfc3339UtcContract,
   textContract,
  )
-import Laravel.Routing (HasParamTsType (..))
+import Haskavel.Routing (HasParamTsType (..))
 import Text.Read (readMaybe)
 import Web.HttpApiData (FromHttpApiData, ToHttpApiData)
 

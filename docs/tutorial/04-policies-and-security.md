@@ -12,8 +12,8 @@ Complete [Chapter 3: Validation, smart types, and Patch](/tutorial/03-validation
 
 ## Files touched
 
-- `packages/laravel-hs-core/src/Laravel/Auth/Policy.hs` (`Access`, `RouteAccessLevel`, `RequireDeclaredAccess`, `assertApiAccessDeclared`, `assertAllRoutesDeclareAccess`)
-- `packages/laravel-hs-core/src/Laravel/Web/Security.hs` (`withBrowserSecurityDefaults`, `verifyBrowserCsrfMiddleware`, `resolveProxyContext`, `effectiveSecureCookies`, `assertNoSecretLeak`)
+- `packages/haskavel-core/src/Haskavel/Auth/Policy.hs` (`Access`, `RouteAccessLevel`, `RequireDeclaredAccess`, `assertApiAccessDeclared`, `assertAllRoutesDeclareAccess`)
+- `packages/haskavel-core/src/Haskavel/Web/Security.hs` (`withBrowserSecurityDefaults`, `verifyBrowserCsrfMiddleware`, `resolveProxyContext`, `effectiveSecureCookies`, `assertNoSecretLeak`)
 - `starter/app/Routes/Web.hs` and `starter/app/Routes/Api.hs`
 - `starter/app/Policies/Post.hs` and `starter/app/Policies/Attachment.hs`
 - `starter/app/Actions/Posts.hs` (`createPostAction`, `updatePostAction`, `publishPostAction`, `deletePostAction`)
@@ -55,7 +55,7 @@ data PostsApiRoutes mode = PostsApiRoutes
 Two witnesses prevent forgotten auth guards:
 
 - **Compile time**: `_verifyWebRoutesAccess = assertApiAccessDeclared (Proxy @(NamedRoutes WebRoutes))` and `_verifyApiRoutesAccess = assertApiAccessDeclared (Proxy @(NamedRoutes ApiRoutes))` fail GHC compilation if any route reaches a leaf verb without an enclosing `Access` combinator.
-- **Startup and CLI**: `Application.buildWaiApplicationWithSharedProps` calls `assertAllRoutesDeclareAccess`, and `laravel-hs route:list` prints the `ACCESS` column for every route.
+- **Startup and CLI**: `Application.buildWaiApplicationWithSharedProps` calls `assertAllRoutesDeclareAccess`, and `haskavel route:list` prints the `ACCESS` column for every route.
 
 ### 2. Authorize resource ownership with pure `Policies.Post`
 
@@ -83,7 +83,7 @@ HTTP routes are not the only entry points into mutations. Background jobs, conso
 
 - **CSRF and Fetch Metadata**: Unsafe browser requests (`POST`, `PUT`, `PATCH`, `DELETE`) reject `Sec-Fetch-Site: cross-site` or cross-origin `Origin` headers immediately with HTTP `419 Page Expired`, then verify `X-XSRF-TOKEN` / `X-CSRF-Token` (or `_token` in URL-encoded and multipart forms) in constant time.
 - **Trusted proxies**: `resolveProxyContext` ignores `X-Forwarded-For` and `X-Forwarded-Proto` unless `TRUST_PROXY_HEADERS=true` and the TCP peer matches `TRUSTED_PROXY_CIDRS`.
-- **Secure cookies and headers**: `effectiveSecureCookies` sets `Secure` on `lh_session` and `XSRF-TOKEN` in `Production` or over trusted HTTPS, alongside `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Cache-Control: no-store, private` on authenticated pages.
+- **Secure cookies and headers**: `effectiveSecureCookies` sets `Secure` on `haskavel_session` and `XSRF-TOKEN` in `Production` or over trusted HTTPS, alongside `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Cache-Control: no-store, private` on authenticated pages.
 - **Per-route body limits**: Standard endpoints stay capped at `HTTP_MAX_BODY_BYTES` (`1 MiB`), while attachment upload routes receive a targeted override (`10 MiB`), returning HTTP `413 Payload Too Large` before handlers run.
 
 ### 5. Block `Secret` leakage at compile time and runtime
@@ -96,21 +96,21 @@ Verify every authorization and security invariant:
 
 1. **Inspect declared access metadata on every route**:
    ```sh
-   cabal run -v0 exe:laravel-hs -- route:list
+   cabal run -v0 exe:haskavel -- route:list
    ```
 2. **Unauthorized editing or publishing returns HTTP `403`, and missing CSRF returns HTTP `419`**:
    - Sign in as `author@example.test` and attempt `POST /api/posts/1/publish`; confirm HTTP `403 Forbidden`.
    - Send a `POST /posts` browser request without `X-XSRF-TOKEN` or `_token`; confirm HTTP `419 Page Expired`.
 3. **Compile-time `Secret` redaction fails GHC compilation as expected**:
    ```sh
-   cabal exec -- ghc -fno-code -package laravel-hs-core -package aeson -package bytestring \
-     packages/laravel-hs-core/test/CompileFail/SecretToJsonFail.hs
+   cabal exec -- ghc -fno-code -package haskavel-core -package aeson -package bytestring \
+     packages/haskavel-core/test/CompileFail/SecretToJsonFail.hs
    # Expect non-zero exit with GHC TypeError refusing ToJSON (Secret a)
    ```
 4. **Policy and security test suites pass**:
    ```sh
    cabal test application-test --test-show-details=direct --test-option='--skip=Postgres' --test-option='--match=Policy'
-   cabal test laravel-hs-core-test --test-show-details=direct --test-option='--match=Security'
+   cabal test haskavel-core-test --test-show-details=direct --test-option='--match=Security'
    ```
 
 ## Next chapter and related core concept

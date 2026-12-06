@@ -3,9 +3,9 @@
 module SendMailInTxFail (illegalSendInsideTx) where
 
 import Control.Monad.IO.Class (liftIO)
-import Laravel.Core.App (AppEnv (..))
-import Laravel.Data.Tx (TxM)
-import Laravel.Services (MailMessage, Mailer (..))
+import Haskavel.Core.App (AppEnv (..))
+import Haskavel.Data.Tx (TxM)
+import Haskavel.Services (MailMessage, Mailer (..))
 
 -- Intentional compile failure: TxM intentionally does not implement MonadIO,
 -- so calling Mailer.sendMail inside a database transaction must fail type-checking.

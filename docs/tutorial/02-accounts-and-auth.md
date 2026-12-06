@@ -6,17 +6,17 @@ description: Add account registration, Argon2id password hashing over crypton, s
 
 ## Goal and prerequisites
 
-In this chapter you will walk through the authentication and session subsystem shipped in `laravel-hs-core`, `laravel-hs-inertia`, and `starter/`: migration `0005`, Argon2id password hashing via `crypton`, server-backed database sessions, privilege-change session rotation, single-use verification and reset tokens, sliding-window login throttling, and the behavioral boundary between browser redirects and API `401` responses.
+In this chapter you will walk through the authentication and session subsystem shipped in `haskavel-core`, `haskavel-inertia`, and `starter/`: migration `0005`, Argon2id password hashing via `crypton`, server-backed database sessions, privilege-change session rotation, single-use verification and reset tokens, sliding-window login throttling, and the behavioral boundary between browser redirects and API `401` responses.
 
 Complete [Chapter 1: Setup and migrations](/tutorial/01-setup-and-migrations) first. The commands in Chapters 2 through 6 run against the repository's reference `starter/` workspace (using either zero-Docker SQLite or PostgreSQL 16).
 
 ## Files touched
 
 - `starter/database/migrations/0005_create_auth_sessions_and_tokens.sql` (and `starter/database/migrations/sqlite/0005_create_auth_sessions_and_tokens.sql`)
-- `packages/laravel-hs-core/src/Laravel/Auth/Password.hs` (`Laravel.Auth.Password`)
-- `packages/laravel-hs-core/src/Laravel/Auth/Tokens.hs` (`Laravel.Auth.Tokens`)
-- `packages/laravel-hs-core/src/Laravel/Auth/Throttle.hs` (`Laravel.Auth.Throttle`)
-- `packages/laravel-hs-core/src/Laravel/Web/Session.hs` (`postgresSessionStore`, `newInMemorySessionStore`)
+- `packages/haskavel-core/src/Haskavel/Auth/Password.hs` (`Haskavel.Auth.Password`)
+- `packages/haskavel-core/src/Haskavel/Auth/Tokens.hs` (`Haskavel.Auth.Tokens`)
+- `packages/haskavel-core/src/Haskavel/Auth/Throttle.hs` (`Haskavel.Auth.Throttle`)
+- `packages/haskavel-core/src/Haskavel/Web/Session.hs` (`postgresSessionStore`, `newInMemorySessionStore`)
 - `starter/app/Domain/Accounts.hs`, `starter/app/Models/Accounts.hs`, `starter/app/Http/Requests/Auth.hs`, and `starter/app/Http/Controllers/Auth.hs`
 - `starter/resources/js/pages/Auth/{Login,Register,ForgotPassword,ResetPassword,VerifyEmail}.vue` and `starter/resources/views/auth/*.hamlet`
 
@@ -34,14 +34,14 @@ Apply migrations and confirm `migrate:check-drift` recognizes the framework-owne
 
 ```sh
 export DB_CONNECTION=sqlite
-export DB_DATABASE=starter/database/database.sqlite
-cabal run -v0 exe:laravel-hs -- migrate
-cabal run -v0 exe:laravel-hs -- migrate:check-drift --json
+export DB_DATABASE="$PWD/starter/database/database.sqlite"
+cabal run -v0 exe:haskavel -- migrate
+cabal run -v0 exe:haskavel -- migrate:check-drift --json
 ```
 
-### 2. Hash passwords with Argon2id via `Laravel.Auth.Password`
+### 2. Hash passwords with Argon2id via `Haskavel.Auth.Password`
 
-`Laravel.Auth.Password` builds directly on frozen `crypton` without introducing custom cryptography:
+`Haskavel.Auth.Password` builds directly on frozen `crypton` without introducing custom cryptography:
 
 - Uses **Argon2id** (`Version13`) explicitly with production baseline parameters (`m = 19456` KiB, `t = 2`, `p = 1`, 16-byte OS CSPRNG salt, 32-byte tag) encoded in standard unpadded PHC format.
 - Runs every hash and verify call through a `BoundedRunner` sized by `AUTH_HASH_CONCURRENCY` (default `2`) to prevent login bursts from exhausting memory or GHC capabilities.
@@ -50,17 +50,17 @@ cabal run -v0 exe:laravel-hs -- migrate:check-drift --json
 
 ### 3. Back sessions in SQL with `postgresSessionStore`
 
-`Laravel.Web.Session` provides `postgresSessionStore`, which executes parameterized SQL queries over the application's `Pool SqlBackend` (supporting both PostgreSQL 16 and SQLite 3):
+`Haskavel.Web.Session` provides `postgresSessionStore`, which executes parameterized SQL queries over the application's `Pool SqlBackend` (supporting both PostgreSQL 16 and SQLite 3):
 
-- Cookies carry an HMAC-SHA256 signature verified in constant time (`lh_session` with `HttpOnly; SameSite=Lax; Path=/`, paired with `XSRF-TOKEN`).
+- Cookies carry an HMAC-SHA256 signature verified in constant time (`haskavel_session` with `HttpOnly; SameSite=Lax; Path=/`, paired with `XSRF-TOKEN`).
 - `loadSession` rejects revoked, idle-expired, or absolute-expired rows.
 - Every privilege change (registration, login, email verification, and password reset) rotates both the session ID and the CSRF token atomically and sends updated `Set-Cookie` headers.
 - `POST /logout` sets `revoked_at = now` on the active session and clears cookies (`Max-Age=0`).
 - `POST /reset-password` updates `password_hash`, consumes the reset token, and revokes every active `auth_session` row for that account in one atomic `TxM` transaction.
 
-### 4. Enforce sliding-window login throttling (`Laravel.Auth.Throttle`)
+### 4. Enforce sliding-window login throttling (`Haskavel.Auth.Throttle`)
 
-`Laravel.Auth.Throttle` enforces two sliding-window ceilings over `login_attempt`:
+`Haskavel.Auth.Throttle` enforces two sliding-window ceilings over `login_attempt`:
 
 - Per email and client IP: `5` failed attempts per `900` seconds (`AUTH_LOGIN_MAX_ATTEMPTS`, `AUTH_LOGIN_WINDOW_SECONDS`).
 - Per client IP across all emails: `25` failed attempts per `900` seconds (`AUTH_LOGIN_IP_MAX_ATTEMPTS`).
@@ -77,7 +77,7 @@ Both Inertia (`/login`, `/register`, `/verify-email`, `/forgot-password`, `/rese
 
 ## Observable checkpoint
 
-Start the starter application (via `cabal run exe:application` or `laravel-hs dev`) and verify each behavior:
+Start the starter application (via `cabal run exe:application` or `haskavel dev`) and verify each behavior:
 
 1. **API returns `401` while browser redirects `303`**:
    ```sh
@@ -88,11 +88,11 @@ Start the starter application (via `cabal run exe:application` or `laravel-hs de
    # Expect: HTTP/1.1 303 See Other -> Location: /login
    ```
 2. **Registration and login rotate the session cookie**:
-   - Visit `http://127.0.0.1:3000/register` (or `/html/register`), register a new account, and confirm the `lh_session` cookie value changes after registration and again after logout + login.
+   - Visit `http://127.0.0.1:3000/register` (or `/html/register`), register a new account, and confirm the `haskavel_session` cookie value changes after registration and again after logout + login.
    - Check `http://127.0.0.1:3000/_dev/mail` to inspect the captured verification link and complete email verification.
 3. **Auth and throttling test suites pass**:
    ```sh
-   cabal test laravel-hs-core-test --test-show-details=direct --test-option='--match=Auth'
+   cabal test haskavel-core-test --test-show-details=direct --test-option='--match=Auth'
    cabal test application-test --test-show-details=direct --test-option='--skip=Postgres' --test-option='--match=Auth'
    ```
 

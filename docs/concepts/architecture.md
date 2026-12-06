@@ -1,10 +1,10 @@
 ---
-description: How Laravel Haskell is split into six MIT-licensed Cabal packages, why the core stays free of cloud SDKs, how modules inside laravel-hs-core import strictly downward, and how optional drivers join through an overlay project.
+description: How Haskavel is split into six MIT-licensed Cabal packages, why the core stays free of cloud SDKs, how modules inside haskavel-core import strictly downward, and how optional drivers join through an overlay project.
 ---
 
 # Architecture and package layers
 
-Laravel Haskell borrows Laravel's conventions, not its runtime model. A Laravel application resolves services from a container at runtime. A Laravel Haskell application wires explicit values together in one composition root and lets GHC check every connection. This page explains the shape that results: a handful of packages, a strict import order inside the core, and optional drivers that never enter the default build.
+Haskavel borrows Laravel's conventions, not its runtime model. A Laravel application resolves services from a container at runtime. A Haskavel application wires explicit values together in one composition root and lets GHC check every connection. This page explains the shape that results: a handful of packages, a strict import order inside the core, and optional drivers that never enter the default build.
 
 ## The request path
 
@@ -41,17 +41,17 @@ The workspace is a single Git repository with a small number of Cabal packages. 
 
 | Package | Path | Depends on | Why it is separate |
 | --- | --- | --- | --- |
-| `laravel-hs-core` | `packages/laravel-hs-core` | Hackage only | The runtime every application needs: config, lifecycle, `AppM`, contracts, routing metadata, data layer, sessions, and the dev runtime. |
-| `laravel-hs-inertia` | `packages/laravel-hs-inertia` | `laravel-hs-core` | A server-side Inertia v3 adapter. It does not depend on Vue, React, or Node.js, so a future React starter can reuse it. |
-| `laravel-hs-test` | `packages/laravel-hs-test` | core, inertia | Fakes, PostgreSQL fixtures, factories, and compile-fail helpers. Applications depend on it only from test suites. |
-| `laravel-hs-cli` | `packages/laravel-hs-cli` | core, inertia | The `laravel-hs` executable and command library. It does not depend on the starter. |
+| `haskavel-core` | `packages/haskavel-core` | Hackage only | The runtime every application needs: config, lifecycle, `AppM`, contracts, routing metadata, data layer, sessions, and the dev runtime. |
+| `haskavel-inertia` | `packages/haskavel-inertia` | `haskavel-core` | A server-side Inertia v3 adapter. It does not depend on Vue, React, or Node.js, so a future React starter can reuse it. |
+| `haskavel-test` | `packages/haskavel-test` | core, inertia | Fakes, PostgreSQL fixtures, factories, and compile-fail helpers. Applications depend on it only from test suites. |
+| `haskavel-cli` | `packages/haskavel-cli` | core, inertia | The `haskavel` executable and command library. It does not depend on the starter. |
 | `application` | `starter` | core, inertia, cli (and test for tests) | The reference Laravel-shaped application. It is the template for new projects. |
-| `laravel-hs-driver-s3` | `packages/laravel-hs-driver-s3` | core, `minio-hs` | An optional storage driver that proves cloud SDKs can stay out of the default plan. |
+| `haskavel-driver-s3` | `packages/haskavel-driver-s3` | core, `minio-hs` | An optional storage driver that proves cloud SDKs can stay out of the default plan. |
 
 Five packages appear in the root `cabal.project`. The driver joins only through `cabal.project.drivers`. The [package map](/reference/packages) lists every exposed module, read live from the `.cabal` files.
 
 ::: tip Dependencies point inward
-`laravel-hs-cli` can run `route:list` and `contract:generate` for any project because it never imports project code. The starter passes its route inventory, page registry, and contract declarations into `Laravel.Cli.Command` values inside its own `exe:starter-cli`. `laravel-hs` then finds that executable and delegates to it. See [the CLI reference](/reference/cli#project-discovery-and-delegation).
+`haskavel-cli` can run `route:list` and `contract:generate` for any project because it never imports project code. The starter passes its route inventory, page registry, and contract declarations into `Haskavel.Cli.Command` values inside its own `exe:starter-cli`. `haskavel` then finds that executable and delegates to it. See [the CLI reference](/reference/cli#project-discovery-and-delegation).
 :::
 
 ## Why the core stays free of cloud SDKs
@@ -61,7 +61,7 @@ Laravel's "batteries included" promise is easy to misread as "every application 
 The workspace enforces the boundary mechanically rather than by convention:
 
 - `cabal.project` lists five packages and sets `flags: -with-s3` on the starter.
-- `scripts/audit-plan.py --plan dist-newstyle/cache/plan.json` fails if the resolved plan contains a cloud SDK, any `laravel-hs-driver-*` package, or a license outside the permissive MIT-compatible set.
+- `scripts/audit-plan.py --plan dist-newstyle/cache/plan.json` fails if the resolved plan contains a cloud SDK, any `haskavel-driver-*` package, or a license outside the permissive MIT-compatible set.
 - CI runs that audit on macOS and Linux for every pull request and every push to `main`, and separately builds and audits the driver overlay with `--allow-cloud --allow-mpl`.
 - `--check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze` proves that adding a driver does not silently change the version of any shared dependency.
 
@@ -75,7 +75,7 @@ Every framework package, the starter, and these docs are MIT licensed, matching 
 import: cabal.project
 
 packages:
-  packages/laravel-hs-driver-s3
+  packages/haskavel-driver-s3
 
 package application
   flags: +with-s3
@@ -88,25 +88,25 @@ cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-dr
 ```
 
 ::: warning The S3 driver is an isolation proof
-`Laravel.Driver.S3` proves that a driver can be wired, configured, and audited in isolation. Its `newS3Storage` capability does not upload objects yet. Production storage operations are Stage 3 work on the [roadmap](/reference/roadmap).
+`Haskavel.Driver.S3` proves that a driver can be wired, configured, and audited in isolation. Its `newS3Storage` capability does not upload objects yet. Production storage operations are Stage 3 work on the [roadmap](/reference/roadmap).
 :::
 
-## Import layers inside `laravel-hs-core`
+## Import layers inside `haskavel-core`
 
-A framework core that grows square by square can drift into import cycles. `laravel-hs-core` prevents that with a strict downward import order and zero `.hs-boot` files. The layers below reflect the real imports in the current source:
+A framework core that grows square by square can drift into import cycles. `haskavel-core` prevents that with a strict downward import order and zero `.hs-boot` files. The layers below reflect the real imports in the current source:
 
 | Layer | Modules | May import |
 | --- | --- | --- |
-| 0: leaves | `Laravel.Auth`, `Laravel.Contract`, `Laravel.Jobs`, `Laravel.Services`, `Laravel.Views`, `Laravel.Config.Secret`, `Laravel.Core.Dev.BootStore`, `Laravel.Data.Tx.Internal` | Hackage packages only |
-| 1: primitives | `Laravel.Config`, `Laravel.Core.Lifecycle`, `Laravel.Web.Session`, `Laravel.Data.Tx` | Layer 0 |
-| 2: extension hook | `Laravel.Extension` | `Laravel.Config` and `Laravel.Core.Lifecycle` only |
-| 3: subsystems | `Laravel.Core.App`, `Laravel.Routing`, `Laravel.Contract.TypeScript`, `Laravel.Data`, `Laravel.Data.Migrations`, `Laravel.Data.SchemaCheck`, `Laravel.Core.Dev` | Layers 0 to 2 and earlier subsystems |
-| 4: convenience | `Laravel.Prelude` | Anything below; nothing inside the core imports it |
+| 0: leaves | `Haskavel.Auth`, `Haskavel.Contract`, `Haskavel.Jobs`, `Haskavel.Services`, `Haskavel.Views`, `Haskavel.Config.Secret`, `Haskavel.Core.Dev.BootStore`, `Haskavel.Data.Tx.Internal` | Hackage packages only |
+| 1: primitives | `Haskavel.Config`, `Haskavel.Core.Lifecycle`, `Haskavel.Web.Session`, `Haskavel.Data.Tx` | Layer 0 |
+| 2: extension hook | `Haskavel.Extension` | `Haskavel.Config` and `Haskavel.Core.Lifecycle` only |
+| 3: subsystems | `Haskavel.Core.App`, `Haskavel.Routing`, `Haskavel.Contract.TypeScript`, `Haskavel.Data`, `Haskavel.Data.Migrations`, `Haskavel.Data.SchemaCheck`, `Haskavel.Core.Dev` | Layers 0 to 2 and earlier subsystems |
+| 4: convenience | `Haskavel.Prelude` | Anything below; nothing inside the core imports it |
 
 Two consequences are worth knowing:
 
-1. `Laravel.Extension` cannot see `Laravel.Core.App` or `Laravel.Routing`. That is why `MountedWai` lives in `Laravel.Extension` and `Laravel.Routing` re-exports it, and why extension hooks receive a `CoreConfig` and a `ResourceScope` rather than a full `AppEnv`.
-2. `Laravel.Core.Dev.BootStore` is a leaf. The reload supervisor restarts GHCi whenever this module recompiles, so keeping it free of other framework imports means ordinary framework edits do not force a restart. See [Reloads and module boundaries](/concepts/reload-and-module-boundaries).
+1. `Haskavel.Extension` cannot see `Haskavel.Core.App` or `Haskavel.Routing`. That is why `MountedWai` lives in `Haskavel.Extension` and `Haskavel.Routing` re-exports it, and why extension hooks receive a `CoreConfig` and a `ResourceScope` rather than a full `AppEnv`.
+2. `Haskavel.Core.Dev.BootStore` is a leaf. The reload supervisor restarts GHCi whenever this module recompiles, so keeping it free of other framework imports means ordinary framework edits do not force a restart. See [Reloads and module boundaries](/concepts/reload-and-module-boundaries).
 
 ## A Laravel-shaped application directory
 

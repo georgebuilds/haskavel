@@ -7,7 +7,7 @@ description: Run the preserved Stage 0 spike in spike/stage-0, including the GHC
 Before any reusable package existed, a single Cabal project under `spike/stage-0/` proved the architecture end to end. It is preserved byte for byte so the [Stage 0 benchmarks](/reference/stage-0-benchmarks) stay reproducible. This page runs it.
 
 ::: warning The spike is evidence, not the framework
-New work happens in the Stage 1 workspace at the repository root. The spike uses its own module names (`Framework.*` instead of `Laravel.*`) and its own executables (`spike-dev`, `contract-gen`, `route-list`, `spike-migrate`, `spike-worker`). Use [Getting started](/guide/getting-started) for the current framework.
+New work happens in the Stage 1 workspace at the repository root. The spike uses its own module names (`Framework.*` instead of `Haskavel.*`) and its own executables (`spike-dev`, `contract-gen`, `route-list`, `spike-migrate`, `spike-worker`). Use [Getting started](/guide/getting-started) for the current framework.
 :::
 
 ## Why the spike still matters
@@ -39,7 +39,7 @@ cp .env.example .env
 PORT=3000 cabal run exe:spike-dev
 ```
 
-`spike-dev` binds `http://127.0.0.1:3000` once, keeps a PostgreSQL connection pool inside `BootStore` across compatible edits, watches `app/`, `resources/views/`, and `.env`, and exposes live reload state at `GET /__dev/reload-status`. Set `DEV_ON_COMPILE_ERROR=pause` (default, HTTP `503` diagnostic) or `DEV_ON_COMPILE_ERROR=serve-stale` (explicit header and warning banner) to control compile-error behavior. The same design now ships as [`laravel-hs dev`](/guide/cli-and-dev-workflow).
+`spike-dev` binds `http://127.0.0.1:3000` once, keeps a PostgreSQL connection pool inside `BootStore` across compatible edits, watches `app/`, `resources/views/`, and `.env`, and exposes live reload state at `GET /__dev/reload-status`. Set `DEV_ON_COMPILE_ERROR=pause` (default, HTTP `503` diagnostic) or `DEV_ON_COMPILE_ERROR=serve-stale` (explicit header and warning banner) to control compile-error behavior. The same design now ships as [`haskavel dev`](/guide/cli-and-dev-workflow).
 
 Keep the server running. In a second terminal, fetch the seeded post:
 
@@ -47,7 +47,7 @@ Keep the server running. In a second terminal, fetch the seeded post:
 curl -fsS http://127.0.0.1:3000/api/posts/1
 ```
 
-The JSON response contains the post with string ID `"1"`, title `Welcome to Laravel Haskell`, and tagged status `{"tag":"Draft"}`. Stop the server with <kbd>Ctrl</kbd>+<kbd>C</kbd>, which drains in-flight requests, closes the PostgreSQL pool, and shuts down the child GHCi process group cleanly.
+The JSON response contains the post with string ID `"1"`, title `Welcome to Haskavel`, and tagged status `{"tag":"Draft"}`. Stop the server with <kbd>Ctrl</kbd>+<kbd>C</kbd>, which drains in-flight requests, closes the PostgreSQL pool, and shuts down the child GHCi process group cleanly.
 
 ## Generate TypeScript contracts and check the Vue app
 
@@ -113,7 +113,7 @@ bash scripts/qualify-queue.sh
 ```
 
 ::: info Where the queue went
-The durable queue proved Gate 2 inside the spike. The reusable packages ship only the `Laravel.Jobs.JobId` seam today, and the starter's `0002_create_job_queue.sql` migration creates the table that tests use. A supported queue, worker, and scheduler are Stage 3 work on the [roadmap](/reference/roadmap).
+The durable queue proved Gate 2 inside the spike. The reusable packages ship only the `Haskavel.Jobs.JobId` seam today, and the starter's `0002_create_job_queue.sql` migration creates the table that tests use. A supported queue, worker, and scheduler are Stage 3 work on the [roadmap](/reference/roadmap).
 :::
 
 ## Follow the request
@@ -131,11 +131,11 @@ Open these files relative to `spike/stage-0`:
 
 | Spike module | Stage 1 home |
 | --- | --- |
-| `Framework.Contract`, `Framework.Contract.TypeScript` | `Laravel.Contract`, `Laravel.Contract.TypeScript` in `laravel-hs-core` |
-| `Framework.Web.Inertia` | `Laravel.Inertia`, `Laravel.Inertia.Protocol` in `laravel-hs-inertia` |
-| `Framework.Web.Session` | `Laravel.Web.Session` in `laravel-hs-core` |
-| `Framework.Web.RouteInventory` | `Laravel.Routing` in `laravel-hs-core` |
-| `Framework.Data.Tx` | `Laravel.Data.Tx` and `Laravel.Data` in `laravel-hs-core` |
-| `BootStore`, `cmd/DevMain.hs` | `Laravel.Core.Dev.BootStore`, `Laravel.Core.Dev`, and `Laravel.Cli.Dev` |
-| `exe:route-list`, `exe:contract-gen` | `laravel-hs route:list` and `laravel-hs contract:generate` |
-| `TestSupport.Postgres` | `Laravel.Test.Database` in `laravel-hs-test` |
+| `Framework.Contract`, `Framework.Contract.TypeScript` | `Haskavel.Contract`, `Haskavel.Contract.TypeScript` in `haskavel-core` |
+| `Framework.Web.Inertia` | `Haskavel.Inertia`, `Haskavel.Inertia.Protocol` in `haskavel-inertia` |
+| `Framework.Web.Session` | `Haskavel.Web.Session` in `haskavel-core` |
+| `Framework.Web.RouteInventory` | `Haskavel.Routing` in `haskavel-core` |
+| `Framework.Data.Tx` | `Haskavel.Data.Tx` and `Haskavel.Data` in `haskavel-core` |
+| `BootStore`, `cmd/DevMain.hs` | `Haskavel.Core.Dev.BootStore`, `Haskavel.Core.Dev`, and `Haskavel.Cli.Dev` |
+| `exe:route-list`, `exe:contract-gen` | `haskavel route:list` and `haskavel contract:generate` |
+| `TestSupport.Postgres` | `Haskavel.Test.Database` in `haskavel-test` |

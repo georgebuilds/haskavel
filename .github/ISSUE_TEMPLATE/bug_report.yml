@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a bug in Haskavel packages, starter app, CLI, or docs.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `...`
+        2. Observe `...`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, architecture, GHC/Cabal versions, database backend (SQLite or PostgreSQL 16), and Node version.
+      placeholder: macOS arm64, GHC 9.10.3, Cabal 3.16.1.0, SQLite 3, Node 22
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output or logs
+      render: shell

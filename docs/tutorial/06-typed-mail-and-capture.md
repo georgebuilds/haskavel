@@ -1,19 +1,19 @@
 ---
-description: Author typed Mailable records with Hamlet HTML and Shakespeare plain-text templates, capture outgoing messages in storage/mail-capture and /_dev/mail, hand off mail strictly outside TxM via enqueueMailTx and sendMailAfterCommit, and assert delivery with Laravel.Test.Mail.
+description: Author typed Mailable records with Hamlet HTML and Shakespeare plain-text templates, capture outgoing messages in storage/mail-capture and /_dev/mail, hand off mail strictly outside TxM via enqueueMailTx and sendMailAfterCommit, and assert delivery with Haskavel.Test.Mail.
 ---
 
 # Chapter 6: Typed mail and dev capture
 
 ## Goal and prerequisites
 
-In this chapter you will inspect typed `Mailable` records (`Mail.Welcome`, `Mail.VerifyEmail`, `Mail.ResetPassword`, `Mail.PostPublished`), compile-time escaped Hamlet HTML and Shakespeare plain-text templates, CRLF header-injection guards, atomic local capture under `storage/mail-capture/`, the dev-only sandboxed preview at `/_dev/mail`, transactional handoff strictly outside `TxM` (`enqueueMailTx` and `sendMailAfterCommit`), and scoped test assertions with `Laravel.Test.Mail`.
+In this chapter you will inspect typed `Mailable` records (`Mail.Welcome`, `Mail.VerifyEmail`, `Mail.ResetPassword`, `Mail.PostPublished`), compile-time escaped Hamlet HTML and Shakespeare plain-text templates, CRLF header-injection guards, atomic local capture under `storage/mail-capture/`, the dev-only sandboxed preview at `/_dev/mail`, transactional handoff strictly outside `TxM` (`enqueueMailTx` and `sendMailAfterCommit`), and scoped test assertions with `Haskavel.Test.Mail`.
 
 Complete [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-storage) before continuing.
 
 ## Files touched
 
-- `packages/laravel-hs-core/src/Laravel/Mail.hs` (`Mailable`, `MailAddress`, `mkMailAddress`, `validateMailMessage`, `fileCaptureMailer`, `devMailPreviewMount`, `enqueueMailTx`, `enqueueMailableTx`, `relayQueuedMailOnce`, `sendMailAfterCommit`, `runTxWithPostCommitMail`)
-- `packages/laravel-hs-test/src/Laravel/Test/Mail.hs` (`withScopedMailFake`, `assertNoMailSent`, `assertMailCount`, `assertMailSentTo`, `assertMailSubject`, `assertMailHtmlContains`, `assertMailTextContains`)
+- `packages/haskavel-core/src/Haskavel/Mail.hs` (`Mailable`, `MailAddress`, `mkMailAddress`, `validateMailMessage`, `fileCaptureMailer`, `devMailPreviewMount`, `enqueueMailTx`, `enqueueMailableTx`, `relayQueuedMailOnce`, `sendMailAfterCommit`, `runTxWithPostCommitMail`)
+- `packages/haskavel-test/src/Haskavel/Test/Mail.hs` (`withScopedMailFake`, `assertNoMailSent`, `assertMailCount`, `assertMailSentTo`, `assertMailSubject`, `assertMailHtmlContains`, `assertMailTextContains`)
 - `starter/app/Mail/{Layout,Welcome,VerifyEmail,ResetPassword,PostPublished}.hs`
 - `starter/resources/mail/{layout,welcome,verify-email,reset-password,post-published}.{hamlet,txt}`
 
@@ -21,7 +21,7 @@ Complete [Chapter 5: File uploads and local storage](/tutorial/05-uploads-and-st
 
 ### 1. Author pure `Mailable` records with Hamlet HTML and plain-text templates
 
-Every transactional email is a pure Haskell record implementing `Laravel.Mail.Mailable`:
+Every transactional email is a pure Haskell record implementing `Haskavel.Mail.Mailable`:
 
 ```haskell
 class Mailable a where
@@ -36,7 +36,7 @@ class Mailable a where
 - `Mail.ResetPassword` (`ResetPasswordMail`): password reset link and security notice (`auth.reset-password:<requestId>`).
 - `Mail.PostPublished` (`PostPublishedMail`): team publishing alert with optional subtitle and edit link.
 
-All `Mail.*` modules stay pure (zero imports of `Models.*`, `Database.Persist`, `Laravel.Data.Tx`, or `Yesod`). Hamlet's `#{...}` interpolation escapes HTML automatically, and `Laravel.Mail` rejects `\r`, `\n`, `\0`, and ASCII control characters in addresses, display names, subjects, and idempotency keys via `HeaderInjectionDetected`.
+All `Mail.*` modules stay pure (zero imports of `Models.*`, `Database.Persist`, `Haskavel.Data.Tx`, or `Yesod`). Hamlet's `#{...}` interpolation escapes HTML automatically, and `Haskavel.Mail` rejects `\r`, `\n`, `\0`, and ASCII control characters in addresses, display names, subjects, and idempotency keys via `HeaderInjectionDetected`.
 
 ### 2. Capture mail locally and inspect `/_dev/mail`
 
@@ -55,7 +55,7 @@ Because `TxM` omits `MonadIO`, calling `env.mailer.sendMail` inside a database t
 1. **Durable queue handoff (`enqueueMailTx` / `enqueueMailableTx`)**: Inserts a validated `mail.send` (`payload_version = 1`) job row into `job_queue` (`queue_name = 'mail'`) on the active `TxM` connection (supporting both PostgreSQL 16 and SQLite 3), deduplicating repeated `idempotency_key` inserts. If the transaction rolls back, the queued email rolls back atomically. `relayQueuedMailOnce` claims a row, sends via `env.mailer.sendMail` outside `TxM`, and records completion or retry state.
 2. **Post-commit immediate dispatch (`sendMailAfterCommit` / `runTxWithPostCommitMail`)**: Executes the `TxM` block first, sends zero mail if the transaction returns `Left` or throws, and dispatches the returned `MailMessage` values only after commit releases the database connection.
 
-### 4. Assert mail delivery cleanly with `Laravel.Test.Mail`
+### 4. Assert mail delivery cleanly with `Haskavel.Test.Mail`
 
 In tests, `withScopedMailFake` clears the in-memory `CapturingMailer` before and after each example without writing to `storage/mail-capture/`. Combine `assertNoMailSent`, `assertMailCount`, `assertMailSentTo`, `assertMailSubject`, `assertMailHtmlContains`, `assertMailHtmlNotContains`, `assertMailTextContains`, and `assertMailIdempotencyKey` to verify both HTML escaping and plain-text parity.
 
@@ -69,7 +69,7 @@ Confirm local capture, `/_dev/mail`, rollback safety, and test assertions:
    - Open `http://127.0.0.1:3000/_dev/mail`, click the captured message, and inspect both the sandboxed HTML iframe and the plain-text body.
 2. **Verify compile-time `TxM` boundary and mail test suites**:
    ```sh
-   cabal test laravel-hs-core-test --test-show-details=direct --test-option='--match=Mail'
+   cabal test haskavel-core-test --test-show-details=direct --test-option='--match=Mail'
    cabal test application-test --test-show-details=direct --test-option='--skip=Postgres' --test-option='--match=Mail'
    ```
 

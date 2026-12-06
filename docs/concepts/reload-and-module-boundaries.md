@@ -1,16 +1,16 @@
 ---
-description: How laravel-hs dev keeps a stable HTTP port and a live PostgreSQL pool across GHCi reloads, when it swaps code in place versus draining and rebuilding, and how to group modules so reloads stay well under a second.
+description: How haskavel dev keeps a stable HTTP port and a live PostgreSQL pool across GHCi reloads, when it swaps code in place versus draining and rebuilding, and how to group modules so reloads stay well under a second.
 ---
 
 # Reloads and module boundaries
 
-Laravel developers expect to save a file and refresh the browser. Haskell developers expect a compile step. `laravel-hs dev` closes that gap by keeping the compiler warm inside a supervised GHCi session and swapping the application in place. This page explains the mechanism, the two kinds of reload, and the module layout decisions that keep reloads fast.
+Laravel developers expect to save a file and refresh the browser. Haskell developers expect a compile step. `haskavel dev` closes that gap by keeping the compiler warm inside a supervised GHCi session and swapping the application in place. This page explains the mechanism, the two kinds of reload, and the module layout decisions that keep reloads fast.
 
 ## The moving parts
 
 ```text
  Browser ──► Outer HTTP gate (Warp, port 3000, stays bound for the whole session)
-               │   X-Laravel-Hs-Reload header, /__dev/reload-status, /__dev/gc
+               │   X-Haskavel-Reload header, /__dev/reload-status, /__dev/gc
                │   pause or serve-stale policy when the last reload failed
                ▼
              Inner Warp listener (ephemeral loopback port, lives inside GHCi)
@@ -26,15 +26,15 @@ Laravel developers expect to save a file and refresh the browser. Haskell develo
 
 Three processes cooperate:
 
-1. **The supervisor** (`Laravel.Cli.Dev` inside `exe:laravel-hs`) owns the outer HTTP gate, an `fsnotify` watcher, and a piped `cabal repl` child in its own POSIX process group.
+1. **The supervisor** (`Haskavel.Cli.Dev` inside `exe:haskavel`) owns the outer HTTP gate, an `fsnotify` watcher, and a piped `cabal repl` child in its own POSIX process group.
 2. **The GHCi child** loads the project library, for example `lib:application`, and runs commands the supervisor sends it, such as `:reload` followed by `Dev.devReloadJson`.
-3. **The inner application** runs on a loopback Warp listener started by `Laravel.Core.Dev` inside GHCi. The outer gate proxies to it.
+3. **The inner application** runs on a loopback Warp listener started by `Haskavel.Core.Dev` inside GHCi. The outer gate proxies to it.
 
 ## Why `Foreign.Store`
 
 GHCi's `:reload` discards every value defined in interpreted modules. A database pool held in an ordinary variable would be lost, and with it every open connection. `Foreign.Store` keeps a value in a numbered slot that survives `:reload`, because the slot lives in the GHC runtime rather than in the reloaded code.
 
-`Laravel.Core.Dev.BootStore` stores an `InnerShell` record in slot `0`, tagged with `bootStoreLayoutVersion`. Two safety rules follow:
+`Haskavel.Core.Dev.BootStore` stores an `InnerShell` record in slot `0`, tagged with `bootStoreLayoutVersion`. Two safety rules follow:
 
 - If the record's layout ever changes, reading it with the new code would be undefined behavior. So whenever GHCi reports that `BootStore` itself recompiled, or a `.cabal` file changes, the supervisor shuts the child down cleanly (`Dev.devShutdown`, then `:quit`) and starts a fresh GHCi session.
 - `BootStore` is a leaf module that does not import any other framework module. Ordinary edits elsewhere in the framework or application never touch it, so they never force a restart.
@@ -62,13 +62,13 @@ The distinction matters because rebuilding a pool is slow and disruptive, while 
 
 ## Honest failure reporting
 
-A reload loop that silently keeps serving old code is worse than no reload loop, because you end up debugging behavior you already changed. The gate therefore always says what it is serving, through the `X-Laravel-Hs-Reload` header and the status endpoint:
+A reload loop that silently keeps serving old code is worse than no reload loop, because you end up debugging behavior you already changed. The gate therefore always says what it is serving, through the `X-Haskavel-Reload` header and the status endpoint:
 
 | Gate state | Header value |
 | --- | --- |
 | Serving the latest code | `serving-current; gen=N; mode=compatible` or `mode=rebuilt` |
 | Last reload failed, `pause` policy (default) | `failed-paused; last-good-gen=N` with HTTP `503` and a `file:line:col` diagnostic |
-| Last reload failed, `serve-stale` policy | `failed-serving-stale; stale-gen=N` plus a red `#laravel-hs-stale-banner` injected into HTML responses |
+| Last reload failed, `serve-stale` policy | `failed-serving-stale; stale-gen=N` plus a red `#haskavel-stale-banner` injected into HTML responses |
 | Reload or rebuild in progress | `reloading; last-good-gen=N` or `draining-rebuilding; last-good-gen=N` |
 | Starting or stopping | `booting; last-good-gen=0` or `shutting-down` |
 
@@ -92,8 +92,8 @@ Those numbers depend on a few layout rules that the starter follows:
 3. **Persistent models are grouped cohesively, not one giant module.** Persistent's Template Haskell regenerates code for every entity in a `share` block. `Models.Accounts` and `Models.Publishing` are separate modules, and `Models.Publishing` references `AccountRecord` through `mkPersistWith` with the account `EntityDef`, so editing a post field does not recompile accounts. In the Stage 0 model edit, `Models.Accounts` and both route modules stayed untouched.
 4. **Pure domain modules sit low in the graph.** `Domain.Posts` does not import Persistent, Servant, or the framework runtime, so it rarely changes because of something else.
 
-::: info Locked Stage 1 budgets
-Stage 0 converted its measurements into budgets with the formula `min(ceiling, max(floor, roundUpTo50(1.35 × measured max)))`. The resulting Stage 1 budgets are `600 ms` for a controller edit, `600 ms` for a compiled template edit, and `1500 ms` for a cohesive model edit. Square 1.7a measured the shipped `laravel-hs dev` controller reload at `406.15 ms`, inside its budget. The template and model measurements for the shipped runner are scheduled with Square 1.7b.
+::: info Locked reload budgets
+Stage 0 converted its measurements into budgets with the formula `min(ceiling, max(floor, roundUpTo50(1.35 × measured max)))`. The resulting budgets are `600 ms` for a controller edit, `600 ms` for a compiled template edit, and `1500 ms` for a cohesive model edit. The shipped `haskavel dev` controller reload measured `406.15 ms`, inside its budget.
 :::
 
 ## Bounded memory over long sessions
@@ -112,7 +112,7 @@ Background threads are tracked as `scopedWorkers` in the `InnerShell` and cancel
 
 ## Clean shutdown
 
-<kbd>Ctrl</kbd>+<kbd>C</kbd> or `SIGTERM` moves the gate to `shutting-down`, drains in-flight requests, runs `Dev.devShutdown` and `:quit` inside GHCi, terminates the child process group if it does not exit, and exits `0`. The Square 1.7a evidence recorded zero orphan `ghc` processes and zero residual PostgreSQL sessions after both signals.
+<kbd>Ctrl</kbd>+<kbd>C</kbd> or `SIGTERM` moves the gate to `shutting-down`, drains in-flight requests, runs `Dev.devShutdown` and `:quit` inside GHCi, terminates the child process group if it does not exit, and exits `0`. Verification runs recorded zero orphan `ghc` processes and zero residual PostgreSQL sessions after both signals.
 
 ## Related pages
 

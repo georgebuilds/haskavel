@@ -11,11 +11,10 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Database.Persist (insert)
-import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (runSql, transaction_)
-import Laravel.Inertia (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (runSql, transaction_)
+import Haskavel.Inertia (
   hXInertia,
   hXInertiaErrorBag,
   hXInertiaLocation,
@@ -24,8 +23,8 @@ import Laravel.Inertia (
   hXInertiaPartialExcept,
   hXInertiaVersion,
  )
-import Laravel.Services (Clock (..))
-import Laravel.Test (
+import Haskavel.Services (Clock (..))
+import Haskavel.Test (
   InertiaPageSnapshot (..),
   TestDbEnv (..),
   actingAsPrincipal,
@@ -46,7 +45,7 @@ import Laravel.Test (
   withInertiaHeaders,
   withIsolatedTestDb,
  )
-import Laravel.Views (
+import Haskavel.Views (
   ViteConfig (..),
   ViteManifestError (..),
   ViteMode (..),
@@ -55,6 +54,7 @@ import Laravel.Views (
   defaultProdViteConfig,
   loadViteManifest,
  )
+import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Network.HTTP.Types (
   Header,
@@ -254,13 +254,13 @@ spec = do
         (cookieVal, xsrfVal) <-
           case (mCookie, mXsrf) of
             (Just c, Just x) -> pure (c, x)
-            _ -> fail "Expected lh_session and XSRF-TOKEN cookies"
+            _ -> fail "Expected haskavel_session and XSRF-TOKEN cookies"
 
         -- IN-06: SharedProps structure + secret redaction check
         let rawInitTxt = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rInit))
         rawInitTxt `shouldSatisfy` (not . T.isInfixOf "sessionSecret")
         rawInitTxt `shouldSatisfy` (not . T.isInfixOf "databaseUrl")
-        rawInitTxt `shouldSatisfy` (not . T.isInfixOf "laravel-hs-test-only")
+        rawInitTxt `shouldSatisfy` (not . T.isInfixOf "haskavel-test-only")
         _ <- assertInertiaProp "auth" (const True) rInit
         _ <- assertInertiaProp "flash" (const True) rInit
         _ <- assertInertiaProp "errors" (== Object KM.empty) rInit

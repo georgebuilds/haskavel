@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import mmap
 import os
 import re
 import subprocess
@@ -23,9 +24,11 @@ CLOUD_DENY_PREFIXES = (
     "sendgrid",
     "mailgun",
     "postmark",
+    "smtp-mail",
+    "mime-mail",
 )
 
-OPTIONAL_DRIVER_PREFIX = "laravel-hs-driver-"
+OPTIONAL_DRIVER_PREFIX = "haskavel-driver-"
 
 PERMISSIVE_TOKENS = {
     "MIT",
@@ -41,6 +44,7 @@ PERMISSIVE_TOKENS = {
     "Zlib",
     "BSL-1.0",
     "PublicDomain",
+    "LicenseRef-PublicDomain",
     "Unlicense",
     "CC0-1.0",
 }
@@ -99,17 +103,128 @@ def check_freeze_parity(file_a: Path, file_b: Path) -> int:
     return 0
 
 
-def query_ghc_pkg(ghc_pkg: str, package_db: str | None, key: str) -> str | None:
+def query_ghc_pkg_bulk(
+    ghc_pkg: str, package_db: str | None, fields: tuple[str, ...]
+) -> list[dict[str, str]]:
     cmd = [ghc_pkg]
     if package_db:
-        cmd.extend(["--package-db", package_db])
+        cmd.extend(["--no-user-package-db", "--package-db", package_db])
     else:
         cmd.append("--global")
-    cmd.extend(["field", key, "license", "--simple-output"])
+    cmd.extend(["field", "*", ",".join(fields)])
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return []
+
+    records: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    last_field: str | None = None
+    field_set = set(fields)
+
+    for raw_line in proc.stdout.splitlines():
+        if raw_line.strip() == "---":
+            if current:
+                records.append(current)
+                current = {}
+                last_field = None
+            continue
+        if raw_line[:1].isspace():
+            if last_field is not None:
+                cont = raw_line.strip()
+                if cont:
+                    prev = current.get(last_field, "")
+                    current[last_field] = f"{prev} {cont}".strip()
+            continue
+        if ":" in raw_line:
+            key, val = raw_line.split(":", 1)
+            key = key.strip().lower()
+            val = val.strip()
+            if key in field_set:
+                if key in current:
+                    records.append(current)
+                    current = {}
+                current[key] = val
+                last_field = key
+            else:
+                last_field = None
+
+    if current:
+        records.append(current)
+    return records
+
+
+def detect_store_dir() -> Path | None:
+    env_store = os.environ.get("CABAL_STORE_DIR")
+    if env_store:
+        p = Path(env_store)
+        if p.is_dir():
+            return p
+
+    proc = subprocess.run(
+        ["cabal", "-v0", "path", "--store-dir"], capture_output=True, text=True, check=False
+    )
     if proc.returncode == 0 and proc.stdout.strip():
-        return proc.stdout.strip().splitlines()[0].strip()
+        p = Path(proc.stdout.strip().splitlines()[-1].strip())
+        if p.is_dir():
+            return p
+
+    xdg_state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+    cabal_dir = Path(os.environ.get("CABAL_DIR", Path.home() / ".cabal"))
+    for candidate in (xdg_state / "cabal" / "store", cabal_dir / "store"):
+        if candidate.is_dir():
+            return candidate
     return None
+
+
+def load_hackage_licenses_mmap(
+    index_tar: Path, needed: dict[tuple[str, str], str | None]
+) -> dict[tuple[str, str], str]:
+    resolved: dict[tuple[str, str], str] = {}
+    if not needed or index_tar.suffix != ".tar" or not index_tar.is_file():
+        return resolved
+    file_size = index_tar.stat().st_size
+    if file_size == 0:
+        return resolved
+
+    with index_tar.open("rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+        for key, expected_sha in needed.items():
+            name, ver = key
+            member_path = f"{name}/{ver}/{name}.cabal".encode("utf-8")
+            if len(member_path) >= 100:
+                continue
+            needle = member_path + b"\x00"
+            search_end = file_size
+            fallback_lic: str | None = None
+            while search_end > 0:
+                pos = mm.rfind(needle, 0, search_end)
+                if pos == -1:
+                    break
+                search_end = pos
+                if pos % 512 != 0 or pos + 512 > file_size:
+                    continue
+                size_field = mm[pos + 124 : pos + 136].rstrip(b"\x00 ").strip()
+                if not size_field:
+                    continue
+                try:
+                    entry_size = int(size_field, 8)
+                except ValueError:
+                    continue
+                data_start = pos + 512
+                data_end = data_start + entry_size
+                if data_end > file_size:
+                    continue
+                data = mm[data_start:data_end]
+                lic = parse_cabal_license(data.decode("utf-8", errors="replace"))
+                if not lic:
+                    continue
+                if expected_sha is None or hashlib.sha256(data).hexdigest() == expected_sha:
+                    resolved[key] = lic
+                    break
+                if fallback_lic is None:
+                    fallback_lic = lic
+            if key not in resolved and fallback_lic is not None:
+                resolved[key] = fallback_lic
+    return resolved
 
 
 def load_hackage_licenses(
@@ -118,7 +233,11 @@ def load_hackage_licenses(
     resolved: dict[tuple[str, str], str] = {}
     if not needed or not index_tar.is_file():
         return resolved
-    target_paths = {f"{name}/{ver}/{name}.cabal": (name, ver) for (name, ver) in needed}
+    resolved.update(load_hackage_licenses_mmap(index_tar, needed))
+    remaining = {k: v for k, v in needed.items() if k not in resolved}
+    if not remaining:
+        return resolved
+    target_paths = {f"{name}/{ver}/{name}.cabal": (name, ver) for (name, ver) in remaining}
     mode = "r:gz" if index_tar.suffix == ".gz" else "r:*"
     with tarfile.open(index_tar, mode) as tar:
         for member in tar:
@@ -132,7 +251,7 @@ def load_hackage_licenses(
             lic = parse_cabal_license(data.decode("utf-8", errors="replace"))
             if not lic:
                 continue
-            expected_sha = needed[key]
+            expected_sha = remaining[key]
             if expected_sha is None or hashlib.sha256(data).hexdigest() == expected_sha:
                 resolved[key] = lic
             elif key not in resolved:
@@ -166,8 +285,19 @@ def classify_license(expr: str, allow_mpl: bool) -> tuple[bool, str]:
 def find_index_tar() -> Path:
     xdg_cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cabal"
     cabal_dir = Path(os.environ.get("CABAL_DIR", Path.home() / ".cabal"))
-    for root in (xdg_cache, cabal_dir):
-        for pattern in ("packages/*/01-index.tar", "packages/*/01-index.tar.gz"):
+    roots: list[Path] = [xdg_cache / "packages", cabal_dir / "packages"]
+    proc = subprocess.run(
+        ["cabal", "-v0", "path", "--remote-repo-cache"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0 and proc.stdout.strip():
+        remote_cache = Path(proc.stdout.strip().splitlines()[-1].strip())
+        if remote_cache not in roots:
+            roots.insert(0, remote_cache)
+    for root in roots:
+        for pattern in ("*/01-index.tar", "*/01-index.tar.gz"):
             candidates = sorted(root.glob(pattern))
             if candidates:
                 return candidates[0]
@@ -179,48 +309,85 @@ def audit_plan(args: argparse.Namespace) -> int:
     compiler_id = plan["compiler-id"]
     units = plan.get("install-plan", [])
 
+    store_dir = args.store_dir or detect_store_dir()
     store_pkg_db: str | None = None
-    if args.store_dir:
+    if store_dir:
         for candidate_db in (
-            args.store_dir / compiler_id / "package.db",
-            *args.store_dir.glob(f"*{compiler_id}*/package.db"),
+            store_dir / compiler_id / "package.db",
+            *sorted(store_dir.glob(f"*{compiler_id}*/package.db")),
         ):
             if candidate_db.exists():
                 store_pkg_db = str(candidate_db)
                 break
 
-    hackage_needed: dict[tuple[str, str], str | None] = {}
-    for unit in units:
-        if unit.get("type") == "configured" and unit.get("pkg-src", {}).get("type") == "repo-tar":
-            key = (unit["pkg-name"], unit["pkg-version"])
-            hackage_needed[key] = unit.get("pkg-cabal-sha256")
+    global_by_id: dict[str, str] = {}
+    global_by_name: dict[str, str] = {}
+    for rec in query_ghc_pkg_bulk(args.ghc_pkg, None, ("id", "name", "license")):
+        lic_val = rec.get("license")
+        if not lic_val:
+            continue
+        if "id" in rec:
+            global_by_id[rec["id"]] = lic_val
+        if "name" in rec and rec["name"] not in global_by_name:
+            global_by_name[rec["name"]] = lic_val
 
-    hackage_map = load_hackage_licenses(find_index_tar(), hackage_needed)
+    store_by_id: dict[str, str] = {}
+    store_by_nv: dict[tuple[str, str], str] = {}
+    if store_pkg_db:
+        for rec in query_ghc_pkg_bulk(
+            args.ghc_pkg, store_pkg_db, ("id", "name", "version", "license")
+        ):
+            lic_val = rec.get("license")
+            if not lic_val:
+                continue
+            if "id" in rec:
+                store_by_id[rec["id"]] = lic_val
+            if "name" in rec and "version" in rec:
+                store_by_nv.setdefault((rec["name"], rec["version"]), lic_val)
 
-    cloud_hits: list[str] = []
-    optional_driver_hits: list[str] = []
-    license_failures: list[dict[str, str]] = []
-    license_counts: dict[str, int] = {}
-    seen_packages: dict[str, dict[str, str]] = {}
-
+    packages_in_order: list[dict[str, object]] = []
+    packages_by_id: dict[str, dict[str, object]] = {}
     for unit in units:
         name = unit["pkg-name"]
         ver = unit["pkg-version"]
-        utype = unit["type"]
         pkg_id = f"{name}-{ver}"
-        if pkg_id in seen_packages:
-            continue
+        entry = packages_by_id.get(pkg_id)
+        if entry is None:
+            entry = {
+                "pkg_id": pkg_id,
+                "name": name,
+                "ver": ver,
+                "type": unit["type"],
+                "pkg_src": unit.get("pkg-src", {}),
+                "unit_ids": [unit["id"]],
+                "pkg_cabal_sha256": unit.get("pkg-cabal-sha256"),
+                "license": None,
+            }
+            packages_by_id[pkg_id] = entry
+            packages_in_order.append(entry)
+        else:
+            unit_ids = entry["unit_ids"]
+            assert isinstance(unit_ids, list)
+            unit_ids.append(unit["id"])
 
-        if any(name.startswith(prefix) for prefix in CLOUD_DENY_PREFIXES):
-            cloud_hits.append(pkg_id)
-
-        if name.startswith(OPTIONAL_DRIVER_PREFIX):
-            optional_driver_hits.append(pkg_id)
+    unresolved: dict[tuple[str, str], str | None] = {}
+    for entry in packages_in_order:
+        name = str(entry["name"])
+        ver = str(entry["ver"])
+        utype = str(entry["type"])
+        pkg_src = entry["pkg_src"]
+        assert isinstance(pkg_src, dict)
+        unit_ids = entry["unit_ids"]
+        assert isinstance(unit_ids, list)
 
         lic: str | None = None
-        pkg_src = unit.get("pkg-src", {})
         if utype == "pre-existing":
-            lic = query_ghc_pkg(args.ghc_pkg, None, name)
+            for uid in unit_ids:
+                lic = global_by_id.get(uid)
+                if lic:
+                    break
+            if not lic:
+                lic = global_by_name.get(name)
         elif pkg_src.get("type") == "local":
             raw_path = Path(pkg_src["path"])
             local_dir = (
@@ -234,10 +401,41 @@ def audit_plan(args: argparse.Namespace) -> int:
             if cabal_files:
                 lic = parse_cabal_license(cabal_files[0].read_text(encoding="utf-8"))
         else:
-            if store_pkg_db:
-                lic = query_ghc_pkg(args.ghc_pkg, store_pkg_db, unit["id"])
+            for uid in unit_ids:
+                lic = store_by_id.get(uid) or global_by_id.get(uid)
+                if lic:
+                    break
             if not lic:
-                lic = hackage_map.get((name, ver))
+                lic = store_by_nv.get((name, ver))
+
+        entry["license"] = lic
+        if not lic and pkg_src.get("type") == "repo-tar":
+            sha = entry["pkg_cabal_sha256"]
+            unresolved[(name, ver)] = str(sha) if sha is not None else None
+
+    hackage_map = load_hackage_licenses(find_index_tar(), unresolved) if unresolved else {}
+
+    cloud_hits: list[str] = []
+    optional_driver_hits: list[str] = []
+    license_failures: list[dict[str, str]] = []
+    license_counts: dict[str, int] = {}
+    seen_packages: dict[str, dict[str, str]] = {}
+
+    for entry in packages_in_order:
+        pkg_id = str(entry["pkg_id"])
+        name = str(entry["name"])
+        ver = str(entry["ver"])
+        utype = str(entry["type"])
+
+        if any(name.startswith(prefix) for prefix in CLOUD_DENY_PREFIXES):
+            cloud_hits.append(pkg_id)
+
+        if name.startswith(OPTIONAL_DRIVER_PREFIX):
+            optional_driver_hits.append(pkg_id)
+
+        lic = entry["license"]
+        if not isinstance(lic, str) or not lic:
+            lic = hackage_map.get((name, ver))
 
         lic_str = lic or "UNKNOWN"
         ok, reason = classify_license(lic_str, allow_mpl=args.allow_mpl)

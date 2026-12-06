@@ -1,5 +1,5 @@
-// Generated in resources/js/generated/types.ts by `laravel-hs contract:generate`
-// DO NOT EDIT MANUALLY. Source of truth: Laravel.Contract definitions in app/.
+// Generated in resources/js/generated/types.ts by `haskavel contract:generate`
+// DO NOT EDIT MANUALLY. Source of truth: Haskavel.Contract definitions in app/.
 import type { DecimalIntString, IsoDate, Rfc3339Utc } from "./scalars";
 
 export type AttachmentId = string & { readonly __brand: "AttachmentId" };
@@ -184,7 +184,6 @@ export interface UpdatePostInput {
   readonly title: string;
   readonly subtitle?: string | null;
   readonly embargoDate?: IsoDate | null;
-  readonly status: PostStatus;
   readonly wordBudget: DecimalIntString;
   readonly expectedVersion: DecimalIntString;
   readonly body?: string | null;

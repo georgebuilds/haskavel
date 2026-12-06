@@ -1,17 +1,17 @@
 ---
-description: Package reusable functionality as a Laravel.Extension value that contributes mounted WAI routes, CLI commands, configuration validation, migration sources, and LIFO-scoped resources, then test and register it without global state.
+description: Package reusable functionality as a Haskavel.Extension value that contributes mounted WAI routes, CLI commands, configuration validation, migration sources, and LIFO-scoped resources, then test and register it without global state.
 ---
 
 # Package a reusable extension
 
-Laravel packages hook into an application through service providers that run at boot and register bindings, routes, and commands. Laravel Haskell's equivalent is an `Extension`: an immutable record of everything a package contributes. The application lists its extensions, the framework validates them together, and nothing is registered behind your back.
+Laravel packages hook into an application through service providers that run at boot and register bindings, routes, and commands. Haskavel's equivalent is an `Extension`: an immutable record of everything a package contributes. The application lists its extensions, the framework validates them together, and nothing is registered behind your back.
 
 This recipe builds a small `build-info` extension that exposes a JSON endpoint, a CLI command, and an environment check, then registers and tests it.
 
 ## What an extension can contribute
 
 ```haskell
--- packages/laravel-hs-core/src/Laravel/Extension.hs
+-- packages/haskavel-core/src/Haskavel/Extension.hs
 data Extension = Extension
   { extName :: !Text
   , extRoutes :: ![MountedWai]
@@ -25,7 +25,7 @@ data Extension = Extension
 | Field | Used by | Effect |
 | --- | --- | --- |
 | `extRoutes` | `Application` through `mountSubApp` | Mounts WAI applications under URL prefixes. They appear in `route:list` with the `wai:mount` surface and are excluded from generated TypeScript helpers. |
-| `extCommands` | `exe:starter-cli` through `registerExtensionCommands` | Adds CLI commands that `laravel-hs list` shows with scope `extension`. |
+| `extCommands` | `exe:starter-cli` through `registerExtensionCommands` | Adds CLI commands that `haskavel list` shows with scope `extension`. |
 | `extConfig` | `decodeStarterConfig` through `validateExtensionConfigs` | Validates environment keys in the same single pass as the core configuration. |
 | `extMigrations` | `registryMigrations` | Contributes `MigrationDirectory` paths or `MigrationEmbedded` SQL to the migration runner. |
 | `extAcquire` | `acquireExtensions` at startup and on dev rebuilds | Acquires resources inside the application's `ResourceScope`. |
@@ -44,14 +44,14 @@ module Extensions.BuildInfo (
 import Data.Aeson (encode, object, (.=))
 import Data.Text (Text)
 import Data.Text.IO qualified as TIO
-import Laravel.Config (
+import Haskavel.Config (
   ConfigError (..),
   ConfigErrorKind (ExtensionConfigError),
   ConfigSource (..),
  )
-import Laravel.Core.Lifecycle (registerCleanup)
-import Laravel.Extension (CliCommand (..), Extension (..), emptyExtension)
-import Laravel.Routing (mountWai)
+import Haskavel.Core.Lifecycle (registerCleanup)
+import Haskavel.Extension (CliCommand (..), Extension (..), emptyExtension)
+import Haskavel.Routing (mountWai)
 import Network.HTTP.Types (hContentType, status200)
 import Network.Wai qualified as Wai
 import System.Exit (ExitCode (ExitSuccess))
@@ -132,7 +132,7 @@ That single list feeds every consumer:
 - `decodeStarterConfig` runs each `extConfig` alongside `decodeCoreConfig`.
 - `acquireStarterAppEnv` calls `acquireExtensions` after the core resources exist.
 - `buildWaiApplication` mounts every `extRoutes` entry and checks it against the Servant routes.
-- `starter/cmd/CliMain.hs` calls `registerExtensionCommands starterExtensionList`, so `laravel-hs build:info` works without further wiring.
+- `starter/cmd/CliMain.hs` calls `registerExtensionCommands starterExtensionList`, so `haskavel build:info` works without further wiring.
 
 The real starter uses CPP to add `s3Extension` only when the `with-s3` flag is on. Follow that pattern for extensions that bring heavy dependencies.
 
@@ -163,7 +163,7 @@ shutdown:  build-info.shutdown → core.shutdown-handle → core.session-store �
 
 Because core resources are acquired first, an extension's cleanup always runs while the database pool is still open. If a later hook throws during startup, every cleanup already registered still runs. Use `acquireInScope scope label acquire release` for resources that need a release action, and `registerCleanup` for plain finalizers.
 
-During `laravel-hs dev`, a configuration or schema change triggers a drained rebuild that releases the old scope and acquires a new one. Write hooks so they can run more than once per process.
+During `haskavel dev`, a configuration or schema change triggers a drained rebuild that releases the old scope and acquires a new one. Write hooks so they can run more than once per process.
 
 ::: tip Sharing state between a hook and a route
 `extAcquire` returns `()`, so anything it creates is not visible to your routes unless they share a reference. If a route needs live state, create the `TVar` or `IORef` before building the extension and close over it in both places. Keep the extension constructor explicit about that dependency rather than reaching for global state.
@@ -174,9 +174,9 @@ During `laravel-hs dev`, a configuration or schema change triggers a drained reb
 Extensions are plain values, so tests do not need a server or a database:
 
 ```haskell
-import Laravel.Config (configSourceFromList)
-import Laravel.Core.App (validateExtensionConfigs)
-import Laravel.Extension (composeExtensions, registryCommands)
+import Haskavel.Config (configSourceFromList)
+import Haskavel.Core.App (validateExtensionConfigs)
+import Haskavel.Extension (composeExtensions, registryCommands)
 import Data.Map.Strict qualified as Map
 
 spec :: Spec
@@ -200,24 +200,24 @@ spec = describe "Extensions.BuildInfo" $ do
       `shouldSatisfy` either (const True) (const False)
 ```
 
-The core package's `Laravel.ExtensionSpec` covers the framework side of these rules, including LIFO cleanup on normal exit and when a later hook throws.
+The core package's `Haskavel.ExtensionSpec` covers the framework side of these rules, including LIFO cleanup on normal exit and when a later hook throws.
 
 ## 6. Move it into its own package
 
 When a second application wants the extension, move it into a Cabal package under `packages/`:
 
 ```text
-packages/laravel-hs-ext-build-info/
-  laravel-hs-ext-build-info.cabal   -- license: MIT, depends on laravel-hs-core, wai, http-types, aeson, text
+packages/haskavel-ext-build-info/
+  haskavel-ext-build-info.cabal   -- license: MIT, depends on haskavel-core, wai, http-types, aeson, text
   LICENSE
-  src/Laravel/Ext/BuildInfo.hs
+  src/Haskavel/Ext/BuildInfo.hs
   test/Main.hs
 ```
 
 Then decide which project file lists it:
 
 - **Lightweight dependencies:** add it to `packages:` in `cabal.project` and to the root `hie.yaml`.
-- **Heavy or cloud dependencies:** follow `laravel-hs-driver-s3`. Keep it out of `cabal.project`, add it to `cabal.project.drivers`, gate the application's dependency behind a manual Cabal flag, and run `scripts/audit-plan.py` on both plans.
+- **Heavy or cloud dependencies:** follow `haskavel-driver-s3`. Keep it out of `cabal.project`, add it to `cabal.project.drivers`, gate the application's dependency behind a manual Cabal flag, and run `scripts/audit-plan.py` on both plans.
 
 Either way, run `cabal check` in the package directory and `python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json` from the root before you open a pull request.
 
@@ -225,4 +225,4 @@ Either way, run `cabal check` in the package directory and `python3 scripts/audi
 
 - [Packages and extensions](/guide/packages-and-extensions) covers the root workspace commands and the driver overlay.
 - [Configuration and lifecycle](/guide/configuration-and-lifecycle) explains `ResourceScope`, `EnvReader`, and startup ordering.
-- [laravel-hs CLI](/reference/cli) shows how extension commands are listed and delegated.
+- [haskavel CLI](/reference/cli) shows how extension commands are listed and delegated.

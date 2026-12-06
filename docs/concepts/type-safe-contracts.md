@@ -4,17 +4,16 @@ description: How one HasContract instance drives Aeson encoding, decoding, and t
 
 # Type-safe contracts
 
-A Laravel application usually keeps three descriptions of the same payload: a PHP form request or API resource, a JSON shape on the wire, and a TypeScript interface someone wrote by hand. They drift. Laravel Haskell keeps one description, a `HasContract` instance, and derives the other two from it.
+A Laravel application usually keeps three descriptions of the same payload: a PHP form request or API resource, a JSON shape on the wire, and a TypeScript interface someone wrote by hand. They drift. Haskavel keeps one description, a `HasContract` instance, and derives the other two from it.
 
 ## One instance, three outputs
 
-```haskell
+```haskell snippet=hs-02-contract-patch
 -- starter/app/Http/Requests/StorePost.hs
 data UpdatePostInput = UpdatePostInput
   { title :: !Text
   , subtitle :: !(Patch Text)
   , embargoDate :: !(Patch Day)
-  , status :: !PostStatus
   , wordBudget :: !Int64
   }
   deriving stock (Eq, Show)
@@ -27,7 +26,6 @@ instance HasContract UpdatePostInput where
         <$> reqField "title" (.title) textContract
         <*> patchField "subtitle" (.subtitle) textContract
         <*> patchField "embargoDate" (.embargoDate) isoDateContract
-        <*> reqField "status" (.status) postStatusContract
         <*> reqField "wordBudget" (.wordBudget) int64DecimalContract
 ```
 
@@ -35,14 +33,13 @@ From that single definition:
 
 1. **Encoding.** `deriving ToJSON via ViaContract` serializes the record exactly as the contract describes.
 2. **Decoding.** `deriving FromJSON via ViaContract` parses with the same field rules, so a client cannot send a shape the server would not itself produce.
-3. **TypeScript.** `laravel-hs contract:generate` renders the declaration into `starter/resources/js/generated/types.ts`:
+3. **TypeScript.** `haskavel contract:generate` renders the declaration into `starter/resources/js/generated/types.ts`:
 
-```ts
+```ts snippet=ts-01-contract-dto
 export interface UpdatePostInput {
   readonly title: string;
   readonly subtitle?: string | null;
   readonly embargoDate?: IsoDate | null;
-  readonly status: PostStatus;
   readonly wordBudget: DecimalIntString;
 }
 ```
@@ -83,7 +80,7 @@ applyPatch (Set val) _ = Just val
 | `{"subtitle": null, ...}` | `Clear` | Subtitle becomes `Nothing` |
 | `{"subtitle": "New", ...}` | `Set "New"` | Subtitle becomes `Just "New"` |
 
-`Patch` is re-exported by `Laravel.Prelude` because it appears in so many request types.
+`Patch` is re-exported by `Haskavel.Prelude` because it appears in so many request types.
 
 ## Scalars that survive JavaScript
 
@@ -164,11 +161,12 @@ Records used as Inertia page props, such as `PostEditProps`, are discovered from
 
 ## Deterministic generation and drift checks
 
-`contract:generate` writes four files into `starter/resources/js/generated/`:
+`contract:generate` writes five files into `starter/resources/js/generated/`:
 
 | File | Contents |
 | --- | --- |
 | `scalars.ts` | `IsoDate`, `Rfc3339Utc`, `DecimalIntString`, the parse helpers, and the `WireShape<T>` helper for checking raw JSON fixtures |
+| `patch.ts` | Tri-state `Patch` helpers (`PatchFieldState`, `diffNullableField`, `applyPatchField`) for partial-update forms |
 | `types.ts` | One declaration per contract, sorted, with a `DO NOT EDIT MANUALLY` banner |
 | `routes.ts` | A typed `routes` object generated from `Routes.Web` and `Routes.Api` |
 | `manifest.json` | Sorted-key metadata: each contract's kind, field or variant count, and `manualOverride` flag |

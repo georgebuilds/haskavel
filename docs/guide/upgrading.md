@@ -1,0 +1,136 @@
+---
+description: Repeatable playbook for upgrading Haskavel applications across 0.1.x releases, bumping Hackage index-state while preserving 195/195 freeze parity, checking SQL migrations and drift, and verifying generated TypeScript contracts.
+---
+
+<script setup lang="ts">
+import { data as pins } from '../.vitepress/toolchain.data'
+</script>
+
+# Upgrading and dependency pins
+
+Haskavel separates dependency management into two explicit layers so upgrades stay predictable across developer laptops, CI runners, and production containers:
+
+1. **Workspace pins (`cabal.project`):** Pins `with-compiler: ghc-{{ pins.ghc }}`, Hackage `index-state: {{ pins.indexState }}`, and either the released framework git tag (`{{ pins.releaseTag }}`) or local `--framework-path` packages.
+2. **Exact solve constraints (`cabal.project.freeze`):** Locks every transitive Hackage package version (`{{ pins.defaultFreezeCount }}` constraints in the default plan, and `{{ pins.driversFreezeCount }}` constraints in `cabal.project.drivers.freeze` when optional S3/SMTP drivers are enabled, sharing `{{ pins.defaultFreezeCount }}/{{ pins.defaultFreezeCount }}` exact versions).
+
+Review [Compatibility and PVP policy](/reference/compatibility) and root `CHANGELOG.md` before starting an upgrade.
+
+## 1. Upgrading a Haskavel application and reviewing `CHANGELOG.md`
+
+Follow this sequence whenever you move an existing application to a newer `0.1.x` patch/minor release or across a major `A.B` release:
+
+1. **Inspect release notes:** Read root `CHANGELOG.md` and the per-package `packages/haskavel-*/CHANGELOG.md` files for any breaking changes (`A.B` bump), new environment variables, or schema updates.
+2. **Update the framework pin in `cabal.project`:**
+   - For standalone apps using `source-repository-package`, update `tag:` to the target release tag (for example `{{ pins.releaseTag }}`) and align `index-state:` with the release's tested baseline (`{{ pins.indexState }}`).
+   - For apps tracking a local checkout via `--framework-path`, pull the updated framework checkout and copy its `cabal.project.freeze`.
+3. **Update `.cabal` bounds if crossing a major `A.B` boundary:**
+   - Patch (`0.1.0.x`) and minor (`0.1.x.0`) releases remain compatible with `haskavel-* >= 0.1 && < 0.2`.
+   - Major `A.B` releases require updating your application's `.cabal` bounds to `>= A.B && < A.(B+1)`.
+4. **Refresh the freeze file and run all verification gates:**
+
+```sh
+cabal update
+rm -f cabal.project.freeze
+cabal freeze
+cabal build all --ghc-options="-Werror"
+cabal test all --test-show-details=direct
+```
+
+5. **Verify migrations, schema drift, and generated TypeScript contracts:**
+
+```sh
+haskavel migrate:status --json
+haskavel migrate --json
+haskavel migrate:check-drift --json
+haskavel contract:generate --check --json
+npm ci && npm run typecheck && npm run build
+```
+
+If `contract:generate --check --json` reports drift after a contract type update, regenerate the TypeScript files with `haskavel contract:generate`, commit the updated `resources/js/generated/` files, and re-run `npm run typecheck && npm run build`.
+
+## 2. Bumping Hackage `index-state` and preserving freeze parity
+
+When bumping `index-state` in the framework workspace (or in an application that enables the optional `cabal.project.drivers` overlay), both `cabal.project.freeze` and `cabal.project.drivers.freeze` MUST stay at 100% shared version parity (`0` mismatches across all `{{ pins.defaultFreezeCount }}` shared packages) and keep cloud/SMTP/copyleft packages out of the default plan.
+
+Run the following ordered sequence from the repository root:
+
+```sh
+# 1. Update index-state in cabal.project (and Haskavel.Cli.New when maintaining the monorepo)
+cabal update
+
+# 2. Regenerate default freeze file first
+rm -f cabal.project.freeze cabal.project.drivers.freeze
+cabal freeze
+
+# 3. Regenerate drivers freeze file constrained by the default freeze pins
+#    so every shared package retains exact 1-to-1 version parity
+cabal freeze --project-file=cabal.project.drivers
+
+# 4. Verify 100% shared freeze parity and clean license/cloud-SDK audit
+cabal build all --ghc-options="-Werror"
+python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
+cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
+python3 scripts/audit-plan.py --plan dist-newstyle-drivers/cache/plan.json --allow-cloud --allow-mpl
+python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+
+# 5. Verify PVP bounds still cover every frozen version, plus migrations and TS contracts
+python3 scripts/check-pvp.py
+python3 scripts/check-release-plan.py
+cabal run -v0 exe:haskavel -- migrate:status --json
+cabal run -v0 exe:haskavel -- migrate:check-drift --json
+cabal run -v0 exe:starter-cli -- contract:generate --check --json
+npm --prefix starter ci && npm --prefix starter run typecheck && npm --prefix starter run build
+cabal test all --test-show-details=direct
+```
+
+### Recovering from freeze-parity mismatches
+
+If `scripts/audit-plan.py --check-freeze-parity` reports version drift on one or more shared packages because `cabal freeze --project-file=cabal.project.drivers` solved a different version than `cabal.project.freeze`:
+
+1. Inspect the reported package name and the two conflicting versions printed on `stderr`.
+2. Pass the shared default constraints explicitly during the drivers freeze pass (or narrow the conflicting upper/lower bound in the driver `.cabal` file so both solvers agree on the same version).
+3. Re-run `cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers` and `python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze` until it prints `Freeze parity: OK (0 mismatches)`.
+4. Re-run `python3 scripts/check-pvp.py` to confirm every frozen package version still falls inside the declared PVP bounds of all six framework `.cabal` files.
+
+## 3. Verifying SQL migrations and schema drift after an upgrade
+
+Haskavel does not mutate production schemas automatically on boot. After any dependency or framework upgrade:
+
+1. Run `haskavel migrate:status --json` against your staging database to verify every previously applied migration's SHA-256 checksum matches the repository SQL files.
+2. Run `haskavel migrate --json` to apply any new numbered SQL migrations inside a PostgreSQL advisory lock.
+3. Run `haskavel migrate:check-drift --json` and confirm it exits `0` with `"findingCount": 0` (exit code `4` signals unmapped tables, missing columns, or type mismatches between Persistent models and the live catalog).
+4. For SQLite development databases, confirm companion files under `database/migrations/sqlite/` stay synchronized with `database/migrations/`.
+
+## 4. Regenerating TypeScript contracts and checking frontend compatibility
+
+Whenever a release changes a `HasContract` DTO, `Patch` helper, or `Routes.Web`/`Routes.Api` path:
+
+```sh
+cabal run -v0 exe:starter-cli -- contract:generate --check --json
+```
+
+If the command exits non-zero, regenerate the files and verify the Vue 3 + Vite `{{ pins.viteMajor }}` build:
+
+```sh
+cabal run -v0 exe:starter-cli -- contract:generate
+npm --prefix starter ci
+npm --prefix starter run typecheck
+npm --prefix starter run build
+```
+
+When upgrading frontend packages (`vite`, `vue`, `@inertiajs/vue3`, `typescript`, `vue-tsc`), keep `starter/package.json` and `packages/haskavel-cli/src/Haskavel/Cli/New.hs` (`renderPackageJson`) synchronized; `scripts/check-release-plan.py` fails CI if they diverge.
+
+## 5. Framework maintainer checklist for cutting a release
+
+Before tagging a new version (for example `{{ pins.releaseTag }}`):
+
+1. Ensure all six framework `.cabal` files, `starter/application.cabal`, `s3DriverVersion`, `smtpDriverVersion`, `CHANGELOG.md`, and all six `packages/haskavel-*/CHANGELOG.md` files list the exact target version.
+2. Run `python3 scripts/check-pvp.py --write-baseline` if the exposed API surface changed intentionally under a minor `C` or major `A.B` bump, then verify `python3 scripts/check-pvp.py` exits `0` with `7/7` clean `cabal check` results and `6/6` clean `cabal sdist` tarballs.
+3. Run `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)"` to confirm standalone `haskavel new`, `deploy/Dockerfile`, `docs/guide/getting-started.md`, and freeze parity all align.
+4. Create the annotated git tag (`git tag -a {{ pins.releaseTag }} -m "Release {{ pins.releaseTag }}"`) and confirm `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)" --require-git-tag` exits `0`.
+
+## Related pages
+
+- [Compatibility and PVP policy](/reference/compatibility) lists the full tested toolchain matrix, OS tiers, PVP rules, and `vendor/smtp-mail-0.3.0.0/` policy.
+- [Migrations and schema drift](/guide/migrations) details SQL migration locking, checksums, and drift recovery.
+- [Production drivers (S3 and SMTP)](/guide/production-drivers) explains enabling `cabal.project.drivers` safely.

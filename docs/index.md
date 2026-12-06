@@ -1,10 +1,10 @@
 ---
 layout: home
-title: Laravel Haskell
+title: Haskavel
 titleTemplate: false
 search: false
 markdownStyles: false
-description: "Laravel-inspired full-stack web development in Haskell: typed routes, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection transactions, SQL-first migrations, accounts, policies, uploads, and typed mail."
+description: "An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection transactions, accounts, policies, durable queues, scheduling, cache, shared rate limiting, observability and health probes, opt-in S3/SMTP drivers, and non-root container deployment."
 ---
 
 <script setup lang="ts">
@@ -16,14 +16,15 @@ const link = (path: string) => withBase(path)
 <main class="lh-home">
   <section class="lh-hero">
     <div class="lh-hero-copy">
-      <p class="lh-stage">Stage 2 alpha</p>
-      <h1><span>Laravel</span> Haskell</h1>
-      <p class="lh-lede">Laravel-inspired full-stack web development in Haskell.</p>
-      <p class="lh-intro">An MIT-licensed framework with typed routes, one contract for JSON and TypeScript, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, and a supervised GHCi + Vite 6 reload loop.</p>
+      <p class="lh-stage">Public Beta · v0.1</p>
+      <h1>Hask<span>avel</span></h1>
+      <p class="lh-lede">An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.</p>
+      <p class="lh-intro">Typed Servant routes, shared JSON and TypeScript contracts, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, durable queues, scheduling, cache, shared rate limiting, correlated observability and health probes, opt-in S3/SMTP drivers, non-root container deployment, and a supervised GHCi + Vite 6 reload loop.</p>
       <div class="lh-actions">
         <a class="lh-button" :href="link('/guide/getting-started.html')">Quickstart</a>
         <a class="lh-button lh-button-secondary" :href="link('/tutorial/')">7-Chapter Tutorial</a>
-        <a class="lh-button lh-button-secondary" :href="link('/reference/laravel-to-haskell.html')">Laravel-to-Haskell Glossary</a>
+        <a class="lh-button lh-button-secondary" :href="link('/reference/laravel-to-haskell.html')">Laravel to Haskavel Glossary</a>
+        <a class="lh-button lh-button-secondary" href="/haskavel/api/index.html" target="_self">API Reference (Haddock)</a>
       </div>
     </div>
     <div class="lh-example">
@@ -39,42 +40,42 @@ const link = (path: string) => withBase(path)
 
   <section class="lh-section" aria-labelledby="shipped">
     <div class="lh-section-head">
-      <h2 id="shipped">What ships in the pre-1.0 alpha</h2>
+      <h2 id="shipped">What ships in Public Beta v0.1</h2>
       <p>Every subsystem below is built, tested, and wired into the reference team publishing application on the pinned MIT-licensed toolchain.</p>
     </div>
     <ul class="lh-features">
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
         <h3>Zero-Docker SQLite &amp; PostgreSQL 16</h3>
-        <p><code>laravel-hs new</code> defaults to local SQLite with companion migrations and drift checks. Switch to PostgreSQL 16 via <code>--db postgres</code> or <code>.env</code> without changing application code.</p>
+        <p><code>haskavel new</code> defaults to local SQLite with companion migrations and drift checks. Switch to PostgreSQL 16 via <code>--db postgres</code> or <code>.env</code> without changing application code.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
-        <h3>Accounts, sessions &amp; throttling</h3>
-        <p>Argon2id password hashing over <code>crypton</code>, server-backed SQL sessions (<code>postgresSessionStore</code>), privilege-change rotation, verification/reset tokens, and sliding-window login throttling.</p>
-      </li>
-      <li class="lh-feature">
-        <span class="lh-pill">Shipped</span>
-        <h3>Validation, smart types &amp; 3-state Patch</h3>
-        <p>Applicative <code>Laravel.Validation</code> error bags, opaque smart constructors (<code>PostTitle</code>, <code>PostSlug</code>), race-free <code>tryConstraint</code> mapping, <code>Patch</code> (<code>Keep | Clear | Set</code>), and optimistic <code>version</code> locking.</p>
-      </li>
-      <li class="lh-feature">
-        <span class="lh-pill">Shipped</span>
-        <h3>Policies &amp; browser security</h3>
-        <p>Type-level <code>Access</code> route combinators, pure <code>Policies.*</code> functions, action-layer rechecks, CIDR-validated proxies, CSRF protection (<code>419</code>), per-route body limits, and <code>Secret</code> redaction.</p>
-      </li>
-      <li class="lh-feature">
-        <span class="lh-pill">Shipped</span>
-        <h3>Streaming uploads &amp; typed mail</h3>
-        <p>Magic-byte verified multipart uploads with atomic local storage, authorized streaming downloads, Hamlet + plain-text <code>Mailable</code> emails, local <code>/_dev/mail</code> preview, and post-commit handoff outside <code>TxM</code>.</p>
+        <h3>Accounts, validation &amp; policies</h3>
+        <p>Argon2id hashing (<code>crypton</code>), SQL sessions with rotation, applicative <code>Validation</code> with 3-state <code>Patch</code> and optimistic <code>version</code> locking, type-level <code>Access</code> routes, pure <code>Policies.*</code>, CSRF (<code>419</code>), and <code>Secret</code> redaction.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
         <h3>Inertia v3 + Vue 3 &amp; Hamlet/HTMX</h3>
-        <p>Single-source <code>HasContract</code> TypeScript and route generation, dual Vue 3 and server-rendered Hamlet + HTMX views, supervised <code>laravel-hs dev</code> reloads, offline <code>tinker</code>, and <code>make:*</code> generators.</p>
+        <p>Single-source <code>HasContract</code> TypeScript and route generation, dual Vue 3 and server-rendered Hamlet + HTMX views, supervised <code>haskavel dev</code> reloads, offline <code>tinker</code>, and <code>make:*</code> generators.</p>
+      </li>
+      <li class="lh-feature">
+        <span class="lh-pill">Shipped</span>
+        <h3>Durable queues, scheduler &amp; rate limits</h3>
+        <p>PostgreSQL 16 <code>SKIP LOCKED</code> workers with lease heartbeats, overlap-safe POSIX cron scheduling over advisory locks, typed <code>Haskavel.Cache</code> with <code>Clock</code> TTLs, and shared HTTP/API rate limiting.</p>
+      </li>
+      <li class="lh-feature">
+        <span class="lh-pill">Shipped</span>
+        <h3>Streaming uploads, typed mail &amp; opt-in S3/SMTP</h3>
+        <p>Magic-byte verified local storage and Hamlet + plain-text <code>Mailable</code> capture (<code>/_dev/mail</code>) by default, plus isolated streaming <code>haskavel-driver-s3</code> and MIT <code>haskavel-driver-smtp</code> under <code>cabal.project.drivers</code>.</p>
+      </li>
+      <li class="lh-feature">
+        <span class="lh-pill">Shipped</span>
+        <h3>Observability, health probes &amp; containers</h3>
+        <p>Correlated 7-field JSON logs with W3C <code>traceparent</code>, vendor-neutral <code>Tracer</code> and <code>MetricsSink</code> hooks, redacted <code>500</code> <code>ErrorReferenceId</code> pages, <code>/healthz</code> and <code>/readyz</code> drain probes, and multi-stage non-root Debian containers with chaos and RSS/GC drills.</p>
       </li>
     </ul>
-    <p class="lh-note">This is a pre-1.0 alpha release. Durable background queue workers, scheduled jobs, production S3/SMTP drivers, unified Haddock API reference (<code>/api/</code>), and versioned snapshots (<code>/v0.1/</code>) are tracked in upcoming stages on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
+    <p class="lh-note">Haskavel is now in <strong>Public Beta (v0.1)</strong>. Review the <a :href="link('/reference/compatibility.html')">supported toolchain matrix and PVP policy</a>, the <a :href="link('/reference/inertia-matrix.html')">Inertia v3 feature matrix</a>, unified <a href="/haskavel/api/index.html" target="_self">Haddock API reference</a> (<code>/api/</code>), versioned <a href="/haskavel/v0.1/index.html" target="_self">v0.1 documentation snapshot</a> (<code>/v0.1/</code>), <a :href="link('/guide/operator-diagnostics.html')">operator diagnostics runbook</a>, and <a :href="link('/reference/beta-readiness.html')">Public Beta v0.1 readiness report</a>, or browse upcoming demand-led work on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
   </section>
 
   <section class="lh-section" aria-labelledby="proof">
@@ -120,6 +121,12 @@ const link = (path: string) => withBase(path)
         <ul>
           <li><a :href="link('/guide/database-backends.html')">SQLite &amp; PostgreSQL backends</a></li>
           <li><a :href="link('/guide/policies-and-security.html')">Policies and browser security</a></li>
+          <li><a :href="link('/guide/queues-and-jobs.html')">Queues and background jobs</a></li>
+          <li><a :href="link('/guide/scheduling-cache-and-rate-limits.html')">Scheduling, cache, and rate limits</a></li>
+          <li><a :href="link('/guide/production-drivers.html')">Production drivers (S3 &amp; SMTP)</a></li>
+          <li><a :href="link('/guide/observability-and-health.html')">Observability and health probes</a></li>
+          <li><a :href="link('/guide/deployment-and-operations.html')">Deployment and operations</a></li>
+          <li><a :href="link('/guide/operator-diagnostics.html')">Operator diagnostics</a></li>
           <li><a :href="link('/cookbook/typed-endpoint.html')">Recipe: Add a typed API endpoint</a></li>
           <li><a :href="link('/cookbook/n-plus-one-free-queries.html')">Recipe: N+1-free list queries</a></li>
         </ul>
@@ -128,9 +135,11 @@ const link = (path: string) => withBase(path)
         <h3><a :href="link('/reference/laravel-to-haskell.html')">Reference &amp; Glossary</a></h3>
         <p>Translate Laravel primitives, look up modules, CLI flags, and status codes.</p>
         <ul>
-          <li><a :href="link('/reference/laravel-to-haskell.html')">Laravel-to-Haskell glossary</a></li>
+          <li><a :href="link('/reference/laravel-to-haskell.html')">Laravel to Haskavel glossary</a></li>
+          <li><a href="/haskavel/api/index.html" target="_self">Unified Haddock API reference</a></li>
           <li><a :href="link('/reference/packages.html')">Package map</a></li>
-          <li><a :href="link('/reference/cli.html')">laravel-hs CLI</a></li>
+          <li><a :href="link('/reference/cli.html')">haskavel CLI</a></li>
+          <li><a :href="link('/reference/beta-readiness.html')">Beta readiness (v0.1)</a></li>
           <li><a :href="link('/reference/roadmap.html')">Roadmap and status</a></li>
         </ul>
       </article>

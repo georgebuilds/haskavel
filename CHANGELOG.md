@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to Haskavel are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and all six MIT-licensed framework packages adhere to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) using four-component versions `A.B.C.D`.
+
+## [Unreleased]
+
+## [0.1.0.0] - 2026-12-06
+
+Initial public-beta baseline release covering all six MIT-licensed framework libraries (`haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, and `haskavel-driver-smtp`) and the reference starter application.
+
+### Pinned Toolchain Baseline
+
+- GHC `9.10.3` (`base == 4.20.2.0`), `cabal-install` `3.16.1.0`, Haskell Language Server `2.14.0.0`, and Fourmolu `0.17.0.0`.
+- Hackage `index-state: 2026-12-04T01:29:38Z` with `195` frozen constraints in `cabal.project.freeze` and `231` frozen constraints in `cabal.project.drivers.freeze` (`195/195` shared parity).
+- PostgreSQL `16` (`postgres:16`) for staging, CI, and production, alongside zero-Docker SQLite `3` (`persistent-sqlite == 2.13.3.1`) for local development.
+- Node.js `22` (LTS), Vite `6` (`6.4.6`), Vue `3.5` (`3.5.47`), `@inertiajs/vue3` `3.11.0`, TypeScript `5.9.3`, and `vue-tsc` `2.2.12`.
+- Tier 1 CI-tested platforms: macOS `15` (`arm64`), Ubuntu `24.04` (`x86_64`), and Debian `bookworm-slim` runtime containers.
+
+### Added
+
+#### Core Runtime (`haskavel-core`)
+- Concrete `AppM`, `WebM`, and single-connection `TxM` monads over explicit `AppEnv` capability records with LIFO `ResourceScope` cleanup and compile-time prevention of `MonadIO` or nested transactions inside `TxM`.
+- Applicative `EnvReader` startup configuration validation with redacted `Secret` and `DatabaseUrl` newtypes, fail-fast production guards, request timeouts, body limits, and graceful `SIGTERM` drain with `SHUTDOWN_READINESS_GRACE_MS`.
+- Cycle-free Servant `NamedRoutes` helpers, `MountedWai` prefix mounting, `Haskavel.Extension` composition, single-source `HasContract`/`ViaContract` JSON and TypeScript codecs, and 3-state `Patch` payloads with optimistic version locking.
+- Dual PostgreSQL `16` and SQLite `3` data layer (`Haskavel.Data.*`) with savepoints, constraint error mapping, signed cursor and bounded offset pagination, composable Esqueleto `QueryScope` filters, `O(1)` batch loaders, SQL-first numbered migrations with SHA-256 checksums, advisory locks, and live catalog schema-drift checks.
+- Argon2id password hashing over `crypton`, database-backed sessions with privilege-change rotation, single-use tokens, sliding-window login throttling, type-level route `Access` enforcement, pure policy evaluation, CIDR-aware trusted proxies, CSRF protection, and default security headers.
+- Streaming `Storage` capability with atomic `.part` staging, incremental SHA-256 hashing, symlink containment, magic-byte upload verification (`Haskavel.Storage.Upload`), and compile-time `ObjectKey` redaction.
+- Typed `Haskavel.Mail` rendering over Hamlet HTML and plain-text templates, CRLF/NUL header rejection, local file capture with sandboxed `/_dev/mail` preview, and post-commit / transactional queue handoff.
+- Durable PostgreSQL `16` background jobs (`Haskavel.Jobs.*`) with `FOR UPDATE SKIP LOCKED` claims, fenced lease heartbeats, crash takeover, exponential backoff, and poison quarantine.
+- Overlap-safe 5-field POSIX cron scheduling over PostgreSQL `16` advisory locks (`Haskavel.Schedule`), typed `Haskavel.Cache` with `Clock` TTLs and production locality guards, and atomic shared `Haskavel.RateLimit` WAI middleware.
+- Correlated 7-field JSON logging, strict W3C `traceparent` parsing, vendor-neutral `Tracer` and `MetricsSink` hooks, redacted HTTP `500` `ErrorReferenceId` responses, and `/healthz` plus `/readyz` probes (`Haskavel.Observability`).
+- Vite `6` dev and production manifest asset helpers (`Haskavel.Views`, `Haskavel.Views.Vite`) and `Foreign.Store` `BootStore` reload support (`Haskavel.Core.Dev`).
+
+#### Inertia v3 Adapter (`haskavel-inertia`)
+- Framework-agnostic Inertia v3 Servant and WAI server adapter (`Haskavel.Inertia`, `Haskavel.Inertia.Protocol`) with compile-time `PageRegistry` verification, partial reloads, flash and validation error bags, asset version mismatch handling, and zero frontend build-tool dependencies.
+
+#### Testing Harness (`haskavel-test`)
+- In-process WAI, Inertia, security, mail, job, observability, and contract testing helpers (`Haskavel.Test.*`), controllable `Clock` and capturing fakes, compile-fail test runners, rollback and isolated PostgreSQL plus SQLite test fixtures, N+1 `assertMaxQueries` ceilings, and model factories.
+
+#### Unified CLI (`haskavel-cli`)
+- Project scaffolding (`haskavel new` with zero-Docker SQLite default, `--db postgres`, standalone `v0.1.0.0` git tag, and `--framework-path`), dual GHCi + Vite `6` dev supervisor (`haskavel dev`), pure/DB REPL (`haskavel tinker`), four `make:*` generators, `route:list`, `contract:generate`, `migrate*`, `queue:*`, `schedule:*`, `cache:prune`, and `skills:check`.
+
+#### Optional Production Drivers (`haskavel-driver-s3`, `haskavel-driver-smtp`)
+- Streaming S3/MinIO `Storage` driver (`haskavel-driver-s3`) over `minio-hs`, isolated strictly in `cabal.project.drivers` with `storage:s3-status` and `storage:s3-check` CLI probes.
+- Production STARTTLS/TLS SMTP `Mailer` driver (`haskavel-driver-smtp`) over `mime-mail` and the isolated BSD-3-Clause `vendor/smtp-mail-0.3.0.0/` package in `cabal.project.drivers`, with `mail:smtp-status` and `mail:smtp-check` CLI probes.
+
+#### Deployment, Compatibility, and Verification Tooling
+- Multi-stage non-root `deploy/Dockerfile`, PID-1 `deploy/entrypoint.sh`, and `deploy/docker-compose.yml` for default and optional-driver builds.
+- Automated plan and freeze parity auditing (`scripts/audit-plan.py`), strict PVP and API surface verification (`scripts/check-pvp.py`, `docs/reference/pvp-manifest.json`), and release-tag readiness verification (`scripts/check-release-plan.py`).
+- Compatibility matrix (`docs/reference/compatibility.md`) and dependency upgrade playbook (`docs/guide/upgrading.md`).

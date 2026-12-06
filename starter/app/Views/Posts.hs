@@ -37,8 +37,7 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Domain.Posts (PostId, PostStatus (..))
-import Http.Requests.Attachment (AttachmentId)
-import Laravel.Views (
+import Haskavel.Views (
   FieldSpec (..),
   FlashBanner (..),
   PageLayout (..),
@@ -49,6 +48,7 @@ import Laravel.Views (
   methodOverrideInput,
   renderViteTags,
  )
+import Http.Requests.Attachment (AttachmentId)
 import Text.Blaze.Html (Html, toHtml)
 import Text.Blaze.Html5 qualified as H
 import Text.Blaze.Html5.Attributes qualified as A
@@ -159,6 +159,8 @@ data StatusErrorViewModel = StatusErrorViewModel
   { statusCodeNum :: !Int
   , heading :: !Text
   , message :: !Text
+  , errorReference :: !(Maybe Text)
+  , debugDetail :: !(Maybe Text)
   , viteConfig :: !ViteConfig
   , viteManifest :: !(Maybe ViteManifest)
   }
@@ -209,7 +211,7 @@ renderPostsIndex :: PostsIndexViewModel -> Html
 renderPostsIndex vm =
   let layout =
         PageLayout
-          { pageTitle = "Posts - Laravel Haskell"
+          { pageTitle = "Posts - Haskavel"
           , viteConfig = vm.viteConfig
           , viteManifest = vm.viteManifest
           , flashBanner = vm.flashBanner
@@ -274,6 +276,7 @@ createFormUrl viewModel =
           viewModel.wordBudgetText
           viewModel.bodyText
           viewModel.fieldErrors
+      errBanner = viewModel.flashBanner.flashErrorText
    in $(hamletFile "resources/views/posts/create.hamlet")
 
 renderCreatePostFragment :: PostCreateViewModel -> Html
@@ -283,7 +286,7 @@ renderCreatePost :: PostCreateViewModel -> Html
 renderCreatePost vm =
   let layout =
         PageLayout
-          { pageTitle = "Create post - Laravel Haskell"
+          { pageTitle = "Create post - Haskavel"
           , viteConfig = vm.viteConfig
           , viteManifest = vm.viteManifest
           , flashBanner = vm.flashBanner
@@ -358,7 +361,7 @@ renderNotFoundPost :: NotFoundViewModel -> Html
 renderNotFoundPost vm =
   let layout =
         PageLayout
-          { pageTitle = "Not Found - Laravel Haskell"
+          { pageTitle = "Not Found - Haskavel"
           , viteConfig = vm.viteConfig
           , viteManifest = vm.viteManifest
           , flashBanner = emptyFlashBanner
@@ -370,6 +373,16 @@ statusErrorUrl vm renderFn =
   H.section H.! A.class_ "lh-card lh-status-error" H.! H.customAttribute "role" "alert" $ do
     H.h1 (toHtml vm.heading)
     H.p (toHtml vm.message)
+    case vm.errorReference of
+      Nothing -> pure ()
+      Just ref ->
+        H.p H.! A.class_ "lh-error-ref" $ do
+          "Error reference: "
+          H.code (toHtml ref)
+    case vm.debugDetail of
+      Nothing -> pure ()
+      Just detail ->
+        H.pre H.! A.class_ "lh-error-debug" $ toHtml detail
     H.a H.! A.class_ "lh-btn lh-btn-primary" H.! A.href (H.toValue (renderFn RouteHtmlPostsIndex [])) $
       "Back to all posts"
 
@@ -380,7 +393,7 @@ renderStatusErrorPage :: StatusErrorViewModel -> Html
 renderStatusErrorPage vm =
   let layout =
         PageLayout
-          { pageTitle = vm.heading <> " - Laravel Haskell"
+          { pageTitle = vm.heading <> " - Haskavel"
           , viteConfig = vm.viteConfig
           , viteManifest = vm.viteManifest
           , flashBanner = emptyFlashBanner

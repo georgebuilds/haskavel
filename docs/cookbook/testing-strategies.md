@@ -4,7 +4,7 @@ description: Pick the right kind of test for each layer, from pure domain checks
 
 # Choose a testing strategy
 
-Laravel Haskell gives you several kinds of test, each with a different cost and a different guarantee. The rule of thumb is simple: **test at the lowest layer that can observe the behavior**. Pure functions need no setup. Capabilities can be faked in memory. Only code that genuinely talks to PostgreSQL needs PostgreSQL.
+Haskavel gives you several kinds of test, each with a different cost and a different guarantee. The rule of thumb is simple: **test at the lowest layer that can observe the behavior**. Pure functions need no setup. Capabilities can be faked in memory. Only code that genuinely talks to PostgreSQL needs PostgreSQL.
 
 ## Decision table
 
@@ -20,7 +20,7 @@ Laravel Haskell gives you several kinds of test, each with a different cost and 
 | The number of SQL statements | `assertMaxQueries` and `assertQueryCount` | Yes | Same as the runner |
 | A type-level guarantee | `assertGhcCompileFails` and `assertTscCompileFails` | No | Seconds |
 
-All of these live in `laravel-hs-test`, re-exported from `Laravel.Test`.
+All of these live in `haskavel-test`, re-exported from `Haskavel.Test`.
 
 ## Pure domain tests
 
@@ -30,7 +30,7 @@ Domain modules do not import the framework runtime, so their tests are ordinary 
 it "validates PostTitle and publishes drafts" $ do
   let pubAt = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 3600)
       reviewer = UserId 7
-  case mkPostTitle "Hello Laravel Haskell" of
+  case mkPostTitle "Hello Haskavel" of
     Left err -> expectationFailure ("Unexpected title error: " <> show err)
     Right title -> do
       let draft = DomainPost {postId = PostId 1, authorId = UserId 42, title = title,
@@ -38,7 +38,7 @@ it "validates PostTitle and publishes drafts" $ do
       fmap (.status) (publishPost reviewer pubAt draft) `shouldBe` Right (Published pubAt reviewer)
 ```
 
-Push as much logic as you can into functions like these. They are also what `laravel-hs tinker` evaluates instantly.
+Push as much logic as you can into functions like these. They are also what `haskavel tinker` evaluates instantly.
 
 ## Contract round-trip properties
 
@@ -151,7 +151,7 @@ it "loads authors for 50 posts in at most two queries" $
 
 ### Defaults
 
-`defaultTestDbConfig` reads `TEST_DATABASE_URL`, then `DATABASE_URL`, then falls back to `postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test`. It uses `IsolatedSchema "test_s1_"`, a pool of `4` connections, a migration lock timeout of `30000` ms, and the migrations in `database/migrations` (or `starter/database/migrations` when run from the repository root).
+`defaultTestDbConfig` reads `TEST_DATABASE_URL`, then `DATABASE_URL`, then falls back to `postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test`. It uses `IsolatedSchema "test_s1_"`, a pool of `4` connections, a migration lock timeout of `30000` ms, and the migrations in `database/migrations` (or `starter/database/migrations` when run from the repository root).
 
 ## Empty schemas for migration tests
 
@@ -159,7 +159,7 @@ it "loads authors for 50 posts in at most two queries" $
 
 ## Compile-fail fixtures
 
-Some guarantees are only meaningful if the wrong code fails to compile. `Laravel.Test.CompileFail` runs GHC or the TypeScript checkers on a fixture and asserts both that compilation fails and that the error mentions the expected names:
+Some guarantees are only meaningful if the wrong code fails to compile. `Haskavel.Test.CompileFail` runs GHC or the TypeScript checkers on a fixture and asserts both that compilation fails and that the error mentions the expected names:
 
 ```haskell
 it "TX-CFb: rejects LiftIoInTxFail.hs (liftIO inside TxM)" $ do
@@ -185,7 +185,7 @@ Name every database-backed `describe` block with a `Postgres` prefix, as the sta
 cabal test all --test-show-details=direct --test-option='--skip=Postgres'
 
 # Full suite against PostgreSQL 16
-export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
+export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test"
 cabal test all --test-show-details=direct
 ```
 

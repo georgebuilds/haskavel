@@ -1,19 +1,19 @@
 ---
-description: Protect Laravel Haskell routes and actions with type-level Access combinators, pure Policies.* modules, AppM action rechecks, CIDR-validated trusted proxies, CSRF enforcement across Inertia, HTML, and multipart forms, security headers, route body limits, and compile-time plus runtime secret-leakage guards.
+description: Protect Haskavel routes and actions with type-level Access combinators, pure Policies.* modules, AppM action rechecks, CIDR-validated trusted proxies, CSRF enforcement across Inertia, HTML, and multipart forms, security headers, route body limits, and compile-time plus runtime secret-leakage guards.
 ---
 
 # Policies and browser security defaults
 
-Laravel Haskell enforces authorization and browser security defaults at four layers:
+Haskavel enforces authorization and browser security defaults at four layers:
 
-1. **Type-level route access declarations (`Laravel.Auth.Policy`)**: Every endpoint in `Routes.Web` and `Routes.Api` declares an explicit `Access` level, verified at compile time by `RequireDeclaredAccess` and at startup by `assertAllRoutesDeclareAccess`.
+1. **Type-level route access declarations (`Haskavel.Auth.Policy`)**: Every endpoint in `Routes.Web` and `Routes.Api` declares an explicit `Access` level, verified at compile time by `RequireDeclaredAccess` and at startup by `assertAllRoutesDeclareAccess`.
 2. **Pure resource policies (`Policies.*`)**: Fine-grained ownership and status checks live in pure functions (`Principal -> Resource -> Either PolicyError ()`) with zero database or HTTP dependencies.
 3. **Action-layer permission rechecks (`Actions.*`)**: Application services inside `AppM` re-verify resource policies before executing `TxM` mutations so console commands, background jobs, and direct service callers cannot bypass HTTP guards.
-4. **Browser security defaults (`Laravel.Web.Security`)**: WAI middleware enforces CIDR-validated proxy resolution, HTTPS-aware cookie flags, Origin/Fetch-Metadata and constant-time CSRF checks across JSON, HTML forms, and multipart uploads, default security headers, per-route body size limits, and secret-leakage guards.
+4. **Browser security defaults (`Haskavel.Web.Security`)**: WAI middleware enforces CIDR-validated proxy resolution, HTTPS-aware cookie flags, Origin/Fetch-Metadata and constant-time CSRF checks across JSON, HTML forms, and multipart uploads, default security headers, per-route body size limits, and secret-leakage guards.
 
 ## Type-level route `Access` levels
 
-`Laravel.Auth.Policy` defines a promoted `RouteAccessLevel` kind and a Servant combinator `Access (level :: RouteAccessLevel) :> sub`:
+`Haskavel.Auth.Policy` defines a promoted `RouteAccessLevel` kind and a Servant combinator `Access (level :: RouteAccessLevel) :> sub`:
 
 | Route access level | Meaning | Browser denial | API (`/api/*`) denial |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Laravel Haskell enforces authorization and browser security defaults at four lay
 
 Declare `Access` on every named route record field:
 
-```haskell
+```haskell snippet=hs-04-access-policy
 data PostsApiRoutes mode = PostsApiRoutes
   { index ::
       mode
@@ -49,40 +49,45 @@ data PostsApiRoutes mode = PostsApiRoutes
 
 - **Compile-time witness**: `RequireDeclaredAccess api` traverses Servant route trees (`NamedRoutes`, `(:<|>)`, static path segments, captures, query parameters, headers, and request bodies) and emits a GHC `TypeError` whenever an endpoint reaches a leaf verb without an enclosing `Access level :> ...` wrapper. Place `assertApiAccessDeclared (Proxy @WebRoutes)` and `assertApiAccessDeclared (Proxy @ApiRoutes)` in your route modules so missing declarations fail compilation.
 - **Execution order**: `HasServer (Access level :> sub)` uses Servant's `addAuthCheck` and `delayedFailFatal` so access checks run strictly after path and HTTP method matching and strictly before `ReqBody` decoding or handler execution.
-- **Startup and CLI inventory**: `RouteMeta` carries `routeAccess :: Text` (initialized to `"undeclared"` on leaf combinators and overwritten by `Access` or explicit `MountedWai` metadata). `assertAllRoutesDeclareAccess` aborts startup if any route remains `"undeclared"`. Run `laravel-hs route:list` or `laravel-hs route:list --json` to inspect the `ACCESS` column and `"access"` field for every registered route.
+- **Startup and CLI inventory**: `RouteMeta` carries `routeAccess :: Text` (initialized to `"undeclared"` on leaf combinators and overwritten by `Access` or explicit `MountedWai` metadata). `assertAllRoutesDeclareAccess` aborts startup if any route remains `"undeclared"`. Run `haskavel route:list` or `haskavel route:list --json` to inspect the `ACCESS` column and `"access"` field for every registered route.
 
 ## Pure resource policies (`Policies.*`)
 
 Route-level `Access` answers coarse authentication, verification, and role questions. Resource ownership and lifecycle rules live in pure modules such as `Policies.Post` and `Policies.Attachment`:
 
-```haskell
-canEditPost :: Principal -> PostPolicySubject -> Either PolicyError ()
-canEditPost principal post
-  | not (isAuthenticated principal) = Left UnauthenticatedPolicyError
-  | not principal.principalEmailVerified = Left EmailVerificationRequiredError
-  | hasRole "admin" principal = Right ()
-  | post.postSubjectAuthorId == Just principal.principalId = Right ()
-  | otherwise = Left (ForbiddenPolicyError "You do not have permission to edit this post.")
+```haskell snippet=hs-09-resource-policy
+canEditPost :: Principal -> DomainPost -> Either PolicyError ()
+canEditPost p post
+  | not (isAuthenticated p) = Left (PolicyUnauthenticated "posts.edit")
+  | not p.principalEmailVerified =
+      Left (PolicyForbidden "posts.edit" "Verify your email address before editing posts.")
+  | isPostAuthor p post || isEditorOrAdmin p = Right ()
+  | otherwise =
+      Left
+        ( PolicyForbidden
+            "posts.edit"
+            "Only the post author, an editor, or an admin may edit this post."
+        )
 ```
 
 Because policies do not perform IO or SQL queries, you can test the full authorization matrix (anonymous, unverified, author, other author, editor, admin across draft and published states) in milliseconds without a database.
 
-Inside HTTP handlers, lift policy checks with `authorizePolicy` (JSON / API) or `authorizePolicyWeb` (browser):
+Inside HTTP handlers, lift policy checks with `authorizePolicy` (`AppM`) or `authorizePolicyWeb` (`WebM`):
 
-- `authorizePolicy (canViewPost principal subject)` throws `UnauthorizedError` (`401`) or `ForbiddenError` (`403`).
-- `authorizePolicyWeb` maps `UnauthenticatedPolicyError`, `EmailVerificationRequiredError`, and `GuestOnlyPolicyError` to redirects or `ForbiddenError` according to the active surface.
+- `authorizePolicy (canViewPost principal post)` maps `PolicyUnauthenticated` to `UnauthorizedError` (`401`) and `PolicyForbidden` to `ForbiddenError` (`403`).
+- `authorizePolicyWeb` is `liftApp . authorizePolicy`: it throws the same `UnauthorizedError` (`401`) or `ForbiddenError` (`403`) `AppHttpError` inside `WebM` (which Inertia handlers render as `Errors/Status`), while route-level `Access` guards handle browser login and verification redirects before handlers run.
 
 ## Action-layer permission rechecks (`Actions.*`)
 
 Domain mutations (`Actions.Posts.createPostAction`, `updatePostAction`, `publishPostAction`, `deletePostAction`) accept an explicit `Principal` inside `AppM` and recheck `Policies.Post.*` before opening or committing `TxM` writes:
 
 - Controllers delegate mutations to `Actions.Posts` instead of duplicating write logic.
-- Console commands, tinker sessions, and background job workers call the same `Actions.Posts` entry points and receive `ActionPolicyDenied PolicyError` whenever the acting `Principal` lacks permission.
-- Distinct error types are preserved end to end: `ActionPolicyDenied` maps to `401`/`403`, `ActionValidationFailed` maps to `422` (or `303` with flash errors on HTML forms), `ActionConflict` maps to `409`, and `ActionNotFound` maps to `404`.
+- Console commands, tinker sessions, and background job workers call the same `Actions.Posts` entry points and receive `ActionPolicyError PolicyError` whenever the acting `Principal` lacks permission.
+- Distinct error types are preserved end to end: `ActionPolicyError` maps to `401`/`403`, `ActionValidationError` and `ActionFieldErrors` map to `422` (or `303` with flash errors on browser forms), `ActionStaleVersion` and `ActionConflict` map to `409`, `ActionDomainError` maps to `409`/`422`, and `ActionNotFound` maps to `404`.
 
 ## Trusted proxies and `TRUSTED_PROXY_CIDRS`
 
-`Laravel.Config` parses `TRUSTED_PROXY_CIDRS` as a comma-separated list of IPv4 (`a.b.c.d/0..32`) and IPv6 (`addr/0..128`) CIDR blocks.
+`Haskavel.Config` parses `TRUSTED_PROXY_CIDRS` as a comma-separated list of IPv4 (`a.b.c.d/0..32`) and IPv6 (`addr/0..128`) CIDR blocks.
 
 - Malformed entries fail startup with `InvalidEnvValue`.
 - In `APP_ENV=production`, setting `TRUST_PROXY_HEADERS=true` with an empty `TRUSTED_PROXY_CIDRS` fails startup with `UnsafeProductionDefault`.
@@ -91,9 +96,9 @@ Domain mutations (`Actions.Posts.createPostAction`, `updatePostAction`, `publish
 
 ## Secure cookie defaults
 
-`effectiveSecureCookies appEnv isHttps` sets the `Secure` attribute on `lh_session` and `XSRF-TOKEN` whenever `appEnv == Production` or the resolved request is HTTPS (`isHttpsRequest == True`):
+`effectiveSecureCookies appEnv isHttps` sets the `Secure` attribute on `haskavel_session` and `XSRF-TOKEN` whenever `appEnv == Production` or the resolved request is HTTPS (`isHttpsRequest == True`):
 
-- `lh_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, HMAC-SHA256 signed, plus `Secure` in production or over trusted HTTPS.
+- `haskavel_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, HMAC-SHA256 signed, plus `Secure` in production or over trusted HTTPS.
 - `XSRF-TOKEN`: readable by browser scripts (`HttpOnly = False`), `SameSite=Lax`, `Path=/`, plus `Secure` in production or over trusted HTTPS.
 
 ## CSRF and Origin protection
@@ -120,7 +125,7 @@ Domain mutations (`Actions.Posts.createPostAction`, `updatePostAction`, `publish
 
 ## Secret-leakage prevention (compile time and runtime)
 
-Laravel Haskell blocks credential leakage at both compile time and runtime:
+Haskavel blocks credential leakage at both compile time and runtime:
 
 - **Compile-time `TypeError` guards**:
   - `ToJSON (Secret a)`, `ToJSON DatabaseUrl`, and `ToJSON PasswordHash` fail compilation.

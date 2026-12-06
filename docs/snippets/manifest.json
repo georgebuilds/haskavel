@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "supportFiles": [
+    "docs/snippets/frontend/cookbook-routes.ts",
+    "docs/snippets/frontend/cookbook-types.ts"
+  ],
+  "snippets": [
+    {
+      "id": "hs-01-appm-txm",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/concepts/appm-webm-txm.md",
+      "wrapper": "docs/snippets/haskell/hs-01-appm-txm.hs"
+    },
+    {
+      "id": "hs-02-contract-patch",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/concepts/type-safe-contracts.md",
+      "wrapper": "docs/snippets/haskell/hs-02-contract-patch.hs"
+    },
+    {
+      "id": "hs-03-validation-smart",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/validation-and-patches.md",
+      "wrapper": "docs/snippets/haskell/hs-03-validation-smart.hs"
+    },
+    {
+      "id": "hs-04-access-policy",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/policies-and-security.md",
+      "wrapper": "docs/snippets/haskell/hs-04-access-policy.hs"
+    },
+    {
+      "id": "hs-05-mailable-queue",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/mail-and-capture.md",
+      "wrapper": "docs/snippets/haskell/hs-05-mailable-queue.hs"
+    },
+    {
+      "id": "hs-06-job-definition",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/queues-and-jobs.md",
+      "wrapper": "docs/snippets/haskell/hs-06-job-definition.hs"
+    },
+    {
+      "id": "hs-07-schedule-cache-obs",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/scheduling-cache-and-rate-limits.md",
+      "wrapper": "docs/snippets/haskell/hs-07-schedule-cache-obs.hs"
+    },
+    {
+      "id": "hs-08-drivers-s3-smtp",
+      "language": "haskell",
+      "scope": "drivers",
+      "source": "docs/guide/production-drivers.md",
+      "wrapper": "docs/snippets/haskell/hs-08-drivers-s3-smtp.hs"
+    },
+    {
+      "id": "hs-09-resource-policy",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/policies-and-security.md",
+      "wrapper": "docs/snippets/haskell/hs-09-resource-policy.hs"
+    },
+    {
+      "id": "hs-10-job-enqueue",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/queues-and-jobs.md",
+      "wrapper": "docs/snippets/haskell/hs-10-job-enqueue.hs"
+    },
+    {
+      "id": "hs-11-cron-schedule",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/scheduling-cache-and-rate-limits.md",
+      "wrapper": "docs/snippets/haskell/hs-11-cron-schedule.hs"
+    },
+    {
+      "id": "ts-01-contract-dto",
+      "language": "ts",
+      "scope": "frontend",
+      "source": "docs/concepts/type-safe-contracts.md",
+      "wrapper": "docs/snippets/frontend/ts-01-contract-dto.ts"
+    },
+    {
+      "id": "ts-02-typed-endpoint",
+      "language": "ts",
+      "scope": "frontend",
+      "source": "docs/cookbook/typed-endpoint.md",
+      "wrapper": "docs/snippets/frontend/ts-02-typed-endpoint.ts"
+    },
+    {
+      "id": "vue-01-inertia-patch-form",
+      "language": "vue",
+      "scope": "frontend",
+      "source": "docs/guide/frontend-and-views.md",
+      "wrapper": "docs/snippets/frontend/vue-01-inertia-patch-form.vue"
+    }
+  ]
+}

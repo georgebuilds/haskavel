@@ -5,14 +5,15 @@ import Data.Aeson (Value (..), eitherDecode, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Vector qualified as V
-import Laravel.Auth.Policy (assertAllRoutesDeclareAccess)
-import Laravel.Inertia (hXInertia)
-import Laravel.Routing (RouteMeta (..), renderRouteJson, renderRouteTable)
-import Laravel.Test (
+import Haskavel.Auth.Policy (assertAllRoutesDeclareAccess)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Routing (RouteMeta (..), renderRouteJson, renderRouteTable)
+import Haskavel.Test (
   actingAsPrincipal,
   assertHtmlContains,
   assertInertiaComponent,
@@ -203,7 +204,7 @@ spec = describe "Feature.AuthorizationSpec (P-01, P-02, R-04, R-05)" $ do
           )
           ( encode $
               object
-                [ "slug" .= ("laravel-haskell-starter-post" :: Text)
+                [ "slug" .= ("haskavel-starter-post" :: Text)
                 , "title" .= ("Hijacked Title" :: Text)
                 , "status" .= object ["tag" .= ("Draft" :: Text)]
                 , "wordBudget" .= ("1500" :: Text)
@@ -211,6 +212,108 @@ spec = describe "Feature.AuthorizationSpec (P-01, P-02, R-04, R-05)" $ do
                 ]
           )
       simpleStatus rOtherPatch `shouldBe` status403
+
+      -- H-01: Author editing own draft via PUT /posts/:id and PATCH /api/posts/:id cannot self-publish or alter status
+      rAuthorSelfPubPut <-
+        sendReq
+          app
+          methodPut
+          "/posts/9007199254740993"
+          ( withCsrfHeader
+              (TE.encodeUtf8 authorCsrf)
+              [(hCookie, authorCookie), (hXInertia, "true"), (hContentType, "application/json")]
+          )
+          ( encode $
+              object
+                [ "slug" .= ("haskavel-starter-post" :: Text)
+                , "title" .= ("Author Content Edit" :: Text)
+                , "status"
+                    .= object
+                      [ "tag" .= ("Published" :: Text)
+                      , "publishedAt" .= ("2020-01-01T00:00:00Z" :: Text)
+                      , "reviewerId" .= ("1" :: Text)
+                      ]
+                , "wordBudget" .= ("1500" :: Text)
+                , "expectedVersion" .= ("1" :: Text)
+                ]
+          )
+      simpleStatus rAuthorSelfPubPut `shouldBe` status303
+
+      rAuthorSelfPubApi <-
+        sendReq
+          app
+          methodPatch
+          "/api/posts/9007199254740993"
+          ( withCsrfHeader
+              (TE.encodeUtf8 authorCsrf)
+              [(hCookie, authorCookie), (hContentType, "application/json")]
+          )
+          ( encode $
+              object
+                [ "slug" .= ("haskavel-starter-post" :: Text)
+                , "title" .= ("Author API Edit" :: Text)
+                , "status"
+                    .= object
+                      [ "tag" .= ("Published" :: Text)
+                      , "publishedAt" .= ("2020-01-01T00:00:00Z" :: Text)
+                      , "reviewerId" .= ("1" :: Text)
+                      ]
+                , "wordBudget" .= ("1500" :: Text)
+                , "expectedVersion" .= ("2" :: Text)
+                ]
+          )
+      simpleStatus rAuthorSelfPubApi `shouldBe` status200
+      case eitherDecode @Value (simpleBody rAuthorSelfPubApi) of
+        Right (Object postObj) ->
+          KM.lookup "status" postObj `shouldBe` Just (object ["tag" .= ("Draft" :: Text)])
+        other -> expectationFailure ("Expected PostDto JSON with Draft status, got: " <> show other)
+
+      -- H-05: Other author cannot see author 42's unpublished draft on GET /posts, GET /html/posts, or ?search=
+      rOtherIndex <-
+        sendReq
+          app
+          methodGet
+          "/posts?search=Author"
+          [(hCookie, otherAuthorCookie), (hXInertia, "true")]
+          ""
+      simpleStatus rOtherIndex `shouldBe` status200
+      TE.decodeUtf8Lenient (Wai.responseLBS status200 [] (simpleBody rOtherIndex) `seq` "") `shouldBe` ""
+      let otherIdxTxt = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rOtherIndex))
+      otherIdxTxt `shouldSatisfy` (not . T.isInfixOf "Author API Edit")
+
+      rOtherHtml <-
+        sendReq
+          app
+          methodGet
+          "/html/posts?search=Author"
+          [(hCookie, otherAuthorCookie)]
+          ""
+      simpleStatus rOtherHtml `shouldBe` status200
+      TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rOtherHtml))
+        `shouldSatisfy` (not . T.isInfixOf "Author API Edit")
+
+      -- Owner author and editor CAN see the unpublished draft
+      rOwnerIndex <-
+        sendReq
+          app
+          methodGet
+          "/posts"
+          [(hCookie, authorCookie), (hXInertia, "true")]
+          ""
+      simpleStatus rOwnerIndex `shouldBe` status200
+      TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rOwnerIndex))
+        `shouldSatisfy` T.isInfixOf "Author API Edit"
+
+      rEditorIndex <-
+        sendReq
+          app
+          methodGet
+          "/posts"
+          [(hCookie, editorCookie), (hXInertia, "true")]
+          ""
+      simpleStatus rEditorIndex `shouldBe` status200
+      TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rEditorIndex))
+        `shouldSatisfy` T.isInfixOf "Author API Edit"
 
       -- Editor hitting POST /api/posts/:id/publish -> 200 JSON Published
       rEditorPubApi <-
@@ -221,6 +324,29 @@ spec = describe "Feature.AuthorizationSpec (P-01, P-02, R-04, R-05)" $ do
           (withCsrfHeader (TE.encodeUtf8 editorCsrf) [(hCookie, editorCookie)])
           ""
       simpleStatus rEditorPubApi `shouldBe` status200
+
+      -- After publishing, other author CAN see the published post on GET /posts
+      rOtherAfterPub <-
+        sendReq
+          app
+          methodGet
+          "/posts"
+          [(hCookie, otherAuthorCookie), (hXInertia, "true")]
+          ""
+      simpleStatus rOtherAfterPub `shouldBe` status200
+      TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rOtherAfterPub))
+        `shouldSatisfy` T.isInfixOf "Author API Edit"
+
+      -- N-05: Unverified user posting to attachment upload/delete is redirected to /verify-email (VerifiedAccess)
+      rUnverAtt <-
+        sendReq
+          app
+          methodPost
+          "/posts/9007199254740993/attachments"
+          (withCsrfHeader (TE.encodeUtf8 unverifiedCsrf) [(hCookie, unverifiedCookie)])
+          ""
+      simpleStatus rUnverAtt `shouldBe` status303
+      lookup hLocation (simpleHeaders rUnverAtt) `shouldBe` Just "/verify-email"
 
   it
     "R-04 & R-05: verifies assertAllRoutesDeclareAccess, route:list ACCESS column, and route:list --json access field"

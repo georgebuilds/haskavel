@@ -109,7 +109,7 @@ spec = describe "StarterBoot (C-07, L-08 process)" $ do
 
   it
     "L-08 (process): live starter executable serves /healthz on ephemeral port and exits 0 on SIGTERM"
-    $ withSystemTempDirectory "laravel-hs-starter-boot"
+    $ withSystemTempDirectory "haskavel-starter-boot"
     $ \tmpDir -> do
       exe <- locateStarterExe
       port <- findFreePort
@@ -126,7 +126,7 @@ spec = describe "StarterBoot (C-07, L-08 process)" $ do
                     , ("SHUTDOWN_TIMEOUT_SECONDS", "5")
                     , ("S3_ENDPOINT", "http://127.0.0.1:9000")
                     , ("S3_REGION", "us-east-1")
-                    , ("S3_BUCKET", "laravel-hs-dev")
+                    , ("S3_BUCKET", "haskavel-dev")
                     , ("S3_ACCESS_KEY_ID", "minioadmin")
                     , ("S3_SECRET_ACCESS_KEY", "minioadmin")
                     ]

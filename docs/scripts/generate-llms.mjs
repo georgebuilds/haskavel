@@ -14,7 +14,7 @@ const SECTIONS = [
         rel: 'guide/getting-started.md',
         title: 'Getting started',
         description:
-          'Install the pinned toolchain, scaffold a zero-Docker SQLite or PostgreSQL 16 app with laravel-hs new, run migrations, start laravel-hs dev, and run tests.',
+          'Install the pinned toolchain, scaffold a zero-Docker SQLite or PostgreSQL 16 app with haskavel new, run migrations, start haskavel dev, and run tests.',
       },
     ],
   },
@@ -31,7 +31,7 @@ const SECTIONS = [
         rel: 'tutorial/01-setup-and-migrations.md',
         title: 'Chapter 1: Setup and migrations',
         description:
-          'Scaffold with laravel-hs new, apply SQL migrations 0001 through 0004 (PostgreSQL and SQLite companions), seed starter data, and run dev and tinker.',
+          'Scaffold with haskavel new, apply SQL migrations 0001 through 0004 (PostgreSQL and SQLite companions), seed starter data, and run dev and tinker.',
       },
       {
         rel: 'tutorial/02-accounts-and-auth.md',
@@ -43,7 +43,7 @@ const SECTIONS = [
         rel: 'tutorial/03-validation-and-patch.md',
         title: 'Chapter 3: Validation, smart types, and Patch',
         description:
-          'Apply migration 0006, accumulate errors with Laravel.Validation, build opaque PostTitle and PostSlug smart constructors, map unique constraints with tryConstraint, and handle 3-state Patch and version 409 conflicts.',
+          'Apply migration 0006, accumulate errors with Haskavel.Validation, build opaque PostTitle and PostSlug smart constructors, map unique constraints with tryConstraint, and handle 3-state Patch and version 409 conflicts.',
       },
       {
         rel: 'tutorial/04-policies-and-security.md',
@@ -61,7 +61,7 @@ const SECTIONS = [
         rel: 'tutorial/06-typed-mail-and-capture.md',
         title: 'Chapter 6: Typed mail and dev capture',
         description:
-          'Author pure Mailable records with Hamlet HTML and plain-text templates, inspect storage/mail-capture and /_dev/mail, hand off mail via enqueueMailTx or sendMailAfterCommit, and assert with Laravel.Test.Mail.',
+          'Author pure Mailable records with Hamlet HTML and plain-text templates, inspect storage/mail-capture and /_dev/mail, hand off mail via enqueueMailTx or sendMailAfterCommit, and assert with Haskavel.Test.Mail.',
       },
       {
         rel: 'tutorial/07-testing-and-verification.md',
@@ -102,19 +102,19 @@ const SECTIONS = [
         rel: 'concepts/frontend-paths.md',
         title: 'Inertia v3 and Hamlet/HTMX parity',
         description:
-          'Shared domain actions, validation bags, CSRF guards, and flash messages across Vue 3 + Inertia v3 and Hamlet + HTMX, supervised by laravel-hs dev.',
+          'Shared domain actions, validation bags, CSRF guards, and flash messages across Vue 3 + Inertia v3 and Hamlet + HTMX, supervised by haskavel dev.',
       },
       {
         rel: 'concepts/packages-and-drivers.md',
         title: 'Packages and optional driver isolation',
         description:
-          'Five-package MIT workspace free of cloud SDKs, optional cabal.project.drivers overlay, Laravel.Extension wiring, and automated plan audits.',
+          'Five-package MIT workspace free of cloud SDKs, optional cabal.project.drivers overlay, Haskavel.Extension wiring, and automated plan audits.',
       },
       {
         rel: 'concepts/architecture.md',
         title: 'Architecture and package layers',
         description:
-          'Request path, six-package workspace layout, strict downward import layers inside laravel-hs-core, and shared GHC language defaults.',
+          'Request path, six-package workspace layout, strict downward import layers inside haskavel-core, and shared GHC language defaults.',
       },
       {
         rel: 'concepts/appm-webm-txm.md',
@@ -136,9 +136,9 @@ const SECTIONS = [
       },
       {
         rel: 'concepts/laravel-to-haskell.md',
-        title: 'Laravel to Haskell field guide',
+        title: 'Laravel to Haskavel field guide',
         description:
-          'Prose comparison of Laravel PHP idioms and Haskell types, records, Maybe, Either, sum types, and smart constructors.',
+          'Prose comparison of Laravel PHP idioms and Haskavel types, records, Maybe, Either, sum types, and smart constructors.',
       },
     ],
   },
@@ -155,7 +155,7 @@ const SECTIONS = [
         rel: 'guide/packages-and-extensions.md',
         title: 'Packages and extensions',
         description:
-          'Building the default workspace, enabling optional driver overlays, composing Laravel.Extension values, and auditing plans.',
+          'Building the default workspace, enabling optional driver overlays, composing Haskavel.Extension values, and auditing plans.',
       },
       {
         rel: 'guide/configuration-and-lifecycle.md',
@@ -173,7 +173,7 @@ const SECTIONS = [
         rel: 'guide/validation-and-patches.md',
         title: 'Validation, smart constructors, and Patch',
         description:
-          'Applicative Laravel.Validation, opaque domain newtypes, PostgreSQL and SQLite constraint mapping, 3-state Patch, and optimistic version locking.',
+          'Applicative Haskavel.Validation, opaque domain newtypes, PostgreSQL and SQLite constraint mapping, 3-state Patch, and optimistic version locking.',
       },
       {
         rel: 'guide/data-and-testing.md',
@@ -212,6 +212,42 @@ const SECTIONS = [
           'Mailable rendering over Hamlet HTML and plain-text templates, CRLF header rejection, storage/mail-capture, /_dev/mail preview, and post-commit handoff.',
       },
       {
+        rel: 'guide/queues-and-jobs.md',
+        title: 'Queues and background jobs',
+        description:
+          'Typed versioned JobDefinition contracts, atomic TxM enqueueJobTx with idempotency deduplication, PostgreSQL 16 SKIP LOCKED workers with heartbeat leases and SIGTERM drain, queue:work/queue:failed/queue:retry CLI, and Haskavel.Test.Jobs.',
+      },
+      {
+        rel: 'guide/scheduling-cache-and-rate-limits.md',
+        title: 'Scheduling, cache, and rate limits',
+        description:
+          'Overlap-safe 5-field POSIX cron scheduling over PostgreSQL 16 advisory locks (1819436653/1819436654), typed Haskavel.Cache with Clock TTLs and LocalProcessOnly vs. SharedPostgres guards, shared atomic Haskavel.RateLimit HTTP middleware, and schedule:*/cache:prune CLI commands.',
+      },
+      {
+        rel: 'guide/production-drivers.md',
+        title: 'Production drivers (S3 and SMTP)',
+        description:
+          'Opt-in MIT streaming S3/MinIO storage (haskavel-driver-s3) and STARTTLS/TLS SMTP mail delivery (haskavel-driver-smtp) isolated in cabal.project.drivers, with fail-fast runtime guards, audit-plan.py parity, and storage:s3-*/mail:smtp-* CLI probes.',
+      },
+      {
+        rel: 'guide/observability-and-health.md',
+        title: 'Observability and health probes',
+        description:
+          'Correlated 7-field JSON logging across HTTP and background workers, strict W3C traceparent parsing, vendor-neutral Tracer and MetricsSink hooks, redacted HTTP 500 ErrorReferenceId responses, /healthz and /readyz probes with shutdown bypass, and Haskavel.Test.Observability.',
+      },
+      {
+        rel: 'guide/deployment-and-operations.md',
+        title: 'Deployment and operations',
+        description:
+          'Multi-stage non-root deploy/Dockerfile (default and optional drivers variants), entrypoint.sh PID-1 role dispatch, PostgreSQL 16 Compose topology, GHCRTS tuning, SHUTDOWN_READINESS_GRACE_MS zero-downtime rollouts, automated chaos drills, and RSS/GC profiling.',
+      },
+      {
+        rel: 'guide/operator-diagnostics.md',
+        title: 'Operator diagnostics',
+        description:
+          'Production incident triage runbook covering schema drift recovery, quarantined job tracing and replay, production HTTP 500 error-reference correlation with secret redaction, /healthz vs. /readyz DB outage and SIGTERM drain probes, and shared PostgreSQL 429 burst diagnosis.',
+      },
+      {
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:
@@ -221,7 +257,26 @@ const SECTIONS = [
         rel: 'guide/cli-and-dev-workflow.md',
         title: 'CLI and dev workflow',
         description:
-          'Using laravel-hs new, dev, tinker, make:* generators, route:list, contract:generate, migrate*, and skills:check.',
+          'Using haskavel new, dev, tinker, make:* generators, route:list, contract:generate, migrate*, and skills:check.',
+      },
+      {
+        rel: 'guide/upgrading.md',
+        title: 'Upgrading and dependency pins',
+        description:
+          'Step-by-step playbook for upgrading Haskavel releases, bumping Hackage index-state while preserving 195/195 freeze parity, verifying migrations and schema drift, and regenerating TypeScript contracts.',
+      },
+      {
+        rel: 'guide/public-distribution.md',
+        title: 'Public distribution and packaging',
+        description:
+          'MIT package boundaries across all six framework packages, cabal sdist tarball integrity, haskavel CLI installation workflows, Laravel trademark non-affiliation policy, isolated vendor/smtp-mail-0.3.0.0 rules, and scripts/verify-release-readiness.py.',
+      },
+      {
+        rel: 'guide/stage-0-walkthrough.md',
+        title: 'Stage 0 spike walkthrough (archived)',
+        description:
+          'Historical walkthrough for running the archived architectural spike under spike/stage-0/ to reproduce initial architecture measurements.',
+        excludeFromFull: true,
       },
     ],
   },
@@ -244,7 +299,7 @@ const SECTIONS = [
         rel: 'cookbook/reusable-extension.md',
         title: 'Package a reusable extension',
         description:
-          'Bundle config validators, scoped resources, MountedWai routes, CLI commands, and SQL migrations in a Laravel.Extension.',
+          'Bundle config validators, scoped resources, MountedWai routes, CLI commands, and SQL migrations in a Haskavel.Extension.',
       },
       {
         rel: 'cookbook/testing-strategies.md',
@@ -259,9 +314,9 @@ const SECTIONS = [
     pages: [
       {
         rel: 'reference/laravel-to-haskell.md',
-        title: 'Laravel-to-Haskell glossary',
+        title: 'Laravel to Haskavel glossary',
         description:
-          'Side-by-side mapping of all 13 core Laravel primitives onto exact Laravel Haskell modules, types, CLI commands, and intentional differences.',
+          'Side-by-side mapping of all 13 core Laravel primitives onto exact Haskavel modules, types, CLI commands, and intentional differences.',
       },
       {
         rel: 'reference/glossary.md',
@@ -276,6 +331,18 @@ const SECTIONS = [
           'Workspace Cabal packages, versions, licenses, exposed modules, and plan audit policy.',
       },
       {
+        rel: 'reference/inertia-matrix.md',
+        title: 'Inertia v3 feature matrix',
+        description:
+          'Honest Supported, Experimental, and Unavailable Inertia v3 protocol coverage table mapped 1:1 to sixteen client-independent JSON conformance fixtures (IC-01 through IC-16) executed by Haskavel.InertiaConformanceSpec.',
+      },
+      {
+        rel: 'reference/compatibility.md',
+        title: 'Compatibility and PVP policy',
+        description:
+          'Tested GHC, Cabal, HLS, Fourmolu, PostgreSQL, SQLite, Node, Vite, and OS support matrix, strict Haskell PVP guarantees enforced by check-pvp.py, vendored smtp-mail distribution policy, and release-tag workflows.',
+      },
+      {
         rel: 'reference/configuration.md',
         title: 'Environment variables',
         description:
@@ -283,7 +350,7 @@ const SECTIONS = [
       },
       {
         rel: 'reference/cli.md',
-        title: 'laravel-hs CLI',
+        title: 'haskavel CLI',
         description:
           'Command syntax, JSON output schemas, exit codes, and two-phase project delegation.',
       },
@@ -300,10 +367,23 @@ const SECTIONS = [
           'Fixes for native libpq and pkg-config setup, GHCup pins, Fourmolu formatting, database connections, and port conflicts.',
       },
       {
+        rel: 'reference/stage-0-benchmarks.md',
+        title: 'Stage 0 benchmarks (archived)',
+        description:
+          'Recorded macOS and Linux cold/warm build footprints, reload latencies, and memory bounds from the archived architectural spike.',
+        excludeFromFull: true,
+      },
+      {
+        rel: 'reference/beta-readiness.md',
+        title: 'Beta readiness (v0.1)',
+        description:
+          'Public Beta v0.1 validation summary covering two external haskavel new pilot applications (SQLite + Inertia/Vue 3 and PostgreSQL 16 + Hamlet/HTMX + container), the timed 30-minute authenticated CRUD onboarding benchmark with friction log, and five automated operator failure-diagnosis drills.',
+      },
+      {
         rel: 'reference/roadmap.md',
         title: 'Roadmap and status',
         description:
-          'Current pre-1.0 alpha capabilities and upcoming milestones for queue workers, production drivers, API reference, and public beta.',
+          'Current Public Beta v0.1 capabilities and demand-led expansion roadmap.',
         excludeFromFull: true,
       },
     ],
@@ -328,10 +408,24 @@ function readWorkspaceContext() {
     /\r\n/g,
     '\n',
   )
+  const driversFreezeText = readFileSync(
+    join(REPO_ROOT, 'cabal.project.drivers.freeze'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
   const ciText = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(
     /\r\n/g,
     '\n',
   )
+  const starterLock = JSON.parse(
+    readFileSync(join(REPO_ROOT, 'starter/package-lock.json'), 'utf8'),
+  )
+  const pvpManifest = JSON.parse(
+    readFileSync(join(DOCS_DIR, 'reference/pvp-manifest.json'), 'utf8'),
+  )
+  const coreCabalText = readFileSync(
+    join(REPO_ROOT, 'packages/haskavel-core/haskavel-core.cabal'),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
 
   const compiler = extractOrThrow(cabalText, /^with-compiler:[ \t]*(\S+)/m, 'with-compiler')
   const indexState = extractOrThrow(cabalText, /^index-state:[ \t]*(\S+)/m, 'index-state')
@@ -352,6 +446,31 @@ function readWorkspaceContext() {
     'fourmolu version',
   )
   const freezeConstraintCount = (freezeText.match(/any\.[\w-]+ ==/g) ?? []).length
+  const driversFreezeCount = (driversFreezeText.match(/any\.[\w-]+ ==/g) ?? []).length
+  const persistentSqlite = extractOrThrow(
+    freezeText,
+    /any\.persistent-sqlite ==([0-9.]+)/,
+    'persistent-sqlite pin',
+  )
+  const releaseVersion = extractOrThrow(
+    coreCabalText,
+    /^version:[ \t]*(\S+)/m,
+    'haskavel-core version',
+  )
+  const hls = pvpManifest?.toolchain?.hls
+  if (!hls) {
+    throw new Error('generate-llms: expected toolchain.hls in docs/reference/pvp-manifest.json')
+  }
+  const lockVer = (key) => {
+    const v = starterLock?.packages?.[key]?.version
+    if (!v) throw new Error(`generate-llms: expected ${key} in starter/package-lock.json`)
+    return v
+  }
+  const vite = lockVer('node_modules/vite')
+  const vue = lockVer('node_modules/vue')
+  const inertiaVue3 = lockVer('node_modules/@inertiajs/vue3')
+  const typescript = lockVer('node_modules/typescript')
+  const vueTsc = lockVer('node_modules/vue-tsc')
 
   const parsePackageDirs = (src) => {
     const block = src.match(/^packages:[ \t]*\n((?:[ \t]+\S+[ \t]*\n)+)/m)?.[1] ?? ''
@@ -362,7 +481,7 @@ function readWorkspaceContext() {
   }
 
   const defaultDirs = parsePackageDirs(cabalText)
-  const driverDirs = parsePackageDirs(driversText)
+  const driverDirs = parsePackageDirs(driversText).filter((d) => !d.startsWith('vendor/'))
   const allDirs = [...defaultDirs, ...driverDirs.filter((d) => !defaultDirs.includes(d))]
 
   const field = (src, name) => src.match(new RegExp(`^${name}:[ \\t]*(.+)$`, 'm'))?.[1]?.trim()
@@ -399,10 +518,22 @@ function readWorkspaceContext() {
     compiler,
     indexState,
     cabalVersion,
+    hls,
     postgres,
+    sqlite: '3',
+    persistentSqlite,
     nodeVersion,
     fourmoluVersion,
     freezeConstraintCount,
+    driversFreezeCount,
+    vite,
+    viteMajor: vite.split('.')[0],
+    vue,
+    inertiaVue3,
+    typescript,
+    vueTsc,
+    releaseVersion,
+    releaseTag: `v${releaseVersion}`,
     packages,
   }
 }
@@ -450,7 +581,7 @@ function sanitizeInternalPlanningLabels(text) {
     .replace(/\bStage 0 Gate \d+\b/gi, 'initial architecture benchmark')
     .replace(/\bGate \d+\b/gi, 'initial architecture benchmark')
     .replace(/\bRoadmap:\s*Square\s+[\d.]+[a-z]?\b/gi, 'Shipped')
-    .replace(/\bsupervision of the Vite child process is planned for Square\s+[\d.]+[a-z]?\b/gi, 'Vite dev server origin supervised by `laravel-hs dev`')
+    .replace(/\bsupervision of the Vite child process is planned for Square\s+[\d.]+[a-z]?\b/gi, 'Vite dev server origin supervised by `haskavel dev`')
     .replace(/\bSquare\s+`?[\d.]+[a-z]?`?\s+measured\b/gi, 'Workspace benchmarks measured')
     .replace(/\bThe\s+Square\s+`?[\d.]+[a-z]?`?\s+evidence\b/gi, 'Workspace verification')
     .replace(/\bThe template and model measurements for the shipped runner are scheduled with Square\s+[\d.]+[a-z]?\./gi, '')
@@ -481,8 +612,23 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
   const replacements = new Map([
     ['{{ pins.ghc }}', ctx.ghc],
     ['{{ pins.cabal }}', ctx.cabalVersion],
+    ['{{ pins.hls }}', ctx.hls],
+    ['{{ pins.fourmolu }}', ctx.fourmoluVersion],
+    ['{{ pins.indexState }}', ctx.indexState],
+    ['{{ pins.defaultFreezeCount }}', String(ctx.freezeConstraintCount)],
+    ['{{ pins.driversFreezeCount }}', String(ctx.driversFreezeCount)],
     ['{{ pins.postgres }}', ctx.postgres],
+    ['{{ pins.sqlite }}', ctx.sqlite],
+    ['{{ pins.persistentSqlite }}', ctx.persistentSqlite],
     ['{{ pins.node }}', ctx.nodeVersion],
+    ['{{ pins.vite }}', ctx.vite],
+    ['{{ pins.viteMajor }}', ctx.viteMajor],
+    ['{{ pins.vue }}', ctx.vue],
+    ['{{ pins.inertiaVue3 }}', ctx.inertiaVue3],
+    ['{{ pins.typescript }}', ctx.typescript],
+    ['{{ pins.vueTsc }}', ctx.vueTsc],
+    ['{{ pins.releaseVersion }}', ctx.releaseVersion],
+    ['{{ pins.releaseTag }}', ctx.releaseTag],
     ['{{ workspace.indexState }}', ctx.indexState],
     ['{{ workspace.fourmoluVersion }}', ctx.fourmoluVersion],
     ['{{ data.compiler }}', ctx.compiler],
@@ -523,18 +669,18 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const llmsFullUrl = new URL('llms-full.txt', siteUrl).href
 
   const indexLines = [
-    '# Laravel Haskell',
+    '# Haskavel',
     '',
-    `> MIT-licensed, Laravel-inspired full-stack web framework for Haskell (pre-1.0 alpha; pinned GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}). Features zero-Docker SQLite dev with PostgreSQL ${ctx.postgres} parity, typed Servant NamedRoutes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection TxM transactions, SQL-first migrations, accounts and sessions, applicative validation with 3-state Patch, route policies, streaming uploads, and typed mail capture. An independent project inspired by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell (Public Beta v0.1; pinned GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}). Features zero-Docker SQLite dev with PostgreSQL ${ctx.postgres} parity, typed Servant NamedRoutes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection TxM transactions, SQL-first migrations, accounts and sessions, applicative validation with 3-state Patch, route policies, streaming uploads, typed mail capture, durable background workers, scheduling, cache, shared rate limiting, observability and health probes, opt-in S3/SMTP drivers, non-root containerized deployment, and automated operator diagnostics. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',
   ]
 
   const fullParts = [
-    '# Laravel Haskell Documentation (Full)',
+    '# Haskavel Documentation (Full)',
     '',
-    `> Complete pre-1.0 alpha documentation for Laravel Haskell (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An independent project inspired by Laravel.`,
+    `> Complete Public Beta v0.1 documentation for Haskavel (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.`,
     `> Canonical index: ${new URL('llms.txt', siteUrl).href}`,
     '',
   ]
@@ -558,6 +704,12 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
         fullParts.push('')
       }
     }
+    if (section.title === 'Reference') {
+      const apiIndexUrl = new URL('api/index.html', siteUrl).href
+      indexLines.push(
+        `- [Unified Haddock API Reference](${apiIndexUrl}): Cross-linked Haddock module documentation, type signatures, hyperlinked sources, and QuickJump index across all six MIT framework packages (haskavel-core, haskavel-inertia, haskavel-test, haskavel-cli, haskavel-driver-s3, and haskavel-driver-smtp).`,
+      )
+    }
     indexLines.push('')
   }
 
@@ -566,7 +718,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const base = '/laravel-haskell/'
+  const base = '/haskavel/'
   const siteUrl = new URL(base, process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io')
   const outDir = resolve(DOCS_DIR, '.vitepress/dist')
   generateLlmsFiles({ outDir, siteUrl })

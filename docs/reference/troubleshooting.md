@@ -1,5 +1,5 @@
 ---
-description: Practical fixes for common Laravel Haskell setup, build, PostgreSQL, HLS, Fourmolu, contract drift, compile-fail, migration recovery, and dev-server issues.
+description: Practical fixes for common Haskavel setup, build, PostgreSQL, HLS, Fourmolu, contract drift, compile-fail, migration recovery, and dev-server issues.
 ---
 
 <script setup lang="ts">
@@ -38,33 +38,33 @@ pkg-config --modversion libpq zlib openssl
 ```
 
 ::: info Benign macOS Homebrew linker warnings
-On macOS, `ld` may warn that Homebrew `libpq` or `zlib` bottles were built for a slightly newer macOS SDK minor version than the running kernel. This warning was recorded in Stage 0 Gate 5 and does not break linking or test execution.
+On macOS, `ld` may warn that Homebrew `libpq` or `zlib` bottles were built for a slightly newer macOS SDK minor version than the running kernel. This warning was recorded during initial toolchain qualification and does not break linking or test execution.
 :::
 
 ## PostgreSQL 16 setup and test database connection errors
 
 ### Starting a local PostgreSQL 16 container
 
-If PostgreSQL integration tests fail with `connection refused` on `127.0.0.1:5432` or `database "laravel_hs_test" does not exist`, start a `postgres:16` container matching `.github/workflows/ci.yml` and create the development database alongside it:
+If PostgreSQL integration tests fail with `connection refused` on `127.0.0.1:5432` or `database "haskavel_test" does not exist`, start a `postgres:16` container matching `.github/workflows/ci.yml` and create the development database alongside it:
 
 ```sh
-docker run --name laravel-hs-postgres -d \
+docker run --name haskavel-postgres -d \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
-  -e POSTGRES_DB=laravel_hs_test \
+  -e POSTGRES_DB=haskavel_test \
   -p 5432:5432 postgres:16
 
-docker exec laravel-hs-postgres createdb -U postgres laravel_hs_dev
+docker exec haskavel-postgres createdb -U postgres haskavel_dev
 ```
 
 If port `5432` is already bound by another PostgreSQL installation on your machine, map a different host port (for example `-p 5433:5432`) and point both `TEST_DATABASE_URL` and `DATABASE_URL` at it:
 
 ```sh
-export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/laravel_hs_test"
-export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/laravel_hs_dev"
+export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/haskavel_test"
+export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5433/haskavel_dev"
 ```
 
-`defaultTestDbConfig` checks `TEST_DATABASE_URL` first, then `DATABASE_URL`, and falls back to `postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test`.
+`defaultTestDbConfig` checks `TEST_DATABASE_URL` first, then `DATABASE_URL`, and falls back to `postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test`.
 
 ### Running tests without PostgreSQL (`--skip=Postgres`)
 
@@ -95,7 +95,7 @@ haskell-language-server-wrapper --version
 haskell-language-server-wrapper typecheck starter/app/Application.hs
 ```
 
-4. If you opened `starter/` or `packages/laravel-hs-core/` directly as the workspace folder instead of the repository root, reopen the repository root so HLS loads the root `hie.yaml` and `cabal.project`.
+4. If you opened `starter/` or `packages/haskavel-core/` directly as the workspace folder instead of the repository root, reopen the repository root so HLS loads the root `hie.yaml` and `cabal.project`.
 
 ## Fourmolu formatting check failures
 
@@ -117,13 +117,13 @@ find packages starter -name '*.hs' -print0 | xargs -0 fourmolu --mode inplace
 
 ### Exit code `3`: generated files are missing or stale
 
-When you change a route in `Routes.Web` or `Routes.Api`, or change a `HasContract` definition in `Http.Requests.*`, `laravel-hs contract:generate --check` exits `3` and lists every missing or out-of-date file under `starter/resources/js/generated/`.
+When you change a route in `Routes.Web` or `Routes.Api`, or change a `HasContract` definition in `Http.Requests.*`, `haskavel contract:generate --check` exits `3` and lists every missing or out-of-date file under `starter/resources/js/generated/`.
 
 Regenerate the TypeScript files and verify them with `vue-tsc`:
 
 ```sh
-cabal run -v0 exe:laravel-hs -- contract:generate
-cabal run -v0 exe:laravel-hs -- contract:generate --check
+cabal run -v0 exe:haskavel -- contract:generate
+cabal run -v0 exe:haskavel -- contract:generate --check
 npm --prefix starter ci
 npm --prefix starter run typecheck
 ```
@@ -137,9 +137,9 @@ Exit code `2` from `contract:generate` indicates a structural or fixture failure
 
 ## Compile-fail fixture debugging
 
-`Laravel.Test.CompileFail` (`assertGhcCompileFails` and `assertTscCompileFails`) invokes `ghc` or `tsc` / `vue-tsc` as a subprocess against intentionally broken fixtures under `starter/test/Fixtures/CompileFail/`.
+`Haskavel.Test.CompileFail` (`assertGhcCompileFails` and `assertTscCompileFails`) invokes `ghc` or `tsc` / `vue-tsc` as a subprocess against intentionally broken fixtures under `starter/test/Fixtures/CompileFail/`.
 
-- **GHC fixture fails with "Could not find module `Laravel.Data.Tx`":** build the workspace first (`cabal build all`) so `dist-newstyle/` exposes the package environment and compiled interfaces that the fixture runner passes via `ghcExtraArgs`.
+- **GHC fixture fails with "Could not find module `Haskavel.Data.Tx`":** build the workspace first (`cabal build all`) so `dist-newstyle/` exposes the package environment and compiled interfaces that the fixture runner passes via `ghcExtraArgs`.
 - **Fixture unexpectedly succeeds:** confirm that the test fixture actually violates the invariant being guarded and check the exact substrings expected in `ghcExpectedSubstrings`.
 - **TypeScript or Vue compile-fail fixtures break `npm --prefix starter run typecheck`:** verify that `starter/tsconfig.json` excludes `test/Fixtures/CompileFail/**` so negative fixtures run only inside `assertTscCompileFails`.
 
@@ -175,8 +175,8 @@ psql "$DATABASE_URL" -c "DELETE FROM \"public\".schema_migrations WHERE version 
 4. Re-run `migrate` and confirm a clean status:
 
 ```sh
-cabal run -v0 exe:laravel-hs -- migrate
-cabal run -v0 exe:laravel-hs -- migrate:status
+cabal run -v0 exe:haskavel -- migrate
+cabal run -v0 exe:haskavel -- migrate:status
 ```
 
 ### Advisory lock timeout (exit code `3`)
@@ -187,24 +187,24 @@ cabal run -v0 exe:laravel-hs -- migrate:status
 
 `migrate:check-drift` exits `4` when the live PostgreSQL catalog disagrees with the registered Persistent `EntityDef` list. Inspect the `findings` array (`MissingDatabaseColumn`, `UnmappedDatabaseTable`, `ColumnTypeMismatch`, `NullabilityMismatch`, `ForeignKeyDeleteRuleMismatch`, and so on). Either run pending migrations (`migrate`), draft and review a new migration (`migrate:draft --write`), update the Persistent model, or add a framework-managed table to `extraFrameworkTables`.
 
-## `laravel-hs dev` and configuration errors
+## `haskavel dev` and configuration errors
 
 ### Startup fails with exit code `2` (`UnsafeProductionDefault` or `DotEnvParseError`)
 
-- In `APP_ENV=production`, `decodeCoreConfig` rejects missing or placeholder values for `APP_BASE_URL` (must be `https://` unless `APP_ALLOW_INSECURE_BASE_URL=true`), `DATABASE_URL` (must not equal the local `laravel_hs_dev` default), and `SESSION_SECRET` (must be at least 32 UTF-8 bytes and must not match the development placeholder in `starter/.env.example`). Generate a fresh secret with `openssl rand -hex 32`.
-- `DotEnvParseError` reports the exact file path and line number when `.env` or `LARAVEL_ENV_FILE` has invalid syntax, is not valid UTF-8, or points to a missing explicit path.
+- In `APP_ENV=production`, `decodeCoreConfig` rejects missing or placeholder values for `APP_BASE_URL` (must be `https://` unless `APP_ALLOW_INSECURE_BASE_URL=true`), `DATABASE_URL` (must not equal the local `haskavel_dev` default), and `SESSION_SECRET` (must be at least 32 UTF-8 bytes and must not match the development placeholder in `starter/.env.example`). Generate a fresh secret with `openssl rand -hex 32`.
+- `DotEnvParseError` reports the exact file path and line number when `.env` or `HASKAVEL_ENV_FILE` has invalid syntax, is not valid UTF-8, or points to a missing explicit path.
 
-### Browser receives HTTP `503` during `laravel-hs dev`
+### Browser receives HTTP `503` during `haskavel dev`
 
-Under the default `pause` policy, any GHC compile error causes the outer HTTP gate to return `503` with `X-Laravel-Hs-Reload: failed-paused; last-good-gen=N` and the exact `file:line:col` diagnostic. Save a valid fix and the gate automatically recovers to `serving-current` without dropping the pool. If you intentionally want the last good generation served during edits, pass `--on-error serve-stale` (or set `DEV_ON_COMPILE_ERROR=serve-stale`).
+Under the default `pause` policy, any GHC compile error causes the outer HTTP gate to return `503` with `X-Haskavel-Reload: failed-paused; last-good-gen=N` and the exact `file:line:col` diagnostic. Save a valid fix and the gate automatically recovers to `serving-current` without dropping the pool. If you intentionally want the last good generation served during edits, pass `--on-error serve-stale` (or set `DEV_ON_COMPILE_ERROR=serve-stale`).
 
 ### `poolRevision` increments on ordinary controller edits
 
 Inspect `GET http://127.0.0.1:3000/__dev/reload-status`. Compatible controller edits should keep `poolRevision` unchanged. If `poolRevision` increments, either a `ConfigFingerprint` key changed in `.env`, a Persistent `EntityDef` changed, or `schema_migrations` history changed. See [Environment variables](/reference/configuration#configfingerprint-inputs) for the exact list of keys in `ConfigFingerprint`.
 
-### `MissingCliExecutable` from `laravel-hs`
+### `MissingCliExecutable` from `haskavel`
 
-`laravel-hs` delegates project commands to `starter-cli`, `<package>-cli`, or the first executable whose name ends in `-cli` in the discovered `.cabal` file. If you run `laravel-hs` outside the repository or in a custom project, pass `--project DIR` (or set `LARAVEL_HS_PROJECT_DIR`) and verify that the `.cabal` file declares a `*-cli` executable stanza.
+`haskavel` delegates project commands to `starter-cli`, `<package>-cli`, or the first executable whose name ends in `-cli` in the discovered `.cabal` file. If you run `haskavel` outside the repository or in a custom project, pass `--project DIR` (or set `HASKAVEL_PROJECT_DIR`) and verify that the `.cabal` file declares a `*-cli` executable stanza.
 
 ## Optional drivers overlay and plan audit failures
 

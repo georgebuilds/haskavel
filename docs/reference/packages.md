@@ -1,14 +1,28 @@
 ---
-description: Every Cabal package in the Laravel Haskell workspace with its version, license, components, and exposed modules read live from the .cabal files, plus a guide to what each module does and the license and plan audit policy.
+description: Every Cabal package in the Haskavel workspace with its version, license, components, and exposed modules read live from the .cabal files, plus a guide to what each module does and the license and plan audit policy.
 ---
 
 <script setup lang="ts">
 import { data } from '../.vitepress/workspace.data'
+
+const apiPackages = new Set([
+  'haskavel-core',
+  'haskavel-inertia',
+  'haskavel-test',
+  'haskavel-cli',
+  'haskavel-driver-s3',
+  'haskavel-driver-smtp',
+])
+
+const isApiPackage = (name: string) => apiPackages.has(name)
+const packageApiHref = (name: string) => `/haskavel/api/${name}/index.html`
+const moduleApiHref = (pkgName: string, modName: string) =>
+  `/haskavel/api/${pkgName}/${modName.replace(/\./g, '-')}.html`
 </script>
 
 # Package map
 
-This page is generated in part from the repository itself. The package table below is read from `cabal.project`, `cabal.project.drivers`, and each package's `.cabal` file every time the site builds, so it always matches the code.
+This page is generated in part from the repository itself. The package table below is read from `cabal.project`, `cabal.project.drivers`, and each package's `.cabal` file every time the site builds, so it always matches the code. Browse full cross-linked type signatures and hyperlinked sources in the <a href="/haskavel/api/index.html" target="_self">unified Haddock API reference</a>.
 
 ## Packages
 
@@ -25,7 +39,10 @@ This page is generated in part from the repository itself. The package table bel
   </thead>
   <tbody>
     <tr v-for="pkg in data.packages" :key="pkg.name">
-      <td><code>{{ pkg.name }}</code></td>
+      <td>
+        <a v-if="isApiPackage(pkg.name)" :href="packageApiHref(pkg.name)" target="_self"><code>{{ pkg.name }}</code></a>
+        <code v-else>{{ pkg.name }}</code>
+      </td>
       <td><code>{{ pkg.path }}</code></td>
       <td><code>{{ pkg.version }}</code></td>
       <td>{{ pkg.license }}</td>
@@ -45,68 +62,103 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 
 <div v-for="pkg in data.packages" :key="pkg.name">
   <h3 :id="'modules-' + pkg.name">{{ pkg.name }}</h3>
-  <p>{{ pkg.synopsis }}</p>
+  <p>
+    {{ pkg.synopsis }}
+    <template v-if="isApiPackage(pkg.name)">
+      (<a :href="packageApiHref(pkg.name)" target="_self">Haddock API</a>)
+    </template>
+  </p>
   <ul class="lh-module-list">
-    <li v-for="mod in pkg.modules" :key="mod"><code>{{ mod }}</code></li>
+    <li v-for="mod in pkg.modules" :key="mod">
+      <a v-if="isApiPackage(pkg.name)" :href="moduleApiHref(pkg.name, mod)" target="_self"><code>{{ mod }}</code></a>
+      <code v-else>{{ mod }}</code>
+    </li>
   </ul>
 </div>
 
 ## Module guide
 
-### `laravel-hs-core`
+### `haskavel-core`
 
 | Module | Responsibility | Learn more |
 | --- | --- | --- |
-| `Laravel.Config` | `EnvReader` validators, `.env` parsing, `CoreConfig`, `ConfigFingerprint`, redacted summaries | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
-| `Laravel.Config.Secret` | `Secret` and `DatabaseUrl` with hidden constructors, constant-time comparison, URL redaction | [Environment variables](/reference/configuration) |
-| `Laravel.Core.App` | `AppEnv`, `AppM`, `WebM`, `RequestContext`, `AppHttpError`, hoisting into Servant, flash helpers | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
-| `Laravel.Core.Lifecycle` | `ResourceScope`, timeouts, body limits, `BoundedRunner`, graceful shutdown | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
-| `Laravel.Core.Dev` | `DevHooks`, reload decisions, `withDevApp`, `runTinker`, `runTinkerTx` | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
-| `Laravel.Core.Dev.BootStore` | The versioned `InnerShell` kept in `Foreign.Store` across GHCi reloads | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
-| `Laravel.Contract` | `HasContract`, `ViaContract`, `Patch`, field and scalar combinators, manual overrides | [Type-safe contracts](/concepts/type-safe-contracts) |
-| `Laravel.Contract.TypeScript` | Declaration normalization, `types.ts`, `scalars.ts`, `manifest.json`, drift checks, fixture verification | [Type-safe contracts](/concepts/type-safe-contracts) |
-| `Laravel.Routing` | Route inventory, `RouteMeta`, typed links, `MountedWai`, `routes.ts` rendering | [Routing and contracts](/guide/routing-and-contracts) |
-| `Laravel.Data` | `transaction`, not-found helpers, cursor and offset pagination, `QueryScope`, batch loaders | [Data layer and PostgreSQL testing](/guide/data-and-testing) |
-| `Laravel.Data.Tx` | The opaque `TxM`, `runSql`, `withSavepoint`, `tryConstraint` | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
-| `Laravel.Data.Tx.Internal` | Test-only hooks; not re-exported by `Laravel.Data` or `Laravel.Prelude` | [Choose a testing strategy](/cookbook/testing-strategies) |
-| `Laravel.Data.Migrations` | SQL migration discovery, application, status, and schema fingerprints | [Migrations and schema drift](/guide/migrations) |
-| `Laravel.Data.SchemaCheck` | Live catalog comparison against Persistent entity definitions | [Migrations and schema drift](/guide/migrations) |
-| `Laravel.Extension` | `Extension`, `MountedWai`, `CliCommand`, `MigrationSource`, composition and acquisition | [Package a reusable extension](/cookbook/reusable-extension) |
-| `Laravel.Services` | `Clock`, `Logger`, `Mailer`, `Storage`, `ObjectKey` and their default implementations | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
-| `Laravel.Web.Session` | Signed cookie sessions, CSRF verification, flash bags, secret-stripped old input | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
-| `Laravel.Auth` | The `Principal` type and `anonymousPrincipal` seam | Roadmap: Stage 2 |
-| `Laravel.Jobs` | The `JobId` seam | Roadmap: Stage 3 |
-| `Laravel.Views` | The `HtmlView` seam over `blaze-html` | Roadmap: Square 1.6 |
-| `Laravel.Prelude` | Optional safe prelude with common types and `AppM`, `WebM`, `TxM`, `Patch` | [Packages and extensions](/guide/packages-and-extensions) |
+| `Haskavel.Auth` | `Principal`, `anonymousPrincipal`, `isAuthenticated`, and role inspection helpers | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Auth.Password` | Argon2id password hashing over `crypton`, `BoundedRunner` concurrency gating, and timing-safe verification | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Auth.Policy` | Type-level `Access` route combinator, `PolicyError`, and `RequireDeclaredAccess` compile-time checks | [Policies and browser security defaults](/guide/policies-and-security) |
+| `Haskavel.Auth.Throttle` | Sliding-window SQL and in-memory login throttling with `Retry-After` enforcement | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Auth.Tokens` | Redacted `OpaqueToken`, SHA-256 `TokenHash`, and constant-time verification helpers | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Cache` | Typed JSON cache (`CacheKey`, `LocalProcessOnly` vs. `SharedPostgres`, `cacheRemember`, `rememberCached`, bounded STM eviction) | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
+| `Haskavel.Config` | `EnvReader` validators, `.env` parsing, `CoreConfig`, `ConfigFingerprint`, redacted summaries | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
+| `Haskavel.Config.Secret` | `Secret` and `DatabaseUrl` with hidden constructors, constant-time comparison, URL redaction | [Environment variables](/reference/configuration) |
+| `Haskavel.Contract` | `HasContract`, `ViaContract`, `Patch`, field and scalar combinators, manual overrides | [Type-safe contracts](/concepts/type-safe-contracts) |
+| `Haskavel.Contract.TypeScript` | Declaration normalization, `scalars.ts`, `patch.ts`, `types.ts`, `manifest.json`, drift checks, fixture verification | [Type-safe contracts](/concepts/type-safe-contracts) |
+| `Haskavel.Core.App` | `AppEnv`, `AppM`, `WebM`, `RequestContext`, `AppHttpError`, hoisting into Servant, flash helpers | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
+| `Haskavel.Core.Dev` | `DevHooks`, reload decisions, `withDevApp`, `runTinker`, `runTinkerTx` | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
+| `Haskavel.Core.Dev.BootStore` | The versioned `InnerShell` kept in `Foreign.Store` across GHCi reloads | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
+| `Haskavel.Core.Lifecycle` | `ResourceScope`, timeouts, body limits, `BoundedRunner`, graceful shutdown | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
+| `Haskavel.Data` | `transaction`, not-found helpers, cursor and offset pagination, `QueryScope`, batch loaders | [Data layer and PostgreSQL testing](/guide/data-and-testing) |
+| `Haskavel.Data.Migrations` | Dual-dialect SQL migration discovery, application, status, and schema fingerprints | [Migrations and schema drift](/guide/migrations) |
+| `Haskavel.Data.SchemaCheck` | Live PostgreSQL and SQLite catalog comparison against Persistent entity definitions | [Migrations and schema drift](/guide/migrations) |
+| `Haskavel.Data.Sqlite` | SQLite URL handling, mandatory pragmas, WAL mode, busy timeouts, and pool initialization | [Database backends](/guide/database-backends) |
+| `Haskavel.Data.Tx` | The opaque `TxM`, `runSql`, `withSavepoint`, `tryConstraint` | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
+| `Haskavel.Data.Tx.Internal` | Test-only hooks; not re-exported by `Haskavel.Data` or `Haskavel.Prelude` | [Choose a testing strategy](/cookbook/testing-strategies) |
+| `Haskavel.Extension` | `Extension`, `MountedWai`, `CliCommand`, `MigrationSource`, composition and acquisition | [Package a reusable extension](/cookbook/reusable-extension) |
+| `Haskavel.Jobs` | Re-exports durable job definitions, transactional enqueueing, worker loops, and failed-job recovery | [Queues and background jobs](/guide/queues-and-jobs) |
+| `Haskavel.Jobs.Store` | PostgreSQL 16 `FOR UPDATE SKIP LOCKED` job claiming, heartbeats, backoff retries, and poison-job queries | [Queues and background jobs](/guide/queues-and-jobs) |
+| `Haskavel.Jobs.Types` | `JobId`, versioned `JobDefinition`, `JobRegistry`, `JobContext`, and `JobError` types | [Queues and background jobs](/guide/queues-and-jobs) |
+| `Haskavel.Jobs.Worker` | Concurrent queue worker runtime with lease heartbeats, expired-lease takeover, and `SIGTERM` drain | [Queues and background jobs](/guide/queues-and-jobs) |
+| `Haskavel.Mail` | `Mailable` rendering, CRLF header rejection, local capture sink, `/_dev/mail`, and post-commit handoff | [Typed mail and local capture](/guide/mail-and-capture) |
+| `Haskavel.Observability` | Strict W3C `traceparent`, vendor-neutral `Tracer` and `MetricsSink`, `ErrorReferenceId` 500 redaction, and `/healthz` + `/readyz` probes | [Observability and health probes](/guide/observability-and-health) |
+| `Haskavel.Prelude` | Optional safe prelude with common types and `AppM`, `WebM`, `TxM`, `Patch` | [Packages and extensions](/guide/packages-and-extensions) |
+| `Haskavel.RateLimit` | Atomic fixed-window PostgreSQL and bounded in-memory HTTP/API rate-limit middleware emitting `429` + `X-RateLimit-*` | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
+| `Haskavel.Routing` | Route inventory, `RouteMeta`, typed links, `MountedWai`, `routes.ts` rendering | [Routing and contracts](/guide/routing-and-contracts) |
+| `Haskavel.Schedule` | 5-field POSIX `CronExpr`, PostgreSQL 16 advisory-lock distributed scheduler, overlap policies, and lease takeover | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
+| `Haskavel.Services` | `Clock`, `Logger`, `Mailer`, `Storage`, `ObjectKey` and their default implementations | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
+| `Haskavel.Storage.Upload` | Streaming multipart parsing, magic-byte MIME verification, filename sanitization, and `UploadPolicy` | [File uploads and local storage](/guide/uploads-and-storage) |
+| `Haskavel.Validation` | Applicative `Validation`, `FieldErrors`, and constraint-to-field error mapping | [Validation, smart constructors, and Patch](/guide/validation-and-patches) |
+| `Haskavel.Views` | `HtmlResponse`, `FlashBanner`, `FieldSpec`, Hamlet/HTMX helpers, and custom Servant `HTML` server instance | [Frontend, Inertia, and views](/guide/frontend-and-views) |
+| `Haskavel.Views.Vite` | Vite 6 dev-server tags, production manifest loading, and safe `/build` static asset mounting | [Frontend, Inertia, and views](/guide/frontend-and-views) |
+| `Haskavel.Web.Security` | CIDR trusted-proxy resolution, CSRF/Origin middleware, default security headers, route body limits, and secret audits | [Policies and browser security defaults](/guide/policies-and-security) |
+| `Haskavel.Web.Session` | Server-backed SQL and in-memory sessions, signed cookies, rotation, revocation, CSRF verification, and flash bags | [Authentication and sessions](/guide/authentication-and-sessions) |
 
-### `laravel-hs-inertia`
+### `haskavel-inertia`
 
 | Module | Responsibility |
 | --- | --- |
-| `Laravel.Inertia` | `Page`, `page`, `InertiaGet`, `BrowserForm` (`BrowserPost`, `BrowserPut`, `BrowserPatch`), `BrowserDelete`, `BrowserAction`, `redirectSeeOther`, `InertiaRuntime`, and `PageRegistry` |
-| `Laravel.Inertia.Protocol` | Inertia header names, version conflict checks, partial reload filtering, script-tag JSON escaping, page envelopes, and `renderInertiaDocument` |
+| `Haskavel.Inertia` | `Page`, `page`, `InertiaGet`, `BrowserForm` (`BrowserPost`, `BrowserPut`, `BrowserPatch`), `BrowserDelete`, `BrowserAction`, `redirectSeeOther`, `InertiaRuntime`, and `PageRegistry` |
+| `Haskavel.Inertia.Protocol` | Inertia header names, version conflict checks, partial reload filtering, script-tag JSON escaping, page envelopes, and `renderInertiaDocument` |
 
-### `laravel-hs-test`
-
-| Module | Responsibility |
-| --- | --- |
-| `Laravel.Test` | Re-exports everything below, including the fakes |
-| `Laravel.Test.Database` | Rollback-scoped and isolated PostgreSQL runners, `QueryCounter`, `assertMaxQueries`, `assertQueryCount` |
-| `Laravel.Test.Factory` | `Factory`, `mkFactory`, `withOverride`, `buildOne`, `buildMany`, `createOne`, `createMany`, `createInApp`, `createManyInApp` |
-| `Laravel.Test.Contract` | `assertContractRoundTrip`, `assertManualFixturesValid`, `assertGeneratedFilesFresh`, `emitTsFixtureCheckFile` |
-| `Laravel.Test.CompileFail` | `assertGhcCompileFails` and `assertTscCompileFails` |
-| `Laravel.Test.Fakes` (internal, re-exported) | `FakeClock`, `CapturingLogger`, `CapturingMailer`, `InMemoryStorage`, `mkTestAppEnv`, `mkTestRequestContext` |
-
-### `laravel-hs-cli`
+### `haskavel-test`
 
 | Module | Responsibility |
 | --- | --- |
-| `Laravel.Cli.Command` | `CommandRegistry`, scopes, `dispatchCli`, `routeListCommand`, `contractGenerateCommand` |
-| `Laravel.Cli.Migrate` | `MigrateCliConfig`, `migrationCommands` (`migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft`), and filename helpers |
-| `Laravel.Cli.Json` | `schemaVersion = 1`, canonical sorted-key JSON, the `CliJsonError` envelope |
-| `Laravel.Cli.Project` | Project discovery and two-phase delegation to the project CLI |
-| `Laravel.Cli.Dev` | The `laravel-hs dev` supervisor, file classification, reload headers, stale banner, status JSON |
-| `Laravel.Cli.Tinker` | The `laravel-hs tinker` REPL wrapper |
+| `Haskavel.Test` | Re-exports everything below, including the fakes |
+| `Haskavel.Test.Database` | Rollback-scoped and isolated PostgreSQL runners, `QueryCounter`, `assertMaxQueries`, `assertQueryCount` |
+| `Haskavel.Test.Factory` | `Factory`, `mkFactory`, `withOverride`, `buildOne`, `buildMany`, `createOne`, `createMany`, `createInApp`, `createManyInApp` |
+| `Haskavel.Test.Contract` | `assertContractRoundTrip`, `assertManualFixturesValid`, `assertGeneratedFilesFresh`, `emitTsFixtureCheckFile` |
+| `Haskavel.Test.CompileFail` | `assertGhcCompileFails` and `assertTscCompileFails` |
+| `Haskavel.Test.Inertia` | Inertia v3 response helpers, JSON envelope assertions, and flash/error assertions |
+| `Haskavel.Test.Jobs` | Durable queue test helpers, `assertJobEnqueued`, and single-tick worker runners |
+| `Haskavel.Test.Mail` | Scoped mail fake assertions (`withScopedMailFake`, `assertMailSentTo`, `assertNoMailSent`) |
+| `Haskavel.Test.Observability` | Recording `Tracer`, `MetricsSink`, and correlated structured log assertions |
+| `Haskavel.Test.Security` | CSRF token extraction, session cookie helpers, and security header assertions |
+| `Haskavel.Test.Fakes` (internal, re-exported) | `FakeClock`, `CapturingLogger`, `CapturingMailer`, `InMemoryStorage`, `mkTestAppEnv`, `mkTestRequestContext` |
+
+### `haskavel-cli`
+
+| Module | Responsibility |
+| --- | --- |
+| `Haskavel.Cli.Command` | `CommandRegistry`, scopes, `dispatchCli`, `routeListCommand`, `contractGenerateCommand`, and re-exported command builders |
+| `Haskavel.Cli.Dev` | The `haskavel dev` supervisor, file classification, reload headers, stale banner, status JSON |
+| `Haskavel.Cli.Json` | `schemaVersion = 1`, canonical sorted-key JSON, the `CliJsonError` envelope |
+| `Haskavel.Cli.Make` | Code generators for `make:controller`, `make:request`, `make:model`, and `make:job` |
+| `Haskavel.Cli.Migrate` | `MigrateCliConfig`, `migrationCommands` (`migrate`, `migrate:status`, `migrate:check-drift`, `migrate:draft`), and filename helpers |
+| `Haskavel.Cli.New` | `haskavel new` project scaffolder with SQLite/PostgreSQL profiles and `--framework-path` pinning |
+| `Haskavel.Cli.Project` | Project discovery and two-phase delegation to the project CLI |
+| `Haskavel.Cli.Queue` | `QueueCliConfig` and `queueCommands` (`queue:work`, `queue:failed`, `queue:retry`) |
+| `Haskavel.Cli.Schedule` | `ScheduleCliConfig` and `scheduleCommands` (`schedule:list`, `schedule:run`, `schedule:work`, `cache:prune`) |
+| `Haskavel.Cli.Skills` | Starter `.agents/skills/` validation (`skills:check`) and canonical skill templates |
+| `Haskavel.Cli.Tinker` | The `haskavel tinker` REPL wrapper |
 
 ### `application` (the starter)
 
@@ -116,7 +168,7 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Config` | `StarterConfig`, which adds `SUPPORT_EMAIL` and `POSTS_PER_PAGE` to `CoreConfig` |
 | `Dev` | Re-exports the starter's dev hooks and tinker helpers |
 | `Routes.Web`, `Routes.Api` | Route declarations, typed links, route inventories, the page registry |
-| `Http.Controllers.Posts` | Browser and API handlers over an in-memory post store |
+| `Http.Controllers.Posts` | Inertia, HTML/HTMX, and JSON API post handlers backed by SQL (`Actions.Posts`) with in-memory test fallback |
 | `Http.Requests.StorePost` | Request and response contracts, validation, TypeScript extra declarations |
 | `Domain.Posts` | IDs, `PostTitle`, `PostStatus`, `publishPost`, and the `ExternalPermalink` manual contract |
 | `Models.Accounts`, `Models.Publishing` | Persistent entities, scopes, pagination wrappers, batch loading |
@@ -124,22 +176,37 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Views.Posts` | Page component name constants |
 | `Database.Seeders.Starter` | Idempotent seeders run in `TxM` |
 
+### `haskavel-driver-s3` (drivers overlay only)
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Haskavel.Driver.S3` | Streaming `newS3Storage` (`storagePutStream`, `storageGetStream`), `S3Config` TLS and prefix guards, `s3Extension`, and `storage:s3-status` / `storage:s3-check` | [Production drivers (S3 and SMTP)](/guide/production-drivers) |
+
+### `haskavel-driver-smtp` (drivers overlay only)
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Haskavel.Driver.Smtp` | STARTTLS/TLS `newSmtpMailer`, RFC 2046 `buildMimeMail`, `SmtpConfig` production guards, `smtpExtension`, and `mail:smtp-status` / `mail:smtp-check` | [Production drivers (S3 and SMTP)](/guide/production-drivers) |
+
 ## Dependency directions
 
 ```text
-laravel-hs-core  ◄──  laravel-hs-inertia  ◄──  laravel-hs-test
+haskavel-core  ◄──  haskavel-inertia  ◄──  haskavel-test
        ▲                     ▲                       ▲
        │                     │                       │ (test-suite only)
-       ├──────────  laravel-hs-cli                   │
+       ├──────────  haskavel-cli                   │
        │                     ▲                       │
        │                     │                       │
        └──────────────  application  ────────────────┘
                              ▲
-                             │ (only with +with-s3)
-                   laravel-hs-driver-s3 ──► laravel-hs-core, minio-hs
+                 ┌───────────┴───────────┐
+                 │ (+with-s3)            │ (+with-smtp)
+      haskavel-driver-s3       haskavel-driver-smtp
+      ──► haskavel-core,       ──► haskavel-core,
+          minio-hs                 smtp-mail, mime-mail
 ```
 
-No framework package depends on `application`, and no package in the default plan depends on `laravel-hs-driver-s3`.
+No framework package depends on `application`, and no package in the default plan depends on `haskavel-driver-s3` or `haskavel-driver-smtp`.
 
 ## License and plan audit policy
 
@@ -151,13 +218,13 @@ python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
 
 The audit fails when the default plan contains:
 
-- a package whose name starts with a cloud or hosted-service SDK prefix (`amazonka`, `aws`, `minio-hs`, `gogol`, `azure-`, `hedis`, `sendgrid`, `mailgun`, or `postmark`),
-- any `laravel-hs-driver-*` package,
+- a package whose name starts with a cloud or hosted-service SDK prefix (`amazonka`, `aws`, `minio-hs`, `gogol`, `azure-`, `hedis`, `sendgrid`, `mailgun`, `postmark`, `smtp-mail`, or `mime-mail`),
+- any `haskavel-driver-*` package,
 - a license outside the permissive allowlist (MIT, the BSD variants, ISC, Apache-2.0, 0BSD, Zlib, BSL-1.0, Unlicense, CC0-1.0, and public domain), or any GPL, LGPL, AGPL, or all-rights-reserved license.
 
 `--allow-cloud` admits cloud SDKs and driver packages, and `--allow-mpl` admits MPL-2.0. Both flags exist for the drivers overlay only. `--json-out FILE` writes a structured report.
 
-The Square 1.7a evidence recorded a default plan of 210 packages (177 configured, 33 boot) with zero cloud SDK hits, zero driver hits, and zero license failures. A separate parity check keeps shared versions identical between the two freeze files:
+The verified baseline recorded a default plan of 210 packages (177 configured, 33 boot) with zero cloud SDK hits, zero driver hits, and zero license failures. A separate parity check keeps shared versions identical between the two freeze files:
 
 ```sh
 python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze

@@ -3,7 +3,7 @@
 module Main (main) where
 
 import AppMonadSpec qualified
-import Application (mkStarterWaiApp, starterRegistry, withS3DriverEnabled)
+import Application (mkStarterWaiApp, starterRegistry, withS3DriverEnabled, withSmtpDriverEnabled)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
 import Domain.Posts (
@@ -23,23 +23,29 @@ import Feature.AuthorizationSpec qualified
 import Feature.CompileFailSpec qualified
 import Feature.CrossPathConsistencySpec qualified
 import Feature.DataLayerSpec qualified
+import Feature.DriverWiringSpec qualified
 import Feature.HtmlCompanionSpec qualified
 import Feature.InertiaProtocolSpec qualified
 import Feature.InertiaStarterSpec qualified
 import Feature.MailSpec qualified
 import Feature.ManualOverrideSpec qualified
 import Feature.MigrationRunnerSpec qualified
+import Feature.ObservabilitySpec qualified
+import Feature.OperationalChaosSpec qualified
+import Feature.QualityRegressionSpec qualified
+import Feature.QueueWorkerSpec qualified
 import Feature.RoutingAndMountSpec qualified
+import Feature.ScheduleCacheRateLimitSpec qualified
 import Feature.SchemaDriftSpec qualified
 import Feature.SecurityMiddlewareSpec qualified
 import Feature.SqliteParitySpec qualified
 import Feature.TransactionSpec qualified
 import Feature.ValidationAndPatchSpec qualified
-import Laravel.Auth (Principal (..), anonymousPrincipal)
-import Laravel.Auth.Policy (PolicyError (..))
-import Laravel.Extension (Extension (..), registryExtensions)
-import Laravel.Services (Clock (..))
-import Laravel.Test (advanceFakeClock, fakeClockCapability, mkTestAppEnv, newFakeClock)
+import Haskavel.Auth (Principal (..), anonymousPrincipal)
+import Haskavel.Auth.Policy (PolicyError (..))
+import Haskavel.Extension (Extension (..), registryExtensions)
+import Haskavel.Services (Clock (..))
+import Haskavel.Test (advanceFakeClock, fakeClockCapability, mkTestAppEnv, newFakeClock)
 import Policies.Post (canPublishPost)
 import Policies.PostSpec qualified
 import Properties.ContractPropertySpec qualified
@@ -54,11 +60,25 @@ expectedS3Enabled = True
 expectedS3Enabled = False
 #endif
 
-expectedExtensionNames :: [Text]
-#ifdef WITH_S3_DRIVER
-expectedExtensionNames = ["driver-s3"]
+expectedSmtpEnabled :: Bool
+#ifdef WITH_SMTP_DRIVER
+expectedSmtpEnabled = True
 #else
-expectedExtensionNames = []
+expectedSmtpEnabled = False
+#endif
+
+expectedExtensionNames :: [Text]
+expectedExtensionNames = s3Names <> smtpNames
+  where
+#ifdef WITH_S3_DRIVER
+    s3Names = ["driver-s3"]
+#else
+    s3Names = []
+#endif
+#ifdef WITH_SMTP_DRIVER
+    smtpNames = ["driver-smtp"]
+#else
+    smtpNames = []
 #endif
 
 main :: IO ()
@@ -67,7 +87,7 @@ main = hspec $ do
     it "validates PostTitle and publishes drafts" $ do
       let pubAt = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 3600)
           reviewer = UserId 7
-      case (mkPostSlug "hello-laravel-haskell", mkPostTitle "Hello Laravel Haskell", mkWordBudget 1200) of
+      case (mkPostSlug "hello-haskavel", mkPostTitle "Hello Haskavel", mkWordBudget 1200) of
         (Right slugVal, Right titleVal, Right budgetVal) -> do
           let draft =
                 DomainPost
@@ -116,7 +136,7 @@ main = hspec $ do
         samplePost
         `shouldBe` Right ()
 
-    it "integrates with laravel-hs-test fake clock" $ do
+    it "integrates with haskavel-test fake clock" $ do
       let t0 = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 0)
       fc <- newFakeClock t0
       advanceFakeClock fc 60
@@ -130,6 +150,7 @@ main = hspec $ do
         Right reg -> do
           let names = map (.extName) (registryExtensions reg)
           withS3DriverEnabled `shouldBe` expectedS3Enabled
+          withSmtpDriverEnabled `shouldBe` expectedSmtpEnabled
           names `shouldBe` expectedExtensionNames
 
   with (mkTestAppEnv >>= mkStarterWaiApp . fst) $ describe "Starter HTTP smoke" $ do
@@ -160,4 +181,10 @@ main = hspec $ do
   Feature.ActionPolicySpec.spec
   Feature.AttachmentUploadSpec.spec
   Feature.SecurityMiddlewareSpec.spec
+  Feature.QualityRegressionSpec.spec
+  Feature.QueueWorkerSpec.spec
+  Feature.ScheduleCacheRateLimitSpec.spec
+  Feature.DriverWiringSpec.spec
+  Feature.ObservabilitySpec.spec
+  Feature.OperationalChaosSpec.spec
   Properties.ContractPropertySpec.spec

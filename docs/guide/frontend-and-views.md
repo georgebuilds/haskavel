@@ -4,24 +4,26 @@ description: Ship interactive Vue 3 screens with Inertia v3 and server-rendered 
 
 # Frontend, Inertia, and views
 
-Laravel Haskell ships two supported Stage 1 browser presentation paths from one Haskell source of truth:
+Haskavel ships two supported Stage 1 browser presentation paths from one Haskell source of truth:
 
-1. **Inertia v3 with Vue 3 and TypeScript** under `/posts`, driven by the framework-agnostic server adapter in `packages/laravel-hs-inertia/` and Vite 6 in `starter/`.
-2. **Server-rendered Hamlet (`shakespeare`) and `blaze-html` with optional HTMX partials** under `/html/posts`, built on `Laravel.Views` in `packages/laravel-hs-core/` without importing the Yesod web framework.
+1. **Inertia v3 with Vue 3 and TypeScript** under `/posts`, driven by the framework-agnostic server adapter in `packages/haskavel-inertia/` and Vite 6 in `starter/`.
+2. **Server-rendered Hamlet (`shakespeare`) and `blaze-html` with optional HTMX partials** under `/html/posts`, built on `Haskavel.Views` in `packages/haskavel-core/` without importing the Yesod web framework.
 
-Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Laravel.Web.Session`), and PostgreSQL `TxM` queries (`Models.Publishing`).
+Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Haskavel.Web.Session`), and PostgreSQL `TxM` queries (`Models.Publishing`).
 
 ## Package boundaries
 
 The workspace keeps frontend tooling strictly separated from the reusable Haskell packages:
 
-- `packages/laravel-hs-inertia/` is MIT-licensed and does not depend on Vue, React, Node.js, `starter/`, `shakespeare`, `blaze-html`, or Template Haskell. Future starters (such as a React starter in Stage 5) can reuse this package without changing server code.
-- `packages/laravel-hs-core/src/Laravel/Views.hs` and `Laravel.Views.Vite` use generic Shakespeare `Render r` functions over Servant links and do not import `Yesod`, `RenderRoute`, or `WidgetFor`.
-- `starter/app/Views/` accepts pure view-model records only and does not import `Models.*`, `Database.Persist`, or `Laravel.Data.Tx`.
+- `packages/haskavel-inertia/` is MIT-licensed and does not depend on Vue, React, Node.js, `starter/`, `shakespeare`, `blaze-html`, or Template Haskell. Future starters (such as a React starter in Stage 5) can reuse this package without changing server code.
+- `packages/haskavel-core/src/Haskavel/Views.hs` and `Haskavel.Views.Vite` use generic Shakespeare `Render r` functions over Servant links and do not import `Yesod`, `RenderRoute`, or `WidgetFor`.
+- `starter/app/Views/` accepts pure view-model records only and does not import `Models.*`, `Database.Persist`, or `Haskavel.Data.Tx`.
 
-## Stage 1 Inertia v3 protocol matrix
+## Stage 1 Inertia v3 protocol summary
 
-Laravel Haskell publishes an explicit protocol matrix for the Stage 1 baseline in `Laravel.Inertia` and `Laravel.Inertia.Protocol`:
+For the canonical `v0.1` capability table (Supported, Experimental, and Unavailable) backed 1:1 by the sixteen client-independent conformance fixtures (`IC-01` through `IC-16`), see the [Inertia v3 feature matrix](/reference/inertia-matrix).
+
+Haskavel ships the core Inertia v3 protocol in `Haskavel.Inertia` and `Haskavel.Inertia.Protocol`:
 
 | Capability | Stage 1 status | Wire behavior |
 | --- | --- | --- |
@@ -31,16 +33,68 @@ Laravel Haskell publishes an explicit protocol matrix for the Stage 1 baseline i
 | Partial reloads | Shipped | Applies `X-Inertia-Partial-Data` and `X-Inertia-Partial-Except` only when `X-Inertia-Partial-Component` matches, while preserving shared `auth`, `flash`, `errors`, and `csrfToken` keys. |
 | Shared props, PRG redirects, and error bags | Shipped | Merges `SharedProps` (`auth`, `flash`, `errors`, `csrfToken`), responds to mutations with `303 See Other`, scopes errors under `X-Inertia-Error-Bag` when present, and clears flash and error bags after one hop. |
 | CSRF enforcement and error pages | Shipped | Validates `X-XSRF-TOKEN` in constant time (`419 Page Expired` on mismatch) and renders `Errors/Status` on `404`, `403`, and `419` responses. |
-| Multipart file uploads | Deferred to Stage 2.4 | Planned alongside streamed upload limits and storage authorization. |
-| Deferred props, merge props, history encryption, and JS SSR | Deferred to Stages 4.3 and 5.3 | The envelope emits `clearHistory: false` and `encryptHistory: false` today. |
+| Multipart file uploads | Shipped | `BrowserMultipartPost` streams multipart uploads through `Haskavel.Storage.Upload`, magic-byte verification, and CSRF validation (see [File uploads and local storage](/guide/uploads-and-storage)). |
+| Deferred props, merge props, history encryption, and JS SSR | Unavailable (Planned Stage 5) | See the [Inertia v3 feature matrix](/reference/inertia-matrix) (`IC-15` and `IC-16`): envelopes deterministically emit `clearHistory: false` and `encryptHistory: false` without emitting fake deferred/merge keys or requiring a JS SSR runtime. |
 
 ## Vue 3 starter and typed contracts
 
-The starter frontend lives under `starter/resources/js/` and consumes only the generated contract files in `starter/resources/js/generated/` (`scalars.ts`, `types.ts`, `routes.ts`, and `manifest.json`):
+The starter frontend lives under `starter/resources/js/` and consumes only the generated contract files in `starter/resources/js/generated/` (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json`):
 
 - `resources/js/app.ts` boots Inertia v3 and Vue 3, imports `../css/app.css`, resolves pages eagerly under `./pages/**/*.vue`, and attaches `layouts/AppLayout.vue` by default.
 - `resources/js/pages/Posts/Index.vue`, `Create.vue`, `Edit.vue`, and `Errors/Status.vue` call generated `routes.posts.*` helpers exclusively and do not embed hand-coded `"/posts"` URL strings.
 - `Edit.vue` narrows the `PostStatus` tagged union (`Draft`, `Scheduled`, `Published`) and sends `Patch` payloads (`keep`, `clear`, `set`) under `strict: true`, `noUncheckedIndexedAccess: true`, and `exactOptionalPropertyTypes: true`.
+
+```vue snippet=vue-01-inertia-patch-form
+<script setup lang="ts">
+import { router } from "@inertiajs/vue3";
+import { usePatchForm } from "../../composables/usePatchForm";
+import type { DecimalIntString, IsoDate } from "../../generated/scalars";
+import type { PostEditProps, UpdatePostInput } from "../../generated/types";
+import { routes } from "../../generated/routes";
+
+interface PostRequiredFields extends Record<string, unknown> {
+  slug: string;
+  title: string;
+  wordBudget: DecimalIntString;
+  expectedVersion: DecimalIntString;
+}
+
+interface PostPatchFields extends Record<string, unknown> {
+  subtitle: string;
+  embargoDate: IsoDate;
+  body: string;
+}
+
+const props = defineProps<PostEditProps>();
+
+const form = usePatchForm<PostRequiredFields, PostPatchFields>(
+  {
+    slug: props.post.slug,
+    title: props.post.title,
+    wordBudget: props.post.wordBudget,
+    expectedVersion: props.post.version,
+  },
+  {
+    subtitle: props.post.subtitle,
+    embargoDate: props.post.embargoDate,
+    body: props.post.body,
+  },
+);
+
+function submitPatch(): void {
+  const payload: UpdatePostInput = form.toPayload();
+  const target = routes.posts.update({ post: props.post.id });
+  router.put(target.url, payload as unknown as Parameters<typeof router.put>[1]);
+}
+</script>
+
+<template>
+  <form @submit.prevent="submitPatch">
+    <input v-model="form.required.title" name="title" type="text" />
+    <button type="submit">Save changes</button>
+  </form>
+</template>
+```
 
 Verify contract freshness, Vue template type-checking, and production bundling from the repository root:
 
@@ -55,7 +109,7 @@ Because `vite build` transpiles TypeScript without type-checking Vue templates, 
 
 ## Vite 6 dev and production manifest wiring
 
-`Laravel.Views.Vite` (re-exported from `Laravel.Views`) manages both local Vite HMR and production manifest bundles:
+`Haskavel.Views.Vite` (re-exported from `Haskavel.Views`) manages both local Vite HMR and production manifest bundles:
 
 - **Development (`ViteDev`):** When `VITE_DEV_SERVER_URL` is active (default `http://127.0.0.1:5173` in `Development`), `renderViteTags` emits `/@vite/client` and the entry module script tag, and `assetVersion` defaults to `"dev"` so HMR updates modules without triggering `409` reloads.
 - **Production (`ViteProd`):** When `APP_ENV=production` (or `VITE_DEV_SERVER_URL` is empty), startup loads `VITE_MANIFEST_PATH` (`public/build/manifest.json`) strictly via `loadViteManifest`. Missing or invalid manifests fail startup fast with `ViteManifestError`. `renderViteTags` emits deduplicated `<link rel="stylesheet">`, `<link rel="modulepreload">`, and `<script type="module">` tags from the manifest.

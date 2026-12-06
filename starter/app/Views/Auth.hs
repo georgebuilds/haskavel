@@ -20,7 +20,7 @@ module Views.Auth (
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
-import Laravel.Views (
+import Haskavel.Views (
   FieldSpec (..),
   FlashBanner,
   PageLayout (..),
@@ -194,7 +194,8 @@ renderForgotPasswordPage layout vm = layoutAppHamlet layout (forgotPasswordUrl v
 
 resetPasswordUrl :: ResetPasswordViewModel -> HtmlUrl StarterRoute
 resetPasswordUrl viewModel =
-  let passwordField =
+  let tokenError = Map.lookup "token" viewModel.fieldErrors
+      passwordField =
         FieldSpec
           { fieldId = "auth-reset-password"
           , fieldName = "password"

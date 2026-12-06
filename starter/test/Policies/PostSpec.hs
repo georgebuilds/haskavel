@@ -10,9 +10,9 @@ import Domain.Posts (
   mkPostTitle,
   mkWordBudget,
  )
-import Laravel.Auth (Principal (..), anonymousPrincipal)
-import Laravel.Auth.Policy (PolicyError (..))
-import Laravel.Test (
+import Haskavel.Auth (Principal (..), anonymousPrincipal)
+import Haskavel.Auth.Policy (PolicyError (..))
+import Haskavel.Test (
   testAdminPrincipal,
   testAuthorPrincipal,
   testEditorPrincipal,

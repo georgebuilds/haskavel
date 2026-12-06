@@ -7,14 +7,38 @@ dist-newstyle-*/
 dist-bench*/
 cabal.project.local
 cabal.project.local~
+cabal.project.*.local
+cabal.project.*.local~
 .ghc.environment.*
 *.tix
 .hpc/
+coverage.lcov
 
 # Frontend local dependencies and build artifacts.
 node_modules/
 **/public/build/
 
+# Local environment secrets and SQLite scratch databases.
+.env
+.env.local
+.env.*.local
+!.env.example
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
 # Python bytecode caches.
 __pycache__/
 *.py[cod]
+
+# OS and editor artifacts.
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local workspace orchestration config and thin wrappers.
+orca.yaml
+/scripts/orca-*.sh

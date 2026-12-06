@@ -4,21 +4,26 @@ module Actions.Posts (
   createPostAction,
   updatePostAction,
   publishPostAction,
+  publishPostActionWithCorrelation,
   deletePostAction,
 ) where
 
+import Control.Monad (forM_, replicateM, void)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (asks)
+import Data.Aeson (Value (..))
+import Data.Aeson qualified as Aeson
+import Data.Aeson.KeyMap qualified as KM
 import Data.Char (isAsciiLower, isDigit)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Unique (hashUnique, newUnique)
 import Database.Persist (Entity (..), delete, get, insert)
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Domain.Posts (
+  DomainPost (..),
   PostId (..),
   PostStatus (..),
   PublishError (..),
@@ -29,19 +34,28 @@ import Domain.Posts (
   unPostTitle,
   unWordBudget,
  )
-import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..), toPostDto)
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Policy (PolicyError (..))
-import Laravel.Core.App (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Policy (PolicyError (..))
+import Haskavel.Auth.Tokens (TokenHash (..), generateOpaqueToken, hashOpaqueToken)
+import Haskavel.Core.App (
   AppEnv (..),
   AppHttpError (..),
   AppM,
   policyErrorToAppHttpError,
  )
-import Laravel.Data (runSql, transaction)
-import Laravel.Services (Clock (..))
-import Laravel.Validation (FieldErrors)
+import Haskavel.Data (DbConstraintError (..), runSql, transaction, tryConstraint)
+import Haskavel.Jobs (
+  EnqueueOptions (..),
+  JobDefinition (..),
+  defaultEnqueueOptions,
+  enqueueRawJobTx,
+ )
+import Haskavel.Services (Clock (..), LogLevel (..), Storage (..), logWithLevel, mkObjectKey)
+import Haskavel.Validation (FieldErrors)
+import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..), toPostDto)
+import Jobs.NotifyPostPublished (NotifyPostPublishedPayload (..), notifyPostPublishedJob)
 import Models.Accounts (AccountRecordId)
+import Models.Attachments (PostAttachmentRecord (..), listAttachmentsForPost)
 import Models.Publishing (
   PostPersistenceError (..),
   PostRecord (..),
@@ -101,16 +115,20 @@ postEntityToDto (Entity key rec) =
         , updatedAt = postRecordUpdatedAt rec
         }
 
-buildAutoSlug :: Text -> Int64 -> Text
-buildAutoSlug rawTitle suffixNum =
+generateRandomSlugSuffix :: IO Text
+generateRandomSlugSuffix =
+  T.take 12 . (.unTokenHash) . hashOpaqueToken <$> generateOpaqueToken
+
+buildAutoSlug :: Text -> Text -> Text
+buildAutoSlug rawTitle suffixTxt =
   let lower = T.toLower (T.strip rawTitle)
       mapped = T.map (\c -> if isAsciiLower c || isDigit c then c else '-') lower
       collapsed = T.intercalate "-" (filter (not . T.null) (T.splitOn "-" mapped))
       base = T.take 80 (if T.null collapsed then "post" else collapsed)
       trimmedBase = T.dropWhileEnd (== '-') (T.dropWhile (== '-') base)
       prefix = if T.null trimmedBase then "post" else trimmedBase
-      candidate = prefix <> "-" <> T.pack (show suffixNum)
-   in if T.length candidate < 3 then "post-" <> T.pack (show suffixNum) else candidate
+      candidate = prefix <> "-" <> suffixTxt
+   in if T.length candidate < 3 then "post-" <> suffixTxt else candidate
 
 createPostAction :: Principal -> ValidatedCreatePost -> AppM (Either ActionError PostDto)
 createPostAction actor validInput =
@@ -120,30 +138,36 @@ createPostAction actor validInput =
     (Right (), Just acctId) -> do
       clk <- asks (.clock)
       now <- liftIO clk.nowUtc
-      uniqSuffix <- liftIO (fromIntegral . hashUnique <$> newUnique)
+      suffixes <- liftIO (replicateM 5 generateRandomSlugSuffix)
       let authorKey :: AccountRecordId
           authorKey = toSqlKey acctId
-          slugCandidate = buildAutoSlug (unPostTitle validInput.validTitle) uniqSuffix
-      transaction $ do
-        let newRec =
-              PostRecord
-                { postRecordAuthorId = authorKey
-                , postRecordSlug = slugCandidate
-                , postRecordTitle = unPostTitle validInput.validTitle
-                , postRecordSubtitle = fmap unPostSubtitle validInput.validSubtitle
-                , postRecordEditorId = Nothing
-                , postRecordBody = validInput.validBody
-                , postRecordStatusTag = "Draft"
-                , postRecordScheduledFor = Nothing
-                , postRecordPublishedAt = Nothing
-                , postRecordReviewerId = Nothing
-                , postRecordEmbargoDate = validInput.validEmbargoDate
-                , postRecordWordBudget = unWordBudget validInput.validWordBudget
-                , postRecordVersion = 1
-                , postRecordUpdatedAt = now
-                }
-        newKey <- runSql (insert newRec)
-        pure (Right (postEntityToDto (Entity newKey newRec)))
+          mkRec slugVal =
+            PostRecord
+              { postRecordAuthorId = authorKey
+              , postRecordSlug = slugVal
+              , postRecordTitle = unPostTitle validInput.validTitle
+              , postRecordSubtitle = fmap unPostSubtitle validInput.validSubtitle
+              , postRecordEditorId = Nothing
+              , postRecordBody = validInput.validBody
+              , postRecordStatusTag = "Draft"
+              , postRecordScheduledFor = Nothing
+              , postRecordPublishedAt = Nothing
+              , postRecordReviewerId = Nothing
+              , postRecordEmbargoDate = validInput.validEmbargoDate
+              , postRecordWordBudget = unWordBudget validInput.validWordBudget
+              , postRecordVersion = 1
+              , postRecordUpdatedAt = now
+              }
+          insertWithRetry [] =
+            pure (Left (ActionConflict "Could not allocate a unique post slug. Please try again."))
+          insertWithRetry (sfx : rest) = do
+            let newRec = mkRec (buildAutoSlug (unPostTitle validInput.validTitle) sfx)
+            insRes <- tryConstraint (runSql (insert newRec))
+            case insRes of
+              Right newKey -> pure (Right (postEntityToDto (Entity newKey newRec)))
+              Left UniqueConstraintViolation {} -> insertWithRetry rest
+              Left otherErr -> pure (Left (ActionConflict (T.pack (show otherErr))))
+      transaction (insertWithRetry suffixes)
 
 updatePostAction :: Principal -> PostId -> ValidatedPostPatch -> AppM (Either ActionError PostDto)
 updatePostAction actor pid validPatch = do
@@ -165,7 +189,15 @@ updatePostAction actor pid validPatch = do
               Right ent -> pure (Right (postEntityToDto ent))
 
 publishPostAction :: Principal -> PostId -> AppM (Either ActionError PostDto)
-publishPostAction actor pid = do
+publishPostAction actor pid = publishPostActionWithCorrelation actor pid Nothing Nothing
+
+publishPostActionWithCorrelation ::
+  Principal ->
+  PostId ->
+  Maybe Text ->
+  Maybe Text ->
+  AppM (Either ActionError PostDto)
+publishPostActionWithCorrelation actor pid mCorrelationId mTraceparent = do
   now <- asks (.clock) >>= liftIO . (.nowUtc)
   transaction $ do
     mDom <- runSql (loadDomainPost pid)
@@ -181,6 +213,31 @@ publishPostAction actor pid = do
               Left pubErr -> pure (Left (ActionDomainError pubErr))
               Right publishedDom -> do
                 runSql (persistPublishedState publishedDom)
+                let basePayload =
+                      notifyPostPublishedJob.jobEncodePayload
+                        NotifyPostPublishedPayload
+                          { nppPostId = pid
+                          , nppRecipientAccountId = publishedDom.authorId.unUserId
+                          , nppNotifyChannel = "email"
+                          }
+                    jobPayload =
+                      case (basePayload, mTraceparent) of
+                        (Object obj, Just tp) -> Object (KM.insert "traceparent" (String tp) obj)
+                        _ -> basePayload
+                    enqOpts =
+                      defaultEnqueueOptions
+                        { enqCorrelationId = mCorrelationId
+                        , enqIdempotencyKey = Just ("publish-post:" <> T.pack (show pid.unPostId))
+                        }
+                void $
+                  enqueueRawJobTx
+                    notifyPostPublishedJob.jobDefaultQueue
+                    notifyPostPublishedJob.jobTypeName
+                    notifyPostPublishedJob.jobPayloadVersion
+                    jobPayload
+                    enqOpts
+                    notifyPostPublishedJob.jobDefaultMaxAttempts
+                    (max 1 (ceiling notifyPostPublishedJob.jobDefaultTimeout))
                 let key :: PostRecordId
                     key = toSqlKey pid.unPostId
                 mReloaded <- runSql (get key)
@@ -206,8 +263,8 @@ publishPostAction actor pid = do
                           )
 
 deletePostAction :: Principal -> PostId -> AppM (Either ActionError ())
-deletePostAction actor pid =
-  transaction $ do
+deletePostAction actor pid = do
+  txRes <- transaction $ do
     mDom <- runSql (loadDomainPost pid)
     case mDom of
       Nothing -> pure (Left (ActionNotFound "Post not found."))
@@ -215,7 +272,33 @@ deletePostAction actor pid =
         case canDeletePost actor domPost of
           Left pErr -> pure (Left (ActionPolicyError pErr))
           Right () -> do
-            let key :: PostRecordId
+            atts <- listAttachmentsForPost pid
+            let objectKeys = [postAttachmentRecordObjectKey rec | Entity _ rec <- atts]
+                key :: PostRecordId
                 key = toSqlKey pid.unPostId
             runSql (delete key)
-            pure (Right ())
+            pure (Right objectKeys)
+  case txRes of
+    Left err -> pure (Left err)
+    Right rawKeys -> do
+      env <- asks id
+      forM_ rawKeys $ \rawKey ->
+        case mkObjectKey rawKey of
+          Left _ -> pure ()
+          Right objKey -> do
+            delRes <- liftIO (env.storage.storageDelete objKey)
+            case delRes of
+              Right () -> pure ()
+              Left stErr ->
+                liftIO $
+                  logWithLevel
+                    env.logger
+                    LogWarn
+                    Nothing
+                    "storage.post_delete_cleanup_failed"
+                    ( Map.fromList
+                        [ ("postId", Aeson.toJSON pid.unPostId)
+                        , ("error", Aeson.toJSON (T.pack (show stErr)))
+                        ]
+                    )
+      pure (Right ())

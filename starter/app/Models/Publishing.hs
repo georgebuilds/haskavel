@@ -25,6 +25,8 @@ module Models.Publishing (
   postsWithStatusScope,
   postsWithMinWordBudgetScope,
   postsSearchTitleScope,
+  postsVisibleToPrincipalScope,
+  escapeLikePattern,
   listPostsCursor,
   listPostsOffset,
   postRecordToDomain,
@@ -44,16 +46,22 @@ import Data.Text qualified as T
 import Data.Time (Day, UTCTime)
 import Database.Esqueleto.Experimental (
   Entity (..),
+  SqlExpr,
   SqlPersistT,
+  Value,
   desc,
-  like,
   lower_,
   val,
-  (%),
-  (++.),
   (==.),
   (>=.),
   (^.),
+  (||.),
+ )
+import Database.Esqueleto.Internal.Internal (
+  NeedParens (..),
+  SqlExpr (ERaw),
+  noMeta,
+  parensM,
  )
 import Database.Persist (
   EntityDef,
@@ -96,9 +104,10 @@ import Domain.Posts (
   unPostTitle,
   unWordBudget,
  )
-import Laravel.Contract (Patch (..))
-import Laravel.Core.App (AppHttpError (..))
-import Laravel.Data (
+import Haskavel.Auth (Principal (..), hasRole)
+import Haskavel.Contract (Patch (..))
+import Haskavel.Core.App (AppHttpError (..))
+import Haskavel.Data (
   CursorError,
   CursorPage,
   CursorParams,
@@ -115,7 +124,7 @@ import Laravel.Data (
   tryConstraint,
   whereScopes,
  )
-import Laravel.Validation (FieldErrors, mapConstraintToFieldErrors)
+import Haskavel.Validation (FieldErrors, mapConstraintToFieldErrors)
 import Models.Accounts (
   AccountRecord,
   AccountRecordId,
@@ -176,10 +185,45 @@ postsWithStatusScope tag = QueryScope $ \p -> p ^. PostRecordStatusTag ==. val t
 postsWithMinWordBudgetScope :: Int64 -> QueryScope PostRecord
 postsWithMinWordBudgetScope minWords = QueryScope $ \p -> p ^. PostRecordWordBudget >=. val minWords
 
+escapeLikePattern :: Text -> Text
+escapeLikePattern =
+  T.concatMap $ \c ->
+    case c of
+      '\\' -> "\\\\"
+      '%' -> "\\%"
+      '_' -> "\\_"
+      _ -> T.singleton c
+
+likeEscapeBackslash :: SqlExpr (Value Text) -> SqlExpr (Value Text) -> SqlExpr (Value Bool)
+likeEscapeBackslash (ERaw _ f1) (ERaw _ f2) =
+  ERaw noMeta $ \p info ->
+    let (b1, vals1) = f1 Parens info
+        (b2, vals2) = f2 Parens info
+     in (parensM p (b1 <> " LIKE " <> b2 <> " ESCAPE '\\'"), vals1 <> vals2)
+
 postsSearchTitleScope :: Text -> QueryScope PostRecord
 postsSearchTitleScope needle =
   QueryScope $ \p ->
-    lower_ (p ^. PostRecordTitle) `like` ((%) ++. val (T.toLower needle) ++. (%))
+    lower_ (p ^. PostRecordTitle)
+      `likeEscapeBackslash` val ("%" <> escapeLikePattern (T.toLower needle) <> "%")
+
+{- | Mirrors 'Policies.Post.canViewPost' at the SQL query level: editors and
+admins see all posts; authors see Published posts and their own unpublished
+drafts/scheduled posts.
+-}
+postsVisibleToPrincipalScope :: Principal -> QueryScope PostRecord
+postsVisibleToPrincipalScope principal
+  | hasRole "editor" principal || hasRole "admin" principal =
+      QueryScope (const (val True))
+  | Just acctId <- principal.principalAccountId =
+      QueryScope $ \p ->
+        p ^. PostRecordStatusTag ==. val "Published"
+          ||. p ^. PostRecordStatusTag ==. val "published"
+          ||. p ^. PostRecordAuthorId ==. val (toSqlKey acctId)
+  | otherwise =
+      QueryScope $ \p ->
+        p ^. PostRecordStatusTag ==. val "Published"
+          ||. p ^. PostRecordStatusTag ==. val "published"
 
 {- | Loads authors and optional editors for a batch of posts in at most 1 SQL query.
 Fails explicitly with Left (NotFoundError ...) if a required author row is missing.
@@ -298,16 +342,11 @@ persistPublishedState post = do
         , PostRecordReviewerId =. Nothing
         ]
 
-statusToColumns :: PostStatus -> (Text, Maybe UTCTime, Maybe UTCTime, Maybe AccountRecordId)
-statusToColumns st =
-  case st of
-    Draft -> ("Draft", Nothing, Nothing, Nothing)
-    Scheduled schedAt -> ("Scheduled", Just schedAt, Nothing, Nothing)
-    Published pubAt revId -> ("Published", Nothing, Just pubAt, Just (toSqlKey revId.unUserId))
-
 {- | Atomically updates post_record when version matches expectedVersion, incrementing
 version = version + 1 in the same statement on both PostgreSQL 16 and SQLite 3.
 
+Preserves stored PostStatus columns (status_tag, scheduled_for, published_at,
+reviewer_id) so publication transitions pass exclusively through publishPostAction.
 Untouched Patch columns (Keep) are omitted from the SQL SET clause so live database
 values are preserved; Clear writes SQL NULL; Set writes the validated domain value.
 -}
@@ -319,15 +358,10 @@ updatePostWithVersion ::
 updatePostWithVersion pid vp now = do
   let key :: PostRecordId
       key = toSqlKey pid.unPostId
-      (stTag, schedFor, pubAt, revId) = statusToColumns vp.validStatus
       baseClauses :: [(Text, Maybe PersistValue)]
       baseClauses =
         [ ("slug = ?", Just (toPersistValue (unPostSlug vp.validSlug)))
         , ("title = ?", Just (toPersistValue (unPostTitle vp.validTitle)))
-        , ("status_tag = ?", Just (toPersistValue stTag))
-        , ("scheduled_for = ?", Just (toPersistValue schedFor))
-        , ("published_at = ?", Just (toPersistValue pubAt))
-        , ("reviewer_id = ?", Just (toPersistValue revId))
         , ("word_budget = ?", Just (toPersistValue (unWordBudget vp.validWordBudget)))
         , ("updated_at = ?", Just (toPersistValue now))
         , ("version = version + 1", Nothing)

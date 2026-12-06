@@ -9,7 +9,7 @@ const pages = import.meta.glob<InertiaPageModule>("./pages/**/*.vue", { eager: t
 
 if (document.getElementById("app")) {
   void createInertiaApp({
-    title: (title) => (title ? `${title} - Laravel Haskell` : "Laravel Haskell"),
+    title: (title) => (title ? `${title} - Haskavel` : "Haskavel"),
     resolve: (name) => {
       const mod = pages[`./pages/${name}.vue`];
       if (!mod) {

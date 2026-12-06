@@ -58,7 +58,7 @@ import Data.Int (Int64)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (Day, UTCTime)
-import Laravel.Contract (
+import Haskavel.Contract (
   HasContract (..),
   ManualContractMeta (..),
   Patch (..),
@@ -72,8 +72,8 @@ import Laravel.Contract (
   taggedSumContract,
   variant,
  )
-import Laravel.Routing (HasParamTsType (..))
-import Laravel.Validation (ConstraintRule, uniqueConstraintRule)
+import Haskavel.Routing (HasParamTsType (..))
+import Haskavel.Validation (ConstraintRule, uniqueConstraintRule)
 import Text.Read (readMaybe)
 import Web.HttpApiData (FromHttpApiData, ToHttpApiData)
 
@@ -403,7 +403,6 @@ data ValidatedPostPatch = ValidatedPostPatch
   , validTitle :: !PostTitle
   , validSubtitle :: !(Patch PostSubtitle)
   , validEmbargoDate :: !(Patch Day)
-  , validStatus :: !PostStatus
   , validWordBudget :: !WordBudget
   , validExpectedVersion :: !ExpectedVersion
   , validBody :: !(Patch Text)

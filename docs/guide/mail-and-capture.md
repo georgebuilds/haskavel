@@ -1,18 +1,44 @@
 ---
-description: Author typed Mailable emails with Hamlet HTML and Shakespeare plain-text templates, enforce CRLF header-injection rejection, inspect emails locally via storage/mail-capture and /_dev/mail, assert delivery in Laravel.Test.Mail, and hand off mail safely outside TxM.
+description: Author typed Mailable emails with Hamlet HTML and Shakespeare plain-text templates, enforce CRLF header-injection rejection, inspect emails locally via storage/mail-capture and /_dev/mail, assert delivery in Haskavel.Test.Mail, and hand off mail safely outside TxM.
 ---
 
 # Typed mail and local capture
 
-`laravel-hs-core` provides a typed email authoring, validation, local capture, and transactional handoff capability in `Laravel.Mail` over the frozen `shakespeare` and `blaze-html` rendering stack. It does not import `Yesod`, does not add SMTP or cloud mail SDK packages to default builds, and does not add any new SQL migrations.
+`haskavel-core` provides a typed email authoring, validation, local capture, and transactional handoff capability in `Haskavel.Mail` over the frozen `shakespeare` and `blaze-html` rendering stack. It does not import `Yesod`, does not add SMTP or cloud mail SDK packages to default builds, and does not add any new SQL migrations.
 
 ## Authoring typed `Mailable` records
 
-Define a pure record for each transactional email and implement `Laravel.Mail.Mailable`:
+Define a pure record for each transactional email and implement `Haskavel.Mail.Mailable`:
 
 ```haskell
 class Mailable a where
   renderMailable :: MailRenderContext -> a -> MailMessage
+```
+
+A minimal `Mailable` instance validates recipient addresses with `mkMailAddress` and hands the rendered email off atomically inside `TxM` via `enqueueMailableTx`:
+
+```haskell snippet=hs-05-mailable-queue
+data WelcomeEmail = WelcomeEmail
+  { recipient :: !MailAddress
+  , memberName :: !Text
+  }
+
+instance Mailable WelcomeEmail where
+  renderMailable ctx mail =
+    MailMessage
+      { mailTo = [unMailAddress mail.recipient]
+      , mailFrom = Just (unMailAddress ctx.defaultFromAddress)
+      , mailSubject = "Welcome to " <> ctx.appName
+      , mailHtmlBody = "<p>Welcome, " <> LBS.fromStrict (TE.encodeUtf8 mail.memberName) <> ".</p>"
+      , mailTextBody = "Welcome, " <> mail.memberName <> "."
+      , mailIdempotencyKey = Just ("welcome:" <> unMailAddress mail.recipient)
+      }
+
+queueWelcomeEmail :: MailRenderContext -> Text -> Text -> TxM (Either MailError JobId)
+queueWelcomeEmail ctx rawEmail name =
+  case mkMailAddress rawEmail of
+    Left err -> pure (Left err)
+    Right addr -> enqueueMailableTx ctx (WelcomeEmail addr name)
 ```
 
 `MailRenderContext` is built from `CoreConfig` via `mkMailRenderContext` and supplies `appName`, `appBaseUrl`, `defaultFromAddress`, `defaultFromName`, and `buildAbsoluteUrl`. Templates never hard-code `localhost` or raw origins; every URL resolves against `APP_BASE_URL` through a typed route ADT backed by Servant `webLinks`.
@@ -27,11 +53,11 @@ The reference starter ships five pure mail modules under `starter/app/Mail/` and
 | `Mail.ResetPassword` (`ResetPasswordMail`) | `reset-password.hamlet`, `reset-password.txt` | Single-use password reset link with security notice (`auth.reset-password:<requestId>`) |
 | `Mail.PostPublished` (`PostPublishedMail`) | `post-published.hamlet`, `post-published.txt` | Team publishing notification with optional subtitle and edit link |
 
-Modules under `starter/app/Mail/` stay strictly pure: they do not import `Models.*`, `Database.Persist`, `Database.Esqueleto`, `Laravel.Data.Tx`, or `Yesod`. Every `#{...}` interpolation in Hamlet templates auto-escapes HTML (`<script>`, quotes, and attribute breakouts), and query parameters passed through `mailUrlRenderer` are RFC 3986 percent-encoded and attribute-escaped in `href` attributes while plain-text bodies remain readable.
+Modules under `starter/app/Mail/` stay strictly pure: they do not import `Models.*`, `Database.Persist`, `Database.Esqueleto`, `Haskavel.Data.Tx`, or `Yesod`. Every `#{...}` interpolation in Hamlet templates auto-escapes HTML (`<script>`, quotes, and attribute breakouts), and query parameters passed through `mailUrlRenderer` are RFC 3986 percent-encoded and attribute-escaped in `href` attributes while plain-text bodies remain readable.
 
 ## Header-injection rejection and address validation
 
-`Laravel.Mail` fails closed at both construction and dispatch boundaries instead of silently stripping control characters:
+`Haskavel.Mail` fails closed at both construction and dispatch boundaries instead of silently stripping control characters:
 
 - **`mkMailAddress :: Text -> Either MailError MailAddress`**: Rejects `\r`, `\n`, `\0`, and ASCII control characters with `HeaderInjectionDetected`, then checks non-blank `local@domain.tld` structure (local part `1..64` chars, total length `<= 254`, no whitespace or angle brackets).
 - **`validateMailHeader :: Text -> Text -> Either MailError Text`**: Rejects CR/LF, NUL, and control characters in `From`, `To`, `Subject`, `FromName`, and `Idempotency-Key`.
@@ -64,11 +90,11 @@ As defense in depth, `devMailPreviewApp` itself unconditionally returns `404 Not
 `TxM` intentionally does not implement `MonadIO`, so calling `env.mailer.sendMail` inside a database transaction fails compilation. Choose between two sanctioned handoff patterns depending on crash durability needs:
 
 1. **Durable queue handoff (`enqueueMailTx` / `enqueueMailableTx`)**: Inserts a validated `mail.send` (`payload_version = 1`) envelope into the existing `job_queue` table (`queue_name = 'mail'`) on the active `TxM` connection (supporting both PostgreSQL 16 and SQLite 3). If the transaction returns `Left` or throws, both the domain write and the queued email roll back atomically. Repeat enqueues with the same `idempotency_key` deduplicate cleanly via `idx_job_queue_idempotency_key` and return the existing `JobId`. `relayQueuedMailOnce` claims one queued row in a short transaction, decodes and delivers via `env.mailer.sendMail` strictly outside `TxM`, and records `completed` or `retry` with `last_error` in a short completion transaction.
-2. **Post-commit immediate dispatch (`sendMailAfterCommit` / `runTxWithPostCommitMail`)**: Runs the `TxM` action via `Laravel.Data.transaction`, returns `Left` or rethrows with zero emails sent on rollback, and validates and dispatches the returned messages via `env.mailer` strictly after the transaction commits and returns its pool connection.
+2. **Post-commit immediate dispatch (`sendMailAfterCommit` / `runTxWithPostCommitMail`)**: Runs the `TxM` action via `Haskavel.Data.transaction`, returns `Left` or rethrows with zero emails sent on rollback, and validates and dispatches the returned messages via `env.mailer` strictly after the transaction commits and returns its pool connection.
 
-## Testing with `Laravel.Test.Mail`
+## Testing with `Haskavel.Test.Mail`
 
-`Laravel.Test` re-exports `Laravel.Test.Mail`, which wraps `CapturingMailer` in scoped, in-memory assertions without touching `storage/mail-capture/`:
+`Haskavel.Test` re-exports `Haskavel.Test.Mail`, which wraps `CapturingMailer` in scoped, in-memory assertions without touching `storage/mail-capture/`:
 
 - `withScopedMailFake`: Clears captured messages before entering and after exiting the scoped test block.
 - `assertNoMailSent` and `assertMailCount`: Verify total message counts with clear recipient/subject diagnostics.

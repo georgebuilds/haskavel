@@ -1,19 +1,19 @@
 ---
-description: Accumulate field errors with Laravel.Validation, construct opaque PostTitle and PostSlug smart types, map unique constraints with tryConstraint, send 3-state Patch updates across Haskell, TypeScript, Vue 3, and SQL, and handle optimistic version conflicts.
+description: Accumulate field errors with Haskavel.Validation, construct opaque PostTitle and PostSlug smart types, map unique constraints with tryConstraint, send 3-state Patch updates across Haskell, TypeScript, Vue 3, and SQL, and handle optimistic version conflicts.
 ---
 
 # Chapter 3: Validation, smart types, and Patch
 
 ## Goal and prerequisites
 
-In this chapter you will apply migration `0006` (adding `slug` and optimistic concurrency `version` to `post_record`), validate request DTOs in one applicative pass with `Laravel.Validation`, construct opaque domain smart types (`PostTitle`, `PostSlug`, `EmailAddress`), map database unique violations via `tryConstraint`, trace 3-state `Patch` (`Keep | Clear | Set`) from Vue 3 and Hamlet forms down to SQL `UPDATE`, and verify stale `version` HTTP `409` handling.
+In this chapter you will apply migration `0006` (adding `slug` and optimistic concurrency `version` to `post_record`), validate request DTOs in one applicative pass with `Haskavel.Validation`, construct opaque domain smart types (`PostTitle`, `PostSlug`, `EmailAddress`), map database unique violations via `tryConstraint`, trace 3-state `Patch` (`Keep | Clear | Set`) from Vue 3 and Hamlet forms down to SQL `UPDATE`, and verify stale `version` HTTP `409` handling.
 
 Complete [Chapter 2: Accounts and session auth](/tutorial/02-accounts-and-auth) before continuing.
 
 ## Files touched
 
 - `starter/database/migrations/0006_add_post_slug_and_version.sql` (and `starter/database/migrations/sqlite/0006_add_post_slug_and_version.sql`)
-- `packages/laravel-hs-core/src/Laravel/Validation.hs` (`Laravel.Validation`)
+- `packages/haskavel-core/src/Haskavel/Validation.hs` (`Haskavel.Validation`)
 - `starter/app/Domain/Posts.hs` (`PostTitle`, `PostSlug`, `PostSubtitle`, `WordBudget`, `ExpectedVersion`, `postSlugUniqueRules`)
 - `starter/app/Domain/Accounts.hs` (`EmailAddress`, `accountEmailUniqueRules`)
 - `starter/app/Http/Requests/StorePost.hs` (`UpdatePostInput`, `validateUpdatePost`, `decodeHtmlPatchText`, `decodeHtmlPatchDay`)
@@ -32,9 +32,9 @@ Migration `0006_add_post_slug_and_version.sql` (and its SQLite companion) adds:
 
 Verify `migrate:status --json` shows `0006` applied and `migrate:check-drift --json` exits `0`.
 
-### 2. Accumulate every field error with `Laravel.Validation`
+### 2. Accumulate every field error with `Haskavel.Validation`
 
-`Validation e a` in `Laravel.Validation` intentionally omits a `Monad` instance so validators composed with `<$>` and `<*>` cannot short-circuit on the first error. Look at `validateUpdatePost` in `starter/app/Http/Requests/StorePost.hs`:
+`Validation e a` in `Haskavel.Validation` intentionally omits a `Monad` instance so validators composed with `<$>` and `<*>` cannot short-circuit on the first error. Look at `validateUpdatePost` in `starter/app/Http/Requests/StorePost.hs`:
 
 ```haskell
 validateUpdatePost :: UpdatePostInput -> Validation FieldErrors ValidatedPostPatch
@@ -104,7 +104,7 @@ Verify every validation, `Patch`, and optimistic concurrency rule:
    - Re-submit the same `expectedVersion` after a successful update and confirm HTTP `409 Conflict` with `"code": "stale_version"`.
 3. **Generated TypeScript contracts and Vue templates stay in sync**:
    ```sh
-   cabal run -v0 exe:laravel-hs -- contract:generate --check --json
+   cabal run -v0 exe:haskavel -- contract:generate --check --json
    npm --prefix starter run typecheck
    cabal test application-test --test-show-details=direct --test-option='--skip=Postgres' --test-option='--match=Validation'
    ```

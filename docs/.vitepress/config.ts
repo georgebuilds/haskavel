@@ -1,11 +1,14 @@
 import { defineConfig, type DefaultTheme } from 'vitepress'
 import { generateLlmsFiles } from '../scripts/generate-llms.mjs'
 
-const base = '/laravel-haskell/'
+const docsVersion = process.env.DOCS_VERSION ?? 'latest'
+const isSnapshot = docsVersion !== 'latest'
+const base = process.env.DOCS_BASE ?? '/haskavel/'
+const outDir = process.env.DOCS_OUT_DIR ?? '.vitepress/dist'
+const docsOrigin = process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io'
 // Set DOCS_ORIGIN to change the origin used by canonical metadata and sitemap.xml.
-// Stage 4 Square 4.2 extension points: unified Haddock API reference (/api/) and
-// minor-version documentation snapshots (/v0.x/) will be assembled alongside this build.
-const siteUrl = new URL(base, process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io')
+const siteUrl = new URL(base, docsOrigin)
+const canonicalSiteUrl = new URL('/haskavel/', docsOrigin)
 
 const quickstart: DefaultTheme.SidebarItem = {
   text: 'Quickstart',
@@ -44,7 +47,7 @@ const concepts: DefaultTheme.SidebarItem = {
     { text: 'Deep dive: AppM, WebM, and TxM', link: '/concepts/appm-webm-txm' },
     { text: 'Deep dive: Type-safe contracts', link: '/concepts/type-safe-contracts' },
     { text: 'Reloads and module boundaries', link: '/concepts/reload-and-module-boundaries' },
-    { text: 'Laravel to Haskell field guide', link: '/concepts/laravel-to-haskell' },
+    { text: 'Laravel to Haskavel field guide', link: '/concepts/laravel-to-haskell' },
   ],
 }
 
@@ -63,8 +66,16 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Policies and security', link: '/guide/policies-and-security' },
     { text: 'Uploads and local storage', link: '/guide/uploads-and-storage' },
     { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
+    { text: 'Queues and background jobs', link: '/guide/queues-and-jobs' },
+    { text: 'Scheduling, cache, and rate limits', link: '/guide/scheduling-cache-and-rate-limits' },
+    { text: 'Production drivers (S3 & SMTP)', link: '/guide/production-drivers' },
+    { text: 'Observability and health probes', link: '/guide/observability-and-health' },
+    { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
+    { text: 'Operator diagnostics', link: '/guide/operator-diagnostics' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
+    { text: 'Upgrading and dependency pins', link: '/guide/upgrading' },
+    { text: 'Public distribution and packaging', link: '/guide/public-distribution' },
     { text: 'Stage 0 spike walkthrough', link: '/guide/stage-0-walkthrough' },
   ],
 }
@@ -84,14 +95,17 @@ const reference: DefaultTheme.SidebarItem = {
   text: 'Reference & Glossary',
   collapsed: false,
   items: [
-    { text: 'Laravel-to-Haskell glossary', link: '/reference/laravel-to-haskell' },
+    { text: 'Laravel to Haskavel glossary', link: '/reference/laravel-to-haskell' },
     { text: 'A-to-Z framework glossary', link: '/reference/glossary' },
     { text: 'Package map', link: '/reference/packages' },
+    { text: 'Inertia v3 feature matrix', link: '/reference/inertia-matrix' },
+    { text: 'Compatibility and PVP policy', link: '/reference/compatibility' },
     { text: 'Environment variables', link: '/reference/configuration' },
-    { text: 'laravel-hs CLI', link: '/reference/cli' },
+    { text: 'haskavel CLI', link: '/reference/cli' },
     { text: 'Errors and status codes', link: '/reference/error-handling' },
     { text: 'Stage 0 benchmarks', link: '/reference/stage-0-benchmarks' },
     { text: 'Troubleshooting', link: '/reference/troubleshooting' },
+    { text: 'Beta readiness (v0.1)', link: '/reference/beta-readiness' },
     { text: 'Roadmap and status', link: '/reference/roadmap' },
   ],
 }
@@ -106,21 +120,44 @@ const mainSidebar: DefaultTheme.SidebarItem[] = [
 ]
 
 export default defineConfig({
-  title: 'Laravel Haskell',
+  title: 'Haskavel',
   description:
-    'Laravel-inspired full-stack web development in Haskell: typed routes, Inertia v3 + Vue 3 contracts, single-connection transactions, SQL-first migrations, and zero-Docker SQLite dev with PostgreSQL 16 production parity.',
+    'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 contracts, single-connection transactions, SQL-first migrations, durable queues, scheduling, cache, shared rate limiting, observability and health probes, opt-in S3/SMTP drivers, and containerized deployment.',
   lang: 'en-US',
   base,
-  ignoreDeadLinks: false,
+  outDir,
+  ignoreDeadLinks: [/^\/haskavel\/api\//, /^\/haskavel\/v0\.1\//],
   markdown: { theme: { light: 'github-light-high-contrast', dark: 'github-dark' } },
-  sitemap: { hostname: siteUrl.href },
+  ...(isSnapshot ? {} : { sitemap: { hostname: siteUrl.href } }),
   buildEnd(siteConfig) {
-    generateLlmsFiles({ outDir: siteConfig.outDir, siteUrl })
+    if (!isSnapshot) {
+      generateLlmsFiles({ outDir: siteConfig.outDir, siteUrl })
+    }
   },
   head: [
-    ['meta', { property: 'og:site_name', content: 'Laravel Haskell' }],
+    ['meta', { property: 'og:site_name', content: 'Haskavel' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { name: 'twitter:card', content: 'summary' }],
+    [
+      'script',
+      { type: 'application/ld+json' },
+      JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareSourceCode',
+        name: 'Haskavel',
+        description:
+          'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell with typed Servant routes, Inertia v3 + Vue 3 and Hamlet/HTMX frontends, single-connection SQL transactions, durable PostgreSQL 16 queues, scheduling, typed cache, shared rate limiting, observability and health probes, opt-in S3 and SMTP drivers, and non-root containerized deployment.',
+        url: siteUrl.href,
+        codeRepository: 'https://github.com/georgebuilds/haskavel',
+        programmingLanguage: ['Haskell', 'TypeScript', 'SQL'],
+        license: 'https://opensource.org/licenses/MIT',
+        author: {
+          '@type': 'Person',
+          name: 'georgebuilds',
+          url: 'https://georgebuilds.github.io/',
+        },
+      }),
+    ],
     [
       'script',
       {},
@@ -145,14 +182,21 @@ export default defineConfig({
     }
 
     const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')
-    const url = new URL(path, siteUrl).href
+    const canonicalUrl = new URL(path, isSnapshot ? canonicalSiteUrl : siteUrl).href
+    const headTags: [string, Record<string, string>][] = []
 
-    return [
-      ['link', { rel: 'canonical', href: url }],
-      ['meta', { property: 'og:url', content: url }],
+    if (isSnapshot) {
+      headTags.push(['meta', { name: 'robots', content: 'noindex' }])
+    }
+
+    headTags.push(
+      ['link', { rel: 'canonical', href: canonicalUrl }],
+      ['meta', { property: 'og:url', content: canonicalUrl }],
       ['meta', { property: 'og:title', content: title }],
       ['meta', { property: 'og:description', content: description }],
-    ]
+    )
+
+    return headTags
   },
   themeConfig: {
     nav: [
@@ -165,9 +209,22 @@ export default defineConfig({
         items: [
           { text: 'Cookbook', link: '/cookbook/typed-endpoint' },
           { text: 'Package map', link: '/reference/packages' },
+          { text: 'Inertia v3 feature matrix', link: '/reference/inertia-matrix' },
+          { text: 'Public distribution', link: '/guide/public-distribution' },
+          { text: 'Compatibility and PVP', link: '/reference/compatibility' },
           { text: 'Environment variables', link: '/reference/configuration' },
-          { text: 'laravel-hs CLI', link: '/reference/cli' },
+          { text: 'haskavel CLI', link: '/reference/cli' },
+          { text: 'Operator diagnostics', link: '/guide/operator-diagnostics' },
+          { text: 'Beta readiness (v0.1)', link: '/reference/beta-readiness' },
           { text: 'Roadmap and status', link: '/reference/roadmap' },
+        ],
+      },
+      {
+        text: 'Siblings',
+        items: [
+          { text: 'Haskavel (Haskell)', link: '/' },
+          { text: 'Camavel (OCaml, in development)', link: 'https://georgebuilds.github.io/' },
+          { text: 'More projects', link: 'https://georgebuilds.github.io/' },
         ],
       },
     ],
@@ -182,11 +239,12 @@ export default defineConfig({
     docFooter: { prev: 'Previous page', next: 'Next page' },
     search: { provider: 'local' },
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/georgebuilds/laravel-haskell' },
+      { icon: 'github', link: 'https://github.com/georgebuilds/haskavel' },
     ],
     footer: {
-      message: 'Released under the MIT License. An independent project inspired by Laravel.',
-      copyright: 'Pre-1.0 Stage 2 Alpha · API reference (/api/) and versioned snapshots (/v0.1/) arrive in Stage 4.',
+      message:
+        'Released under the MIT License. Laravel is a registered trademark of Laravel Holdings Inc. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.',
+      copyright: 'Public Beta v0.1 · Independent Haskell web framework by georgebuilds.',
     },
   },
 })

@@ -8,7 +8,7 @@ $doctype 5
   <body .lh-shell>
     <header .lh-topbar>
       <div .lh-topbar-inner>
-        <a .lh-brand href=@{RouteHtmlPostsIndex}>Laravel Haskell Editorial
+        <a .lh-brand href=@{RouteHtmlPostsIndex}>Haskavel Editorial
         <nav .lh-nav aria-label="Primary">
           <a .lh-nav-link href=@{RouteHtmlPostsIndex}>HTML Posts
           <a .lh-nav-link href=@{RouteHtmlPostCreate}>New post

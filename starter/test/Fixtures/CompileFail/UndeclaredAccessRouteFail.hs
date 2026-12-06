@@ -8,7 +8,7 @@ module UndeclaredAccessRouteFail where
 
 import Data.Proxy (Proxy (..))
 import GHC.Generics (Generic)
-import Laravel.Auth.Policy (assertApiAccessDeclared)
+import Haskavel.Auth.Policy (assertApiAccessDeclared)
 import Servant.API (DeleteNoContent, NamedRoutes, (:-), (:>))
 
 data UnsafeRoutes mode = UnsafeRoutes

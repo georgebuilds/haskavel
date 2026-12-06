@@ -28,16 +28,15 @@ import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
 import Database.Persist (Entity (..), insert, selectList)
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Domain.Posts (PostId (..), UserId (..))
-import Http.Requests.Attachment (AttachmentId (..))
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Config (ConfigSource (..), ConfigSourceKind (SourceProcessEnv))
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (runSql, transaction)
-import Laravel.Inertia (hXInertia)
-import Laravel.Services (StorageError (..))
-import Laravel.Storage.Upload (defaultAttachmentUploadPolicy)
-import Laravel.Test (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Config (ConfigSource (..), ConfigSourceKind (SourceProcessEnv))
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (runSql, transaction)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Services (StorageError (..))
+import Haskavel.Storage.Upload (defaultAttachmentUploadPolicy)
+import Haskavel.Test (
   TestDbEnv (..),
   TestHandles (..),
   actingAsPrincipal,
@@ -54,8 +53,9 @@ import Laravel.Test (
   withIsolatedTestDb,
   withSqliteTestDb,
  )
-import Laravel.Views (hHxRequest)
-import Laravel.Web.Security (defaultSecretAuditConfig)
+import Haskavel.Views (hHxRequest)
+import Haskavel.Web.Security (defaultSecretAuditConfig)
+import Http.Requests.Attachment (AttachmentId (..))
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Models.Attachments (
   PostAttachmentRecord (..),
@@ -876,7 +876,7 @@ spec = do
                   , ("SESSION_SECRET", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
                   , ("S3_ENDPOINT", "http://127.0.0.1:9000")
                   , ("S3_REGION", "us-east-1")
-                  , ("S3_BUCKET", "laravel-hs-test")
+                  , ("S3_BUCKET", "haskavel-test")
                   , ("S3_ACCESS_KEY_ID", "test-access-key")
                   , ("S3_SECRET_ACCESS_KEY", "test-secret-key")
                   ]

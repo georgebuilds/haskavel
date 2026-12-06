@@ -11,19 +11,21 @@ import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Domain.Posts (PostId)
 import GHC.Generics (Generic)
-import Http.Requests.Auth (CurrentUserDto, LoginInput)
-import Http.Requests.StorePost (PostDto, UpdatePostInput)
-import Laravel.Auth.Policy (
+import Haskavel.Auth.Policy (
   Access,
   RouteAccessLevel (..),
   assertApiAccessDeclared,
  )
-import Laravel.Contract (ViaContract)
-import Laravel.Routing (RouteMeta (..), renderRelativeLink, routeInventory)
+import Haskavel.Contract (ViaContract)
+import Haskavel.Routing (RouteMeta (..), renderRelativeLink, routeInventory)
+import Http.Requests.Auth (CurrentUserDto, LoginInput)
+import Http.Requests.StorePost (PostDto, UpdatePostInput)
 import Servant.API (
   Capture,
   DeleteNoContent,
   Get,
+  Header,
+  Headers,
   JSON,
   NamedRoutes,
   Patch,
@@ -47,7 +49,14 @@ data AuthApiRoutes mode = AuthApiRoutes
         :- Access 'PublicAccess
           :> "login"
           :> ReqBody '[JSON] (ViaContract LoginInput)
-          :> Post '[JSON] (ViaContract CurrentUserDto)
+          :> Post
+               '[JSON]
+               ( Headers
+                   '[ Header "Set-Cookie" Text
+                    , Header "Set-Cookie" Text
+                    ]
+                   (ViaContract CurrentUserDto)
+               )
   }
   deriving stock (Generic)
 

@@ -11,14 +11,13 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Database.Persist (get, insert)
 import Database.Persist.Sql (fromSqlKey)
-import Http.Controllers.Posts (defaultStarterViewRuntime)
-import Laravel.Auth.Password (PasswordHasher (..))
-import Laravel.Config (CoreConfig (..), ServerConfig (..))
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (runSql, transaction_)
-import Laravel.Inertia (hXInertia)
-import Laravel.Services (Clock (..), LogEntry (..), LogLevel (..))
-import Laravel.Test (
+import Haskavel.Auth.Password (PasswordHasher (..))
+import Haskavel.Config (CoreConfig (..), RateLimitConfig (..), ServerConfig (..))
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (runSql, transaction_)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Services (Clock (..), LogEntry (..), LogLevel (..))
+import Haskavel.Test (
   TestDbEnv (..),
   TestHandles (..),
   actingAsPrincipal,
@@ -36,7 +35,8 @@ import Laravel.Test (
   withMultipartContentType,
   withRemoteHost,
  )
-import Laravel.Web.Security (SecretAuditConfig (..), defaultSecretAuditConfig)
+import Haskavel.Web.Security (SecretAuditConfig (..), defaultSecretAuditConfig)
+import Http.Controllers.Posts (defaultStarterViewRuntime)
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Models.Publishing (PostRecord (..))
 import Network.HTTP.Types (
@@ -248,7 +248,7 @@ spec = do
               pure
                 ( KM.singleton
                     "debugDbUrl"
-                    (String "postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test")
+                    (String "postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test")
                 )
         leakyApp <-
           buildWaiApplicationWithSharedProps
@@ -344,3 +344,19 @@ spec = do
             auditWithHash =
               baseAudit {canarySecretValues = baseAudit.canarySecretValues <> ["$argon2id$v=19$"]}
         assertNoSecretInResponse auditWithHash rLive
+
+        -- L-01: 429 rate-limited response carries core security headers
+        let tightEnv =
+              authedEnv
+                { config =
+                    authedEnv.config
+                      { rateLimit = authedEnv.config.rateLimit {webMaxRequests = 1}
+                      }
+                }
+        tightApp <- mkStarterWaiApp tightEnv
+        _ <- sendReq tightApp methodGet "/posts" [(hCookie, authCookie)] ""
+        r429 <- sendReq tightApp methodGet "/posts" [(hCookie, authCookie)] ""
+        statusCode (simpleStatus r429) `shouldBe` 429
+        lookup "X-Content-Type-Options" (simpleHeaders r429) `shouldBe` Just "nosniff"
+        lookup "X-Frame-Options" (simpleHeaders r429) `shouldBe` Just "DENY"
+        lookup "Referrer-Policy" (simpleHeaders r429) `shouldBe` Just "strict-origin-when-cross-origin"

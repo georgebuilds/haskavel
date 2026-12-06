@@ -11,13 +11,12 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Vector qualified as V
 import Database.Persist (insert)
-import Http.Controllers.Posts (defaultStarterViewRuntime)
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (runSql, transaction_)
-import Laravel.Inertia (hXInertia)
-import Laravel.Services (Clock (..))
-import Laravel.Test (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (runSql, transaction_)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Services (Clock (..))
+import Haskavel.Test (
   InertiaPageSnapshot (..),
   TestDbEnv (..),
   actingAsPrincipal,
@@ -36,6 +35,7 @@ import Laravel.Test (
   withInertiaHeaders,
   withIsolatedTestDb,
  )
+import Http.Controllers.Posts (defaultStarterViewRuntime)
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Network.HTTP.Types (
   Header,

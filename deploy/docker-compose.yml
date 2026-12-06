@@ -1,0 +1,137 @@
+x-app-common: &app-common
+  image: "${HASKAVEL_IMAGE:-haskavel:default}"
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+    args:
+      ENABLE_DRIVERS: "${ENABLE_DRIVERS:-false}"
+  environment: &app-env
+    APP_ENV: "${APP_ENV:-production}"
+    APP_NAME: "${APP_NAME:-Haskavel}"
+    APP_BASE_URL: "${APP_BASE_URL:-https://app.example.com}"
+    APP_ALLOW_INSECURE_BASE_URL: "${APP_ALLOW_INSECURE_BASE_URL:-false}"
+    HTTP_HOST: "0.0.0.0"
+    PORT: "3000"
+    SHUTDOWN_TIMEOUT_SECONDS: "${SHUTDOWN_TIMEOUT_SECONDS:-15}"
+    SHUTDOWN_READINESS_GRACE_MS: "${SHUTDOWN_READINESS_GRACE_MS:-1500}"
+    DATABASE_URL: "${DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-haskavel_prod}}"
+    DB_POOL_MAX_CONNECTIONS: "${DB_POOL_MAX_CONNECTIONS:-4}"
+    SESSION_DRIVER: "postgres"
+    SESSION_SECRET: "${SESSION_SECRET:?Set SESSION_SECRET to a 64-hex CSPRNG value}"
+    CACHE_DRIVER: "${CACHE_DRIVER:-postgres}"
+    RATE_LIMIT_DRIVER: "${RATE_LIMIT_DRIVER:-postgres}"
+    RATE_LIMIT_API_MAX_REQUESTS: "${RATE_LIMIT_API_MAX_REQUESTS:-60}"
+    RATE_LIMIT_API_WINDOW_SECONDS: "${RATE_LIMIT_API_WINDOW_SECONDS:-60}"
+    RATE_LIMIT_WEB_MAX_REQUESTS: "${RATE_LIMIT_WEB_MAX_REQUESTS:-120}"
+    RATE_LIMIT_WEB_WINDOW_SECONDS: "${RATE_LIMIT_WEB_WINDOW_SECONDS:-60}"
+    STORAGE_DRIVER: "${STORAGE_DRIVER:-local}"
+    STORAGE_LOCAL_ROOT: "/app/storage/app"
+    MAIL_DRIVER: "${MAIL_DRIVER:-log}"
+    MAIL_FROM_ADDRESS: "${MAIL_FROM_ADDRESS:-noreply@haskavel.local}"
+    MAIL_FROM_NAME: "${MAIL_FROM_NAME:-Haskavel}"
+    OBS_SERVICE_NAME: "${OBS_SERVICE_NAME:-haskavel}"
+    OBS_REQUEST_LOGS: "${OBS_REQUEST_LOGS:-true}"
+    OBS_TRACING_ENABLED: "${OBS_TRACING_ENABLED:-true}"
+    OBS_READINESS_TIMEOUT_MS: "${OBS_READINESS_TIMEOUT_MS:-1500}"
+    OBS_EXPOSE_DEBUG_ERRORS: "false"
+    LOG_LEVEL: "${LOG_LEVEL:-info}"
+    GHCRTS: "${GHCRTS:--N -T -Iw60 -A32m}"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      POSTGRES_DB: "${POSTGRES_DB:-haskavel_prod}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-haskavel_prod}"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  migrate:
+    <<: *app-common
+    command: ["migrate"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *app-common
+    command: ["web"]
+    restart: unless-stopped
+    stop_grace_period: 25s
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - app_storage:/app/storage/app
+
+  worker:
+    <<: *app-common
+    command: ["worker", "--queue", "default,mail", "--concurrency", "4"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      disable: true
+    environment:
+      <<: *app-env
+      QUEUE_WORKERS_ENABLED: "true"
+      QUEUE_DRAIN_TIMEOUT_SECONDS: "${QUEUE_DRAIN_TIMEOUT_SECONDS:-25}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - app_storage:/app/storage/app
+
+  scheduler:
+    <<: *app-common
+    command: ["scheduler", "--tick-seconds", "15"]
+    restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck:
+      disable: true
+    environment:
+      <<: *app-env
+      SCHEDULER_DISTRIBUTED_LOCKS: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  minio:
+    image: "${MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589}"
+    profiles: ["drivers"]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "${S3_ACCESS_KEY_ID:-minioadmin}"
+      MINIO_ROOT_PASSWORD: "${S3_SECRET_ACCESS_KEY:-minioadmin}"
+    volumes:
+      - minio_data:/data
+
+  mailpit:
+    image: axllent/mailpit:v1.24.1
+    profiles: ["drivers"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres_data:
+  app_storage:
+  minio_data:

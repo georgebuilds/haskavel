@@ -9,9 +9,9 @@ module StaleHaskellLink (staleEditUrl) where
 import Data.Text (Text)
 import Domain.Posts (PostId (..), TeamSlug)
 import GHC.Generics (Generic)
+import Haskavel.Inertia (InertiaGet)
+import Haskavel.Routing (renderRelativeLink)
 import Http.Requests.StorePost (PostEditProps)
-import Laravel.Inertia (InertiaGet)
-import Laravel.Routing (renderRelativeLink)
 import Servant.API (Capture, NamedRoutes, (:-), (:>))
 import Servant.Links (AsLink, allFieldLinks')
 

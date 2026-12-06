@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -13,63 +17,31 @@ jobs:
   build-and-test:
     name: Build, test, and audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-24.04]
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install pkgconf libpq zlib openssl@3
-          echo "$(brew --prefix libpq)/bin" >> "$GITHUB_PATH"
-          echo "PKG_CONFIG_PATH=$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix zlib)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
-
-      - name: Install native C dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
-
-      - name: Setup GHC and Cabal via GHCup
-        uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ${{ matrix.os }}
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
-
-      - name: Cache Cabal store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle/cache
-          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
-          restore-keys: |
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
-
-      - name: Check all six Cabal package descriptions
-        run: |
-          for pkg in \
-            packages/laravel-hs-core \
-            packages/laravel-hs-inertia \
-            packages/laravel-hs-test \
-            packages/laravel-hs-cli \
-            packages/laravel-hs-driver-s3 \
-            starter; do
-            (cd "$pkg" && cabal check)
-          done
-
-      - name: Update Hackage index and build default packages with -Werror
-        run: |
-          cabal update
-          cabal build all --ghc-options="-Werror"
+          store-cache-profile: default
+          store-cache-mode: read-write
+          save-toolchain-caches: "true"
+          restore-dist-cache: "true"
+          save-dist-cache: "true"
 
       - name: Setup Node 22 and install starter frontend dependencies for compile-fail checks
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -78,8 +50,47 @@ jobs:
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
 
+      - name: Check all seven Cabal package descriptions
+        run: |
+          for pkg in \
+            packages/haskavel-core \
+            packages/haskavel-inertia \
+            packages/haskavel-test \
+            packages/haskavel-cli \
+            packages/haskavel-driver-s3 \
+            packages/haskavel-driver-smtp \
+            starter; do
+            (cd "$pkg" && cabal check)
+          done
+
+      - name: Build default packages with -Werror
+        run: cabal build all
+
       - name: Run default non-Postgres test suites
+        if: matrix.os != 'ubuntu-24.04'
         run: cabal test all --test-show-details=direct --test-option='--skip=Postgres'
+
+      - name: Run default non-Postgres test suites with HPC coverage
+        if: matrix.os == 'ubuntu-24.04'
+        run: cabal test all --enable-coverage --builddir=dist-newstyle-coverage --test-show-details=direct --test-option='--skip=Postgres'
+
+      - name: Convert HPC coverage to LCOV
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          python3 scripts/hpc-to-lcov.py --selftest
+          python3 scripts/hpc-to-lcov.py \
+            --builddir dist-newstyle-coverage \
+            --output coverage.lcov
+
+      - name: Upload Haskell coverage to Codecov
+        if: matrix.os == 'ubuntu-24.04'
+        uses: codecov/codecov-action@v6
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.lcov
+          disable_search: true
+          flags: backend
+          fail_ci_if_error: false
 
       - name: Audit default plan.json for cloud SDK isolation and MIT compatibility
         run: |
@@ -90,33 +101,28 @@ jobs:
   drivers-check:
     name: Optional drivers overlay (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
-
-      - name: Setup GHC and Cabal via GHCup
-        uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
-
-      - name: Cache Cabal store (drivers)
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.setup-haskell.outputs.cabal-store }}
-          key: cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze') }}
-          restore-keys: |
-            cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
+          project-local-file: cabal.project.drivers.local
+          store-cache-profile: drivers
+          store-cache-mode: read-write
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "true"
 
       - name: Setup Node 22 for starter compile-fail checks
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -127,9 +133,8 @@ jobs:
 
       - name: Build and test optional drivers graph
         run: |
-          cabal update
-          cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --ghc-options="-Werror"
-          cabal test laravel-hs-driver-s3-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
+          cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
+          cabal test haskavel-driver-s3-test haskavel-driver-smtp-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
       - name: Audit drivers plan.json and freeze-file version parity
         run: |
@@ -141,16 +146,57 @@ jobs:
           python3 scripts/audit-plan.py \
             --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 
+      - name: Run live MinIO and Mailpit driver integration tests on main or manual dispatch
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          MINIO_IMG="cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589"
+          MAILPIT_IMG="axllent/mailpit:v1.24.1"
+          cleanup() {
+            docker rm -f ci-drivers-minio ci-drivers-mailpit >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name ci-drivers-minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin \
+            -e MINIO_ROOT_PASSWORD=minioadmin \
+            "$MINIO_IMG" server /data
+
+          docker run -d --name ci-drivers-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 \
+            "$MAILPIT_IMG"
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:8025/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          S3_TEST_ENDPOINT=http://127.0.0.1:9000 \
+          S3_TEST_REGION=us-east-1 \
+          S3_TEST_BUCKET=haskavel-ci \
+          S3_TEST_ACCESS_KEY=minioadmin \
+          S3_TEST_SECRET_KEY=minioadmin \
+          SMTP_TEST_HOST=127.0.0.1 \
+          SMTP_TEST_PORT=1025 \
+          MAILPIT_API_URL=http://127.0.0.1:8025 \
+            cabal test haskavel-driver-s3-test haskavel-driver-smtp-test \
+              --project-file=cabal.project.drivers \
+              --builddir=dist-newstyle-drivers \
+              --test-show-details=direct
+
   postgres-integration:
     name: PostgreSQL 16 data and migration safety (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: laravel_hs_test
+          POSTGRES_DB: haskavel_test
         ports:
           - 5432:5432
         options: >-
@@ -159,41 +205,29 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
-      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev postgresql-client
-
-      - name: Setup GHC and Cabal via GHCup
-        uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
-
-      - name: Cache Cabal store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle/cache
-          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
-          restore-keys: |
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
-
-      - name: Build workspace and starter CLI with -Werror
-        run: |
-          cabal update
-          cabal build all --ghc-options="-Werror"
+          extra-apt-packages: postgresql-client
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
 
       - name: Setup Node 22 for starter compile-fail checks
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -202,20 +236,22 @@ jobs:
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
 
+      - name: Build workspace and starter CLI with -Werror
+        run: cabal build all
+
       - name: Run full PostgreSQL data, migration (M-01..M-11), and schema-drift (D-01..D-05) suites
-        run: |
-          cabal test all --test-show-details=direct
+        run: cabal test all --test-show-details=direct
 
       - name: Verify live CLI migration, status JSON, draft non-execution, and drift gate on fresh DB
         working-directory: starter
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE laravel_hs_cli_probe"
-          export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_cli_probe"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE haskavel_cli_probe"
+          export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_cli_probe"
           CLI_BIN="$(cabal list-bin -v0 exe:starter-cli)"
           "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is True and d['writtenPath'] is None"
           test "$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")" = "0"
-          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==7"
-          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==7 and d['summary']['pendingCount']==0"
+          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==9"
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==9 and d['summary']['pendingCount']==0"
           "$CLI_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findings']==[]"
           "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is False"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE TABLE ci_drift_canary (id INT)"
@@ -231,41 +267,33 @@ jobs:
   frontend-check:
     name: Frontend Contracts, Vue Typecheck, and Vite Build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
-
-      - uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
 
-      - name: Cache Cabal store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle/cache
-          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
-          restore-keys: |
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: starter/package-lock.json
 
       - name: Verify generated TS contracts have zero drift
-        run: |
-          cabal update
-          cabal run -v0 exe:starter-cli -- contract:generate --check
+        run: cabal run -v0 exe:starter-cli -- contract:generate --check
 
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
@@ -283,13 +311,16 @@ jobs:
     name: Fourmolu formatting check
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Fourmolu 0.17.0.0
         run: |
-          sudo curl -fsSL -o /usr/local/bin/fourmolu \
+          set -euo pipefail
+          curl -fsSL -o /tmp/fourmolu \
             "https://github.com/fourmolu/fourmolu/releases/download/v0.17.0.0/fourmolu-0.17.0.0-linux-x86_64"
-          sudo chmod +x /usr/local/bin/fourmolu
+          echo "b414630970c3657aecfc5b4b03816a80794d0f900ffc6f835cbf8b265f584255  /tmp/fourmolu" | sha256sum -c -
+          sudo install -m 0755 /tmp/fourmolu /usr/local/bin/fourmolu
+          rm -f /tmp/fourmolu
           fourmolu --version
 
       - name: Verify Haskell source formatting
@@ -299,67 +330,80 @@ jobs:
   cli-and-skills-check:
     name: CLI, Scaffold, Generators, and Starter Skills
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install native C dependencies (Linux)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libpq-dev zlib1g-dev libssl-dev libgmp-dev libffi-dev libnuma-dev
-
-      - uses: haskell-actions/setup@v2
-        id: setup-haskell
+      - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
 
-      - name: Cache Cabal store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ steps.setup-haskell.outputs.cabal-store }}
-            dist-newstyle/cache
-          key: cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-${{ hashFiles('cabal.project', 'cabal.project.freeze') }}
-          restore-keys: |
-            cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-
-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
 
       - name: Install Fourmolu 0.17.0.0
         run: |
-          sudo curl -fsSL -o /usr/local/bin/fourmolu \
+          set -euo pipefail
+          curl -fsSL -o /tmp/fourmolu \
             "https://github.com/fourmolu/fourmolu/releases/download/v0.17.0.0/fourmolu-0.17.0.0-linux-x86_64"
-          sudo chmod +x /usr/local/bin/fourmolu
+          echo "b414630970c3657aecfc5b4b03816a80794d0f900ffc6f835cbf8b265f584255  /tmp/fourmolu" | sha256sum -c -
+          sudo install -m 0755 /tmp/fourmolu /usr/local/bin/fourmolu
+          rm -f /tmp/fourmolu
 
-      - name: Build CLI and run laravel-hs-cli-test
+      - name: Build CLI and run haskavel-cli-test
         run: |
-          cabal update
-          cabal build all --ghc-options="-Werror"
-          cabal test laravel-hs-cli-test --test-show-details=direct
+          cabal build exe:haskavel test:haskavel-cli-test exe:starter-cli
+          cabal test haskavel-cli-test --test-show-details=direct
 
       - name: Verify starter CLI JSON hygiene and skills
         run: |
-          CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+          CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
           "$CLI_BIN" list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['projectDetected']"
           "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and len(d['routes'])>0"
           "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['upToDate'] is True"
           "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findingCount']==0 and d['checkedSkills']==6"
 
-      - name: Smoke-test laravel-hs new (zero-Docker SQLite migrate/drift) + all four make:* generators + -Werror + fourmolu + vue-tsc
+      - name: Smoke-test haskavel new (zero-Docker SQLite migrate/drift) + all four make:* generators + -Werror + fourmolu + vue-tsc
         run: |
-          CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+          CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
           REPO_ROOT="$PWD"
           TMP_APP="$(mktemp -d)/smoke-blog"
           "$CLI_BIN" new "$TMP_APP" --framework-path "$REPO_ROOT" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['packageName']=='smoke-blog' and d['database']=='sqlite'"
           cd "$TMP_APP"
-          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['summary']['appliedCount']==0 and d['summary']['pendingCount']==5"
+          cat <<'EOF' > cabal.project.local
+          jobs: $ncpus
+          semaphore: True
+
+          package haskavel-core
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          package haskavel-inertia
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          package haskavel-test
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          package haskavel-cli
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          package smoke-blog
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
+          EOF
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['summary']['appliedCount']==0 and d['summary']['pendingCount']==9"
           test ! -f database/database.sqlite
-          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['appliedCount']==5"
+          "$CLI_BIN" migrate --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['databaseSchema']=='main' and d['appliedCount']==9"
           test -f database/database.sqlite
-          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==5 and d['summary']['pendingCount']==0"
+          "$CLI_BIN" migrate:status --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['summary']['appliedCount']==9 and d['summary']['pendingCount']==0"
           "$CLI_BIN" migrate:check-drift --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findingCount']==0"
           "$CLI_BIN" make:controller Comments --resource --html --json > /dev/null
           "$CLI_BIN" make:request StoreComment --json > /dev/null
@@ -378,11 +422,376 @@ jobs:
           txt = txt.replace("    Views.Posts\n", "    Http.Controllers.Comments\n    Http.Requests.StoreComment\n    Jobs.SendCommentDigest\n    Views.Posts\n", 1)
           p.write_text(txt)
           '
-          cabal build all --ghc-options="-Werror"
-          cabal test smoke-blog-test --test-show-details=direct
-          "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1"
-          "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['upToDate'] is True"
-          "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['findingCount']==0"
-          npm install --no-audit --no-fund
-          npm run typecheck
-          npm run build
+          FRONTEND_LOG="$(mktemp)"
+          (
+            set -euo pipefail
+            npm install --no-audit --no-fund --prefer-offline
+            npm run typecheck
+            npm run build
+          ) >"$FRONTEND_LOG" 2>&1 &
+          FRONTEND_PID=$!
+
+          CABAL_RC=0
+          (
+            set -euo pipefail
+            cabal build smoke-blog:libs smoke-blog:exes smoke-blog:tests
+            cabal test smoke-blog-test --test-show-details=direct
+            "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and any(r['uri']=='/readyz' for r in d['routes']) and all(r['access']!='undeclared' for r in d['routes'])"
+            "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['upToDate'] is True"
+            "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['findingCount']==0"
+          ) || CABAL_RC=$?
+
+          FRONTEND_RC=0
+          wait "$FRONTEND_PID" || FRONTEND_RC=$?
+          echo "::group::smoke-blog frontend (npm install, typecheck, vite build)"
+          cat "$FRONTEND_LOG"
+          echo "::endgroup::"
+          rm -f "$FRONTEND_LOG"
+
+          if [ "$CABAL_RC" -ne 0 ] || [ "$FRONTEND_RC" -ne 0 ]; then
+            echo "smoke-blog verification failed (cabal_rc=$CABAL_RC, frontend_rc=$FRONTEND_RC)" >&2
+            exit 1
+          fi
+
+  container-image-check:
+    name: Container image build and smoke check (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: haskavel_prod
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build default production container image (ENABLE_DRIVERS=false)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          load: true
+          tags: haskavel:default
+          build-args: |
+            ENABLE_DRIVERS=false
+            CABAL_JOBS=2
+          cache-from: type=gha,scope=haskavel-container-default
+          cache-to: type=gha,mode=max,scope=haskavel-container-default
+
+      - name: Verify non-root UID, shared-library closure, absent build tools, size budget, and fail-fast guards
+        run: |
+          set -euo pipefail
+          ID_OUT="$(docker run --rm --entrypoint id haskavel:default)"
+          echo "$ID_OUT" | grep -q "uid=10001(app) gid=10001(app)"
+
+          docker run --rm --entrypoint /bin/sh haskavel:default -c '
+            for bin in ghc cabal node npm gcc; do
+              if command -v "$bin" >/dev/null 2>&1; then
+                echo "Forbidden build tool found in runtime image: $bin" >&2
+                exit 1
+              fi
+            done
+            ! ldd /app/bin/application | grep -q "not found"
+            ! ldd /app/bin/starter-cli | grep -q "not found"
+            test -f /app/public/build/manifest.json
+          '
+
+          COMP_BYTES="$(docker save haskavel:default | gzip -c | wc -c | tr -d " ")"
+          UNCOMP_BYTES="$(docker image inspect -f "{{.Size}}" haskavel:default)"
+          echo "Compressed size bytes: ${COMP_BYTES}; Uncompressed size bytes: ${UNCOMP_BYTES}"
+          python3 -c "assert ${COMP_BYTES} < 180 * 1024 * 1024, 'Compressed image exceeds 180 MiB'; assert ${UNCOMP_BYTES} < 350 * 1024 * 1024, 'Uncompressed image exceeds 350 MiB'"
+
+          set +e
+          docker run --rm haskavel:default invalid-role >/dev/null 2>&1
+          RC_ROLE=$?
+          docker run --rm \
+            -e APP_ENV=production \
+            -e APP_BASE_URL=https://app.example.com \
+            -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/haskavel_prod \
+            -e SESSION_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
+            haskavel:default web >/dev/null 2>&1
+          RC_UNSAFE=$?
+          set -e
+          test "$RC_ROLE" -eq 2
+          test "$RC_UNSAFE" -eq 2
+
+      - name: Smoke-test migrate, drift check, /healthz, /readyz, Vite /build/ asset, and SIGTERM drain
+        run: |
+          set -euo pipefail
+          DB_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_prod"
+          SECRET="$(openssl rand -hex 32)"
+
+          docker run --rm --network host \
+            -e APP_ENV=production \
+            -e APP_BASE_URL=http://127.0.0.1:3000 \
+            -e APP_ALLOW_INSECURE_BASE_URL=true \
+            -e DATABASE_URL="$DB_URL" \
+            -e SESSION_SECRET="$SECRET" \
+            -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
+            haskavel:default migrate --json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['appliedCount']==9"
+
+          docker run --rm --network host \
+            -e APP_ENV=production \
+            -e APP_BASE_URL=http://127.0.0.1:3000 \
+            -e APP_ALLOW_INSECURE_BASE_URL=true \
+            -e DATABASE_URL="$DB_URL" \
+            -e SESSION_SECRET="$SECRET" \
+            -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
+            haskavel:default cli migrate:check-drift --json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findings']==[]"
+
+          docker run -d --name ci-web-smoke --network host \
+            -e APP_ENV=production \
+            -e APP_BASE_URL=http://127.0.0.1:3000 \
+            -e APP_ALLOW_INSECURE_BASE_URL=true \
+            -e DATABASE_URL="$DB_URL" \
+            -e SESSION_SECRET="$SECRET" \
+            -e MAIL_FROM_ADDRESS=noreply@haskavel.local \
+            -e SHUTDOWN_READINESS_GRACE_MS=1500 \
+            haskavel:default web
+
+          cleanup() { docker rm -f ci-web-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.25
+          done
+
+          curl -fsS http://127.0.0.1:3000/healthz | python3 -c "import json,sys; assert json.load(sys.stdin)['status']=='ok'"
+          curl -fsS http://127.0.0.1:3000/readyz | python3 -c "import json,sys; assert json.load(sys.stdin)['status']=='ready'"
+
+          ASSET_PATH="$(docker run --rm --entrypoint cat haskavel:default /app/public/build/manifest.json | python3 -c "import json,sys; print(json.load(sys.stdin)['resources/js/app.ts']['file'])")"
+          curl -fsS "http://127.0.0.1:3000/build/${ASSET_PATH}" >/dev/null
+
+          docker kill --signal=TERM ci-web-smoke >/dev/null
+          sleep 0.15
+          READY_CODE="$(curl -sS -o /tmp/readyz-drain.json -w '%{http_code}' http://127.0.0.1:3000/readyz)"
+          test "$READY_CODE" -eq 503
+          python3 -c "import json; assert json.load(open('/tmp/readyz-drain.json'))['status']=='draining'"
+          RC_WEB="$(docker wait ci-web-smoke)"
+          test "$RC_WEB" -eq 0
+
+  container-drivers-image-check:
+    name: Optional drivers container image check (ubuntu-24.04)
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: haskavel_prod
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build optional drivers container image (ENABLE_DRIVERS=true)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          load: true
+          tags: haskavel:drivers
+          build-args: |
+            ENABLE_DRIVERS=true
+            CABAL_JOBS=2
+          cache-from: |
+            type=gha,scope=haskavel-container-drivers
+            type=gha,scope=haskavel-container-default
+          cache-to: type=gha,mode=max,scope=haskavel-container-drivers
+
+      - name: Smoke-test drivers container image with Postgres, MinIO, and Mailpit
+        run: |
+          set -euo pipefail
+          MINIO_IMG="cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589"
+          MAILPIT_IMG="axllent/mailpit:v1.24.1"
+          DB_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_prod"
+          SECRET="$(openssl rand -hex 32)"
+
+          cleanup() {
+            docker rm -f ci-drv-minio ci-drv-mailpit >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name ci-drv-minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin \
+            -e MINIO_ROOT_PASSWORD=minioadmin \
+            "$MINIO_IMG" server /data
+
+          docker run -d --name ci-drv-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 \
+            "$MAILPIT_IMG"
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:8025/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          docker run --rm --network host \
+            -e APP_ENV=test \
+            -e DATABASE_URL="$DB_URL" \
+            -e SESSION_SECRET="$SECRET" \
+            -e STORAGE_DRIVER=s3 \
+            -e S3_ENDPOINT=http://127.0.0.1:9000 \
+            -e S3_REGION=us-east-1 \
+            -e S3_BUCKET=haskavel-ci \
+            -e S3_ACCESS_KEY_ID=minioadmin \
+            -e S3_SECRET_ACCESS_KEY=minioadmin \
+            -e S3_USE_SSL=false \
+            -e S3_ALLOW_INSECURE_HTTP=true \
+            -e S3_PATH_STYLE=true \
+            haskavel:drivers cli storage:s3-status --json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['pathStyle'] is True"
+
+          docker run --rm --network host \
+            -e APP_ENV=test \
+            -e DATABASE_URL="$DB_URL" \
+            -e SESSION_SECRET="$SECRET" \
+            -e MAIL_DRIVER=smtp \
+            -e SMTP_HOST=127.0.0.1 \
+            -e SMTP_PORT=1025 \
+            -e SMTP_TLS_MODE=plain \
+            -e SMTP_DEFAULT_FROM=noreply@haskavel.local \
+            haskavel:drivers cli mail:smtp-check --json \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['ok'] is True and d['tlsMode']=='plain'"
+
+  release-pvp-check:
+    name: PVP metadata, sdist, and release plan check (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
+
+      - name: Verify PVP bounds, Hackage metadata, API baseline, cabal check, and sdist tarballs
+        run: python3 scripts/check-pvp.py --json-out /tmp/pvp-report.json
+
+      - name: Build haskavel CLI and verify v0.1.0.0 release plan parity
+        run: |
+          cabal build exe:haskavel
+          CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
+          python3 scripts/check-release-plan.py --cli-bin "$CLI_BIN" --json-out /tmp/release-plan-report.json
+
+      - name: Verify freeze parity between default and optional drivers plans
+        run: python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+
+      - name: Verify Inertia conformance matrix, naming, disclaimers, and six-package release readiness
+        run: |
+          python3 scripts/verify-release-readiness.py --selftest
+          python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.json
+
+  external-pilots-smoke:
+    name: External pilots and operator diagnostics (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: haskavel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          extra-apt-packages: postgresql-client
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Install Fourmolu 0.17.0.0
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/fourmolu \
+            "https://github.com/fourmolu/fourmolu/releases/download/v0.17.0.0/fourmolu-0.17.0.0-linux-x86_64"
+          echo "b414630970c3657aecfc5b4b03816a80794d0f900ffc6f835cbf8b265f584255  /tmp/fourmolu" | sha256sum -c -
+          sudo install -m 0755 /tmp/fourmolu /usr/local/bin/fourmolu
+          rm -f /tmp/fourmolu
+
+      - name: Build starter frontend manifest and workspace executables
+        run: |
+          npm --prefix starter ci
+          npm --prefix starter run build
+          cabal build exe:haskavel exe:application exe:starter-cli
+
+      - name: Verify Pilot A (SQLite + Inertia/Vue 3) and operator diagnosis drills (OD-01..OD-05)
+        run: |
+          env -u DATABASE_URL -u DB_CONNECTION -u TEST_DATABASE_URL \
+            scripts/verify-pilots.sh --only pilot-a --json-summary /tmp/pilot-a-summary.json
+          scripts/operator-diagnosis-drill.sh --json-summary /tmp/od-summary.json
+
+      - name: Verify Pilot B (PostgreSQL 16 + Hamlet/HTMX + Container) on main or manual dispatch
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        run: |
+          scripts/verify-pilots.sh --only pilot-b --json-summary /tmp/pilot-b-summary.json

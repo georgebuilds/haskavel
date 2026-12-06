@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, useForm } from "@inertiajs/vue3";
 import FieldError from "../../components/FieldError.vue";
-import type { IsoDate } from "../../generated/scalars";
+import type { DecimalIntString, IsoDate } from "../../generated/scalars";
 import type { CreatePostInput, PostCreateProps } from "../../generated/types";
 import { routes } from "../../generated/routes";
 
@@ -15,7 +15,7 @@ const form = useForm({
   body: "",
 });
 
-function buildPayload(): CreatePostInput {
+function buildPayload(trimmedBudget: DecimalIntString): CreatePostInput {
   const trimmedSub = form.subtitle.trim();
   const trimmedEmbargo = form.embargoDate.trim();
   return {
@@ -23,13 +23,19 @@ function buildPayload(): CreatePostInput {
     subtitle: trimmedSub.length > 0 ? trimmedSub : null,
     embargoDate: trimmedEmbargo.length > 0 ? (trimmedEmbargo as IsoDate) : null,
     body: form.body,
-    wordBudget: form.wordBudget,
+    wordBudget: trimmedBudget,
   };
 }
 
 function submitCreate(): void {
+  const trimmedBudget = form.wordBudget.trim();
+  if (!/^-?\d+$/.test(trimmedBudget)) {
+    form.setError("wordBudget", "Word budget must be a whole number.");
+    return;
+  }
+  form.clearErrors("wordBudget");
   form
-    .transform(() => buildPayload())
+    .transform(() => buildPayload(trimmedBudget as DecimalIntString))
     .post(routes.posts.store().url, {
       preserveState: true,
     });
@@ -76,6 +82,7 @@ function submitCreate(): void {
         id="create-budget"
         v-model="form.wordBudget"
         type="text"
+        inputmode="numeric"
         required
       />
       <FieldError id="create-budget-error" :message="form.errors.wordBudget" />

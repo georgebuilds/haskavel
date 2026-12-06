@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-01",
+  "title": "Initial HTML document rendering with Inertia v3 JSON script element",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "initial-html-visit",
+      "method": "GET",
+      "path": "/demo",
+      "headers": {},
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "X-Inertia, Accept"
+      },
+      "forbidHeaders": [
+        "X-Inertia"
+      ],
+      "expectHtmlSubstrings": [
+        "<!DOCTYPE html>",
+        "<div id=\"app\"></div>",
+        "<script type=\"application/json\" data-page=\"app\">"
+      ],
+      "extractScriptPageJson": true,
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "title",
+        "summary",
+        "secondary",
+        "appTag",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectJsonPaths": {
+        "props.title": "Hello",
+        "props.summary": "Summary",
+        "props.secondary": "Secondary"
+      }
+    }
+  ]
+}

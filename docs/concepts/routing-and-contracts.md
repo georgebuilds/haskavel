@@ -4,7 +4,7 @@ description: Learn how cycle-free Servant NamedRoutes, MountedWai prefixes, comp
 
 # Routing, PageRegistry, and ViaContract
 
-Web applications drift when route paths, access policies, JSON serializers, and TypeScript interfaces live in separate files maintained by hand. Laravel Haskell derives all four from a single set of Haskell declarations.
+Web applications drift when route paths, access policies, JSON serializers, and TypeScript interfaces live in separate files maintained by hand. Haskavel derives all four from a single set of Haskell declarations.
 
 ## Cycle-free `Routes.Web` and `Routes.Api`
 
@@ -16,7 +16,7 @@ Route tables are Servant `NamedRoutes` records (`starter/app/Routes/Web.hs` and 
 
 ## Prefix mounting with `MountedWai`
 
-Sub-applications that do not fit typed Servant endpoints, such as Vite production static assets (`/build/assets/`), health/ping hooks (`/internal/ping`), or the dev-only mail preview (`/_dev/mail`), mount via `mountWai` (`MountedWai`). `validateMountedPrefixes` detects prefix collisions at startup, and `laravel-hs route:list` prints every mounted prefix alongside Servant routes as surface `wai:mount`.
+Sub-applications that do not fit typed Servant endpoints, such as Vite production static assets (`/build/assets/`), health/ping hooks (`/internal/ping`), or the dev-only mail preview (`/_dev/mail`), mount via `mountWai` (`MountedWai`). `validateMountedPrefixes` detects prefix collisions at startup, and `haskavel route:list` prints every mounted prefix alongside Servant routes as surface `wai:mount`.
 
 ## Compile-time Inertia `PageRegistry`
 
@@ -31,7 +31,7 @@ edit ::
       :> InertiaGet "Posts/Edit" PostEditProps
 ```
 
-The handler must return `WebM (Page "Posts/Edit" PostEditProps)`. Returning the wrong component name or prop type fails GHC compilation. `pageRegistryFromApi` discovers every `InertiaGet` page from `Routes.Web`, enforces unique component names, and feeds `laravel-hs contract:generate` so shared Inertia fields (`errors`, `flash`, `csrfToken`) are appended automatically in `types.ts`.
+The handler must return `WebM (Page "Posts/Edit" PostEditProps)`. Returning the wrong component name or prop type fails GHC compilation. `pageRegistryFromApi` discovers every `InertiaGet` page from `Routes.Web`, enforces unique component names, and feeds `haskavel contract:generate` so shared Inertia fields (`errors`, `flash`, `csrfToken`) are appended automatically in `types.ts`.
 
 ## Single-source `HasContract`, `ViaContract`, and `Patch`
 
@@ -46,4 +46,4 @@ One `HasContract` instance drives Aeson `ToJSON`/`FromJSON` (via `deriving (ToJS
 
 - [Deep dive: Type-safe contracts](/concepts/type-safe-contracts) covers every combinator, tagged union, and compile-fail fixture.
 - [Routing and contracts](/guide/routing-and-contracts) covers `route:list`, `contract:generate --check`, and `MountedWai` wiring.
-- [Validation, smart constructors, and Patch](/guide/validation-and-patches) traces `Patch` and `Laravel.Validation` end to end.
+- [Validation, smart constructors, and Patch](/guide/validation-and-patches) traces `Patch` and `Haskavel.Validation` end to end.

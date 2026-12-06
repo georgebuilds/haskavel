@@ -14,6 +14,24 @@ import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Domain.Posts (PostId)
 import GHC.Generics (Generic)
+import Haskavel.Auth.Policy (
+  Access,
+  RouteAccessLevel (..),
+  assertApiAccessDeclared,
+ )
+import Haskavel.Inertia (
+  BrowserDelete,
+  BrowserGetRedirect,
+  BrowserMultipartPost,
+  BrowserPost,
+  BrowserPut,
+  InertiaGet,
+  PageRegistry,
+  PageRegistryError,
+  pageRegistryFromApi,
+ )
+import Haskavel.Routing (RouteMeta, StreamDownload, renderRelativeLink, routeInventory)
+import Haskavel.Views (HTML, HtmlResponse)
 import Http.Requests.Attachment (AttachmentId)
 import Http.Requests.Auth (
   EmptyBody,
@@ -34,24 +52,6 @@ import Http.Requests.StorePost (
   PostsIndexProps,
   UpdatePostInput,
  )
-import Laravel.Auth.Policy (
-  Access,
-  RouteAccessLevel (..),
-  assertApiAccessDeclared,
- )
-import Laravel.Inertia (
-  BrowserDelete,
-  BrowserGetRedirect,
-  BrowserMultipartPost,
-  BrowserPost,
-  BrowserPut,
-  InertiaGet,
-  PageRegistry,
-  PageRegistryError,
-  pageRegistryFromApi,
- )
-import Laravel.Routing (RouteMeta, StreamDownload, renderRelativeLink, routeInventory)
-import Laravel.Views (HTML, HtmlResponse)
 import Servant.API (Capture, Get, NamedRoutes, Post, QueryParam, (:-), (:>))
 import Servant.Links (AsLink, allFieldLinks')
 
@@ -142,7 +142,7 @@ data PostsWebRoutes mode = PostsWebRoutes
   , destroy :: mode :- Access 'VerifiedAccess :> Capture "post" PostId :> BrowserDelete
   , attachmentsStore ::
       mode
-        :- Access 'AuthenticatedAccess
+        :- Access 'VerifiedAccess
           :> Capture "post" PostId
           :> "attachments"
           :> BrowserMultipartPost
@@ -156,7 +156,7 @@ data PostsWebRoutes mode = PostsWebRoutes
           :> StreamDownload
   , attachmentsDestroy ::
       mode
-        :- Access 'AuthenticatedAccess
+        :- Access 'VerifiedAccess
           :> Capture "post" PostId
           :> "attachments"
           :> Capture "attachment" AttachmentId
@@ -184,13 +184,13 @@ data HtmlPostsWebRoutes mode = HtmlPostsWebRoutes
           :> Post '[HTML] HtmlResponse
   , attachmentsStore ::
       mode
-        :- Access 'AuthenticatedAccess
+        :- Access 'VerifiedAccess
           :> Capture "post" PostId
           :> "attachments"
           :> Post '[HTML] HtmlResponse
   , attachmentsDestroy ::
       mode
-        :- Access 'AuthenticatedAccess
+        :- Access 'VerifiedAccess
           :> Capture "post" PostId
           :> "attachments"
           :> Capture "attachment" AttachmentId
