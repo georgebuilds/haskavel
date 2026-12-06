@@ -49,6 +49,7 @@ import Haskavel.Driver.Redis.Config (
   redactRedisUrl,
   redisDriverVersion,
   runRedisWithTimeout,
+  trySync,
   unRedisKeyPrefix,
  )
 import Haskavel.Extension (CliCommand (..), Extension (..), emptyExtension)
@@ -151,7 +152,7 @@ checkRedisConnectivity cfg = do
               , redisErrMessage = "Probe PSETEX failed: " <> redactRedisSecrets cfg (T.pack (show reply))
               }
       getRes <- runRedisWithTimeout conn (R.get probeKey)
-      _ <- try @SomeException (runRedisWithTimeout conn (R.del (probeKey :| [])))
+      _ <- trySync (runRedisWithTimeout conn (R.del (probeKey :| [])))
       case getRes of
         Right (Just fetched) | fetched == probeVal -> do
           t1 <- systemClock.monotonicNsec

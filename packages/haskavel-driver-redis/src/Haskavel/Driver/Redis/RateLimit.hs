@@ -9,7 +9,6 @@ module Haskavel.Driver.Redis.RateLimit (
 ) where
 
 import Control.Exception (throwIO)
-import Control.Monad (void)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
 import Data.List.NonEmpty (NonEmpty (..))
@@ -108,6 +107,18 @@ redisRateLimiter conn prefix =
                 }
     , resetRateLimitKey = \rName subject -> do
         let fullKey = redisRateLimitFullKey prefix rName subject
-        void $ runRedisWithTimeout conn (R.del (fullKey :| []))
+        delRes <- runRedisWithTimeout conn (R.del (fullKey :| []))
+        case delRes of
+          Right _ -> pure ()
+          Left errReply ->
+            throwIO
+              RedisDriverError
+                { redisErrKind = RedisProtocolError
+                , redisErrHost = conn.redisConfig.redisHost
+                , redisErrPort = conn.redisConfig.redisPort
+                , redisErrMessage =
+                    "Redis rate-limit reset error: "
+                      <> redactRedisSecrets conn.redisConfig (T.pack (show errReply))
+                }
     , pruneExpiredBuckets = pure 0
     }

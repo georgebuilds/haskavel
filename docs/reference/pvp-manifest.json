@@ -5139,7 +5139,7 @@
       "plan": "drivers",
       "exposedModuleCount": 7,
       "trackedWildcardTypes": 6,
-      "surfaceSha256": "c107af1cf088d86d306debdf2e01749bef17b6ab208e560c2de6031f55966c69",
+      "surfaceSha256": "c7f35cdf3728eb72bf941135b066508c69c06c17c29ba737e92f5f5e8f2ea4d6",
       "modules": {
         "Haskavel.Driver.Redis": [
           "module Haskavel.Driver.Redis.Cache",
@@ -5165,6 +5165,7 @@
           "assertSingleShardTopology",
           "buildHedisConnectInfo",
           "buildRedisTlsParams",
+          "classifyRedisException",
           "closeRedisConn",
           "connectRedisConn",
           "defaultRedisKeyPrefix",
@@ -5178,7 +5179,9 @@
           "redactRedisUrl",
           "redisDriverVersion",
           "runRedisWithTimeout",
-          "unRedisKeyPrefix"
+          "trySync",
+          "unRedisKeyPrefix",
+          "verifyRedisPingAuth"
         ],
         "Haskavel.Driver.Redis.Extension": [
           "RedisCheckReport (..)",

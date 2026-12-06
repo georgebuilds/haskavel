@@ -25,9 +25,17 @@ import Control.Concurrent.STM (
   check,
   newTVarIO,
   readTVar,
+  swapTVar,
   writeTVar,
  )
-import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
+import Control.Exception (
+  SomeAsyncException,
+  SomeException,
+  fromException,
+  onException,
+  throwIO,
+  try,
+ )
 import Control.Monad (unless)
 import Data.Aeson qualified as Aeson
 import Data.ByteString (ByteString)
@@ -47,9 +55,11 @@ import Haskavel.Driver.Redis.Config (
   RedisKeyPrefix,
   buildHedisConnectInfo,
   buildRedisTlsParams,
+  classifyRedisException,
   redactRedisSecrets,
   runRedisWithTimeout,
   unRedisKeyPrefix,
+  verifyRedisPingAuth,
  )
 import Haskavel.Services (LogLevel (..), Logger, logWithLevel)
 
@@ -79,32 +89,35 @@ connectDedicatedPubSub :: RedisConfig -> IO R.Connection
 connectDedicatedPubSub cfg = do
   mTlsParams <-
     if cfg.redisSchemeTls
-      then Just <$> buildRedisTlsParams cfg.redisHost cfg.redisCaFile
+      then Just <$> buildRedisTlsParamsWithPort cfg
       else pure Nothing
   let connInfo = buildHedisConnectInfo cfg 1 mTlsParams
       connTimeout :: NominalDiffTime
       connTimeout = fromIntegral (max 100 cfg.redisConnectTimeoutMs) / 1000
   outcome <- try @SomeException (raceWithDeadline connTimeout (R.checkedConnect connInfo))
-  case outcome of
-    Left ex
-      | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-      | otherwise ->
-          throwIO
-            RedisDriverError
-              { redisErrKind = RedisConnectionError
-              , redisErrHost = cfg.redisHost
-              , redisErrPort = cfg.redisPort
-              , redisErrMessage = redactRedisSecrets cfg (T.pack (show ex))
-              }
-    Right Nothing ->
-      throwIO
-        RedisDriverError
-          { redisErrKind = RedisTimeoutError
-          , redisErrHost = cfg.redisHost
-          , redisErrPort = cfg.redisPort
-          , redisErrMessage = "Timed out opening dedicated Redis Pub/Sub connection"
-          }
-    Right (Just c) -> pure c
+  rawConn <-
+    case outcome of
+      Left ex
+        | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+        | otherwise -> throwIO (classifyRedisException cfg ex)
+      Right Nothing ->
+        throwIO
+          RedisDriverError
+            { redisErrKind = RedisTimeoutError
+            , redisErrHost = cfg.redisHost
+            , redisErrPort = cfg.redisPort
+            , redisErrMessage = "Timed out opening dedicated Redis Pub/Sub connection"
+            }
+      Right (Just c) -> pure c
+  verifyRedisPingAuth RedisConn {redisRawConn = rawConn, redisConfig = cfg}
+    `onException` (try @SomeException (R.disconnect rawConn) >> pure ())
+  pure rawConn
+  where
+    buildRedisTlsParamsWithPort c = do
+      res <- try @RedisDriverError (buildRedisTlsParams c.redisHost c.redisCaFile)
+      case res of
+        Right params -> pure params
+        Left err -> throwIO err {redisErrPort = c.redisPort}
 
 startPubSubLoop ::
   RedisConfig ->
@@ -127,23 +140,25 @@ startPubSubLoop cfg logger rawConn ctrl readyVar closedVar = go 100_000
           Left ex
             | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
             | otherwise -> do
-                atomically (writeTVar readyVar False)
+                wasReady <- atomically (swapTVar readyVar False)
                 stillClosed <- atomically (readTVar closedVar)
                 unless stillClosed $ do
+                  let delayUs = if wasReady then 100_000 else backoffUs
+                      nextBackoffUs = if wasReady then 200_000 else min 2_000_000 (backoffUs * 2)
                   logWithLevel
                     logger
                     LogWarn
                     Nothing
                     "redis.pubsub.reconnecting"
                     ( Map.fromList
-                        [ ("backoffMs", Aeson.toJSON (backoffUs `div` 1000))
+                        [ ("backoffMs", Aeson.toJSON (delayUs `div` 1000))
                         , ("host", Aeson.toJSON cfg.redisHost)
                         , ("port", Aeson.toJSON cfg.redisPort)
                         , ("reason", Aeson.toJSON (redactRedisSecrets cfg (T.pack (show ex))))
                         ]
                     )
-                  threadDelay backoffUs
-                  go (min 2_000_000 (backoffUs * 2))
+                  threadDelay delayUs
+                  go nextBackoffUs
           Right () -> do
             stillClosed <- atomically (readTVar closedVar)
             unless stillClosed $ do
@@ -159,19 +174,20 @@ acquireRedisPubSubConn scope cfg logger =
   where
     openPubSub = do
       rawConn <- connectDedicatedPubSub cfg
-      ctrl <- R.newPubSubController [] []
-      readyVar <- newTVarIO False
-      closedVar <- newTVarIO False
-      worker <- async (startPubSubLoop cfg logger rawConn ctrl readyVar closedVar)
-      pure
-        RedisPubSubConn
-          { pubSubRawConn = rawConn
-          , pubSubController = ctrl
-          , pubSubWorker = worker
-          , pubSubReadyVar = readyVar
-          , pubSubClosedVar = closedVar
-          , pubSubConfig = cfg
-          }
+      flip onException (try @SomeException (R.disconnect rawConn) >> pure ()) $ do
+        ctrl <- R.newPubSubController [] []
+        readyVar <- newTVarIO False
+        closedVar <- newTVarIO False
+        worker <- async (startPubSubLoop cfg logger rawConn ctrl readyVar closedVar)
+        pure
+          RedisPubSubConn
+            { pubSubRawConn = rawConn
+            , pubSubController = ctrl
+            , pubSubWorker = worker
+            , pubSubReadyVar = readyVar
+            , pubSubClosedVar = closedVar
+            , pubSubConfig = cfg
+            }
 
 -- | Cancels the background subscriber thread and closes the dedicated socket cleanly.
 closeRedisPubSubConn :: RedisPubSubConn -> IO ()
@@ -221,11 +237,40 @@ psubscribePrefix ::
   (Text -> ByteString -> IO ()) ->
   IO (IO ())
 psubscribePrefix ps prefix onMessage = do
-  let pat = redisBroadcastPattern prefix
-      chanPrefixTxt = unRedisKeyPrefix prefix <> "bc:"
-      handler :: ByteString -> ByteString -> IO ()
-      handler rawChan payload =
-        let fullTxt = TE.decodeUtf8Lenient rawChan
-            logicalChan = maybe fullTxt id (T.stripPrefix chanPrefixTxt fullTxt)
-         in onMessage logicalChan payload
-  R.addChannelsAndWait ps.pubSubController [] [(pat, handler)]
+  closed <- atomically (readTVar ps.pubSubClosedVar)
+  if closed
+    then
+      throwIO
+        RedisDriverError
+          { redisErrKind = RedisConnectionError
+          , redisErrHost = ps.pubSubConfig.redisHost
+          , redisErrPort = ps.pubSubConfig.redisPort
+          , redisErrMessage = "Cannot subscribe on a closed RedisPubSubConn"
+          }
+    else do
+      let pat = redisBroadcastPattern prefix
+          chanPrefixTxt = unRedisKeyPrefix prefix <> "bc:"
+          waitTimeout :: NominalDiffTime
+          waitTimeout = fromIntegral (max 100 ps.pubSubConfig.redisCommandTimeoutMs) / 1000
+          handler :: ByteString -> ByteString -> IO ()
+          handler rawChan payload =
+            let fullTxt = TE.decodeUtf8Lenient rawChan
+                logicalChan = maybe fullTxt id (T.stripPrefix chanPrefixTxt fullTxt)
+             in onMessage logicalChan payload
+      mUnreg <-
+        raceWithDeadline waitTimeout (R.addChannelsAndWait ps.pubSubController [] [(pat, handler)])
+      case mUnreg of
+        Just unreg ->
+          pure $ do
+            isClosed <- atomically (readTVar ps.pubSubClosedVar)
+            unless isClosed $ do
+              _ <- raceWithDeadline waitTimeout unreg
+              pure ()
+        Nothing ->
+          throwIO
+            RedisDriverError
+              { redisErrKind = RedisTimeoutError
+              , redisErrHost = ps.pubSubConfig.redisHost
+              , redisErrPort = ps.pubSubConfig.redisPort
+              , redisErrMessage = "Timed out waiting for Redis PSUBSCRIBE acknowledgement"
+              }

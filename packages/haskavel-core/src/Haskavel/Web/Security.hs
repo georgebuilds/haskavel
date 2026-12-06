@@ -43,6 +43,7 @@ module Haskavel.Web.Security (
   withBrowserSecurityDefaults,
 ) where
 
+import Control.Exception (try)
 import Data.Aeson (Value (..), encode, object, (.=))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
@@ -70,6 +71,7 @@ import Haskavel.Services (LogLevel (..), Logger, logWithLevel)
 import Haskavel.Web.Session (
   SessionRecord (..),
   SessionStore (..),
+  SessionStoreUnavailable (..),
   loadRequestSessionMemoized,
   lookupRequestPostAuthState,
   sessionCookieName,
@@ -794,7 +796,7 @@ withSecurityHeaders secHdrs isAuthed app req respond =
     let respCode = statusCode (Wai.responseStatus resp)
     authed <-
       if respCode < 500 && (isHtmlOrInertia respHdrs || setsSessionCookie respHdrs)
-        then isAuthed req
+        then either (const True) id <$> try @SessionStoreUnavailable (isAuthed req)
         else pure False
     let transformHeaders hdrs =
           let withCore = withCoreHeaders hdrs

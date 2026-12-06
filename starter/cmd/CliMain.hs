@@ -1,7 +1,7 @@
 module Main (main) where
 
 import Application (
-  acquireStarterWorkerAppEnv,
+  acquireStarterWorkerAppEnvOrExit,
   allStarterEntityDefs,
   healthRoutesMeta,
   starterAppMounts,
@@ -99,7 +99,7 @@ loadStarterWorkerAppEnv scope = do
   loaded <- loadStarterConfig starterExtensions
   case loaded of
     Left errs -> pure (Left (renderConfigErrors errs))
-    Right cfg -> Right <$> acquireStarterWorkerAppEnv scope cfg
+    Right cfg -> Right <$> acquireStarterWorkerAppEnvOrExit scope cfg
 
 data TestSleepDrillPayload = TestSleepDrillPayload
   { tsdSleepMs :: !Int

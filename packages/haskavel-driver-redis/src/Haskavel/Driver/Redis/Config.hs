@@ -27,6 +27,9 @@ module Haskavel.Driver.Redis.Config (
   buildRedisTlsParams,
   buildHedisConnectInfo,
   redactRedisSecrets,
+  classifyRedisException,
+  trySync,
+  verifyRedisPingAuth,
   connectRedisConn,
   closeRedisConn,
   acquireRedisConn,
@@ -101,7 +104,9 @@ redactRedisUrl raw =
             case T.stripPrefix "redis://" trimmed of
               Just r -> ("redis://", r)
               Nothing -> ("", trimmed)
-      (authority, pathPart) = T.breakOn "/" rest
+      (withoutFrag, _) = T.breakOn "#" rest
+      (withoutQuery, _) = T.breakOn "?" withoutFrag
+      (authority, pathPart) = T.breakOn "/" withoutQuery
    in if T.null schemePart
         then "<REDACTED>"
         else case T.breakOnEnd "@" authority of
@@ -607,6 +612,50 @@ classifyRedisException cfg ex
             , redisErrMessage = cleaned
             }
 
+-- | Runs an IO action, catching synchronous exceptions only and always rethrowing 'SomeAsyncException'.
+trySync :: IO a -> IO (Either SomeException a)
+trySync action = do
+  res <- try @SomeException action
+  case res of
+    Left ex
+      | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+    other -> pure other
+
+{- | Explicitly executes @PING@ after connecting so servers requiring authentication
+(which @hedis@ @checkedConnect@ otherwise ignores when @connectAuth == Nothing@)
+fail fast with 'RedisAuthError' instead of silently succeeding at startup.
+-}
+verifyRedisPingAuth :: RedisConn -> IO ()
+verifyRedisPingAuth conn = do
+  let cfg = conn.redisConfig
+  pingRes <- runRedisWithTimeout conn R.ping
+  case pingRes of
+    Right R.Pong -> pure ()
+    Right other ->
+      throwIO
+        RedisDriverError
+          { redisErrKind = RedisProtocolError
+          , redisErrHost = cfg.redisHost
+          , redisErrPort = cfg.redisPort
+          , redisErrMessage = "Unexpected PING reply during startup: " <> T.pack (show other)
+          }
+    Left reply ->
+      let cleaned = redactRedisSecrets cfg (T.pack (show reply))
+          lowerTxt = T.toLower cleaned
+          kind
+            | "noauth" `T.isInfixOf` lowerTxt
+                || "wrongpass" `T.isInfixOf` lowerTxt
+                || "auth" `T.isInfixOf` lowerTxt =
+                RedisAuthError
+            | otherwise = RedisProtocolError
+       in throwIO
+            RedisDriverError
+              { redisErrKind = kind
+              , redisErrHost = cfg.redisHost
+              , redisErrPort = cfg.redisPort
+              , redisErrMessage = "Redis PING failed during startup: " <> cleaned
+              }
+
 {- | Verifies the target Valkey/Redis server is not running in multi-slot Redis Cluster mode.
 Throws 'RedisDriverError' with 'RedisClusterUnsupported' when @cluster_enabled:1@ is reported.
 -}
@@ -634,7 +683,11 @@ connectRedisConn :: RedisConfig -> IO RedisConn
 connectRedisConn cfg = do
   mTlsParams <-
     if cfg.redisSchemeTls
-      then Just <$> buildRedisTlsParams cfg.redisHost cfg.redisCaFile
+      then do
+        tlsRes <- try @RedisDriverError (buildRedisTlsParams cfg.redisHost cfg.redisCaFile)
+        case tlsRes of
+          Right params -> pure (Just params)
+          Left err -> throwIO err {redisErrPort = cfg.redisPort}
       else pure Nothing
   let connInfo = buildHedisConnectInfo cfg cfg.redisMaxConnections mTlsParams
       connTimeout :: NominalDiffTime
@@ -658,7 +711,8 @@ connectRedisConn cfg = do
             }
       Right (Just c) -> pure c
   let wrapped = RedisConn {redisRawConn = rawConn, redisConfig = cfg}
-  assertSingleShardTopology wrapped `onException` closeRedisConn wrapped
+  (verifyRedisPingAuth wrapped >> assertSingleShardTopology wrapped)
+    `onException` closeRedisConn wrapped
   pure wrapped
 
 closeRedisConn :: RedisConn -> IO ()

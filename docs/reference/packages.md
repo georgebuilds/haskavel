@@ -212,11 +212,12 @@ haskavel-core  ◄──  haskavel-inertia  ◄──  haskavel-test
        │                     │                       │
        └──────────────  application  ────────────────┘
                              ▲
-                 ┌───────────┴───────────┐
-                 │ (+with-s3)            │ (+with-smtp)
-      haskavel-driver-s3       haskavel-driver-smtp
-      ──► haskavel-core,       ──► haskavel-core,
-          minio-hs                 smtp-mail, mime-mail
+        ┌────────────────────┼────────────────────┐
+        │ (+with-s3)         │ (+with-smtp)       │ (+with-redis)
+haskavel-driver-s3   haskavel-driver-smtp   haskavel-driver-redis
+──► haskavel-core,   ──► haskavel-core,     ──► haskavel-core,
+    minio-hs             smtp-mail,             hedis
+                         mime-mail
 ```
 
 No framework package depends on `application`, and no package in the default plan depends on `haskavel-driver-s3`, `haskavel-driver-smtp`, or `haskavel-driver-redis`.

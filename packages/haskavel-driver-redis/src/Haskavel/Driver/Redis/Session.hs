@@ -37,6 +37,7 @@ import Haskavel.Driver.Redis.Config (
   RedisKeyPrefix,
   redactRedisSecrets,
   runRedisWithTimeout,
+  trySync,
   unRedisKeyPrefix,
  )
 import Haskavel.Services (Clock (..))
@@ -207,7 +208,11 @@ rotateSessionLua =
     , "  local oldAcct = redis.call('HGET', KEYS[1], 'acct') or ''"
     , "  redis.call('DEL', KEYS[1])"
     , "  if oldAcct ~= '' then"
-    , "    redis.call('ZREM', ARGV[12] .. oldAcct, ARGV[1])"
+    , "    local oldZset = ARGV[12] .. oldAcct"
+    , "    redis.call('ZREM', oldZset, ARGV[1])"
+    , "    if redis.call('ZCARD', oldZset) == 0 then"
+    , "      redis.call('SREM', KEYS[3], oldAcct)"
+    , "    end"
     , "  end"
     , "end"
     , "redis.call('HSET', KEYS[2],"
@@ -241,7 +246,11 @@ bindAccountLua =
     , "local expMs = math.floor(expUs / 1000)"
     , "redis.call('HSET', KEYS[1], 'acct', ARGV[2])"
     , "if oldAcct ~= '' and oldAcct ~= ARGV[2] then"
-    , "  redis.call('ZREM', ARGV[4] .. oldAcct, ARGV[1])"
+    , "  local oldZset = ARGV[4] .. oldAcct"
+    , "  redis.call('ZREM', oldZset, ARGV[1])"
+    , "  if redis.call('ZCARD', oldZset) == 0 then"
+    , "    redis.call('SREM', KEYS[2], oldAcct)"
+    , "  end"
     , "end"
     , "local newZset = ARGV[4] .. ARGV[2]"
     , "redis.call('ZREMRANGEBYSCORE', newZset, '-inf', tonumber(ARGV[3]))"
@@ -259,7 +268,11 @@ revokeSessionLua =
     , "local acct = redis.call('HGET', KEYS[1], 'acct') or ''"
     , "local deleted = redis.call('DEL', KEYS[1])"
     , "if acct ~= '' then"
-    , "  redis.call('ZREM', ARGV[2] .. acct, ARGV[1])"
+    , "  local zset = ARGV[2] .. acct"
+    , "  redis.call('ZREM', zset, ARGV[1])"
+    , "  if redis.call('ZCARD', zset) == 0 then"
+    , "    redis.call('SREM', KEYS[2], acct)"
+    , "  end"
     , "end"
     , "return deleted"
     ]
@@ -346,13 +359,13 @@ redisSessionStore conn prefix clock cfg =
                     if expAt <= now || lastAct <= idleCutoff
                       then do
                         _ <-
-                          try @SomeException $
+                          trySync $
                             void $
                               runSessionRedis
                                 conn
                                 ( R.eval
                                     revokeSessionLua
-                                    [sessKey]
+                                    [sessKey, idxSetKey]
                                     [TE.encodeUtf8 shash.unTokenHash, zsetPrefixBs] ::
                                     R.Redis (Either R.Reply Integer)
                                 )
@@ -597,7 +610,7 @@ redisSessionStore conn prefix clock cfg =
                 conn
                 ( R.eval
                     revokeSessionLua
-                    [sessKey]
+                    [sessKey, idxSetKey]
                     [TE.encodeUtf8 shash.unTokenHash, zsetPrefixBs] ::
                     R.Redis (Either R.Reply Integer)
                 )

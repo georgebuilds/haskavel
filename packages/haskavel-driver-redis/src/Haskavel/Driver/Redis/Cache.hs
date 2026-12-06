@@ -33,6 +33,7 @@ import Haskavel.Driver.Redis.Config (
   RedisKeyPrefix,
   redactRedisSecrets,
   runRedisWithTimeout,
+  trySync,
   unRedisKeyPrefix,
  )
 import Haskavel.Observability (
@@ -100,7 +101,7 @@ redisCacheStoreWithObs conn prefix logger metrics =
               Right val -> pure (Just val)
               Left decodeErr -> do
                 -- Self-heal corrupt JSON payloads identically to postgresCacheStore / cacheRememberWith.
-                _ <- try @SomeException (void (runRedisWithTimeout conn (R.del (fullKey :| []))))
+                _ <- trySync (void (runRedisWithTimeout conn (R.del (fullKey :| []))))
                 logWithLevel
                   logger
                   LogWarn

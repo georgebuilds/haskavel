@@ -33,14 +33,25 @@ import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
 #if defined(WITH_S3_DRIVER) || defined(WITH_SMTP_DRIVER) || defined(WITH_REDIS_DRIVER)
-import Haskavel.Config.Secret (mkSecret)
 import Haskavel.Core.App (AppEnv (..), runAppM)
-import Haskavel.Core.App qualified as CoreApp
 import Haskavel.Data (transaction)
 import Haskavel.Test (TestDbEnv (..), defaultSqliteTestConfig, withSqliteTestDb)
-import Network.HTTP.Types (status200)
 import System.Environment (lookupEnv)
 import Test.Hspec (runIO)
+#endif
+
+#if defined(WITH_S3_DRIVER) || defined(WITH_SMTP_DRIVER)
+import Haskavel.Config.Secret (mkSecret)
+import Network.HTTP.Types (status200)
+#endif
+
+#if defined(WITH_S3_DRIVER) || defined(WITH_REDIS_DRIVER)
+import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
+import Database.Persist (insert)
+import Database.Persist.Sql (fromSqlKey)
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Data (runSql)
+import Models.Accounts (AccountRecord (..))
 #endif
 
 #ifdef WITH_REDIS_DRIVER
@@ -64,13 +75,10 @@ import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text.Encoding qualified as TE
-import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
-import Database.Persist (Entity (..), insert)
-import Database.Persist.Sql (fromSqlKey)
+import Database.Persist (Entity (..))
 import Domain.Posts (PostId (..))
 import Haskavel.Auth (Principal (..))
-import Haskavel.Auth.Password (emptyPasswordHash)
-import Haskavel.Data (runSql)
+import Haskavel.Core.App qualified as CoreApp
 import Haskavel.Driver.S3 (
   S3Config (..),
   buildConnectInfo,
@@ -81,7 +89,7 @@ import Haskavel.Inertia (hXInertia)
 import Haskavel.Services (Storage (..), mkObjectKey)
 import Haskavel.Test (actingAsPrincipal, withCsrfHeader)
 import Http.Requests.Attachment (AttachmentId (..))
-import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
+import Models.Accounts (accountRecordToPrincipal)
 import Models.Attachments (PostAttachmentRecord (..), listAttachmentsForPost)
 import Models.Publishing (PostRecord (..))
 import Network.HTTP.Client.TLS (newTlsManager)
@@ -165,10 +173,12 @@ baseTestEnv =
   , ("SESSION_SECRET", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
   ]
 
-#ifdef WITH_S3_DRIVER
+#if defined(WITH_S3_DRIVER) || defined(WITH_REDIS_DRIVER)
 sampleTime :: UTCTime
 sampleTime = UTCTime (fromGregorian 2026 12 5) (secondsToDiffTime 7200)
+#endif
 
+#ifdef WITH_S3_DRIVER
 validPng :: ByteString
 validPng =
   BS.pack [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]

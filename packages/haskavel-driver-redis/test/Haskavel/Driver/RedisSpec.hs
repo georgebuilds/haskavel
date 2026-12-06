@@ -170,6 +170,10 @@ spec = do
           shown `shouldNotSatisfy` T.isInfixOf secretPass
           redacted `shouldNotSatisfy` T.isInfixOf secretPass
           redacted `shouldBe` "rediss://alice:<REDACTED>@valkey.internal:6380/2"
+          redactRedisUrl "rediss://alice:secret@valkey.internal:6380/0?token=topsecret"
+            `shouldBe` "rediss://alice:<REDACTED>@valkey.internal:6380/0"
+          redactRedisUrl "rediss://alice:secret@valkey.internal:6380?note=a@b"
+            `shouldBe` "rediss://alice:<REDACTED>@valkey.internal:6380"
           cfg.redisSchemeTls `shouldBe` True
           cfg.redisHost `shouldBe` "valkey.internal"
           cfg.redisPort `shouldBe` 6380
@@ -516,6 +520,21 @@ spec = do
 
     it "passes live redis:check --json and redis:status --json without leaking passwords" $
       withLiveValkey "cli" $ \cfg _ _ -> do
+        -- Reject passwordless connection to password-protected Valkey immediately at startup (NOAUTH)
+        case cfg.redisPassword of
+          Just _ -> do
+            let noAuthUrl =
+                  "redis://" <> cfg.redisHost <> ":" <> T.pack (show cfg.redisPort) <> "/0"
+                noAuthSrc = configSourceFromList [("REDIS_URL", noAuthUrl), ("REDIS_KEY_PREFIX", "noauth:")]
+            noAuthCfg <- either (error . show) pure (parseRedisConfigForMode Test noAuthSrc)
+            noAuthRes <- try @RedisDriverError (connectRedisConn noAuthCfg)
+            case noAuthRes of
+              Right c -> do
+                closeRedisConn c
+                expectationFailure
+                  "Expected passwordless connectRedisConn against requirepass Valkey to fail with RedisAuthError"
+              Left err -> err.redisErrKind `shouldBe` RedisAuthError
+          Nothing -> pure ()
         let ext = redisExtensionWithConfig cfg
         case ( filter (\c -> c.cmdName == "redis:status") ext.extCommands
              , filter (\c -> c.cmdName == "redis:check") ext.extCommands
