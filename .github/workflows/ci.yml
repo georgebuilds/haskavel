@@ -46,7 +46,7 @@ jobs:
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
 
-      - name: Check all six Cabal package descriptions
+      - name: Check all seven Cabal package descriptions
         run: |
           for pkg in \
             packages/haskavel-core \
@@ -54,6 +54,7 @@ jobs:
             packages/haskavel-test \
             packages/haskavel-cli \
             packages/haskavel-driver-s3 \
+            packages/haskavel-driver-smtp \
             starter; do
             (cd "$pkg" && cabal check)
           done
@@ -106,7 +107,7 @@ jobs:
       - name: Build and test optional drivers graph
         run: |
           cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
-          cabal test haskavel-driver-s3-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
+          cabal test haskavel-driver-s3-test haskavel-driver-smtp-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
       - name: Audit drivers plan.json and freeze-file version parity
         run: |

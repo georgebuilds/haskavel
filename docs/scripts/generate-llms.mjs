@@ -224,6 +224,12 @@ const SECTIONS = [
           'Overlap-safe 5-field POSIX cron scheduling over PostgreSQL 16 advisory locks (1819436653/1819436654), typed Haskavel.Cache with Clock TTLs and LocalProcessOnly vs. SharedPostgres guards, shared atomic Haskavel.RateLimit HTTP middleware, and schedule:*/cache:prune CLI commands.',
       },
       {
+        rel: 'guide/production-drivers.md',
+        title: 'Production drivers (S3 and SMTP)',
+        description:
+          'Opt-in MIT streaming S3/MinIO storage (haskavel-driver-s3) and STARTTLS/TLS SMTP mail delivery (haskavel-driver-smtp) isolated in cabal.project.drivers, with fail-fast runtime guards, audit-plan.py parity, and storage:s3-*/mail:smtp-* CLI probes.',
+      },
+      {
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:
@@ -388,7 +394,7 @@ function readWorkspaceContext() {
   }
 
   const defaultDirs = parsePackageDirs(cabalText)
-  const driverDirs = parsePackageDirs(driversText)
+  const driverDirs = parsePackageDirs(driversText).filter((d) => !d.startsWith('vendor/'))
   const allDirs = [...defaultDirs, ...driverDirs.filter((d) => !defaultDirs.includes(d))]
 
   const field = (src, name) => src.match(new RegExp(`^${name}:[ \\t]*(.+)$`, 'm'))?.[1]?.trim()

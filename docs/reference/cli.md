@@ -36,7 +36,8 @@ The `-v0` flag silences Cabal's own build messages, which matters when you pipe 
 | `schedule:run [--local] [--json]` | project | Shipped | Evaluate due scheduled tasks once using PostgreSQL 16 advisory locks (or `--local` in dev/test) |
 | `schedule:work [--tick-seconds N] [--json]` | project | Shipped | Run the continuous PostgreSQL 16 distributed scheduler loop with graceful `SIGTERM` drain |
 | `cache:prune [--json]` | project | Shipped | Prune expired entries from the active cache store |
-| Extension commands, such as `storage:s3-status` | extension | Shipped | Any `CliCommand` an enabled extension registers |
+| `storage:s3-status [--json]`, `storage:s3-check [--json]` | extension | Shipped | Inspect redacted S3 config and probe bucket reachability (when built with `cabal.project.drivers`) |
+| `mail:smtp-status [--json]`, `mail:smtp-check [--json]` | extension | Shipped | Inspect redacted SMTP config and probe EHLO/TLS/NOOP connectivity (when built with `cabal.project.drivers`) |
 
 Running `haskavel` with no arguments, or with `-h` or `--help`, is the same as `haskavel list`.
 
@@ -246,6 +247,26 @@ Distributed scheduling (`schedule:work` and `schedule:run` without `--local`) re
 | `cache:prune` | `{"backendScope":"shared_postgres","prunedEntries":17,"schemaVersion":1}` | `0` ok, `1` DB error, `2` invalid flags or config error |
 
 See [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) for cron syntax, overlap policies, cache helpers, and shared HTTP rate-limit middleware.
+
+## `storage:s3-status`, `storage:s3-check`, `mail:smtp-status`, `mail:smtp-check`
+
+Registered automatically by `s3Extension` and `smtpExtension` when the application is compiled with `cabal.project.drivers` (`+with-s3 +with-smtp`):
+
+```sh
+haskavel storage:s3-status [--json]
+haskavel storage:s3-check [--json]
+haskavel mail:smtp-status [--json]
+haskavel mail:smtp-check [--json]
+```
+
+| Command | Canonical `--json` stdout (`schemaVersion: 1`) | Exit codes |
+| --- | --- | --- |
+| `storage:s3-status` | `{"bucket":"...","driverVersion":"haskavel-driver-s3/0.1.0.0","endpoint":"...","keyPrefix":...,"pathStyle":true,"region":"...","schemaVersion":1,"useSsl":false}` | `0` valid config, `2` invalid flags or `S3_*` config |
+| `storage:s3-check` | `{"bucket":"...","bucketExists":true,"endpoint":"...","ok":true,"region":"...","schemaVersion":1,"useSsl":false}` | `0` reachable and bucket exists, `1` unreachable/auth/missing bucket, `2` invalid flags or config |
+| `mail:smtp-status` | `{"defaultFrom":"...","driverVersion":"haskavel-driver-smtp/0.1.0.0","hasAuth":false,"heloDomain":"...","host":"...","port":587,"schemaVersion":1,"timeoutSeconds":15,"tlsMode":"starttls"}` | `0` valid config, `2` invalid flags or `SMTP_*` config |
+| `mail:smtp-check` | `{"authenticated":false,"heloDomain":"...","host":"...","ok":true,"port":587,"schemaVersion":1,"tlsMode":"starttls"}` | `0` EHLO + TLS/auth + NOOP 250 ok, `1` unreachable/TLS/auth/protocol error, `2` invalid flags or config |
+
+See [Production drivers (S3 and SMTP)](/guide/production-drivers) for setup and local MinIO/Mailpit drills.
 
 ## `dev`
 

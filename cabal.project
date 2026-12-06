@@ -26,4 +26,4 @@ package haskavel-cli
 
 package application
   optimization: False
-  flags: -with-s3
+  flags: -with-s3 -with-smtp

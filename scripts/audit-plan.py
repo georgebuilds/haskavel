@@ -24,6 +24,8 @@ CLOUD_DENY_PREFIXES = (
     "sendgrid",
     "mailgun",
     "postmark",
+    "smtp-mail",
+    "mime-mail",
 )
 
 OPTIONAL_DRIVER_PREFIX = "haskavel-driver-"

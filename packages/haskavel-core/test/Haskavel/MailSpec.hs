@@ -47,6 +47,7 @@ import Haskavel.Mail (
   formatNamedAddress,
   listCapturedMail,
   mailUrlRenderer,
+  mailerFromConfig,
   mkMailAddress,
   mkMailRenderContext,
   redactSensitiveQueryParams,
@@ -57,7 +58,7 @@ import Haskavel.Mail (
   validateMailMessage,
  )
 import Haskavel.Routing (mountSubApp)
-import Haskavel.Services (Clock (..), LogEntry (..), LogLevel (..), Logger (..))
+import Haskavel.Services (Clock (..), LogEntry (..), LogLevel (..), Logger (..), noopLogger)
 import Network.HTTP.Types (methodGet, status200, status404)
 import Network.Wai qualified as Wai
 import Network.Wai.Test (
@@ -164,7 +165,7 @@ spec = describe "Haskavel.Mail (MD-01..MD-04, MH-01..MH-04, MXSS-01..MXSS-04, MC
       -- Invalid env values (unknown driver, CRLF in from, traversal in capture dir) accumulate applicatively
       let invalidMailSrc =
             configSourceFromList
-              [ ("MAIL_DRIVER", "smtp")
+              [ ("MAIL_DRIVER", "unknown-driver")
               , ("MAIL_FROM_ADDRESS", "bad@example.test\r\nBcc: evil@example.test")
               , ("MAIL_FROM_NAME", "Bad\nName")
               , ("MAIL_CAPTURE_DIR", "../escape")
@@ -486,3 +487,37 @@ spec = describe "Haskavel.Mail (MD-01..MD-04, MH-01..MH-04, MXSS-01..MXSS-04, MC
     decodeMailSendJob injected `shouldSatisfy` \case Left (HeaderInjectionDetected "Subject" _) -> True; _ -> False
     let _ = encode validVal
     pure ()
+
+  it
+    "DRV-U01 & DRV-U02: decodes MAIL_DRIVER=smtp across all modes, updates fingerprint, and throws MailExternalDriverNotWired"
+    $ do
+      -- DRV-U01: Development, Test, and Production all accept MAIL_DRIVER=smtp -> MailExternal "smtp"
+      case runEnvReader
+        (configSourceFromList [("APP_ENV", "development"), ("MAIL_DRIVER", "smtp")])
+        decodeCoreConfig of
+        Left errs -> expectationFailure ("Expected valid dev smtp config, got: " <> show errs)
+        Right cfg -> cfg.mail.mailDriver `shouldBe` MailExternal "smtp"
+
+      case runEnvReader (configSourceFromList [("APP_ENV", "test"), ("MAIL_DRIVER", "smtp")]) decodeCoreConfig of
+        Left errs -> expectationFailure ("Expected valid test smtp config, got: " <> show errs)
+        Right cfg -> cfg.mail.mailDriver `shouldBe` MailExternal "smtp"
+
+      let prodBase =
+            [ ("APP_ENV", "production")
+            , ("APP_BASE_URL", "https://editorial.example.com")
+            , ("DATABASE_URL", "postgresql://u:p@db.example.com:5432/prod")
+            , ("SESSION_SECRET", "prod-unique-session-secret-key-with-plenty-of-entropy-1234567890")
+            , ("MAIL_FROM_ADDRESS", "hello@editorial.example.com")
+            ]
+      cfgLog <-
+        either (fail . show) pure $
+          runEnvReader (configSourceFromList (prodBase <> [("MAIL_DRIVER", "log")])) decodeCoreConfig
+      cfgSmtp <-
+        either (fail . show) pure $
+          runEnvReader (configSourceFromList (prodBase <> [("MAIL_DRIVER", "smtp")])) decodeCoreConfig
+      cfgSmtp.mail.mailDriver `shouldBe` MailExternal "smtp"
+      computeConfigFingerprint cfgSmtp `shouldNotBe` computeConfigFingerprint cfgLog
+
+      -- DRV-U02: mailerFromConfig throws MailExternalDriverNotWired "smtp"
+      res <- try @MailError (mailerFromConfig cfgSmtp.mail (mkFixedClock fixedTime) noopLogger)
+      fmap (const ()) res `shouldBe` Left (MailExternalDriverNotWired "smtp")

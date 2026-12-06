@@ -134,6 +134,18 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Views.Posts` | Page component name constants |
 | `Database.Seeders.Starter` | Idempotent seeders run in `TxM` |
 
+### `haskavel-driver-s3` (drivers overlay only)
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Haskavel.Driver.S3` | Streaming `newS3Storage` (`storagePutStream`, `storageGetStream`), `S3Config` TLS and prefix guards, `s3Extension`, and `storage:s3-status` / `storage:s3-check` | [Production drivers (S3 and SMTP)](/guide/production-drivers) |
+
+### `haskavel-driver-smtp` (drivers overlay only)
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Haskavel.Driver.Smtp` | STARTTLS/TLS `newSmtpMailer`, RFC 2046 `buildMimeMail`, `SmtpConfig` production guards, `smtpExtension`, and `mail:smtp-status` / `mail:smtp-check` | [Production drivers (S3 and SMTP)](/guide/production-drivers) |
+
 ## Dependency directions
 
 ```text
@@ -145,11 +157,14 @@ haskavel-core  ◄──  haskavel-inertia  ◄──  haskavel-test
        │                     │                       │
        └──────────────  application  ────────────────┘
                              ▲
-                             │ (only with +with-s3)
-                   haskavel-driver-s3 ──► haskavel-core, minio-hs
+                 ┌───────────┴───────────┐
+                 │ (+with-s3)            │ (+with-smtp)
+      haskavel-driver-s3       haskavel-driver-smtp
+      ──► haskavel-core,       ──► haskavel-core,
+          minio-hs                 smtp-mail, mime-mail
 ```
 
-No framework package depends on `application`, and no package in the default plan depends on `haskavel-driver-s3`.
+No framework package depends on `application`, and no package in the default plan depends on `haskavel-driver-s3` or `haskavel-driver-smtp`.
 
 ## License and plan audit policy
 
@@ -161,7 +176,7 @@ python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
 
 The audit fails when the default plan contains:
 
-- a package whose name starts with a cloud or hosted-service SDK prefix (`amazonka`, `aws`, `minio-hs`, `gogol`, `azure-`, `hedis`, `sendgrid`, `mailgun`, or `postmark`),
+- a package whose name starts with a cloud or hosted-service SDK prefix (`amazonka`, `aws`, `minio-hs`, `gogol`, `azure-`, `hedis`, `sendgrid`, `mailgun`, `postmark`, `smtp-mail`, or `mime-mail`),
 - any `haskavel-driver-*` package,
 - a license outside the permissive allowlist (MIT, the BSD variants, ISC, Apache-2.0, 0BSD, Zlib, BSL-1.0, Unlicense, CC0-1.0, and public domain), or any GPL, LGPL, AGPL, or all-rights-reserved license.
 
