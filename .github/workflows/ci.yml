@@ -723,3 +723,75 @@ jobs:
         run: |
           python3 scripts/verify-release-readiness.py --selftest
           python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.json
+
+  external-pilots-smoke:
+    name: External pilots and operator diagnostics (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: haskavel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        id: setup-haskell
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          extra-apt-packages: postgresql-client
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: starter/package-lock.json
+
+      - name: Install Fourmolu 0.17.0.0
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/fourmolu \
+            "https://github.com/fourmolu/fourmolu/releases/download/v0.17.0.0/fourmolu-0.17.0.0-linux-x86_64"
+          echo "b414630970c3657aecfc5b4b03816a80794d0f900ffc6f835cbf8b265f584255  /tmp/fourmolu" | sha256sum -c -
+          sudo install -m 0755 /tmp/fourmolu /usr/local/bin/fourmolu
+          rm -f /tmp/fourmolu
+
+      - name: Build starter frontend manifest and workspace executables
+        run: |
+          npm --prefix starter ci
+          npm --prefix starter run build
+          cabal build exe:haskavel exe:application exe:starter-cli
+
+      - name: Verify Pilot A (SQLite + Inertia/Vue 3) and operator diagnosis drills (OD-01..OD-05)
+        run: |
+          env -u DATABASE_URL -u DB_CONNECTION -u TEST_DATABASE_URL \
+            scripts/verify-pilots.sh --only pilot-a --json-summary /tmp/pilot-a-summary.json
+          scripts/operator-diagnosis-drill.sh --json-summary /tmp/od-summary.json
+
+      - name: Verify Pilot B (PostgreSQL 16 + Hamlet/HTMX + Container) on main or manual dispatch
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        run: |
+          scripts/verify-pilots.sh --only pilot-b --json-summary /tmp/pilot-b-summary.json

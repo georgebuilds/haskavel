@@ -242,6 +242,12 @@ const SECTIONS = [
           'Multi-stage non-root deploy/Dockerfile (default and optional drivers variants), entrypoint.sh PID-1 role dispatch, PostgreSQL 16 Compose topology, GHCRTS tuning, SHUTDOWN_READINESS_GRACE_MS zero-downtime rollouts, automated chaos drills, and RSS/GC profiling.',
       },
       {
+        rel: 'guide/operator-diagnostics.md',
+        title: 'Operator diagnostics',
+        description:
+          'Production incident triage runbook covering schema drift recovery, quarantined job tracing and replay, production HTTP 500 error-reference correlation with secret redaction, /healthz vs. /readyz DB outage and SIGTERM drain probes, and shared PostgreSQL 429 burst diagnosis.',
+      },
+      {
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:
@@ -368,10 +374,16 @@ const SECTIONS = [
         excludeFromFull: true,
       },
       {
+        rel: 'reference/beta-readiness.md',
+        title: 'Beta readiness (v0.1)',
+        description:
+          'Public Beta v0.1 validation summary covering two external haskavel new pilot applications (SQLite + Inertia/Vue 3 and PostgreSQL 16 + Hamlet/HTMX + container), the timed 30-minute authenticated CRUD onboarding benchmark with friction log, and five automated operator failure-diagnosis drills.',
+      },
+      {
         rel: 'reference/roadmap.md',
         title: 'Roadmap and status',
         description:
-          'Current pre-1.0 alpha capabilities and upcoming milestones for queue workers, production drivers, API reference, and public beta.',
+          'Current Public Beta v0.1 capabilities and demand-led expansion roadmap.',
         excludeFromFull: true,
       },
     ],
@@ -659,7 +671,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Haskavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell (pre-1.0 alpha; pinned GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}). Features zero-Docker SQLite dev with PostgreSQL ${ctx.postgres} parity, typed Servant NamedRoutes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection TxM transactions, SQL-first migrations, accounts and sessions, applicative validation with 3-state Patch, route policies, streaming uploads, typed mail capture, durable background workers, scheduling, cache, shared rate limiting, observability and health probes, opt-in S3/SMTP drivers, and non-root containerized deployment. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell (Public Beta v0.1; pinned GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}). Features zero-Docker SQLite dev with PostgreSQL ${ctx.postgres} parity, typed Servant NamedRoutes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection TxM transactions, SQL-first migrations, accounts and sessions, applicative validation with 3-state Patch, route policies, streaming uploads, typed mail capture, durable background workers, scheduling, cache, shared rate limiting, observability and health probes, opt-in S3/SMTP drivers, non-root containerized deployment, and automated operator diagnostics. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',
@@ -668,7 +680,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const fullParts = [
     '# Haskavel Documentation (Full)',
     '',
-    `> Complete pre-1.0 alpha documentation for Haskavel (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.`,
+    `> Complete Public Beta v0.1 documentation for Haskavel (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.`,
     `> Canonical index: ${new URL('llms.txt', siteUrl).href}`,
     '',
   ]

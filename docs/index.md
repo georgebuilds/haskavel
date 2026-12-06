@@ -16,7 +16,7 @@ const link = (path: string) => withBase(path)
 <main class="lh-home">
   <section class="lh-hero">
     <div class="lh-hero-copy">
-      <p class="lh-stage">Pre-1.0 Alpha</p>
+      <p class="lh-stage">Public Beta · v0.1</p>
       <h1>Hask<span>avel</span></h1>
       <p class="lh-lede">An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.</p>
       <p class="lh-intro">Typed Servant routes, shared JSON and TypeScript contracts, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, durable queues, scheduling, cache, shared rate limiting, correlated observability and health probes, opt-in S3/SMTP drivers, non-root container deployment, and a supervised GHCi + Vite 6 reload loop.</p>
@@ -40,7 +40,7 @@ const link = (path: string) => withBase(path)
 
   <section class="lh-section" aria-labelledby="shipped">
     <div class="lh-section-head">
-      <h2 id="shipped">What ships in the pre-1.0 alpha</h2>
+      <h2 id="shipped">What ships in Public Beta v0.1</h2>
       <p>Every subsystem below is built, tested, and wired into the reference team publishing application on the pinned MIT-licensed toolchain.</p>
     </div>
     <ul class="lh-features">
@@ -75,7 +75,7 @@ const link = (path: string) => withBase(path)
         <p>Correlated 7-field JSON logs with W3C <code>traceparent</code>, vendor-neutral <code>Tracer</code> and <code>MetricsSink</code> hooks, redacted <code>500</code> <code>ErrorReferenceId</code> pages, <code>/healthz</code> and <code>/readyz</code> drain probes, and multi-stage non-root Debian containers with chaos and RSS/GC drills.</p>
       </li>
     </ul>
-    <p class="lh-note">This is a pre-1.0 alpha release. Operational readiness is shipped across queues, scheduling, optional S3 and SMTP drivers, observability, health probes, and containerized deployment. The <a :href="link('/reference/compatibility.html')">supported toolchain matrix and PVP policy</a>, unified <a href="/haskavel/api/index.html" target="_self">Haddock API reference</a> (<code>/api/</code>), and versioned documentation snapshots (<code>/v0.1/</code>) are live; remaining public-beta milestones are tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
+    <p class="lh-note">Haskavel is now in <strong>Public Beta (v0.1)</strong>. Review the <a :href="link('/reference/compatibility.html')">supported toolchain matrix and PVP policy</a>, the <a :href="link('/reference/inertia-matrix.html')">Inertia v3 feature matrix</a>, unified <a href="/haskavel/api/index.html" target="_self">Haddock API reference</a> (<code>/api/</code>), versioned <a href="/haskavel/v0.1/index.html" target="_self">v0.1 documentation snapshot</a> (<code>/v0.1/</code>), <a :href="link('/guide/operator-diagnostics.html')">operator diagnostics runbook</a>, and <a :href="link('/reference/beta-readiness.html')">Public Beta v0.1 readiness report</a>, or browse upcoming demand-led work on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
   </section>
 
   <section class="lh-section" aria-labelledby="proof">
@@ -126,6 +126,7 @@ const link = (path: string) => withBase(path)
           <li><a :href="link('/guide/production-drivers.html')">Production drivers (S3 &amp; SMTP)</a></li>
           <li><a :href="link('/guide/observability-and-health.html')">Observability and health probes</a></li>
           <li><a :href="link('/guide/deployment-and-operations.html')">Deployment and operations</a></li>
+          <li><a :href="link('/guide/operator-diagnostics.html')">Operator diagnostics</a></li>
           <li><a :href="link('/cookbook/typed-endpoint.html')">Recipe: Add a typed API endpoint</a></li>
           <li><a :href="link('/cookbook/n-plus-one-free-queries.html')">Recipe: N+1-free list queries</a></li>
         </ul>
@@ -138,6 +139,7 @@ const link = (path: string) => withBase(path)
           <li><a href="/haskavel/api/index.html" target="_self">Unified Haddock API reference</a></li>
           <li><a :href="link('/reference/packages.html')">Package map</a></li>
           <li><a :href="link('/reference/cli.html')">haskavel CLI</a></li>
+          <li><a :href="link('/reference/beta-readiness.html')">Beta readiness (v0.1)</a></li>
           <li><a :href="link('/reference/roadmap.html')">Roadmap and status</a></li>
         </ul>
       </article>

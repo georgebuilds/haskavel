@@ -45,6 +45,7 @@ const REQUIRED_PAGES = [
   'guide/production-drivers.html',
   'guide/observability-and-health.html',
   'guide/deployment-and-operations.html',
+  'guide/operator-diagnostics.html',
   'guide/frontend-and-views.html',
   'guide/cli-and-dev-workflow.html',
   'guide/upgrading.html',
@@ -83,6 +84,7 @@ const REQUIRED_PAGES = [
   'reference/error-handling.html',
   'reference/stage-0-benchmarks.html',
   'reference/troubleshooting.html',
+  'reference/beta-readiness.html',
   'reference/roadmap.html',
 ]
 
@@ -115,6 +117,11 @@ const REQUIRED_SEARCH_TERMS = [
   'IC-01',
   'InertiaConformanceSpec',
   'verify-release-readiness',
+  'operator-diagnosis-drill',
+  'verify-pilots',
+  'pilot-issue-tracker',
+  'pilot-ops-desk',
+  'OB-TIME',
 ]
 
 const UMBRELLA_BRAND_RE = /\b(?:Caravel|GeorgeBuilds framework family)\b/i
@@ -164,11 +171,11 @@ function verify404ClientBundle(siteRoot, siteBase, relLabel, requireVersionBanne
   const combinedClientBundle = [appBundle, ...themeChunks].join('\n')
   if (
     !combinedClientBundle.includes('lh-alpha-banner') ||
-    !combinedClientBundle.includes('Pre-1.0 Alpha') ||
+    !combinedClientBundle.includes('Public Beta v0.1') ||
     !combinedClientBundle.includes('Independent Laravel-inspired framework for Haskell.')
   ) {
     errors.push(
-      `${relLabel}: client app/theme bundle does not include persistent pre-1.0 alpha banner or non-affiliation notice`,
+      `${relLabel}: client app/theme bundle does not include persistent Public Beta v0.1 banner or non-affiliation notice`,
     )
   }
   if (requireVersionBanner && !combinedClientBundle.includes('lh-version-banner')) {
@@ -409,11 +416,11 @@ for (const file of allHtmlFiles) {
       }
       if (
         !html.includes('lh-alpha-banner') ||
-        !html.includes('Pre-1.0 Alpha') ||
+        !html.includes('Public Beta v0.1') ||
         !html.includes('Independent Laravel-inspired framework for Haskell.')
       ) {
         errors.push(
-          `${relFile}: missing persistent pre-1.0 alpha banner or non-affiliation notice`,
+          `${relFile}: missing persistent Public Beta v0.1 banner or non-affiliation notice`,
         )
       }
       if (!html.includes('lh-version-switcher') || !html.includes(`${BASE}api/index.html`)) {
@@ -433,11 +440,11 @@ for (const file of allHtmlFiles) {
   } else {
     if (
       !html.includes('lh-alpha-banner') ||
-      !html.includes('Pre-1.0 Alpha') ||
+      !html.includes('Public Beta v0.1') ||
       !html.includes('Independent Laravel-inspired framework for Haskell.')
     ) {
       errors.push(
-        `${relFile}: missing persistent pre-1.0 alpha banner or non-affiliation notice`,
+        `${relFile}: missing persistent Public Beta v0.1 banner or non-affiliation notice`,
       )
     }
     if (!html.includes('lh-version-switcher') || !html.includes(`${BASE}api/index.html`)) {

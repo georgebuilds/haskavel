@@ -39,5 +39,6 @@ Thumbs.db
 *.swp
 *.swo
 
-# Local workspace orchestration config.
+# Local workspace orchestration config and thin wrappers.
 orca.yaml
+/scripts/orca-*.sh

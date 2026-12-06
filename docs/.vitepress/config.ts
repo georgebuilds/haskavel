@@ -71,6 +71,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Production drivers (S3 & SMTP)', link: '/guide/production-drivers' },
     { text: 'Observability and health probes', link: '/guide/observability-and-health' },
     { text: 'Deployment and operations', link: '/guide/deployment-and-operations' },
+    { text: 'Operator diagnostics', link: '/guide/operator-diagnostics' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Upgrading and dependency pins', link: '/guide/upgrading' },
@@ -104,6 +105,7 @@ const reference: DefaultTheme.SidebarItem = {
     { text: 'Errors and status codes', link: '/reference/error-handling' },
     { text: 'Stage 0 benchmarks', link: '/reference/stage-0-benchmarks' },
     { text: 'Troubleshooting', link: '/reference/troubleshooting' },
+    { text: 'Beta readiness (v0.1)', link: '/reference/beta-readiness' },
     { text: 'Roadmap and status', link: '/reference/roadmap' },
   ],
 }
@@ -124,7 +126,7 @@ export default defineConfig({
   lang: 'en-US',
   base,
   outDir,
-  ignoreDeadLinks: [/^\/haskavel\/api\//],
+  ignoreDeadLinks: [/^\/haskavel\/api\//, /^\/haskavel\/v0\.1\//],
   markdown: { theme: { light: 'github-light-high-contrast', dark: 'github-dark' } },
   ...(isSnapshot ? {} : { sitemap: { hostname: siteUrl.href } }),
   buildEnd(siteConfig) {
@@ -212,6 +214,8 @@ export default defineConfig({
           { text: 'Compatibility and PVP', link: '/reference/compatibility' },
           { text: 'Environment variables', link: '/reference/configuration' },
           { text: 'haskavel CLI', link: '/reference/cli' },
+          { text: 'Operator diagnostics', link: '/guide/operator-diagnostics' },
+          { text: 'Beta readiness (v0.1)', link: '/reference/beta-readiness' },
           { text: 'Roadmap and status', link: '/reference/roadmap' },
         ],
       },
@@ -240,7 +244,7 @@ export default defineConfig({
     footer: {
       message:
         'Released under the MIT License. Laravel is a registered trademark of Laravel Holdings Inc. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.',
-      copyright: 'Pre-1.0 Alpha · Independent Haskell web framework by georgebuilds.',
+      copyright: 'Public Beta v0.1 · Independent Haskell web framework by georgebuilds.',
     },
   },
 })
