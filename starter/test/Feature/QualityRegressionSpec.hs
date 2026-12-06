@@ -19,13 +19,12 @@ import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
 import Database.Persist (Entity (..), insert)
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
 import Domain.Posts (PostId (..), mkPostTitle, mkWordBudget)
-import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..))
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Password (PasswordHasher (..))
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (runSql, transaction_)
-import Laravel.Inertia (hXInertia)
-import Laravel.Test (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Password (PasswordHasher (..))
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (runSql, transaction_)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Test (
   TestDbEnv (..),
   TestHandles (..),
   actingAsPrincipal,
@@ -40,7 +39,8 @@ import Laravel.Test (
   withInertiaHeaders,
   withSqliteTestDb,
  )
-import Laravel.Views (hHxRedirect, hHxRequest)
+import Haskavel.Views (hHxRedirect, hHxRequest)
+import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..))
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Models.Publishing (PostRecord (..))
 import Network.HTTP.Types (
@@ -193,7 +193,7 @@ spec = describe "Feature.QualityRegressionSpec (SQLite)" $ do
           (Just c, Just _) -> pure c
           other ->
             fail
-              ("Expected Set-Cookie lh_session and XSRF-TOKEN from POST /api/auth/login, got: " <> show other)
+              ("Expected Set-Cookie haskavel_session and XSRF-TOKEN from POST /api/auth/login, got: " <> show other)
       authedCookie `shouldNotBe` guestCookie
 
       rMe <- sendReq app methodGet "/api/auth/me" [(hCookie, authedCookie)] ""

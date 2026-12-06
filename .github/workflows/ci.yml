@@ -13,6 +13,7 @@ jobs:
   build-and-test:
     name: Build, test, and audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -35,21 +36,6 @@ jobs:
           restore-dist-cache: "true"
           save-dist-cache: "true"
 
-      - name: Check all six Cabal package descriptions
-        run: |
-          for pkg in \
-            packages/laravel-hs-core \
-            packages/laravel-hs-inertia \
-            packages/laravel-hs-test \
-            packages/laravel-hs-cli \
-            packages/laravel-hs-driver-s3 \
-            starter; do
-            (cd "$pkg" && cabal check)
-          done
-
-      - name: Build default packages with -Werror
-        run: cabal build all
-
       - name: Setup Node 22 and install starter frontend dependencies for compile-fail checks
         uses: actions/setup-node@v7
         with:
@@ -59,6 +45,21 @@ jobs:
 
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
+
+      - name: Check all six Cabal package descriptions
+        run: |
+          for pkg in \
+            packages/haskavel-core \
+            packages/haskavel-inertia \
+            packages/haskavel-test \
+            packages/haskavel-cli \
+            packages/haskavel-driver-s3 \
+            starter; do
+            (cd "$pkg" && cabal check)
+          done
+
+      - name: Build default packages with -Werror
+        run: cabal build all
 
       - name: Run default non-Postgres test suites
         run: cabal test all --test-show-details=direct --test-option='--skip=Postgres'
@@ -72,6 +73,7 @@ jobs:
   drivers-check:
     name: Optional drivers overlay (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -104,7 +106,7 @@ jobs:
       - name: Build and test optional drivers graph
         run: |
           cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
-          cabal test laravel-hs-driver-s3-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
+          cabal test haskavel-driver-s3-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
       - name: Audit drivers plan.json and freeze-file version parity
         run: |
@@ -119,13 +121,14 @@ jobs:
   postgres-integration:
     name: PostgreSQL 16 data and migration safety (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: laravel_hs_test
+          POSTGRES_DB: haskavel_test
         ports:
           - 5432:5432
         options: >-
@@ -134,8 +137,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
-      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test
     steps:
       - uses: actions/checkout@v7
         with:
@@ -155,9 +158,6 @@ jobs:
           restore-dist-cache: "true"
           save-dist-cache: "false"
 
-      - name: Build workspace and starter CLI with -Werror
-        run: cabal build all
-
       - name: Setup Node 22 for starter compile-fail checks
         uses: actions/setup-node@v7
         with:
@@ -168,14 +168,17 @@ jobs:
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
 
+      - name: Build workspace and starter CLI with -Werror
+        run: cabal build all
+
       - name: Run full PostgreSQL data, migration (M-01..M-11), and schema-drift (D-01..D-05) suites
         run: cabal test all --test-show-details=direct
 
       - name: Verify live CLI migration, status JSON, draft non-execution, and drift gate on fresh DB
         working-directory: starter
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE laravel_hs_cli_probe"
-          export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_cli_probe"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE haskavel_cli_probe"
+          export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_cli_probe"
           CLI_BIN="$(cabal list-bin -v0 exe:starter-cli)"
           "$CLI_BIN" migrate:draft --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['hasChanges'] is True and d['writtenPath'] is None"
           test "$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")" = "0"
@@ -196,6 +199,7 @@ jobs:
   frontend-check:
     name: Frontend Contracts, Vue Typecheck, and Vite Build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -255,6 +259,7 @@ jobs:
   cli-and-skills-check:
     name: CLI, Scaffold, Generators, and Starter Skills
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -285,22 +290,22 @@ jobs:
             "https://github.com/fourmolu/fourmolu/releases/download/v0.17.0.0/fourmolu-0.17.0.0-linux-x86_64"
           sudo chmod +x /usr/local/bin/fourmolu
 
-      - name: Build CLI and run laravel-hs-cli-test
+      - name: Build CLI and run haskavel-cli-test
         run: |
-          cabal build exe:laravel-hs test:laravel-hs-cli-test exe:starter-cli
-          cabal test laravel-hs-cli-test --test-show-details=direct
+          cabal build exe:haskavel test:haskavel-cli-test exe:starter-cli
+          cabal test haskavel-cli-test --test-show-details=direct
 
       - name: Verify starter CLI JSON hygiene and skills
         run: |
-          CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+          CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
           "$CLI_BIN" list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['projectDetected']"
           "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and len(d['routes'])>0"
           "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['upToDate'] is True"
           "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['findingCount']==0 and d['checkedSkills']==6"
 
-      - name: Smoke-test laravel-hs new (zero-Docker SQLite migrate/drift) + all four make:* generators + -Werror + fourmolu + vue-tsc
+      - name: Smoke-test haskavel new (zero-Docker SQLite migrate/drift) + all four make:* generators + -Werror + fourmolu + vue-tsc
         run: |
-          CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+          CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
           REPO_ROOT="$PWD"
           TMP_APP="$(mktemp -d)/smoke-blog"
           "$CLI_BIN" new "$TMP_APP" --framework-path "$REPO_ROOT" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and d['packageName']=='smoke-blog' and d['database']=='sqlite'"
@@ -309,13 +314,13 @@ jobs:
           jobs: $ncpus
           semaphore: True
 
-          package laravel-hs-core
+          package haskavel-core
             ghc-options: -Werror +RTS -A64m -n2m -RTS
-          package laravel-hs-inertia
+          package haskavel-inertia
             ghc-options: -Werror +RTS -A64m -n2m -RTS
-          package laravel-hs-test
+          package haskavel-test
             ghc-options: -Werror +RTS -A64m -n2m -RTS
-          package laravel-hs-cli
+          package haskavel-cli
             ghc-options: -Werror +RTS -A64m -n2m -RTS
           package smoke-blog
             ghc-options: -Werror +RTS -A64m -n2m -RTS

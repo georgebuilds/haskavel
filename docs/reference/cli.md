@@ -1,13 +1,13 @@
 ---
-description: Complete reference for the laravel-hs command-line tool, including every shipped command and flag, project discovery and delegation, schemaVersion 1 JSON output, stdout and stderr separation, and exit codes 0 through 4.
+description: Complete reference for the haskavel command-line tool, including every shipped command and flag, project discovery and delegation, schemaVersion 1 JSON output, stdout and stderr separation, and exit codes 0 through 4.
 ---
 
-# laravel-hs CLI
+# haskavel CLI
 
-`laravel-hs` is the Artisan-style command-line tool for Laravel Haskell. It is built from `packages/laravel-hs-cli` as `exe:laravel-hs` and reports its version as `laravel-hs 0.1.0.0`. Until a packaged binary exists, run it through Cabal from the repository:
+`haskavel` is the Artisan-style command-line tool for Haskavel. It is built from `packages/haskavel-cli` as `exe:haskavel` and reports its version as `haskavel 0.1.0.0`. Until a packaged binary exists, run it through Cabal from the repository:
 
 ```sh
-cabal run -v0 exe:laravel-hs -- <command> [arguments]
+cabal run -v0 exe:haskavel -- <command> [arguments]
 ```
 
 The `-v0` flag silences Cabal's own build messages, which matters when you pipe `--json` output into another tool.
@@ -16,7 +16,7 @@ The `-v0` flag silences Cabal's own build messages, which matters when you pipe 
 
 | Command | Scope | Status | Summary |
 | --- | --- | --- | --- |
-| `new <dir> [OPTIONS]` | workspace | Shipped | Scaffold a new Laravel Haskell full-stack project |
+| `new <dir> [OPTIONS]` | workspace | Shipped | Scaffold a new Haskavel full-stack project |
 | `dev [OPTIONS]` | workspace | Shipped | Run supervised GHCi reload server and Vite 6 HMR |
 | `tinker [OPTIONS]` | workspace | Shipped | Open `cabal repl` over the project library, or evaluate one expression |
 | `make:controller <Name> [--resource] [--html]` | workspace | Shipped | Generate a typed controller module under `app/Http/Controllers/` |
@@ -34,27 +34,27 @@ The `-v0` flag silences Cabal's own build messages, which matters when you pipe 
 | `queue:retry <job-id> \| --all [--json]` | project | Shipped | Re-queue one failed job by ID or all failed jobs with reset attempt counts |
 | Extension commands, such as `storage:s3-status` | extension | Shipped | Any `CliCommand` an enabled extension registers |
 
-Running `laravel-hs` with no arguments, or with `-h` or `--help`, is the same as `laravel-hs list`.
+Running `haskavel` with no arguments, or with `-h` or `--help`, is the same as `haskavel list`.
 
-**Workspace** commands are implemented inside `laravel-hs` itself. **Project** and **extension** commands are implemented by your application's own CLI executable, and `laravel-hs` delegates to it.
+**Workspace** commands are implemented inside `haskavel` itself. **Project** and **extension** commands are implemented by your application's own CLI executable, and `haskavel` delegates to it.
 
 ## Global options
 
 | Option | Purpose |
 | --- | --- |
 | `--project DIR` or `--project=DIR` | Start project discovery from `DIR`. Accepted anywhere on the command line |
-| `LARAVEL_HS_PROJECT_DIR` | Environment fallback for `--project` |
+| `HASKAVEL_PROJECT_DIR` | Environment fallback for `--project` |
 
 ## Project discovery and delegation
 
-`laravel-hs` does not link against your application. It finds the project on disk and runs the project's own CLI:
+`haskavel` does not link against your application. It finds the project on disk and runs the project's own CLI:
 
-1. **Pick a start directory**: `--project`, then `LARAVEL_HS_PROJECT_DIR`, then the current directory.
+1. **Pick a start directory**: `--project`, then `HASKAVEL_PROJECT_DIR`, then the current directory.
 2. **Walk upward.** In each directory, inspect the first `*.cabal` file, sorted by name. If the directory does not hold a usable manifest but contains both `cabal.project` and `starter/application.cabal`, use the starter as the project. This is what makes commands work from the repository root.
 3. **Read the manifest.** The library target becomes `lib:<package>`. The CLI executable is `starter-cli` if declared, otherwise `<package>-cli`, otherwise the first executable whose name ends in `-cli`. A manifest without one fails with `MissingCliExecutable`.
 4. **Delegate in two phases**, so build noise never corrupts machine-readable output:
    - `cabal build -v0 <cli target>` runs with **both** its `stdout` and `stderr` redirected to the parent's `stderr`.
-   - `cabal list-bin -v0 <cli target>` resolves the executable path, and `laravel-hs` runs that binary directly in the project directory with the remaining arguments.
+   - `cabal list-bin -v0 <cli target>` resolves the executable path, and `haskavel` runs that binary directly in the project directory with the remaining arguments.
 5. **Forward the exit code** of the project command unchanged.
 
 In the starter, `starter/cmd/CliMain.hs` builds the project's registry: `routeListCommand`, `contractGenerateCommand` with the starter's routes, page registry, extra declarations, and manual contracts, and every extension command through `registerExtensionCommands`.
@@ -66,7 +66,7 @@ In the starter, `starter/cmd/CliMain.hs` builds the project's registry: `routeLi
 | Human (default) | Tables and results | Warnings, diagnostics, and delegated build output |
 | `--json` | Exactly one UTF-8 JSON document followed by a single LF | Everything else |
 
-JSON documents are encoded canonically by `Laravel.Cli.Json`: object keys are sorted lexicographically at every level, and every document includes `"schemaVersion": 1`. Structured errors use one envelope:
+JSON documents are encoded canonically by `Haskavel.Cli.Json`: object keys are sorted lexicographically at every level, and every document includes `"schemaVersion": 1`. Structured errors use one envelope:
 
 ```json
 {"details":{"command":"nonexistent-cmd","message":"Unknown command: nonexistent-cmd","projectDiscovery":"..."},"error":"UnknownCommand","schemaVersion":1}
@@ -96,8 +96,8 @@ Delegated commands pass their exit code through verbatim, so scripts can rely on
 ## `list`
 
 ```sh
-laravel-hs list
-laravel-hs list --json
+haskavel list
+haskavel list --json
 ```
 
 The human form prints the CLI version, the detected project package, and a table of commands. The JSON form merges workspace and project entries (workspace entries win on name clashes) and sorts them by name:
@@ -110,7 +110,7 @@ The human form prints the CLI version, the detected project package, and a table
     {"name": "list", "scope": "workspace", "summary": "List available workspace, project, and extension commands"},
     {"name": "route:list", "scope": "project", "summary": "..."},
     {"name": "tinker", "scope": "workspace", "summary": "Start cabal repl over the project library with scoped DB helpers"},
-    {"name": "version", "scope": "workspace", "summary": "Print the laravel-hs CLI version"}
+    {"name": "version", "scope": "workspace", "summary": "Print the haskavel CLI version"}
   ],
   "projectDetected": true,
   "projectPackage": "application",
@@ -123,15 +123,15 @@ The actual output is compact on one line. It is formatted here for readability. 
 ## `version`
 
 ```sh
-laravel-hs version          # laravel-hs 0.1.0.0
-laravel-hs version --json   # {"schemaVersion":1,"version":"laravel-hs 0.1.0.0"}
+haskavel version          # haskavel 0.1.0.0
+haskavel version --json   # {"schemaVersion":1,"version":"haskavel 0.1.0.0"}
 ```
 
 ## `route:list`
 
 ```sh
-laravel-hs route:list
-laravel-hs route:list --json
+haskavel route:list
+haskavel route:list --json
 ```
 
 The table has the columns `METHOD`, `URI`, `NAME`, `SURFACE`, `ACCESS`, and `CONTRACT`. Surfaces are:
@@ -163,10 +163,10 @@ Query parameter kinds are `optional`, `required`, `multi`, and `flag`. Neither f
 ## `contract:generate`
 
 ```sh
-laravel-hs contract:generate                       # write files
-laravel-hs contract:generate --check               # compare only; write nothing
-laravel-hs contract:generate --check --json        # emit schemaVersion: 1 drift report
-laravel-hs contract:generate --out some/dir        # override the output directory
+haskavel contract:generate                       # write files
+haskavel contract:generate --check               # compare only; write nothing
+haskavel contract:generate --check --json        # emit schemaVersion: 1 drift report
+haskavel contract:generate --out some/dir        # override the output directory
 ```
 
 | Mode | Exit codes | `stdout` | `stderr` |
@@ -180,7 +180,7 @@ The starter's default output directory is `starter/resources/js/generated/`, con
 ## `new`
 
 ```sh
-laravel-hs new <target-dir> [--name PKG] [--db sqlite|postgres] [--framework-path REPO] [--force] [--json]
+haskavel new <target-dir> [--name PKG] [--db sqlite|postgres] [--framework-path REPO] [--force] [--json]
 ```
 
 Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names or existing non-empty directories without `--force`), writes the full starter layout configured for SQLite (default) or PostgreSQL (`--db postgres`) plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "database", "packageName", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
@@ -188,10 +188,10 @@ Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory
 ## `make:controller`, `make:request`, `make:model`, `make:job`
 
 ```sh
-laravel-hs make:controller <Name> [--resource] [--html] [--force] [--json]
-laravel-hs make:request <Name> [--force] [--json]
-laravel-hs make:model <Name> [--group <Group>] [--migration] [--timestamp] [--force] [--json]
-laravel-hs make:job <Name> [--force] [--json]
+haskavel make:controller <Name> [--resource] [--html] [--force] [--json]
+haskavel make:request <Name> [--force] [--json]
+haskavel make:model <Name> [--group <Group>] [--migration] [--timestamp] [--force] [--json]
+haskavel make:job <Name> [--force] [--json]
 ```
 
 Every generator validates `<Name>` and `<Group>` against `^[A-Z][A-Za-z0-9_']*$`, refuses to overwrite existing files without `--force` (exit `2`), writes Fourmolu-clean and `-Werror`-clean Haskell, and returns exact registration snippets. When `make:model --group <Group>` targets an existing `app/Models/<Group>.hs`, it writes a non-destructive `app/Models/<Group>.<Name>.draft.hs` snippet instead.
@@ -199,7 +199,7 @@ Every generator validates `<Name>` and `<Group>` against `^[A-Z][A-Za-z0-9_']*$`
 ## `skills:check`
 
 ```sh
-laravel-hs skills:check [--root DIR] [--json]
+haskavel skills:check [--root DIR] [--json]
 ```
 
 Validates all six starter `.agents/skills/*/SKILL.md` guides (frontmatter, `<= 160` line limit, real project paths, exposed Cabal and framework modules, live CLI commands, and zero forbidden tokens). Exits `0` when `findingCount` is `0` and `1` when findings are reported.
@@ -207,10 +207,10 @@ Validates all six starter `.agents/skills/*/SKILL.md` guides (frontmatter, `<= 1
 ## `queue:work`, `queue:failed`, `queue:retry`
 
 ```sh
-laravel-hs queue:work [--queue CSV] [--concurrency N] [--once] [--poll-ms N]
+haskavel queue:work [--queue CSV] [--concurrency N] [--once] [--poll-ms N]
                       [--lease-seconds N] [--drain-seconds N] [--json]
-laravel-hs queue:failed [--queue NAME] [--limit N] [--json]
-laravel-hs queue:retry <job-id> | --all [--json]
+haskavel queue:failed [--queue NAME] [--limit N] [--json]
+haskavel queue:retry <job-id> | --all [--json]
 ```
 
 All three commands operate against PostgreSQL 16 and fail closed on SQLite with JSON error `"PostgresOnlyOperationInSqlite"` and exit code `1`.
@@ -226,7 +226,7 @@ See [Queues and background jobs](/guide/queues-and-jobs) for authoring jobs, sch
 ## `dev`
 
 ```sh
-laravel-hs dev [--host ADDR] [--port PORT] [--vite-url URL] [--on-error pause|serve-stale]
+haskavel dev [--host ADDR] [--port PORT] [--vite-url URL] [--on-error pause|serve-stale]
                [--no-vite] [--drain-timeout-ms MS] [--project DIR]
 ```
 
@@ -245,7 +245,7 @@ Without `--no-vite`, a project that lacks `package.json` and `vite.config.ts` lo
 ## `tinker`
 
 ```sh
-laravel-hs tinker [--target COMPONENT] [--eval EXPR] [--project DIR]
+haskavel tinker [--target COMPONENT] [--eval EXPR] [--project DIR]
 ```
 
 | Flag | Default | Purpose |
@@ -262,4 +262,4 @@ Pure expressions do not need PostgreSQL. `Dev.runTinker :: AppM a -> IO a` and `
 - [Package a reusable extension](/cookbook/reusable-extension) shows how to add commands.
 - [Routing and contracts](/guide/routing-and-contracts) explains what `route:list` and `contract:generate` read.
 - [Migrations and schema drift](/guide/migrations) covers every `migrate*` command, flag, JSON output shape, and recovery workflow.
-- [Queues and background jobs](/guide/queues-and-jobs) covers job authoring, worker leases, poison recovery, and `Laravel.Test.Jobs`.
+- [Queues and background jobs](/guide/queues-and-jobs) covers job authoring, worker leases, poison recovery, and `Haskavel.Test.Jobs`.

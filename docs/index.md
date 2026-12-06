@@ -1,10 +1,10 @@
 ---
 layout: home
-title: Laravel Haskell
+title: Haskavel
 titleTemplate: false
 search: false
 markdownStyles: false
-description: "Laravel-inspired full-stack web development in Haskell: typed routes, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection transactions, SQL-first migrations, accounts, policies, uploads, and typed mail."
+description: "An MIT-licensed, Laravel-inspired full-stack web framework for Haskell: typed routes, Inertia v3 + Vue 3 and Hamlet/HTMX views, single-connection transactions, SQL-first migrations, accounts, policies, uploads, typed mail, and durable queues."
 ---
 
 <script setup lang="ts">
@@ -16,14 +16,14 @@ const link = (path: string) => withBase(path)
 <main class="lh-home">
   <section class="lh-hero">
     <div class="lh-hero-copy">
-      <p class="lh-stage">Stage 2 alpha</p>
-      <h1><span>Laravel</span> Haskell</h1>
-      <p class="lh-lede">Laravel-inspired full-stack web development in Haskell.</p>
-      <p class="lh-intro">An MIT-licensed framework with typed routes, one contract for JSON and TypeScript, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, and a supervised GHCi + Vite 6 reload loop.</p>
+      <p class="lh-stage">Pre-1.0 Alpha</p>
+      <h1>Hask<span>avel</span></h1>
+      <p class="lh-lede">An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.</p>
+      <p class="lh-intro">Typed Servant routes, one contract for JSON and TypeScript, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, durable background workers, and a supervised GHCi + Vite 6 reload loop.</p>
       <div class="lh-actions">
         <a class="lh-button" :href="link('/guide/getting-started.html')">Quickstart</a>
         <a class="lh-button lh-button-secondary" :href="link('/tutorial/')">7-Chapter Tutorial</a>
-        <a class="lh-button lh-button-secondary" :href="link('/reference/laravel-to-haskell.html')">Laravel-to-Haskell Glossary</a>
+        <a class="lh-button lh-button-secondary" :href="link('/reference/laravel-to-haskell.html')">Laravel to Haskavel Glossary</a>
       </div>
     </div>
     <div class="lh-example">
@@ -46,7 +46,7 @@ const link = (path: string) => withBase(path)
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
         <h3>Zero-Docker SQLite &amp; PostgreSQL 16</h3>
-        <p><code>laravel-hs new</code> defaults to local SQLite with companion migrations and drift checks. Switch to PostgreSQL 16 via <code>--db postgres</code> or <code>.env</code> without changing application code.</p>
+        <p><code>haskavel new</code> defaults to local SQLite with companion migrations and drift checks. Switch to PostgreSQL 16 via <code>--db postgres</code> or <code>.env</code> without changing application code.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
@@ -56,7 +56,7 @@ const link = (path: string) => withBase(path)
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
         <h3>Validation, smart types &amp; 3-state Patch</h3>
-        <p>Applicative <code>Laravel.Validation</code> error bags, opaque smart constructors (<code>PostTitle</code>, <code>PostSlug</code>), race-free <code>tryConstraint</code> mapping, <code>Patch</code> (<code>Keep | Clear | Set</code>), and optimistic <code>version</code> locking.</p>
+        <p>Applicative <code>Haskavel.Validation</code> error bags, opaque smart constructors (<code>PostTitle</code>, <code>PostSlug</code>), race-free <code>tryConstraint</code> mapping, <code>Patch</code> (<code>Keep | Clear | Set</code>), and optimistic <code>version</code> locking.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
@@ -65,16 +65,16 @@ const link = (path: string) => withBase(path)
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
-        <h3>Streaming uploads &amp; typed mail</h3>
-        <p>Magic-byte verified multipart uploads with atomic local storage, authorized streaming downloads, Hamlet + plain-text <code>Mailable</code> emails, local <code>/_dev/mail</code> preview, and post-commit handoff outside <code>TxM</code>.</p>
+        <h3>Streaming uploads, mail &amp; durable queues</h3>
+        <p>Magic-byte verified multipart uploads with atomic local storage, Hamlet + plain-text <code>Mailable</code> emails with <code>/_dev/mail</code> preview, and PostgreSQL 16 <code>SKIP LOCKED</code> background workers.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>
         <h3>Inertia v3 + Vue 3 &amp; Hamlet/HTMX</h3>
-        <p>Single-source <code>HasContract</code> TypeScript and route generation, dual Vue 3 and server-rendered Hamlet + HTMX views, supervised <code>laravel-hs dev</code> reloads, offline <code>tinker</code>, and <code>make:*</code> generators.</p>
+        <p>Single-source <code>HasContract</code> TypeScript and route generation, dual Vue 3 and server-rendered Hamlet + HTMX views, supervised <code>haskavel dev</code> reloads, offline <code>tinker</code>, and <code>make:*</code> generators.</p>
       </li>
     </ul>
-    <p class="lh-note">This is a pre-1.0 alpha release. Durable background queue workers, scheduled jobs, production S3/SMTP drivers, unified Haddock API reference (<code>/api/</code>), and versioned snapshots (<code>/v0.1/</code>) are tracked in upcoming stages on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
+    <p class="lh-note">This is a pre-1.0 alpha release. Scheduled jobs, optional production S3/SMTP drivers, unified Haddock API reference (<code>/api/</code>), and versioned snapshots (<code>/v0.1/</code>) are tracked on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
   </section>
 
   <section class="lh-section" aria-labelledby="proof">
@@ -128,9 +128,9 @@ const link = (path: string) => withBase(path)
         <h3><a :href="link('/reference/laravel-to-haskell.html')">Reference &amp; Glossary</a></h3>
         <p>Translate Laravel primitives, look up modules, CLI flags, and status codes.</p>
         <ul>
-          <li><a :href="link('/reference/laravel-to-haskell.html')">Laravel-to-Haskell glossary</a></li>
+          <li><a :href="link('/reference/laravel-to-haskell.html')">Laravel to Haskavel glossary</a></li>
           <li><a :href="link('/reference/packages.html')">Package map</a></li>
-          <li><a :href="link('/reference/cli.html')">laravel-hs CLI</a></li>
+          <li><a :href="link('/reference/cli.html')">haskavel CLI</a></li>
           <li><a :href="link('/reference/roadmap.html')">Roadmap and status</a></li>
         </ul>
       </article>

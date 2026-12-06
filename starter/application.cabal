@@ -1,7 +1,7 @@
 cabal-version: 3.4
 name:          application
 version:       0.1.0.0
-synopsis:      Reference starter application for Laravel Haskell
+synopsis:      Reference starter application for Haskavel
 description:   Laravel-shaped Haskell application library rooted at app/ with Warp server executable, CLI executable, and test suite.
 category:      Web
 license:       MIT
@@ -22,7 +22,7 @@ extra-source-files:
   test/Fixtures/Migrations/*.sql
 
 flag with-s3
-  description: Enable optional laravel-hs-driver-s3 integration via cabal.project.drivers
+  description: Enable optional haskavel-driver-s3 integration via cabal.project.drivers
   default:     False
   manual:      True
 
@@ -92,8 +92,8 @@ library
     , esqueleto             >= 3.5  && < 3.8
     , http-api-data         >= 0.5  && < 0.7
     , http-types            >= 0.12 && < 0.13
-    , laravel-hs-core       >= 0.1  && < 0.2
-    , laravel-hs-inertia    >= 0.1  && < 0.2
+    , haskavel-core       >= 0.1  && < 0.2
+    , haskavel-inertia    >= 0.1  && < 0.2
     , mtl                   >= 2.2  && < 2.4
     , persistent            >= 2.14 && < 2.19
     , persistent-postgresql >= 2.13 && < 2.19
@@ -108,7 +108,7 @@ library
     , wai                   >= 3.2  && < 3.3
   if flag(with-s3)
     cpp-options:   -DWITH_S3_DRIVER
-    build-depends: laravel-hs-driver-s3 >= 0.1 && < 0.2
+    build-depends: haskavel-driver-s3 >= 0.1 && < 0.2
 
 executable application
   import:         shared-opts
@@ -118,7 +118,7 @@ executable application
   build-depends:
     , application
     , base            >= 4.18 && < 5
-    , laravel-hs-core >= 0.1  && < 0.2
+    , haskavel-core >= 0.1  && < 0.2
 
 executable starter-cli
   import:         shared-opts
@@ -131,9 +131,9 @@ executable starter-cli
     , base               >= 4.18 && < 5
     , directory          >= 1.3  && < 1.5
     , filepath           >= 1.4  && < 1.6
-    , laravel-hs-cli     >= 0.1  && < 0.2
-    , laravel-hs-core    >= 0.1  && < 0.2
-    , laravel-hs-inertia >= 0.1  && < 0.2
+    , haskavel-cli     >= 0.1  && < 0.2
+    , haskavel-core    >= 0.1  && < 0.2
+    , haskavel-inertia >= 0.1  && < 0.2
     , text               >= 2.0  && < 2.2
 
 test-suite application-test
@@ -172,7 +172,7 @@ test-suite application-test
   build-tool-depends:
     , application:application
     , application:starter-cli
-    , laravel-hs-cli:laravel-hs
+    , haskavel-cli:haskavel
   ghc-options:        -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:
     , aeson                 >= 2.2  && < 2.4
@@ -187,10 +187,10 @@ test-suite application-test
     , hspec                 >= 2.11 && < 2.13
     , hspec-wai             >= 0.11 && < 0.13
     , http-types            >= 0.12 && < 0.13
-    , laravel-hs-cli
-    , laravel-hs-core
-    , laravel-hs-inertia
-    , laravel-hs-test
+    , haskavel-cli
+    , haskavel-core
+    , haskavel-inertia
+    , haskavel-test
     , mtl                   >= 2.2  && < 2.4
     , network               >= 3.1  && < 3.3
     , persistent            >= 2.14 && < 2.19

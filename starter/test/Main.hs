@@ -37,11 +37,11 @@ import Feature.SecurityMiddlewareSpec qualified
 import Feature.SqliteParitySpec qualified
 import Feature.TransactionSpec qualified
 import Feature.ValidationAndPatchSpec qualified
-import Laravel.Auth (Principal (..), anonymousPrincipal)
-import Laravel.Auth.Policy (PolicyError (..))
-import Laravel.Extension (Extension (..), registryExtensions)
-import Laravel.Services (Clock (..))
-import Laravel.Test (advanceFakeClock, fakeClockCapability, mkTestAppEnv, newFakeClock)
+import Haskavel.Auth (Principal (..), anonymousPrincipal)
+import Haskavel.Auth.Policy (PolicyError (..))
+import Haskavel.Extension (Extension (..), registryExtensions)
+import Haskavel.Services (Clock (..))
+import Haskavel.Test (advanceFakeClock, fakeClockCapability, mkTestAppEnv, newFakeClock)
 import Policies.Post (canPublishPost)
 import Policies.PostSpec qualified
 import Properties.ContractPropertySpec qualified
@@ -69,7 +69,7 @@ main = hspec $ do
     it "validates PostTitle and publishes drafts" $ do
       let pubAt = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 3600)
           reviewer = UserId 7
-      case (mkPostSlug "hello-laravel-haskell", mkPostTitle "Hello Laravel Haskell", mkWordBudget 1200) of
+      case (mkPostSlug "hello-haskavel", mkPostTitle "Hello Haskavel", mkWordBudget 1200) of
         (Right slugVal, Right titleVal, Right budgetVal) -> do
           let draft =
                 DomainPost
@@ -118,7 +118,7 @@ main = hspec $ do
         samplePost
         `shouldBe` Right ()
 
-    it "integrates with laravel-hs-test fake clock" $ do
+    it "integrates with haskavel-test fake clock" $ do
       let t0 = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 0)
       fc <- newFakeClock t0
       advanceFakeClock fc 60

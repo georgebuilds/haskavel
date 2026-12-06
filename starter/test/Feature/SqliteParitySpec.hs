@@ -9,11 +9,11 @@ import Database.Persist (Entity (..), selectList)
 import Database.Persist.Sql (Single (..), rawExecute, rawSql)
 import Database.Seeders.Starter (SeedSummary (..), runStarterSeeders, seedStarterData)
 import Domain.Accounts (mkDisplayName, mkEmailAddress)
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Auth.Tokens (hashTokenSha256)
-import Laravel.Config (CoreConfig (..))
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Auth.Tokens (hashTokenSha256)
+import Haskavel.Config (CoreConfig (..))
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (
   CursorError,
   CursorPage (..),
   CursorParams (..),
@@ -24,14 +24,14 @@ import Laravel.Data (
   deriveCursorSigningKey,
   runSql,
  )
-import Laravel.Data.SchemaCheck (
+import Haskavel.Data.SchemaCheck (
   DraftSqlReport (..),
   DriftFinding (..),
   checkSchemaDrift,
   generateDraftSql,
  )
-import Laravel.Data.Tx (TxM, runTxPool)
-import Laravel.Test (
+import Haskavel.Data.Tx (TxM, runTxPool)
+import Haskavel.Test (
   RollbackTestEnv (..),
   SqliteTestConfig (..),
   SqliteTestTarget (..),
@@ -168,7 +168,7 @@ spec = describe "Starter SQLite Parity (SQ-07, SQ-08)" $ do
         pageRes <- runTxPool tenv.dbPool $ do
           offPub <- listPostsOffset [publishedPostsScope] (defaultOffsetParams {offsetPerPage = 10})
           offSearch <-
-            listPostsOffset [postsSearchTitleScope "laravel"] (defaultOffsetParams {offsetPerPage = 10})
+            listPostsOffset [postsSearchTitleScope "haskavel"] (defaultOffsetParams {offsetPerPage = 10})
           curPage <- listPostsCursor signingKey [] (defaultCursorParams {cursorLimit = 1})
           pure
             ( Right (offPub, offSearch, curPage) ::

@@ -7,7 +7,7 @@ module Mail.PostPublished (
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Domain.Posts (PostId)
-import Laravel.Mail (
+import Haskavel.Mail (
   MailAddress,
   MailMessage (..),
   MailRenderContext (..),

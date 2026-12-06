@@ -37,8 +37,7 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Domain.Posts (PostId, PostStatus (..))
-import Http.Requests.Attachment (AttachmentId)
-import Laravel.Views (
+import Haskavel.Views (
   FieldSpec (..),
   FlashBanner (..),
   PageLayout (..),
@@ -49,6 +48,7 @@ import Laravel.Views (
   methodOverrideInput,
   renderViteTags,
  )
+import Http.Requests.Attachment (AttachmentId)
 import Text.Blaze.Html (Html, toHtml)
 import Text.Blaze.Html5 qualified as H
 import Text.Blaze.Html5.Attributes qualified as A
@@ -209,7 +209,7 @@ renderPostsIndex :: PostsIndexViewModel -> Html
 renderPostsIndex vm =
   let layout =
         PageLayout
-          { pageTitle = "Posts - Laravel Haskell"
+          { pageTitle = "Posts - Haskavel"
           , viteConfig = vm.viteConfig
           , viteManifest = vm.viteManifest
           , flashBanner = vm.flashBanner
@@ -284,7 +284,7 @@ renderCreatePost :: PostCreateViewModel -> Html
 renderCreatePost vm =
   let layout =
         PageLayout
-          { pageTitle = "Create post - Laravel Haskell"
+          { pageTitle = "Create post - Haskavel"
           , viteConfig = vm.viteConfig
           , viteManifest = vm.viteManifest
           , flashBanner = vm.flashBanner
@@ -359,7 +359,7 @@ renderNotFoundPost :: NotFoundViewModel -> Html
 renderNotFoundPost vm =
   let layout =
         PageLayout
-          { pageTitle = "Not Found - Laravel Haskell"
+          { pageTitle = "Not Found - Haskavel"
           , viteConfig = vm.viteConfig
           , viteManifest = vm.viteManifest
           , flashBanner = emptyFlashBanner
@@ -381,7 +381,7 @@ renderStatusErrorPage :: StatusErrorViewModel -> Html
 renderStatusErrorPage vm =
   let layout =
         PageLayout
-          { pageTitle = vm.heading <> " - Laravel Haskell"
+          { pageTitle = vm.heading <> " - Haskavel"
           , viteConfig = vm.viteConfig
           , viteManifest = vm.viteManifest
           , flashBanner = emptyFlashBanner

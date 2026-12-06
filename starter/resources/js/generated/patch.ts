@@ -1,5 +1,5 @@
-// Generated in resources/js/generated/patch.ts by `laravel-hs contract:generate`
-// DO NOT EDIT MANUALLY. Source of truth: Laravel.Contract.TypeScript.
+// Generated in resources/js/generated/patch.ts by `haskavel contract:generate`
+// DO NOT EDIT MANUALLY. Source of truth: Haskavel.Contract.TypeScript.
 
 export type PatchFieldState<T> =
   | { readonly tag: "keep" }

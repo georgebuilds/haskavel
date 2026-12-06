@@ -1,10 +1,10 @@
 ---
-description: How Laravel Haskell turns failures into HTTP responses, including AppHttpError status codes and JSON bodies, validation error bags, CSRF 419, Inertia 409 version conflicts, timeout 504, body limit 413, shutdown 503, dev compile-error 503, and transaction errors.
+description: How Haskavel turns failures into HTTP responses, including AppHttpError status codes and JSON bodies, validation error bags, CSRF 419, Inertia 409 version conflicts, timeout 504, body limit 413, shutdown 503, dev compile-error 503, and transaction errors.
 ---
 
 # Errors and status codes
 
-Laravel Haskell separates **expected** failures, which are values your code returns or throws on purpose, from **unexpected** failures, which are bugs or infrastructure problems. Expected failures always become a specific HTTP status with a predictable body. This page lists every one.
+Haskavel separates **expected** failures, which are values your code returns or throws on purpose, from **unexpected** failures, which are bugs or infrastructure problems. Expected failures always become a specific HTTP status with a predictable body. This page lists every one.
 
 ## Quick reference
 
@@ -23,14 +23,14 @@ Laravel Haskell separates **expected** failures, which are values your code retu
 | `422 Unprocessable Entity` | A `BrowserForm` body that does not match its contract | `Errors/Status` with `X-Inertia: true` on Inertia requests, or `{"error": "<decoder message>"}` for non-Inertia clients |
 | `429 Too Many Requests` | `TooManyRequestsError retryAfter msg` | `{"error": msg, "retryAfterSeconds": N}` with `Retry-After` header |
 | `503 Service Unavailable` | A request that arrives after shutdown begins | `{"error": "Server is shutting down"}`, with `Connection: close` |
-| `503 Service Unavailable` | `laravel-hs dev` while the last reload failed under `pause` | HTML or JSON compile diagnostic |
+| `503 Service Unavailable` | `haskavel dev` while the last reload failed under `pause` | HTML or JSON compile diagnostic |
 | `504 Gateway Timeout` | `withRequestTimeout`, or `RequestTimeoutError` | `{"error": "Request timed out"}` or plain text |
 
 All JSON error bodies use `Content-Type: application/json; charset=utf-8`.
 
 ## `AppHttpError`
 
-Handlers in `AppM` and `WebM` signal expected HTTP outcomes by throwing an `AppHttpError`, defined in `Laravel.Core.App`:
+Handlers in `AppM` and `WebM` signal expected HTTP outcomes by throwing an `AppHttpError`, defined in `Haskavel.Core.App`:
 
 ```haskell
 data AppHttpError
@@ -125,13 +125,13 @@ After `SIGINT` or `SIGTERM`, `trackInFlightMiddleware` answers new requests with
 
 ## Development compile errors
 
-`laravel-hs dev` adds one more status. When the most recent reload failed to compile and the policy is `pause` (the default), every request receives `503` with the diagnostic: the file, line, column, and GHC message. Requests with `Accept: application/json` or `X-Inertia: true` get JSON, others get an HTML page. The header reads `X-Laravel-Hs-Reload: failed-paused; last-good-gen=N`.
+`haskavel dev` adds one more status. When the most recent reload failed to compile and the policy is `pause` (the default), every request receives `503` with the diagnostic: the file, line, column, and GHC message. Requests with `Accept: application/json` or `X-Inertia: true` get JSON, others get an HTML page. The header reads `X-Haskavel-Reload: failed-paused; last-good-gen=N`.
 
-With `--on-error serve-stale`, the gate keeps serving the last good generation with its normal status, adds `X-Laravel-Hs-Reload: failed-serving-stale; stale-gen=N`, and injects a red warning banner into HTML responses. This mode never applies outside `laravel-hs dev`.
+With `--on-error serve-stale`, the gate keeps serving the last good generation with its normal status, adds `X-Haskavel-Reload: failed-serving-stale; stale-gen=N`, and injects a red warning banner into HTML responses. This mode never applies outside `haskavel dev`.
 
 ## Database and transaction errors
 
-These come from `Laravel.Data` and `Laravel.Data.Tx`. They are not HTTP responses by themselves. Translate them at the handler boundary.
+These come from `Haskavel.Data` and `Haskavel.Data.Tx`. They are not HTTP responses by themselves. Translate them at the handler boundary.
 
 | Error | Raised when | Suggested handling |
 | --- | --- | --- |

@@ -34,8 +34,8 @@ export const patchClearFixture: WireShape<UpdatePostInput> = {
 export const publishedPostFixture: WireShape<PostDto> = {
   id: "9007199254740993",
   authorId: "42",
-  slug: "laravel-haskell-starter-post",
-  title: "Laravel Haskell Starter Post",
+  slug: "haskavel-starter-post",
+  title: "Haskavel Starter Post",
   subtitle: "Typed routing and contracts",
   embargoDate: "2026-12-10",
   body: "Single-source contracts keep Haskell and TypeScript aligned.",

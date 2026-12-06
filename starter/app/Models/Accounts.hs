@@ -66,10 +66,10 @@ import Database.Persist.Sql (
 import Database.Persist.TH (mkPersist, persistLowerCase, share, sqlSettings)
 import Domain.Accounts (DisplayName, EmailAddress, unDisplayName, unEmailAddress)
 import Domain.Posts (UserId (..))
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Password (PasswordHash)
-import Laravel.Auth.Tokens (TokenHash (..))
-import Laravel.Data.Tx (DbConstraintError (..), TxM, runSql, tryConstraint)
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Password (PasswordHash)
+import Haskavel.Auth.Tokens (TokenHash (..))
+import Haskavel.Data.Tx (DbConstraintError (..), TxM, runSql, tryConstraint)
 
 share
   [mkPersist sqlSettings]

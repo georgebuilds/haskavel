@@ -3,9 +3,9 @@
 module RollbackPoolFail where
 
 import Data.Text (Text)
-import Laravel.Core.App (runAppM)
-import Laravel.Data (transaction)
-import Laravel.Test (MigratedTestSchema, RollbackTestEnv, runRollbackTxTest)
+import Haskavel.Core.App (runAppM)
+import Haskavel.Data (transaction)
+import Haskavel.Test (MigratedTestSchema, RollbackTestEnv, runRollbackTxTest)
 
 badRollbackPool :: MigratedTestSchema -> IO (Either Text ())
 badRollbackPool schema =

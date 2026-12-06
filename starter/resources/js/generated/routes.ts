@@ -1,4 +1,4 @@
-// Generated in resources/js/generated/routes.ts by `laravel-hs contract:generate`
+// Generated in resources/js/generated/routes.ts by `haskavel contract:generate`
 // DO NOT EDIT MANUALLY. Source of truth: Routes.Web and Routes.Api.
 import type { AttachmentId, PostId } from "./types";
 

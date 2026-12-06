@@ -1,25 +1,25 @@
 ---
-description: Define cycle-free Servant named routes, mount WAI sub-applications safely, serve typed Inertia v3 pages via PageRegistry, generate deterministic TypeScript contracts, and verify them with laravel-hs CLI commands and compile-failure fixtures.
+description: Define cycle-free Servant named routes, mount WAI sub-applications safely, serve typed Inertia v3 pages via PageRegistry, generate deterministic TypeScript contracts, and verify them with haskavel CLI commands and compile-failure fixtures.
 ---
 
 # Routing, typed Inertia pages, and contracts
 
-Laravel Haskell keeps routes, HTTP wire codecs, Inertia v3 page components, and TypeScript definitions synchronized from one Haskell source of truth with zero Template Haskell and zero orphan instances.
+Haskavel keeps routes, HTTP wire codecs, Inertia v3 page components, and TypeScript definitions synchronized from one Haskell source of truth with zero Template Haskell and zero orphan instances.
 
 ## Cycle-free named routes and typed links
 
 Route declarations live in `starter/app/Routes/Web.hs` and `starter/app/Routes/Api.hs`. Neither route module imports any controller or `Application`:
 
-- `Routes.Web` declares `WebRoutes` and `PostsWebRoutes` using Servant `NamedRoutes`, `Capture`, `QueryParam`, and `Laravel.Inertia` combinators (`InertiaGet`, `BrowserPut`, `BrowserDelete`).
+- `Routes.Web` declares `WebRoutes` and `PostsWebRoutes` using Servant `NamedRoutes`, `Capture`, `QueryParam`, and `Haskavel.Inertia` combinators (`InertiaGet`, `BrowserPut`, `BrowserDelete`).
 - `Routes.Api` declares `ApiRoutes` and `PostsApiRoutes` using Servant `NamedRoutes`, `ReqBody`, and `ViaContract` JSON responses.
 - Both modules expose `webLinks` and `apiLinks` built via `Servant.Links.allFieldLinks' renderRelativeLink`. Controllers import `webLinks` and `apiLinks` directly without creating module cycles.
 - `starter/app/Application.hs` is the sole composition root, binding controllers, `Extension.extRoutes`, application `MountedWai` sub-applications, `InertiaRuntime`, and WAI timeout/body-limit middleware.
 
-`Laravel.Routing` provides non-orphan `HasRouteInventory` instances for core Servant combinators (`:>`, `Capture`, `QueryParam'`, `QueryParams`, `QueryFlag`, `ReqBody`, `Verb`, `NamedRoutes`, `Raw`, and `:<|>`), while `Laravel.Inertia` owns the `HasLink`, `HasServer`, and `HasRouteInventory` instances for `InertiaGet`, `BrowserForm`, `BrowserMultipartPost`, `BrowserDelete`, and `BrowserGetRedirect`.
+`Haskavel.Routing` provides non-orphan `HasRouteInventory` instances for core Servant combinators (`:>`, `Capture`, `QueryParam'`, `QueryParams`, `QueryFlag`, `ReqBody`, `Verb`, `NamedRoutes`, `Raw`, and `:<|>`), while `Haskavel.Inertia` owns the `HasLink`, `HasServer`, and `HasRouteInventory` instances for `InertiaGet`, `BrowserForm`, `BrowserMultipartPost`, `BrowserDelete`, and `BrowserGetRedirect`.
 
 ## Mounting WAI sub-applications
 
-`MountedWai` is defined in `Laravel.Extension` and re-exported by `Laravel.Routing` alongside:
+`MountedWai` is defined in `Haskavel.Extension` and re-exported by `Haskavel.Routing` alongside:
 
 - `mountWai :: [Text] -> Text -> Wai.Application -> MountedWai` (normalizes prefix segments via `normalizeMountPrefix`).
 - `mountSubApp :: [MountedWai] -> Wai.Application -> Wai.Application` (matches longest mount prefixes first, strips the prefix cleanly from both `pathInfo` and `rawPathInfo` while preserving the leading `/` and `rawQueryString`, and falls through to the primary Servant application).
@@ -30,16 +30,16 @@ The starter mounts a `/internal/ping` WAI sub-application alongside any `Extensi
 
 ## Typed Inertia v3 pages and `PageRegistry`
 
-`packages/laravel-hs-inertia/` is a framework-agnostic server adapter over `laravel-hs-core`, WAI, and Servant. It does not depend on Vue, React, Node.js, Template Haskell, or any server template engine.
+`packages/haskavel-inertia/` is a framework-agnostic server adapter over `haskavel-core`, WAI, and Servant. It does not depend on Vue, React, Node.js, Template Haskell, or any server template engine.
 
 - **`Page (pageId :: Symbol) props`**: An `InertiaGet "Posts/Edit" PostEditProps` route constrains its `WebM` handler to return `Page "Posts/Edit" PostEditProps`. Returning the wrong component symbol or prop record fails GHC compilation at the exact record field in `Application.hs`.
 - **Actionable `HasContract` errors**: Using a prop or request record that lacks a `HasContract` instance triggers a custom GHC `TypeError` pointing directly to `instance HasContract`, `objectContract`, and `ViaContract`.
 - **`PageRegistry`**: `pageRegistryFromApi (Proxy @(NamedRoutes WebRoutes))` discovers every `InertiaGet` page automatically from the route tree and rejects empty or duplicate conflicting component registrations with `DuplicatePageComponent`.
-- **Protocol primitives (`Laravel.Inertia.Protocol`)**: Handles `X-Inertia: true`, `Vary: X-Inertia, Accept`, HTTP `409 Conflict` + `X-Inertia-Location` on stale `X-Inertia-Version`, partial reloads (`X-Inertia-Partial-Component`, `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, always retaining `errors`, `flash`, and `csrfToken`), script-tag JSON escaping (`\u003c`, `\u003e`, `\u0026`), and signed-session CSRF validation (`419 Page Expired`) via `Laravel.Web.Session`.
+- **Protocol primitives (`Haskavel.Inertia.Protocol`)**: Handles `X-Inertia: true`, `Vary: X-Inertia, Accept`, HTTP `409 Conflict` + `X-Inertia-Location` on stale `X-Inertia-Version`, partial reloads (`X-Inertia-Partial-Component`, `X-Inertia-Partial-Data`, `X-Inertia-Partial-Except`, always retaining `errors`, `flash`, and `csrfToken`), script-tag JSON escaping (`\u003c`, `\u003e`, `\u0026`), and signed-session CSRF validation (`419 Page Expired`) via `Haskavel.Web.Session`.
 
 ## Single-source `HasContract` codecs and TypeScript generation
 
-Every request DTO, API payload, and Inertia page prop record declares one `HasContract` instance using `Laravel.Contract` combinators and derives Aeson `ToJSON`/`FromJSON` via `DerivingVia (ViaContract a)`:
+Every request DTO, API payload, and Inertia page prop record declares one `HasContract` instance using `Haskavel.Contract` combinators and derives Aeson `ToJSON`/`FromJSON` via `DerivingVia (ViaContract a)`:
 
 | Wire construct | Haskell combinator | JSON representation | TypeScript output (`exactOptionalPropertyTypes: true`) |
 | --- | --- | --- | --- |
@@ -62,18 +62,18 @@ Any `manualOverrideContract` (such as `ExternalPermalink` in `starter/app/Domain
 
 ## CLI commands (`route:list` and `contract:generate`)
 
-Both commands are built in `Laravel.Cli.Command`, wired in `starter/cmd/CliMain.hs`, and dispatched transparently by `exe:laravel-hs` under `"scope": "project"`:
+Both commands are built in `Haskavel.Cli.Command`, wired in `starter/cmd/CliMain.hs`, and dispatched transparently by `exe:haskavel` under `"scope": "project"`:
 
 ```sh
 # Inspect routes as an aligned table or versioned JSON (schemaVersion: 1)
-cabal run -v0 exe:laravel-hs -- route:list
-cabal run -v0 exe:laravel-hs -- route:list --json
+cabal run -v0 exe:haskavel -- route:list
+cabal run -v0 exe:haskavel -- route:list --json
 
 # Generate starter/resources/js/generated/{scalars.ts,patch.ts,types.ts,routes.ts,manifest.json}
-cabal run -v0 exe:laravel-hs -- contract:generate
+cabal run -v0 exe:haskavel -- contract:generate
 
 # CI drift gate (writes nothing; exit 0 when clean, 2 on validation error, 3 on drift)
-cabal run -v0 exe:laravel-hs -- contract:generate --check
+cabal run -v0 exe:haskavel -- contract:generate --check
 
 # Type-check generated contracts and starter TS/Vue fixtures under strict + exactOptionalPropertyTypes
 npm --prefix starter ci
@@ -91,7 +91,7 @@ npm --prefix starter run typecheck
 
 ## Compile-failure and property verification
 
-`packages/laravel-hs-test/` provides `Laravel.Test.Contract` and `Laravel.Test.CompileFail` (re-exported by `Laravel.Test`). Running `cabal test all --test-show-details=direct` verifies:
+`packages/haskavel-test/` provides `Haskavel.Test.Contract` and `Haskavel.Test.CompileFail` (re-exported by `Haskavel.Test`). Running `cabal test all --test-show-details=direct` verifies:
 
 - isolated GHC negative fixtures under `starter/test/Fixtures/CompileFail/` (`StaleHaskellLink.hs`, `MismatchedPageSymbol.hs`, `MismatchedPageProps.hs`, `MissingHasContract.hs`),
 - isolated TypeScript and Vue negative fixtures under `starter/test/Fixtures/CompileFail/ts/` (`StaleRouteAndProps.ts` and `InvalidPatchUsage.ts` via `tsc --noEmit`, and `StaleVuePage.vue` via `vue-tsc --noEmit`),

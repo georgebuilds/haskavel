@@ -24,13 +24,10 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Domain.Posts (PostId, UserId (..))
-import Http.Controllers.Posts (StarterViewRuntime (..))
-import Http.Requests.Attachment (AttachmentDto (..), AttachmentId)
-import Http.Requests.StorePost (parseUrlEncodedForm)
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Policy (PolicyError (..))
-import Laravel.Config (CoreConfig (..))
-import Laravel.Core.App (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Policy (PolicyError (..))
+import Haskavel.Config (CoreConfig (..))
+import Haskavel.Core.App (
   AppEnv (..),
   AppHttpError (..),
   RequestContext (..),
@@ -46,25 +43,28 @@ import Laravel.Core.App (
   requireAuthenticatedBrowser,
   requireAuthenticatedWeb,
  )
-import Laravel.Inertia (BrowserAction, redirectSeeOther)
-import Laravel.Services (StorageError (..), runStorageGetStream)
-import Laravel.Storage.Upload (
+import Haskavel.Inertia (BrowserAction, redirectSeeOther)
+import Haskavel.Services (StorageError (..), runStorageGetStream)
+import Haskavel.Storage.Upload (
   UploadPolicy (..),
   contentDispositionAttachment,
   uploadErrorToMessage,
  )
-import Laravel.Views (
+import Haskavel.Views (
   HtmlResponse,
   htmxOrRedirectResponse,
   renderHtmlResponse,
   renderHtmxOrLayout,
   renderNotFoundHtmlResponse,
  )
-import Laravel.Web.Security (effectiveSecureCookies)
-import Laravel.Web.Session (
+import Haskavel.Web.Security (effectiveSecureCookies)
+import Haskavel.Web.Session (
   checkRequestOrFormCsrf,
   sessionSetCookieHeadersFromHandle,
  )
+import Http.Controllers.Posts (StarterViewRuntime (..))
+import Http.Requests.Attachment (AttachmentDto (..), AttachmentId)
+import Http.Requests.StorePost (parseUrlEncodedForm)
 import Network.HTTP.Types (
   Header,
   hContentLength,

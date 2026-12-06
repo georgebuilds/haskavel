@@ -11,14 +11,13 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Database.Persist (get, insert)
 import Database.Persist.Sql (fromSqlKey)
-import Http.Controllers.Posts (defaultStarterViewRuntime)
-import Laravel.Auth.Password (PasswordHasher (..))
-import Laravel.Config (CoreConfig (..), ServerConfig (..))
-import Laravel.Core.App (AppEnv (..), runAppM)
-import Laravel.Data (runSql, transaction_)
-import Laravel.Inertia (hXInertia)
-import Laravel.Services (Clock (..), LogEntry (..), LogLevel (..))
-import Laravel.Test (
+import Haskavel.Auth.Password (PasswordHasher (..))
+import Haskavel.Config (CoreConfig (..), ServerConfig (..))
+import Haskavel.Core.App (AppEnv (..), runAppM)
+import Haskavel.Data (runSql, transaction_)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Services (Clock (..), LogEntry (..), LogLevel (..))
+import Haskavel.Test (
   TestDbEnv (..),
   TestHandles (..),
   actingAsPrincipal,
@@ -36,7 +35,8 @@ import Laravel.Test (
   withMultipartContentType,
   withRemoteHost,
  )
-import Laravel.Web.Security (SecretAuditConfig (..), defaultSecretAuditConfig)
+import Haskavel.Web.Security (SecretAuditConfig (..), defaultSecretAuditConfig)
+import Http.Controllers.Posts (defaultStarterViewRuntime)
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
 import Models.Publishing (PostRecord (..))
 import Network.HTTP.Types (
@@ -248,7 +248,7 @@ spec = do
               pure
                 ( KM.singleton
                     "debugDbUrl"
-                    (String "postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test")
+                    (String "postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test")
                 )
         leakyApp <-
           buildWaiApplicationWithSharedProps

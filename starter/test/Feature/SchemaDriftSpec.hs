@@ -3,14 +3,14 @@ module Feature.SchemaDriftSpec (spec) where
 import Application (allStarterEntityDefs)
 import Data.Aeson (Value)
 import Data.Text (Text)
-import Laravel.Data.Migrations (MigrationConfig (..), applyMigrations)
-import Laravel.Data.SchemaCheck (
+import Haskavel.Data.Migrations (MigrationConfig (..), applyMigrations)
+import Haskavel.Data.SchemaCheck (
   DriftFinding (..),
   checkSchemaDrift,
   checkSchemaDriftWith,
   frameworkOwnedTables,
  )
-import Laravel.Test.Database (defaultTestDbConfig, withEmptyTestSchema)
+import Haskavel.Test.Database (defaultTestDbConfig, withEmptyTestSchema)
 import Support.MigrationHarness
 import System.Exit (ExitCode (..))
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldContain)

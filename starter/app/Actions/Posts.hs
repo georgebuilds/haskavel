@@ -30,19 +30,19 @@ import Domain.Posts (
   unPostTitle,
   unWordBudget,
  )
-import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..), toPostDto)
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Policy (PolicyError (..))
-import Laravel.Auth.Tokens (TokenHash (..), generateOpaqueToken, hashOpaqueToken)
-import Laravel.Core.App (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Policy (PolicyError (..))
+import Haskavel.Auth.Tokens (TokenHash (..), generateOpaqueToken, hashOpaqueToken)
+import Haskavel.Core.App (
   AppEnv (..),
   AppHttpError (..),
   AppM,
   policyErrorToAppHttpError,
  )
-import Laravel.Data (DbConstraintError (..), runSql, transaction, tryConstraint)
-import Laravel.Services (Clock (..), LogLevel (..), Storage (..), logWithLevel, mkObjectKey)
-import Laravel.Validation (FieldErrors)
+import Haskavel.Data (DbConstraintError (..), runSql, transaction, tryConstraint)
+import Haskavel.Services (Clock (..), LogLevel (..), Storage (..), logWithLevel, mkObjectKey)
+import Haskavel.Validation (FieldErrors)
+import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..), toPostDto)
 import Models.Accounts (AccountRecordId)
 import Models.Attachments (PostAttachmentRecord (..), listAttachmentsForPost)
 import Models.Publishing (

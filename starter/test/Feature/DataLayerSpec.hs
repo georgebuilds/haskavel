@@ -15,11 +15,11 @@ import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
 import Database.Seeders.Starter (SeedSummary (..), runStarterSeeders)
 import Factories.Publishing (accountFactory, draftPostFactory, publishedPostFactory)
-import Laravel.Auth.Password (emptyPasswordHash)
-import Laravel.Config (CoreConfig (..))
-import Laravel.Config.Secret (exposeDatabaseUrl)
-import Laravel.Core.App (AppEnv (..), AppHttpError (..), hoistAppMToHandler, runAppM)
-import Laravel.Data (
+import Haskavel.Auth.Password (emptyPasswordHash)
+import Haskavel.Config (CoreConfig (..))
+import Haskavel.Config.Secret (exposeDatabaseUrl)
+import Haskavel.Core.App (AppEnv (..), AppHttpError (..), hoistAppMToHandler, runAppM)
+import Haskavel.Data (
   CursorError (..),
   CursorPage (..),
   CursorParams (..),
@@ -46,8 +46,8 @@ import Laravel.Data (
   whereScopes,
   withTxPgConn,
  )
-import Laravel.Data.SchemaCheck (checkSchemaDrift)
-import Laravel.Test (
+import Haskavel.Data.SchemaCheck (checkSchemaDrift)
+import Haskavel.Test (
   TestDbConfig (..),
   TestDbEnv (..),
   TestDbIsolation (..),

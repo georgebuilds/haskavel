@@ -4,11 +4,11 @@ description: Streamed multipart file uploads, local disk storage with atomic tem
 
 # File uploads and local storage
 
-Laravel Haskell provides a streaming `Storage` capability in `Laravel.Services` and a multipart upload pipeline in `Laravel.Storage.Upload` using only the frozen core dependency set (`wai-extra`, `mime-types`, and `crypton`). Default builds do not pull cloud SDKs into the package graph; optional S3 support stays isolated in `packages/laravel-hs-driver-s3/` under `cabal.project.drivers`.
+Haskavel provides a streaming `Storage` capability in `Haskavel.Services` and a multipart upload pipeline in `Haskavel.Storage.Upload` using only the frozen core dependency set (`wai-extra`, `mime-types`, and `crypton`). Default builds do not pull cloud SDKs into the package graph; optional S3 support stays isolated in `packages/haskavel-driver-s3/` under `cabal.project.drivers`.
 
 ## Streaming `Storage` capability and local disk driver
 
-`Laravel.Services.Storage` pairs buffered helpers (`storagePut`, `storageGet`) with zero-buffering streaming operations (`storagePutStream`, `storageGetStream`):
+`Haskavel.Services.Storage` pairs buffered helpers (`storagePut`, `storageGet`) with zero-buffering streaming operations (`storagePutStream`, `storageGetStream`):
 
 ```haskell
 data StoredObjectMeta = StoredObjectMeta
@@ -36,7 +36,7 @@ Use `runStorageGetStream` to invoke the polymorphic `storageGetStream` field cle
 3. **Symlink containment**: `storageGet`, `storageGetStream`, `storageDelete`, and `storageExists` canonicalize `rootDir` and verify that the resolved target stays strictly inside the canonical root directory, blocking escaping symlinks before opening any file descriptor.
 4. **Chunked downloads**: `storageGetStream` checks existence before invoking the consumer (returning `Left (ObjectNotFound key)` before HTTP headers commit) and streams `64 KiB` chunks through `Wai.StreamingBody` inside `withBinaryFile`, ensuring file descriptors close even when clients disconnect mid-stream.
 
-## Multipart upload pipeline (`Laravel.Storage.Upload`)
+## Multipart upload pipeline (`Haskavel.Storage.Upload`)
 
 `parseStreamingUpload` reads multipart bodies through `Network.Wai.Parse.parseRequestBodyEx` with a custom streaming `BackEnd`:
 
@@ -52,7 +52,7 @@ Use `runStorageGetStream` to invoke the polymorphic `storageGetStream` field cle
 
 ## Route-scoped request body limits
 
-Non-upload routes stay locked at `HTTP_MAX_BODY_BYTES` (default `1 MiB`). `Laravel.Core.Lifecycle.withMaxRequestBodyPolicy` counts incoming bytes with a streaming `IORef Int64` without buffering chunked bodies in heap memory. In `starter/app/Application.hs`, `starterBodyLimitOverrides` grants the `UPLOAD_MAX_REQUEST_BYTES` (`10 MiB`) envelope exclusively to:
+Non-upload routes stay locked at `HTTP_MAX_BODY_BYTES` (default `1 MiB`). `Haskavel.Core.Lifecycle.withMaxRequestBodyPolicy` counts incoming bytes with a streaming `IORef Int64` without buffering chunked bodies in heap memory. In `starter/app/Application.hs`, `starterBodyLimitOverrides` grants the `UPLOAD_MAX_REQUEST_BYTES` (`10 MiB`) envelope exclusively to:
 
 - `POST /posts/:post/attachments`
 - `POST /html/posts/:post/attachments`
@@ -79,7 +79,7 @@ The starter application wires post attachments through `Models.Attachments`, `Ac
 
 ## Testing with `InMemoryStorage` fault injection
 
-`Laravel.Test` exposes streaming support and deterministic one-shot fault hooks on `InMemoryStorage`:
+`Haskavel.Test` exposes streaming support and deterministic one-shot fault hooks on `InMemoryStorage`:
 
 - `readStoredObjects` inspects the exact stored object map.
 - `readStorageOpCounts` returns `(puts, deletes, streamedBytes)` to verify zero writes on unauthorized/spoofed uploads and compensating deletes on rollback.

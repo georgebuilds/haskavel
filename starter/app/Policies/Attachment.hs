@@ -5,8 +5,8 @@ module Policies.Attachment (
 ) where
 
 import Domain.Posts (DomainPost)
-import Laravel.Auth (Principal)
-import Laravel.Auth.Policy (PolicyError)
+import Haskavel.Auth (Principal)
+import Haskavel.Auth.Policy (PolicyError)
 import Policies.Post (canDownloadAttachment, canEditPost)
 
 canUploadAttachment :: Principal -> DomainPost -> Either PolicyError ()

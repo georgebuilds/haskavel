@@ -9,10 +9,10 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Vector qualified as V
-import Laravel.Auth.Policy (assertAllRoutesDeclareAccess)
-import Laravel.Inertia (hXInertia)
-import Laravel.Routing (RouteMeta (..), renderRouteJson, renderRouteTable)
-import Laravel.Test (
+import Haskavel.Auth.Policy (assertAllRoutesDeclareAccess)
+import Haskavel.Inertia (hXInertia)
+import Haskavel.Routing (RouteMeta (..), renderRouteJson, renderRouteTable)
+import Haskavel.Test (
   actingAsPrincipal,
   assertHtmlContains,
   assertInertiaComponent,
@@ -203,7 +203,7 @@ spec = describe "Feature.AuthorizationSpec (P-01, P-02, R-04, R-05)" $ do
           )
           ( encode $
               object
-                [ "slug" .= ("laravel-haskell-starter-post" :: Text)
+                [ "slug" .= ("haskavel-starter-post" :: Text)
                 , "title" .= ("Hijacked Title" :: Text)
                 , "status" .= object ["tag" .= ("Draft" :: Text)]
                 , "wordBudget" .= ("1500" :: Text)

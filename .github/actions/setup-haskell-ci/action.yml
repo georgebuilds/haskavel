@@ -88,25 +88,21 @@ runs:
         ghcup_base="${GHCUP_INSTALL_BASE_PREFIX:-$HOME}"
         echo "root=${ghcup_base%/}/.ghcup" >> "$GITHUB_OUTPUT"
 
-    - name: Cache GHC and Cabal toolchain
+    - name: Cache GHC toolchain
       id: ghcup-cache-rw
       if: inputs.save-toolchain-caches == 'true'
       uses: actions/cache@v6
       with:
-        path: |
-          ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
-          ${{ steps.ghcup-dir.outputs.root }}/cabal/${{ inputs.cabal-version }}
-        key: ghcup-v1-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-cabal-${{ inputs.cabal-version }}
+        path: ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
+        key: ghcup-v2-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}
 
-    - name: Restore GHC and Cabal toolchain
+    - name: Restore GHC toolchain
       id: ghcup-cache-ro
       if: inputs.save-toolchain-caches != 'true'
       uses: actions/cache/restore@v6
       with:
-        path: |
-          ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
-          ${{ steps.ghcup-dir.outputs.root }}/cabal/${{ inputs.cabal-version }}
-        key: ghcup-v1-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-cabal-${{ inputs.cabal-version }}
+        path: ${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}
+        key: ghcup-v2-${{ inputs.os-label }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}
 
     - name: Setup GHC and Cabal via GHCup
       id: setup-haskell
@@ -120,6 +116,17 @@ runs:
       if: steps.ghcup-cache-rw.outputs.cache-hit != 'true' && steps.ghcup-cache-ro.outputs.cache-hit != 'true'
       shell: bash
       run: rm -rf "${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}/share/doc"
+
+    - name: Expose GHC versioned binaries on PATH
+      shell: bash
+      run: |
+        GHC_BIN_DIR="${{ steps.ghcup-dir.outputs.root }}/ghc/${{ inputs.ghc-version }}/bin"
+        GHCUP_BIN_DIR="${{ steps.ghcup-dir.outputs.root }}/bin"
+        echo "${GHC_BIN_DIR}" >> "$GITHUB_PATH"
+        echo "${GHCUP_BIN_DIR}" >> "$GITHUB_PATH"
+        export PATH="${GHC_BIN_DIR}:${GHCUP_BIN_DIR}:$PATH"
+        ghc-${{ inputs.ghc-version }} --version
+        cabal --version
 
     - name: Resolve Hackage cache directory and index state
       id: cabal-paths
@@ -165,24 +172,29 @@ runs:
       shell: bash
       env:
         PROJECT_LOCAL_FILE: ${{ inputs.project-local-file }}
+        RUNNER_OS_NAME: ${{ runner.os }}
       run: |
-        cat <<'EOF' > "${PROJECT_LOCAL_FILE}"
-        jobs: $ncpus
-        semaphore: True
+        {
+          echo 'jobs: $ncpus'
+          if [ "${RUNNER_OS_NAME}" != "macOS" ]; then
+            echo 'semaphore: True'
+          fi
+          cat <<'EOF'
 
-        package laravel-hs-core
+        package haskavel-core
           ghc-options: -Werror +RTS -A64m -n2m -RTS
-        package laravel-hs-inertia
+        package haskavel-inertia
           ghc-options: -Werror +RTS -A64m -n2m -RTS
-        package laravel-hs-test
+        package haskavel-test
           ghc-options: -Werror +RTS -A64m -n2m -RTS
-        package laravel-hs-cli
+        package haskavel-cli
           ghc-options: -Werror +RTS -A64m -n2m -RTS
         package application
           ghc-options: -Werror +RTS -A64m -n2m -RTS
-        package laravel-hs-driver-s3
+        package haskavel-driver-s3
           ghc-options: -Werror +RTS -A64m -n2m -RTS
         EOF
+        } > "${PROJECT_LOCAL_FILE}"
 
     - name: Cache Cabal store (default)
       if: inputs.store-cache-profile == 'default' && inputs.store-cache-mode == 'read-write'

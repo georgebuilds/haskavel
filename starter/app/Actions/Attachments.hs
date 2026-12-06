@@ -21,12 +21,11 @@ import Data.Text qualified as T
 import Database.Persist (Entity (..))
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Domain.Posts (PostId (..), UserId (..))
-import Http.Requests.Attachment (AttachmentDto (..), AttachmentId (..), toAttachmentDto)
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Policy (PolicyError)
-import Laravel.Core.App (AppEnv (..), AppM, runAppM)
-import Laravel.Data (runSql, transaction)
-import Laravel.Services (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Policy (PolicyError)
+import Haskavel.Core.App (AppEnv (..), AppM, runAppM)
+import Haskavel.Data (runSql, transaction)
+import Haskavel.Services (
   Clock (..),
   LogLevel (..),
   ObjectKey,
@@ -35,7 +34,7 @@ import Laravel.Services (
   mkObjectKey,
   unObjectKey,
  )
-import Laravel.Storage.Upload (
+import Haskavel.Storage.Upload (
   ParsedMultipartUpload (..),
   UploadError (..),
   UploadPolicy (..),
@@ -43,6 +42,7 @@ import Laravel.Storage.Upload (
   generateObjectKey,
   parseStreamingUpload,
  )
+import Http.Requests.Attachment (AttachmentDto (..), AttachmentId (..), toAttachmentDto)
 import Models.Attachments (
   PostAttachmentRecord (..),
   deletePostAttachmentById,

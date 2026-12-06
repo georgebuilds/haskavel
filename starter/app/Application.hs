@@ -57,13 +57,8 @@ import Data.Text.Encoding qualified as TE
 import Data.Word (Word64)
 import Database.Persist (EntityDef)
 import Database.Persist.Sql (SqlBackend)
-import Http.Controllers.Attachments qualified as AttachmentsController
-import Http.Controllers.Auth qualified as AuthController
-import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
-import Http.Controllers.Posts qualified as PostsController
-import Jobs.NotifyPostPublished (notifyPostPublishedJob)
-import Laravel.Auth (Principal (..))
-import Laravel.Auth.Policy (
+import Haskavel.Auth (Principal (..))
+import Haskavel.Auth.Policy (
   Access,
   AccessContext (..),
   PolicyError (..),
@@ -71,7 +66,7 @@ import Laravel.Auth.Policy (
   RouteAccessValue,
   assertAllRoutesDeclareAccess,
  )
-import Laravel.Config (
+import Haskavel.Config (
   AppEnvMode (Production),
   CoreConfig (..),
   MailConfig (..),
@@ -80,7 +75,7 @@ import Laravel.Config (
   renderConfigErrors,
   renderRedactedSummary,
  )
-import Laravel.Core.App (
+import Haskavel.Core.App (
   AppEnv (..),
   AppM,
   AppResources (..),
@@ -92,41 +87,41 @@ import Laravel.Core.App (
   hoistWebMToHandler,
   mkLazyRequestContext,
  )
-import Laravel.Core.Dev (
+import Haskavel.Core.Dev (
   DevHooks (..),
   ReloadOutcome,
  )
-import Laravel.Core.Dev qualified as CoreDev
-import Laravel.Core.Lifecycle (
+import Haskavel.Core.Dev qualified as CoreDev
+import Haskavel.Core.Lifecycle (
   ResourceScope,
   withRequestTimeout,
  )
-import Laravel.Data.Tx (TxM, runTxPool)
-import Laravel.Extension (
+import Haskavel.Data.Tx (TxM, runTxPool)
+import Haskavel.Extension (
   Extension (..),
   ExtensionError,
   ExtensionRegistry,
   MountedWai (..),
   composeExtensions,
  )
-import Laravel.Inertia (InertiaRuntime (..), hXInertia, isInertiaRequest, renderInertiaError)
-import Laravel.Jobs (JobRegistry, emptyJobRegistry, registerJob, registerMailSendJob)
-import Laravel.Mail (devMailPreviewMount, mailerFromConfig)
-import Laravel.Routing (
+import Haskavel.Inertia (InertiaRuntime (..), hXInertia, isInertiaRequest, renderInertiaError)
+import Haskavel.Jobs (JobRegistry, emptyJobRegistry, registerJob, registerMailSendJob)
+import Haskavel.Mail (devMailPreviewMount, mailerFromConfig)
+import Haskavel.Routing (
   RouteMeta (..),
   mountSubApp,
   mountWai,
   validateMountedPrefixes,
  )
-import Laravel.Services (localDiskStorage, logInfo, systemClock)
-import Laravel.Storage.Upload (UploadPolicy (..))
-import Laravel.Views (
+import Haskavel.Services (localDiskStorage, logInfo, systemClock)
+import Haskavel.Storage.Upload (UploadPolicy (..))
+import Haskavel.Views (
   ViteConfig (..),
   hHxRedirect,
   resolveViteRuntime,
   viteStaticAssetsMount,
  )
-import Laravel.Web.Security (
+import Haskavel.Web.Security (
   BodyLimitOverride (..),
   BrowserSecurityConfig (..),
   SecretAuditConfig (..),
@@ -137,11 +132,16 @@ import Laravel.Web.Security (
   parseTrustedProxyCidrs,
   withBrowserSecurityDefaults,
  )
-import Laravel.Web.Session (
+import Haskavel.Web.Session (
   putFlashNotice,
   putIntendedUrl,
   sessionSetCookieHeadersFromHandle,
  )
+import Http.Controllers.Attachments qualified as AttachmentsController
+import Http.Controllers.Auth qualified as AuthController
+import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
+import Http.Controllers.Posts qualified as PostsController
+import Jobs.NotifyPostPublished (notifyPostPublishedJob)
 import Models.Accounts qualified as Accounts
 import Models.Attachments qualified as Attachments
 import Models.Publishing qualified as Publishing
@@ -190,8 +190,8 @@ import Views.Posts (
  )
 
 #ifdef WITH_S3_DRIVER
-import Laravel.Config.Secret (mkSecret)
-import Laravel.Driver.S3 (S3Config (..), s3Extension)
+import Haskavel.Config.Secret (mkSecret)
+import Haskavel.Driver.S3 (S3Config (..), s3Extension)
 #endif
 
 withS3DriverEnabled :: Bool
@@ -211,7 +211,7 @@ starterExtensionList =
       S3Config
         { s3Endpoint = "http://127.0.0.1:9000"
         , s3Region = "us-east-1"
-        , s3Bucket = "laravel-hs-dev"
+        , s3Bucket = "haskavel-dev"
         , s3AccessKey = mkSecret "minioadmin"
         , s3SecretKey = mkSecret "minioadmin"
         }

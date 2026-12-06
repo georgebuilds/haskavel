@@ -8,8 +8,8 @@ import Data.Aeson (Value (..))
 import Data.Aeson.KeyMap qualified as KM
 import Data.Map.Strict qualified as Map
 import Data.Time (UTCTime (..), fromGregorian, secondsToDiffTime)
-import Laravel.Config (CoreConfig (..))
-import Laravel.Core.App (
+import Haskavel.Config (CoreConfig (..))
+import Haskavel.Core.App (
   AppEnv (..),
   AppHttpError (..),
   AppM,
@@ -29,7 +29,7 @@ import Laravel.Core.App (
   runAppM,
   runWebM,
  )
-import Laravel.Services (
+import Haskavel.Services (
   Clock (..),
   LogEntry (..),
   LogLevel (..),
@@ -41,7 +41,7 @@ import Laravel.Services (
   mkObjectKey,
   unObjectKey,
  )
-import Laravel.Test (
+import Haskavel.Test (
   TestHandles (..),
   advanceFakeClock,
   clearCapturedLogs,
@@ -52,13 +52,13 @@ import Laravel.Test (
   readCapturedMail,
   readStoredObjects,
  )
-import Laravel.Web.Session (FlashBag (..), emptyFlashBag, popFlashBag)
+import Haskavel.Web.Session (FlashBag (..), emptyFlashBag, popFlashBag)
 import Servant.Server (ServerError (..), runHandler)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
 spec :: Spec
-spec = describe "Laravel.Core.App & Laravel.Test (A-01..A-03, A-05)" $ do
-  it "A-01: substitutes Clock, Logger, Mailer, and Storage via Laravel.Test fakes in AppM" $ do
+spec = describe "Haskavel.Core.App & Haskavel.Test (A-01..A-03, A-05)" $ do
+  it "A-01: substitutes Clock, Logger, Mailer, and Storage via Haskavel.Test fakes in AppM" $ do
     (env, handles) <- mkTestAppEnv
     let appAction :: AppM (UTCTime, UTCTime)
         appAction = do

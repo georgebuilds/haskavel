@@ -1,10 +1,10 @@
 ---
-description: Why Laravel Haskell uses three concrete monads instead of a deep transformer stack, how capability records replace a service container, and which single-connection TxM invariants the compiler enforces.
+description: Why Haskavel uses three concrete monads instead of a deep transformer stack, how capability records replace a service container, and which single-connection TxM invariants the compiler enforces.
 ---
 
 # AppM, WebM, and TxM
 
-Almost every function you write in a Laravel Haskell application runs in one of three monads, or in none at all. Pure domain rules take values and return values. Application services run in `AppM`. HTTP handlers that need sessions run in `WebM`. Database work that must be atomic runs in `TxM`. This page explains what each one can do, what each one deliberately cannot do, and why.
+Almost every function you write in a Haskavel application runs in one of three monads, or in none at all. Pure domain rules take values and return values. Application services run in `AppM`. HTTP handlers that need sessions run in `WebM`. Database work that must be atomic runs in `TxM`. This page explains what each one can do, what each one deliberately cannot do, and why.
 
 ```text
             ┌──────────────────────────────────────────────┐
@@ -25,10 +25,10 @@ Almost every function you write in a Laravel Haskell application runs in one of 
 
 ## Concrete monads instead of a transformer stack
 
-Haskell offers many ways to structure effects: `mtl` type classes, free monads, effect libraries, or a plain `ReaderT` over `IO`. Laravel Haskell picks the last one and gives it a name:
+Haskell offers many ways to structure effects: `mtl` type classes, free monads, effect libraries, or a plain `ReaderT` over `IO`. Haskavel picks the last one and gives it a name:
 
 ```haskell
--- packages/laravel-hs-core/src/Laravel/Core/App.hs
+-- packages/haskavel-core/src/Laravel/Core/App.hs
 newtype AppM a = AppM {unAppM :: ReaderT AppEnv IO a}
   deriving newtype (Functor, Applicative, Monad, MonadIO, MonadReader AppEnv, MonadUnliftIO)
 
@@ -45,7 +45,7 @@ The reasons are practical:
 
 ## `AppEnv`: an explicit capability record
 
-Laravel resolves services from a container by name. Laravel Haskell passes one immutable record:
+Laravel resolves services from a container by name. Haskavel passes one immutable record:
 
 ```haskell
 data AppEnv = AppEnv
@@ -64,7 +64,7 @@ data AppEnv = AppEnv
   }
 ```
 
-Each capability is a small record of functions defined in `Laravel.Services`:
+Each capability is a small record of functions defined in `Haskavel.Services`:
 
 | Capability | Fields | Default constructor | Test replacement |
 | --- | --- | --- | --- |
@@ -73,7 +73,7 @@ Each capability is a small record of functions defined in `Laravel.Services`:
 | `Mailer` | `sendMail` | `logCaptureMailer` | `CapturingMailer` via `capturingMailerCapability` |
 | `Storage` | `storagePut`, `storageGet`, `storagePutStream`, `storageGetStream`, `storageDelete`, `storageExists` | `localDiskStorage` | `InMemoryStorage` via `inMemoryStorageCapability` |
 
-Because a capability is a value, swapping an implementation is an ordinary record update. There is no global registry to mutate, no string key to misspell, and no `unsafePerformIO`. `mkTestAppEnv` from `laravel-hs-test` builds an `AppEnv` whose clock, logger, mailer, and storage are deterministic fakes, and returns `TestHandles` so the test can advance the clock or read captured mail.
+Because a capability is a value, swapping an implementation is an ordinary record update. There is no global registry to mutate, no string key to misspell, and no `unsafePerformIO`. `mkTestAppEnv` from `haskavel-test` builds an `AppEnv` whose clock, logger, mailer, and storage are deterministic fakes, and returns `TestHandles` so the test can advance the clock or read captured mail.
 
 ::: info Startup owns resources, requests borrow them
 `acquireCoreResources` opens the PostgreSQL pool, session store, and shutdown handle inside a `ResourceScope` and returns `AppResources`. The application then builds `AppEnv` from those resources. Requests never acquire long-lived resources themselves. When the process stops, or when the dev loop rebuilds after a configuration change, the scope releases everything in reverse order. See [Configuration and lifecycle](/guide/configuration-and-lifecycle).
@@ -86,7 +86,7 @@ Because a capability is a value, swapping an implementation is an ordinary recor
 | Field | Source |
 | --- | --- |
 | `requestId` | The incoming `X-Request-Id` header, or 16 random bytes in hex |
-| `sessionHandle`, `csrfToken` | `resolveOrInitSession`, which verifies the signed `lh_session` cookie or mints a new session |
+| `sessionHandle`, `csrfToken` | `resolveOrInitSession`, which verifies the signed `haskavel_session` cookie or mints a new session |
 | `requestDeadline` | Current time plus `HTTP_REQUEST_TIMEOUT_SECONDS` |
 | `principal` | Authenticated `Principal` loaded from `postgresSessionStore` via `principalLoader`, or `Nothing` for guests |
 | `clientIp` | The socket address, or the first `X-Forwarded-For` entry when `TRUST_PROXY_HEADERS=true` |
@@ -136,7 +136,7 @@ Inside `TxM`, prefer returning `Left` over throwing, because `transaction` rolls
 A shared pool is not the same thing as a shared transaction. If two queries each check out their own connection, they run in different transactions even inside one request. `TxM` makes the correct behavior the only behavior that compiles:
 
 ```haskell
--- packages/laravel-hs-core/src/Laravel/Data/Tx/Internal.hs
+-- packages/haskavel-core/src/Laravel/Data/Tx/Internal.hs
 data TxEnv = TxEnv
   { sqlBackend :: !SqlBackend
   , backendHandle :: !TxBackendHandle
@@ -148,7 +148,7 @@ newtype TxM a = TxM {unTxM :: ReaderT TxEnv IO a}
   deriving newtype (Functor, Applicative, Monad)
 ```
 
-The public module `Laravel.Data.Tx` exports `TxM` abstractly, without its constructor. The only ways in are the functions that module and `Laravel.Data` provide:
+The public module `Haskavel.Data.Tx` exports `TxM` abstractly, without its constructor. The only ways in are the functions that module and `Haskavel.Data` provide:
 
 | Function | Type | Purpose |
 | --- | --- | --- |

@@ -8,8 +8,8 @@ module Policies.Post (
 ) where
 
 import Domain.Posts (DomainPost (..), PostStatus (..), UserId (..))
-import Laravel.Auth (Principal (..), hasRole, isAuthenticated)
-import Laravel.Auth.Policy (PolicyError (..))
+import Haskavel.Auth (Principal (..), hasRole, isAuthenticated)
+import Haskavel.Auth.Policy (PolicyError (..))
 
 isPostAuthor :: Principal -> DomainPost -> Bool
 isPostAuthor p post = p.principalAccountId == Just post.authorId.unUserId

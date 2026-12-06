@@ -4,13 +4,13 @@ description: Build list endpoints that run a fixed number of SQL queries, using 
 
 # N+1-free list queries
 
-The classic N+1 bug loads a list of posts with one query and then runs one more query per post to fetch its author. Laravel solves it with `with('author')`, if you remember to call it. Laravel Haskell removes the trap instead: records never load relationships on access, so there is nothing to forget. You load related rows explicitly, in batches, and a test counts the queries.
+The classic N+1 bug loads a list of posts with one query and then runs one more query per post to fetch its author. Laravel solves it with `with('author')`, if you remember to call it. Haskavel removes the trap instead: records never load relationships on access, so there is nothing to forget. You load related rows explicitly, in batches, and a test counts the queries.
 
 This recipe builds a published-posts list with authors in exactly **two** SQL statements, whatever the page size.
 
 ## The building blocks
 
-Everything below comes from `Laravel.Data` in `laravel-hs-core` and from the starter's `Models.Publishing`:
+Everything below comes from `Haskavel.Data` in `haskavel-core` and from the starter's `Models.Publishing`:
 
 | Need | Function | SQL statements |
 | --- | --- | --- |
@@ -89,7 +89,7 @@ listPostsCursor ::
 
 Cursor tokens are opaque to clients and signed:
 
-- `deriveCursorSigningKey` derives an HMAC-SHA256 key from `SESSION_SECRET` with the domain prefix `laravel-hs:cursor:v1:`, so cursor signatures cannot be confused with session signatures.
+- `deriveCursorSigningKey` derives an HMAC-SHA256 key from `SESSION_SECRET` with the domain prefix `haskavel:cursor:v1:`, so cursor signatures cannot be confused with session signatures.
 - A tampered token fails with `Left InvalidCursorSignature`. Malformed tokens fail with `InvalidCursorEncoding` or `InvalidCursorPayload`. Signature checks run in constant time.
 - `cursorLimit` is clamped into `[1, max 1 cursorMaxLimit]`. `defaultCursorParams` uses a limit of `20` and a maximum of `100`, so a client cannot request a million rows.
 - The query fetches `limit + 1` rows to compute `hasMore` without a separate `COUNT(*)`.
@@ -172,7 +172,7 @@ Both queries share one connection and one transaction, so the authors you load b
 
 ## 5. Lock the query count in a test
 
-`laravel-hs-test` instruments every test pool. Each SQL statement Persistent logs is recorded in a `QueryCounter`, except transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`, and `SAVEPOINT` statements). Wrap the code under test in `assertMaxQueries` or `assertQueryCount`:
+`haskavel-test` instruments every test pool. Each SQL statement Persistent logs is recorded in a `QueryCounter`, except transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`, and `SAVEPOINT` statements). Wrap the code under test in `assertMaxQueries` or `assertQueryCount`:
 
 ```haskell
 it "loads a page of posts with authors in two queries" $

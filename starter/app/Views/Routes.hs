@@ -7,8 +7,8 @@ module Views.Routes (
 
 import Data.Text (Text)
 import Domain.Posts (PostId)
+import Haskavel.Views (renderAbsoluteRouteWithQuery, renderRouteWithQuery)
 import Http.Requests.Attachment (AttachmentId)
-import Laravel.Views (renderAbsoluteRouteWithQuery, renderRouteWithQuery)
 import Routes.Web (
   AuthWebRoutes (..),
   HtmlAuthRoutes (..),

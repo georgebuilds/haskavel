@@ -26,7 +26,7 @@ CLOUD_DENY_PREFIXES = (
     "postmark",
 )
 
-OPTIONAL_DRIVER_PREFIX = "laravel-hs-driver-"
+OPTIONAL_DRIVER_PREFIX = "haskavel-driver-"
 
 PERMISSIVE_TOKENS = {
     "MIT",

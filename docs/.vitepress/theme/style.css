@@ -183,7 +183,7 @@
 }
 
 .lh-hero h1 span {
-  display: block;
+  display: inline;
   color: var(--lh-accent);
 }
 

@@ -1,6 +1,6 @@
-# Contributing to Laravel Haskell
+# Contributing to Haskavel
 
-Thank you for your interest in contributing to Laravel Haskell.
+Thank you for your interest in contributing to Haskavel.
 
 ## Toolchain
 

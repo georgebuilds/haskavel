@@ -4,7 +4,7 @@ description: Measured Stage 0 architecture gate evidence from spike/stage-0 and 
 
 # Stage 0 benchmarks
 
-Before extracting any reusable package in Stage 1, Laravel Haskell settled its six core architectural decisions through experiments in `spike/stage-0/`. Every number on this page comes from the recorded Stage 0 evidence (Squares `0.1` through `0.6`) and the Stage 1 `laravel-hs dev` reload measurements recorded in Square `1.7a`.
+Before extracting any reusable package in Stage 1, Haskavel settled its six core architectural decisions through experiments in `spike/stage-0/`. Every number on this page comes from the recorded Stage 0 evidence (Squares `0.1` through `0.6`) and the Stage 1 `haskavel dev` reload measurements recorded in Square `1.7a`.
 
 ::: info Reproducing the measurements
 The preserved Stage 0 project under `spike/stage-0/` stays pinned to its original freeze files so these measurements remain reproducible. See [Stage 0 spike walkthrough](/guide/stage-0-walkthrough) to run the spike locally.
@@ -95,7 +95,7 @@ Stage 0 derived Stage 1 latency budgets with the formula `min(hardCeiling, max(t
 | Edit B1: Compiled Hamlet (`*.hamlet`) | `366.8 ms` / `393.1 ms` | `600 ms` | Scheduled for Square `1.7b` after Square `1.6` Hamlet views land |
 | Edit C: Cohesive model (`Models/Publishing.hs`) | `464.7 ms` / `466.5 ms` | `1,500 ms` | Scheduled for Square `1.7b` full three-edit suite |
 
-In Square `1.7a`, editing `starter/.env` (`DB_POOL_MAX=6`) triggered a `DrainedRebuild` (`poolRevision` incremented `1 -> 2`) in `80.3 ms`, and `laravel-hs dev --no-vite` booted GHCi to `ServingCurrent` in `7,793.8 ms`.
+In Square `1.7a`, editing `starter/.env` (`DB_POOL_MAX=6`) triggered a `DrainedRebuild` (`poolRevision` incremented `1 -> 2`) in `80.3 ms`, and `haskavel dev --no-vite` booted GHCi to `ServingCurrent` in `7,793.8 ms`.
 
 ## Twenty-reload leak audit (Gate 4 and Gate 6 rerun)
 
@@ -112,7 +112,7 @@ To verify that long GHCi reload sessions do not leak descriptors, connections, t
 | **Cycle 5 -> 20 RSS delta** | **`+36.52 MiB`** | | | | | `< 80 MiB` (`PASS`) |
 | **Post-`SIGINT` / `SIGTERM` cleanup** | | | | **`0`** | | `0` PG conns, `0` orphan `ghc` (`PASS`) |
 
-After Square `0.6` added live migration history checks to the schema fingerprint, the 20-reload rerun again held `1` PostgreSQL connection, added `+0` file descriptors, grew RSS by `+72.00 MiB` (inside the `80 MiB` budget), and left `0` PostgreSQL connections and `0` orphan `ghc` processes after `SIGINT`. Square `1.7a` verified the same zero-orphan, zero-connection teardown for `laravel-hs dev --no-vite` under both `SIGINT` and `SIGTERM`.
+After Square `0.6` added live migration history checks to the schema fingerprint, the 20-reload rerun again held `1` PostgreSQL connection, added `+0` file descriptors, grew RSS by `+72.00 MiB` (inside the `80 MiB` budget), and left `0` PostgreSQL connections and `0` orphan `ghc` processes after `SIGINT`. Square `1.7a` verified the same zero-orphan, zero-connection teardown for `haskavel dev --no-vite` under both `SIGINT` and `SIGTERM`.
 
 ## Gate qualification decisions
 
@@ -166,7 +166,7 @@ Gate 6 evaluated four Hackage migration candidates against the pinned toolchain 
 | `drifter-postgresql-0.2.1` (`MIT`) | 3 | Built and audited clean, but lacks SQL checksums, deployment locking, and machine-readable status. | Not selected |
 | `hasql-migration-0.3.1` (`BSD-3-Clause`) | 22 | Failed to compile against solved `hasql-2.1.0.0`, uses MD5, and would add a second database driver. | Not selected |
 | `ihp-schema-compiler-1.5.0` (`MIT`) | 128 | Pulled the IHP framework and MinIO (rejected by starter audit) and failed to compile in `smtp-mail-0.3.0.0`. | Not selected |
-| Owned runner (`Laravel.Data.Migrations`) | 0 | Uses SHA-256 checksums, non-blocking `pg_try_advisory_lock` polling (avoiding snapshot deadlocks during `CREATE INDEX CONCURRENTLY`), dirty recovery SQL, and live catalog drift checks. | **Selected** |
+| Owned runner (`Haskavel.Data.Migrations`) | 0 | Uses SHA-256 checksums, non-blocking `pg_try_advisory_lock` polling (avoiding snapshot deadlocks during `CREATE INDEX CONCURRENTLY`), dirty recovery SQL, and live catalog drift checks. | **Selected** |
 
 Synchronizing a two-column schema change (`0003_add_post_subtitle_and_editor_fk.sql`) into `Models.Publishing` touched `1` Haskell file (`3` lines inserted, `1` removed), rebuilt the CLI executable in `6.348 s`, and completed edit-plus-build-plus-drift-check in `6.881 s` without recompiling `Models.Accounts`, `Domain.Posts`, `Routes.*`, `Views.Posts`, or `Mail.PostPublished`.
 

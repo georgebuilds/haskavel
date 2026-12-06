@@ -59,7 +59,7 @@ toPostSummaryDto p =
     }
 ```
 
-Add `PostSummaryDto (..)` and `toPostSummaryDto` to the module's export list, and import `boolContract` from `Laravel.Contract`.
+Add `PostSummaryDto (..)` and `toPostSummaryDto` to the module's export list, and import `boolContract` from `Haskavel.Contract`.
 
 Choosing combinators is the important design step. `wordBudget` is an `Int64`, so `int64DecimalContract` sends it as a string and refuses raw JSON numbers. `id` uses the existing branded `postIdContract`. See [Type-safe contracts](/concepts/type-safe-contracts) for the full list.
 
@@ -187,7 +187,7 @@ From the repository root:
 
 ```sh
 cabal build all --ghc-options="-Werror"
-cabal run -v0 exe:laravel-hs -- route:list
+cabal run -v0 exe:haskavel -- route:list
 ```
 
 The table now includes the new row:
@@ -199,8 +199,8 @@ GET     /api/posts/:post/summary   api.posts.summary   api:json   auth   -> Post
 Regenerate the TypeScript and confirm that CI will pass:
 
 ```sh
-cabal run -v0 exe:laravel-hs -- contract:generate
-cabal run -v0 exe:laravel-hs -- contract:generate --check   # exit 0 means up to date
+cabal run -v0 exe:haskavel -- contract:generate
+cabal run -v0 exe:haskavel -- contract:generate --check   # exit 0 means up to date
 npm --prefix starter run typecheck
 ```
 
@@ -257,7 +257,7 @@ it "round-trips PostSummaryDto" $
     forAll genPostSummaryDto assertContractRoundTrip
 ```
 
-Add an authenticated HTTP smoke test against the real WAI application, using `actingAsPrincipal` from `Laravel.Test`:
+Add an authenticated HTTP smoke test against the real WAI application, using `actingAsPrincipal` from `Haskavel.Test`:
 
 ```haskell
 describe "Post summary API" $ do
@@ -290,4 +290,4 @@ cabal test application-test --test-show-details=direct --test-option='--skip=Pos
 
 - [Routing and contracts](/guide/routing-and-contracts) explains `InertiaGet`, `BrowserForm`, and `MountedWai` for browser routes.
 - [Errors and status codes](/reference/error-handling) lists every `AppHttpError` and its response.
-- [laravel-hs CLI](/reference/cli) documents `route:list` and `contract:generate` output and exit codes.
+- [haskavel CLI](/reference/cli) documents `route:list` and `contract:generate` output and exit codes.

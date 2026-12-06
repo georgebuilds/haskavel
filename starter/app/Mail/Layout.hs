@@ -15,7 +15,7 @@ import Data.Text qualified as T
 import Data.Text.Lazy.Builder qualified as TB
 import Data.Time (UTCTime, defaultTimeLocale, formatTime)
 import Domain.Posts (PostId)
-import Laravel.Mail (
+import Haskavel.Mail (
   MailRenderContext (..),
   formatNamedAddress,
   mailUrlRenderer,

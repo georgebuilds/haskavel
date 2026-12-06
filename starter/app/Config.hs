@@ -15,7 +15,7 @@ import Data.Int (Int64)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
-import Laravel.Config (
+import Haskavel.Config (
   AppEnvMode (..),
   ConfigError (..),
   ConfigErrorKind (..),
@@ -31,10 +31,10 @@ import Laravel.Config (
   renderConfigErrors,
   runEnvReader,
  )
-import Laravel.Core.App (validateExtensionConfigs)
-import Laravel.Extension (ExtensionRegistry)
-import Laravel.Storage.Upload (UploadPolicy (..), defaultAttachmentUploadPolicy)
-import Laravel.Views.Vite (
+import Haskavel.Core.App (validateExtensionConfigs)
+import Haskavel.Extension (ExtensionRegistry)
+import Haskavel.Storage.Upload (UploadPolicy (..), defaultAttachmentUploadPolicy)
+import Haskavel.Views.Vite (
   ViteConfig (..),
   ViteManifest,
   ViteMode (..),

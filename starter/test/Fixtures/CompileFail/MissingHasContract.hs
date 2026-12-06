@@ -5,8 +5,8 @@ module MissingHasContract (brokenInventory) where
 
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
-import Laravel.Inertia (InertiaGet)
-import Laravel.Routing (RouteMeta, routeInventory)
+import Haskavel.Inertia (InertiaGet)
+import Haskavel.Routing (RouteMeta, routeInventory)
 import Servant.API ((:>))
 
 newtype BrokenProps = BrokenProps

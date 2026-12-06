@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a bug in Laravel Haskell packages, starter app, CLI, or docs.
+description: Report a bug in Haskavel packages, starter app, CLI, or docs.
 labels: ["bug"]
 body:
   - type: textarea

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, normalize, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const BASE = '/laravel-haskell/'
+const BASE = '/haskavel/'
 const DIST = resolve(dirname(fileURLToPath(import.meta.url)), '../.vitepress/dist')
 
 const REQUIRED_PAGES = [
@@ -61,11 +61,13 @@ const REQUIRED_PAGES = [
   'reference/roadmap.html',
 ]
 
-// Stage 4 Square 4.2 extension point: unified Haddock (/api/) and minor-version
-// snapshots (/v0.x/) stay deferred in Stage 2 and must not be linked as active anchors yet.
-const RESERVED_FUTURE_PREFIXES = ['/laravel-haskell/api/', '/laravel-haskell/v0.']
+// Future extension point: unified Haddock (/api/) and minor-version
+// snapshots (/v0.x/) stay deferred and must not be linked as active anchors yet.
+const RESERVED_FUTURE_PREFIXES = ['/haskavel/api/', '/haskavel/v0.']
 
 const REQUIRED_SEARCH_TERMS = [
+  'Haskavel',
+  'haskavel',
   'AppM',
   'TxM',
   'PostTitle',
@@ -140,7 +142,7 @@ for (const file of htmlFiles) {
         if (
           !combinedClientBundle.includes('lh-alpha-banner') ||
           !combinedClientBundle.includes('Pre-1.0 Alpha') ||
-          !combinedClientBundle.includes('An independent project inspired by Laravel.')
+          !combinedClientBundle.includes('Independent Laravel-inspired framework for Haskell.')
         ) {
           errors.push(
             '404.html: client app/theme bundle does not include persistent pre-1.0 alpha banner or non-affiliation notice',
@@ -151,11 +153,21 @@ for (const file of htmlFiles) {
   } else if (
     !html.includes('lh-alpha-banner') ||
     !html.includes('Pre-1.0 Alpha') ||
-    !html.includes('An independent project inspired by Laravel.')
+    !html.includes('Independent Laravel-inspired framework for Haskell.')
   ) {
     errors.push(
       `${relFile}: missing persistent pre-1.0 alpha banner or non-affiliation notice`,
     )
+  }
+
+  if (/<meta\b[^>]*name=["']keywords["']/i.test(html)) {
+    errors.push(`${relFile}: must not emit <meta name="keywords">`)
+  }
+  if (
+    !html.includes('analytics.georgebuilds.com/') ||
+    !/setSiteId["'],\s*["']8["']/.test(html)
+  ) {
+    errors.push(`${relFile}: missing Matomo Site ID 8 tracking snippet`)
   }
 }
 
@@ -254,8 +266,8 @@ const AI_ATTRIBUTION_RE =
 
 if (existsSync(llmsPath)) {
   const llmsText = readFileSync(llmsPath, 'utf8')
-  if (!llmsText.startsWith('# Laravel Haskell\n')) {
-    errors.push('llms.txt: must start with H1 "# Laravel Haskell"')
+  if (!llmsText.startsWith('# Haskavel\n')) {
+    errors.push('llms.txt: must start with H1 "# Haskavel"')
   }
   if (!/^> /m.test(llmsText)) {
     errors.push('llms.txt: missing blockquote summary')

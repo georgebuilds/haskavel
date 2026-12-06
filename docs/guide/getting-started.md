@@ -1,5 +1,5 @@
 ---
-description: Go from a fresh checkout to a running, verified Laravel Haskell application with zero-Docker SQLite by default or PostgreSQL 16, using laravel-hs new, migrate, dev, tinker, and cabal test all.
+description: Go from a fresh checkout to a running, verified Haskavel application with zero-Docker SQLite by default or PostgreSQL 16, using haskavel new, migrate, dev, tinker, and cabal test all.
 ---
 
 <script setup lang="ts">
@@ -9,10 +9,10 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 # Getting started
 
-Laravel Haskell is an MIT-licensed, Laravel-inspired full-stack web framework for Haskell. New applications created with `laravel-hs new` default to a zero-config local SQLite database (`database/database.sqlite`) backed by vendored `persistent-sqlite`, so you can scaffold, migrate, run tests, and start the live reload loop without Docker or an external database server. PostgreSQL {{ pins.postgres }} remains first-class for staging, CI, and production via `--db postgres` or a `.env` change.
+Haskavel is an MIT-licensed, Laravel-inspired full-stack web framework for Haskell. New applications created with `haskavel new` default to a zero-config local SQLite database (`database/database.sqlite`) backed by vendored `persistent-sqlite`, so you can scaffold, migrate, run tests, and start the live reload loop without Docker or an external database server. PostgreSQL {{ pins.postgres }} remains first-class for staging, CI, and production via `--db postgres` or a `.env` change.
 
 ::: info Pre-1.0 alpha status
-Laravel Haskell is a pre-1.0 alpha release covering the full application skeleton and team publishing stack (accounts and sessions, applicative validation and 3-state `Patch`, type-level route policies and browser security defaults, streaming uploads and local storage, typed mail with `/_dev/mail` capture, and dual SQLite/PostgreSQL support). Durable background queue workers, scheduled jobs, and production cloud drivers arrive in upcoming milestones. See [Roadmap and status](/reference/roadmap) for details.
+Haskavel is a pre-1.0 alpha release covering the full application skeleton and team publishing stack (accounts and sessions, applicative validation and 3-state `Patch`, type-level route policies and browser security defaults, streaming uploads and local storage, typed mail with `/_dev/mail` capture, and dual SQLite/PostgreSQL support). Durable background queue workers, scheduled jobs, and production cloud drivers arrive in upcoming milestones. See [Roadmap and status](/reference/roadmap) for details.
 :::
 
 ## 1. Prerequisites
@@ -28,7 +28,7 @@ The workspace pins its toolchain so every developer machine and CI runner resolv
 | Hackage index | <code>{{ workspace.indexState }}</code> | `index-state` in `cabal.project` |
 | Fourmolu | <code>{{ workspace.fourmoluVersion }}</code> | `format-check` job in `.github/workflows/ci.yml` |
 
-Install the native C build libraries (`libpq` headers are required at compile time because both `persistent-sqlite` and `persistent-postgresql` compile into `laravel-hs-core`, enabling `.env`-only switching from SQLite dev to PostgreSQL production):
+Install the native C build libraries (`libpq` headers are required at compile time because both `persistent-sqlite` and `persistent-postgresql` compile into `haskavel-core`, enabling `.env`-only switching from SQLite dev to PostgreSQL production):
 
 ::: code-group
 
@@ -58,26 +58,26 @@ If a native library or port check fails, see [Troubleshooting](/reference/troubl
 
 ## 2. Build the CLI and scaffold a fresh project
 
-From a clean checkout of the Laravel Haskell repository, compile the workspace (the first build compiles Hackage dependencies into your Cabal store; subsequent builds are incremental):
+From a clean checkout of the Haskavel repository, compile the workspace (the first build compiles Hackage dependencies into your Cabal store; subsequent builds are incremental):
 
 ```sh
 cabal update
 cabal build all --ghc-options="-Werror"
 ```
 
-Resolve the built `laravel-hs` binary (or add it to your `PATH`) and scaffold a fresh application in a clean directory:
+Resolve the built `haskavel` binary (or add it to your `PATH`) and scaffold a fresh application in a clean directory:
 
 ::: code-group
 
 ```sh [SQLite default (zero Docker)]
-CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
 "$CLI_BIN" new ./my-publishing-app --framework-path "$PWD"
 cd ./my-publishing-app
 npm install
 ```
 
 ```sh [PostgreSQL 16]
-CLI_BIN="$(cabal list-bin -v0 exe:laravel-hs)"
+CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
 "$CLI_BIN" new ./my-publishing-app --db postgres --framework-path "$PWD"
 cd ./my-publishing-app
 # Review DATABASE_URL in .env before running migrate
@@ -86,7 +86,7 @@ npm install
 
 :::
 
-`laravel-hs new` generates both `.env` (with a fresh 64-character CSPRNG `SESSION_SECRET`) and `.env.example`, copies `cabal.project.freeze` so dependency versions stay deterministic, and creates both PostgreSQL migrations (`database/migrations/`) and SQLite companions (`database/migrations/sqlite/`).
+`haskavel new` generates both `.env` (with a fresh 64-character CSPRNG `SESSION_SECRET`) and `.env.example`, copies `cabal.project.freeze` so dependency versions stay deterministic, and creates both PostgreSQL migrations (`database/migrations/`) and SQLite companions (`database/migrations/sqlite/`).
 
 See [Database backends (SQLite & PostgreSQL)](/guide/database-backends) for the SQLite 3 vs. PostgreSQL {{ pins.postgres }} feature matrix, production safety guards (`ALLOW_SQLITE_PRODUCTION=true`), and the upgrade path to PostgreSQL.
 
@@ -100,7 +100,7 @@ Run pending migrations, inspect migration status in machine-readable JSON, and v
 "$CLI_BIN" migrate:check-drift --json
 ```
 
-On SQLite, `laravel-hs migrate` creates `database/database.sqlite` automatically, enforces the mandatory SQLite pragmas (`foreign_keys = ON`, `journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 5000`), and applies every pending companion SQL file with SHA-256 checksum tracking.
+On SQLite, `haskavel migrate` creates `database/database.sqlite` automatically, enforces the mandatory SQLite pragmas (`foreign_keys = ON`, `journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 5000`), and applies every pending companion SQL file with SHA-256 checksum tracking.
 
 ## 4. Start the supervised dev loop and REPL
 
@@ -118,14 +118,14 @@ curl -fsS http://127.0.0.1:3000/__dev/reload-status
 "$CLI_BIN" route:list
 ```
 
-Open `laravel-hs tinker` to evaluate pure domain functions offline without touching the database, or run scoped database queries via `Dev.runTinker` and `Dev.runTinkerTx`:
+Open `haskavel tinker` to evaluate pure domain functions offline without touching the database, or run scoped database queries via `Dev.runTinker` and `Dev.runTinkerTx`:
 
 ```sh
 "$CLI_BIN" tinker --eval 'Domain.Posts.mkPostTitle "Shipping Alpha"'
 # Right (PostTitle "Shipping Alpha")
 ```
 
-Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the `laravel-hs dev` terminal to drain in-flight requests and shut down both GHCi and Vite cleanly.
+Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the `haskavel dev` terminal to drain in-flight requests and shut down both GHCi and Vite cleanly.
 
 ## 5. Run tests, contract checks, and Vue type-checking
 
@@ -143,20 +143,20 @@ npm run build
 
 Running `contract:generate` once on a freshly scaffolded project writes the full generated contract set (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json`) so subsequent `contract:generate --check --json` gates exit `0` with `"upToDate": true`.
 
-When working inside the Laravel Haskell monorepo itself, run the zero-Docker suite (unit, contract, CLI, compile-fail, and SQLite tests) or point `TEST_DATABASE_URL` at PostgreSQL {{ pins.postgres }} for the full PostgreSQL integration suite:
+When working inside the Haskavel monorepo itself, run the zero-Docker suite (unit, contract, CLI, compile-fail, and SQLite tests) or point `TEST_DATABASE_URL` at PostgreSQL {{ pins.postgres }} for the full PostgreSQL integration suite:
 
 ```sh
 # Zero-Docker monorepo suite (unit, contract, CLI, compile-fail, and SQLite tests)
 cabal test all --test-show-details=direct --test-option='--skip=Postgres'
 
 # Full monorepo suite including PostgreSQL 16 integration tests
-docker run --name laravel-hs-postgres -d \
+docker run --name haskavel-postgres -d \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
-  -e POSTGRES_DB=laravel_hs_test \
+  -e POSTGRES_DB=haskavel_test \
   -p 5432:5432 postgres:16
 
-export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/laravel_hs_test"
+export TEST_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test"
 cabal test all --test-show-details=direct
 ```
 
@@ -165,19 +165,19 @@ To boot the monorepo's complete reference `starter/` application (including acco
 ```sh
 export DB_CONNECTION=sqlite
 export DB_DATABASE="$PWD/starter/database/database.sqlite"
-cabal run -v0 exe:laravel-hs -- migrate
-cabal run -v0 exe:laravel-hs -- migrate:check-drift --json
+cabal run -v0 exe:haskavel -- migrate
+cabal run -v0 exe:haskavel -- migrate:check-drift --json
 npm --prefix starter ci
 npm --prefix starter run typecheck
-cabal run -v0 exe:laravel-hs -- dev --port 3000 --vite-url http://127.0.0.1:5173
+cabal run -v0 exe:haskavel -- dev --port 3000 --vite-url http://127.0.0.1:5173
 ```
 
 ## Where to go next
 
 - Follow the hands-on [Team Publishing Tutorial (Chapter 1: Setup and migrations)](/tutorial/01-setup-and-migrations) to walk through all seven chapters covering migrations `0001..0007`, accounts, validation, `Patch`, policies, uploads, typed mail, and testing.
 - Read [Core Concepts](/concepts/) for concise mental models covering `AppM`/`WebM`/`TxM`, `Routes.Web`/`Routes.Api`, cohesive Persistent models, dual frontend parity, and driver isolation.
-- Coming from PHP/Laravel? Keep the [Laravel-to-Haskell Glossary](/reference/laravel-to-haskell) open beside your editor.
+- Coming from PHP/Laravel? Keep the [Laravel to Haskavel Glossary](/reference/laravel-to-haskell) open beside your editor.
 
 ::: tip Historical architectural spike
-The frozen architectural proof that preceded package extraction remains archived under `spike/stage-0/` for benchmark reproducibility (see [Stage 0 spike walkthrough](/guide/stage-0-walkthrough) and [Stage 0 benchmarks](/reference/stage-0-benchmarks)). New applications always use `laravel-hs` from the repository root rather than `spike-dev` or `spike-migrate`.
+The frozen architectural proof that preceded package extraction remains archived under `spike/stage-0/` for benchmark reproducibility (see [Stage 0 spike walkthrough](/guide/stage-0-walkthrough) and [Stage 0 benchmarks](/reference/stage-0-benchmarks)). New applications always use `haskavel` from the repository root rather than `spike-dev` or `spike-migrate`.
 :::
