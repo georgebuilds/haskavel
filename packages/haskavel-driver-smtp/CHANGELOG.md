@@ -1,0 +1,7 @@
+# Revision history for haskavel-driver-smtp
+
+## 0.1.0.0 -- 2026-12-06
+
+* Initial public-beta release of `haskavel-driver-smtp` (1 exposed module: `Haskavel.Driver.Smtp`).
+* Provides an opt-in STARTTLS/TLS SMTP `Mailer` driver over `mime-mail` and the vendored BSD-3-Clause `vendor/smtp-mail-0.3.0.0/` package in `cabal.project.drivers`, with RFC 2046 multipart encoding, CRLF/NUL header rejection, deadline cancellation, redacted error reporting, conditional `smtpExtension`, and `mail:smtp-status` / `mail:smtp-check` CLI commands.
+* See the repository root changelog for the full cross-package release summary: https://github.com/georgebuilds/haskavel/blob/main/CHANGELOG.md

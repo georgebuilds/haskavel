@@ -1,14 +1,23 @@
-cabal-version: 3.4
-name:          haskavel-inertia
-version:       0.1.0.0
-synopsis:      Reusable Inertia v3 Servant and WAI server adapter for Haskavel
-description:   Framework-agnostic Inertia v3 protocol adapter over Servant and WAI without Vue, React, or template engine dependencies.
-category:      Web
-license:       MIT
-license-file:  LICENSE
-author:        George Fernandez
-maintainer:    George Fernandez
-build-type:    Simple
+cabal-version:   3.4
+name:            haskavel-inertia
+version:         0.1.0.0
+synopsis:        Reusable Inertia v3 Servant and WAI server adapter for Haskavel
+description:     Framework-agnostic Inertia v3 protocol adapter over Servant and WAI without Vue, React, or template engine dependencies.
+homepage:        https://georgebuilds.github.io/haskavel/
+bug-reports:     https://github.com/georgebuilds/haskavel/issues
+category:        Web
+license:         MIT
+license-file:    LICENSE
+author:          George Fernandez
+maintainer:      George Fernandez
+tested-with:     GHC == 9.10.3
+build-type:      Simple
+extra-doc-files: CHANGELOG.md
+
+source-repository head
+  type:     git
+  location: https://github.com/georgebuilds/haskavel.git
+  subdir:   packages/haskavel-inertia
 
 common shared-opts
   default-language: GHC2021
@@ -39,8 +48,8 @@ library
     Haskavel.Inertia.Protocol
   build-depends:
     , aeson           >= 2.2  && < 2.4
-    , base            >= 4.18 && < 5
-    , bytestring      >= 0.11 && < 1.13
+    , base            >= 4.18 && < 4.22
+    , bytestring      >= 0.11 && < 0.13
     , containers      >= 0.6  && < 0.8
     , http-api-data   >= 0.5  && < 0.7
     , http-types      >= 0.12 && < 0.13
@@ -61,13 +70,13 @@ test-suite haskavel-inertia-test
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:
     , aeson              >= 2.2  && < 2.4
-    , base               >= 4.18 && < 5
-    , bytestring         >= 0.11 && < 1.13
+    , base               >= 4.18 && < 4.22
+    , bytestring         >= 0.11 && < 0.13
     , containers         >= 0.6  && < 0.8
     , hspec              >= 2.11 && < 2.13
     , http-types         >= 0.12 && < 0.13
-    , haskavel-core
-    , haskavel-inertia
+    , haskavel-core      >= 0.1  && < 0.2
+    , haskavel-inertia   >= 0.1  && < 0.2
     , mtl                >= 2.2  && < 2.4
     , servant            >= 0.20 && < 0.22
     , servant-server     >= 0.20 && < 0.22
