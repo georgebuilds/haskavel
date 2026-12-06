@@ -360,11 +360,14 @@ rateLimitBackendErrorMetric =
 withRateLimitMiddleware :: RateLimiter -> Clock -> Logger -> [RateLimitRule] -> Wai.Middleware
 withRateLimitMiddleware = withRateLimitMiddlewareWithPolicy False noopMetrics
 
-{- | Rate-limiting WAI middleware with explicit backend outage policy:
-when @failClosed == False@ (default), backend transport/timeout errors fail open
-with a structured warning log and @rate_limit.backend.error@ metric; when
-@failClosed == True@, backend errors return HTTP @503 Service Unavailable@.
-Async exceptions always propagate immediately.
+{- | Rate-limiting WAI middleware with explicit external-backend outage policy:
+for external shared backends ('SharedExternal'), when @failClosed == False@
+(default), backend transport/timeout errors fail open with a structured warning
+log and @rate_limit.backend.error@ metric; when @failClosed == True@, external
+backend errors return HTTP @503 Service Unavailable@. Primary database
+('SharedPostgres') and process-local ('LocalProcessOnly') backend errors
+propagate untouched so unhandled SQL/schema faults still produce correlated
+HTTP @500@ responses. Async exceptions always propagate immediately.
 -}
 withRateLimitMiddlewareWithPolicy ::
   Bool ->
@@ -381,7 +384,12 @@ withRateLimitMiddlewareWithPolicy failClosed metrics limiter clock logger rules 
         Nothing -> app req respond
         Just rule -> do
           subject <- rule.ruleKeyExtractor req
-          outcome <- try @SomeException (limiter.checkAndIncrementRateLimit rule subject)
+          outcome <-
+            case limiter.rateLimitScope of
+              SharedExternal _ ->
+                try @SomeException (limiter.checkAndIncrementRateLimit rule subject)
+              _ ->
+                Right <$> limiter.checkAndIncrementRateLimit rule subject
           case outcome of
             Left ex
               | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex

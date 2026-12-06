@@ -1,6 +1,7 @@
 module Haskavel.RateLimitSpec (spec) where
 
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
+import Control.Exception (SomeException, try)
 import Data.Aeson qualified as Aeson
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
@@ -9,6 +10,7 @@ import Data.Time (UTCTime (..), addUTCTime, fromGregorian, secondsToDiffTime)
 import Data.Word (Word8)
 import Haskavel.Cache (CacheBackendScope (..))
 import Haskavel.Config (CoreConfig (..), RateLimitConfig (..), ServerConfig (..), defaultCoreConfig)
+import Haskavel.Observability (noopMetrics)
 import Haskavel.RateLimit (
   RateLimitDecision (..),
   RateLimitRule (..),
@@ -22,6 +24,7 @@ import Haskavel.RateLimit (
   newLocalMemoryRateLimiter,
   principalOrIpRateLimitKey,
   withRateLimitMiddleware,
+  withRateLimitMiddlewareWithPolicy,
  )
 import Haskavel.Services (Clock (..), LogEntry (..), LogLevel (..), Logger (..))
 import Haskavel.Web.Security (parseTrustedProxyCidrs)
@@ -32,7 +35,7 @@ import Haskavel.Web.Session (
   sessionCookieName,
   signSessionToken,
  )
-import Network.HTTP.Types (hAccept, hContentType, hCookie, status200, status429)
+import Network.HTTP.Types (hAccept, hContentType, hCookie, status200, status429, status503)
 import Network.Socket (SockAddr (..), tupleToHostAddress)
 import Network.Wai qualified as Wai
 import Network.Wai.Test (
@@ -259,3 +262,70 @@ spec = describe "Haskavel.RateLimit (RL-02..RL-06 unit)" $ do
       limiter.checkAndIncrementRateLimit rule "k3" >>= (`shouldBe` RateLimitAllowed 0 60)
       -- k1 was evicted so hitting k1 again starts a fresh window (Allowed instead of Exceeded)
       limiter.checkAndIncrementRateLimit rule "k1" >>= (`shouldBe` RateLimitAllowed 0 60)
+
+  it
+    "propagates SharedPostgres backend exceptions while degrading SharedExternal backends per failClosed policy"
+    $ do
+      let t0 = UTCTime (fromGregorian 2026 12 5) (secondsToDiffTime 3000)
+          clk = Clock {nowUtc = pure t0, monotonicNsec = pure 0}
+          logger = Logger {minLogLevel = LogWarn, writeLog = \_ -> pure ()}
+          rule =
+            RateLimitRule
+              { ruleName = "api"
+              , ruleMaxRequests = 5
+              , ruleWindowSeconds = 60
+              , ruleMatcher = const True
+              , ruleKeyExtractor = const (pure "subject-1")
+              }
+          mkFailingLimiter scope =
+            RateLimiter
+              { rateLimitScope = scope
+              , checkAndIncrementRateLimit = \_ _ -> ioError (userError "backend unavailable")
+              , resetRateLimitKey = \_ _ -> pure ()
+              , pruneExpiredBuckets = pure 0
+              }
+          okApp :: Wai.Application
+          okApp _ respond =
+            respond (Wai.responseLBS status200 [(hContentType, "application/json")] "{\"ok\":true}")
+          req = mkReqFromIp (203, 0, 113, 9) "/api/health" []
+
+      -- SharedPostgres errors propagate untouched (preserving Production 500 correlation)
+      let pgApp =
+            withRateLimitMiddlewareWithPolicy
+              False
+              noopMetrics
+              (mkFailingLimiter SharedPostgres)
+              clk
+              logger
+              [rule]
+              okApp
+      pgOutcome <- try @SomeException (runSession (request req) pgApp)
+      case pgOutcome of
+        Left _ -> pure ()
+        Right resp ->
+          expectationFailure
+            ("Expected SharedPostgres exception to propagate, got: " <> show (simpleStatus resp))
+
+      -- SharedExternal errors obey fail-open (200) vs fail-closed (503)
+      let extOpenApp =
+            withRateLimitMiddlewareWithPolicy
+              False
+              noopMetrics
+              (mkFailingLimiter (SharedExternal "redis"))
+              clk
+              logger
+              [rule]
+              okApp
+          extClosedApp =
+            withRateLimitMiddlewareWithPolicy
+              True
+              noopMetrics
+              (mkFailingLimiter (SharedExternal "redis"))
+              clk
+              logger
+              [rule]
+              okApp
+      openResp <- runSession (request req) extOpenApp
+      simpleStatus openResp `shouldBe` status200
+      closedResp <- runSession (request req) extClosedApp
+      simpleStatus closedResp `shouldBe` status503
