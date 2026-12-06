@@ -179,6 +179,9 @@ frameworkOwnedTables =
   , "auth_session"
   , "auth_token"
   , "login_attempt"
+  , "scheduled_task_run"
+  , "app_cache_entry"
+  , "rate_limit_bucket"
   ]
 
 tableOf :: EntityDef -> Text

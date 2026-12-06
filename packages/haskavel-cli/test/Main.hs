@@ -8,6 +8,7 @@ import Haskavel.Cli.MigrateSpec qualified as MigrateSpec
 import Haskavel.Cli.NewSpec qualified as NewSpec
 import Haskavel.Cli.ProjectSpec qualified as ProjectSpec
 import Haskavel.Cli.QueueSpec qualified as QueueSpec
+import Haskavel.Cli.ScheduleSpec qualified as ScheduleSpec
 import Haskavel.Cli.SkillsSpec qualified as SkillsSpec
 import Haskavel.Cli.TinkerSpec qualified as TinkerSpec
 import Test.Hspec (hspec)
@@ -22,5 +23,6 @@ main = hspec $ do
   NewSpec.spec
   ProjectSpec.spec
   QueueSpec.spec
+  ScheduleSpec.spec
   SkillsSpec.spec
   TinkerSpec.spec

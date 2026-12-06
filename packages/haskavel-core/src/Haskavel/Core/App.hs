@@ -14,6 +14,8 @@ module Haskavel.Core.App (
   liftApp,
   askConfig,
   askAppEnv,
+  cacheRemember,
+  rememberCached,
   askRequestContext,
   askWaiRequest,
   askSessionHandle,
@@ -51,7 +53,7 @@ import Control.Monad.IO.Unlift (MonadUnliftIO)
 import Control.Monad.Logger (runNoLoggingT)
 import Control.Monad.Reader (MonadReader, ReaderT (..), ask, asks, runReaderT)
 import Crypto.Random (getRandomBytes)
-import Data.Aeson (encode, object, (.=))
+import Data.Aeson (FromJSON, ToJSON, encode, object, (.=))
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
@@ -79,13 +81,25 @@ import Haskavel.Auth.Throttle (
   inMemoryLoginThrottle,
   postgresLoginThrottle,
  )
+import Haskavel.Cache (
+  CacheKey,
+  CacheStore,
+  cacheRememberWith,
+  defaultLocalCacheMaxEntries,
+  newLocalMemoryCache,
+  postgresCacheStore,
+ )
 import Haskavel.Config (
   AppEnvMode (Production),
   AuthConfig (..),
+  CacheConfig (..),
+  CacheDriverMode (..),
   ConfigFingerprint,
   CoreConfig (..),
   DbDialect (..),
   PoolConfig (..),
+  RateLimitConfig (..),
+  RateLimitDriverMode (..),
   ServerConfig (..),
   SessionDriver (..),
   computeConfigFingerprint,
@@ -101,6 +115,11 @@ import Haskavel.Core.Lifecycle (
  )
 import Haskavel.Data.Sqlite (createConfiguredSqlitePool, ensureSqliteDatabaseFile)
 import Haskavel.Extension (acquireExtensions, validateExtensionConfigs)
+import Haskavel.RateLimit (
+  RateLimiter,
+  newLocalMemoryRateLimiter,
+  postgresRateLimiter,
+ )
 import Haskavel.Services (
   Clock (..),
   Logger,
@@ -189,6 +208,8 @@ data AppResources = AppResources
   , sessionStore :: !SessionStore
   , passwordHasher :: !PasswordHasher
   , loginThrottle :: !LoginThrottle
+  , cache :: !CacheStore
+  , rateLimiter :: !RateLimiter
   , logger :: !Logger
   , shutdown :: !ShutdownHandle
   , assetVersion :: !Text
@@ -207,6 +228,8 @@ data AppEnv = AppEnv
   , sessionStore :: !SessionStore
   , passwordHasher :: !PasswordHasher
   , loginThrottle :: !LoginThrottle
+  , cache :: !CacheStore
+  , rateLimiter :: !RateLimiter
   , principalLoader :: !PrincipalLoader
   , shutdown :: !ShutdownHandle
   , assetVersion :: !Text
@@ -272,6 +295,29 @@ liftApp action = WebM (ReaderT (\_ -> action))
 
 askConfig :: AppM CoreConfig
 askConfig = asks (.config)
+
+-- | Typed JSON cache helper specialized to 'AppM' with an explicit 'CacheStore'.
+cacheRemember ::
+  (ToJSON a, FromJSON a) =>
+  CacheStore ->
+  CacheKey ->
+  NominalDiffTime ->
+  AppM a ->
+  AppM a
+cacheRemember store key ttl action = do
+  logger <- asks (.logger)
+  cacheRememberWith store logger key ttl action
+
+-- | Typed JSON cache helper using the active 'AppEnv' 'CacheStore' and 'Logger'.
+rememberCached ::
+  (ToJSON a, FromJSON a) =>
+  CacheKey ->
+  NominalDiffTime ->
+  AppM a ->
+  AppM a
+rememberCached key ttl action = do
+  store <- asks (.cache)
+  cacheRemember store key ttl action
 
 askAppEnv :: WebM AppEnv
 askAppEnv = liftApp ask
@@ -512,6 +558,35 @@ acquireCoreResources scope cfg = do
           SessionDriverMemory -> inMemoryLoginThrottle systemClock throttleCfg
       )
       (\_ -> pure ())
+  cacheStore <-
+    acquireInScope
+      scope
+      "core.cache-store"
+      ( case cfg.cache.cacheDriver of
+          CacheDriverPostgres -> pure (postgresCacheStore pool systemClock)
+          CacheDriverMemory -> newLocalMemoryCache systemClock defaultLocalCacheMaxEntries
+      )
+      (\_ -> pure ())
+  rlStore <-
+    acquireInScope
+      scope
+      "core.rate-limiter"
+      ( case cfg.rateLimit.rateLimitDriver of
+          RateLimitDriverPostgres -> pure (postgresRateLimiter pool systemClock)
+          RateLimitDriverMemory -> newLocalMemoryRateLimiter systemClock
+      )
+      (\_ -> pure ())
+  when
+    ( cfg.appEnv == Production
+        && cfg.allowLocalStateInProduction
+        && ( cfg.cache.cacheDriver == CacheDriverMemory
+               || cfg.rateLimit.rateLimitDriver == RateLimitDriverMemory
+           )
+    )
+    $ logWarn
+      logger
+      Nothing
+      "Running Production with process-local memory cache or rate-limit state (ALLOW_LOCAL_STATE_IN_PRODUCTION=true). State is not shared across replicas; configure CACHE_DRIVER=postgres and RATE_LIMIT_DRIVER=postgres for multi-instance deployments."
   shutdown <-
     acquireInScope
       scope
@@ -526,6 +601,8 @@ acquireCoreResources scope cfg = do
       , sessionStore = sessions
       , passwordHasher = hasher
       , loginThrottle = throttle
+      , cache = cacheStore
+      , rateLimiter = rlStore
       , logger = logger
       , shutdown = shutdown
       , assetVersion = cfg.assetVersion

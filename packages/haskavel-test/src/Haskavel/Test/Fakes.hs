@@ -58,6 +58,7 @@ import Data.Word (Word64)
 import Haskavel.Auth (Principal (..))
 import Haskavel.Auth.Password (PasswordHasher, newPasswordHasher, testArgon2Params)
 import Haskavel.Auth.Throttle (inMemoryLoginThrottle)
+import Haskavel.Cache (defaultLocalCacheMaxEntries, newLocalMemoryCache)
 import Haskavel.Config (
   AppEnvMode (Test),
   CoreConfig (..),
@@ -66,8 +67,11 @@ import Haskavel.Config (
   PoolConfig (..),
   ServerConfig (..),
   defaultAuthConfig,
+  defaultCacheConfig,
   defaultMailConfig,
   defaultQueueConfig,
+  defaultRateLimitConfig,
+  defaultScheduleConfig,
  )
 import Haskavel.Config.Secret (mkDatabaseUrl, mkSecret)
 import Haskavel.Core.App (
@@ -78,6 +82,7 @@ import Haskavel.Core.App (
   throttleConfigFromCore,
  )
 import Haskavel.Core.Lifecycle (newShutdownHandle)
+import Haskavel.RateLimit (newLocalMemoryRateLimiter)
 import Haskavel.Services (
   Clock (..),
   LogEntry (..),
@@ -339,6 +344,10 @@ defaultTestCoreConfig =
     , auth = defaultAuthConfig Test
     , mail = (defaultMailConfig Test) {mailFromName = "Haskavel Test"}
     , queue = defaultQueueConfig
+    , schedule = defaultScheduleConfig Test DbPostgres
+    , cache = defaultCacheConfig Test
+    , rateLimit = defaultRateLimitConfig Test
+    , allowLocalStateInProduction = False
     }
 
 testPasswordHasher :: IO PasswordHasher
@@ -393,6 +402,8 @@ mkTestAppEnv = do
   sessions <- newInMemorySessionStore clk (sessionConfigFromCore cfg)
   hasher <- testPasswordHasher
   throttle <- inMemoryLoginThrottle clk (throttleConfigFromCore cfg)
+  cacheStore <- newLocalMemoryCache clk defaultLocalCacheMaxEntries
+  rlStore <- newLocalMemoryRateLimiter clk
   shutdown <- newShutdownHandle
   let handles =
         TestHandles
@@ -412,6 +423,8 @@ mkTestAppEnv = do
           , sessionStore = sessions
           , passwordHasher = hasher
           , loginThrottle = throttle
+          , cache = cacheStore
+          , rateLimiter = rlStore
           , principalLoader = const (pure Nothing)
           , shutdown = shutdown
           , assetVersion = cfg.assetVersion

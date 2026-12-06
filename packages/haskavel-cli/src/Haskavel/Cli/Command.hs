@@ -28,6 +28,14 @@ module Haskavel.Cli.Command (
   queueFailedCommand,
   queueRetryCommand,
   queueCommands,
+
+  -- * Schedule and cache command builders (re-exported from "Haskavel.Cli.Schedule")
+  ScheduleCliConfig (..),
+  scheduleListCommand,
+  scheduleRunCommand,
+  scheduleWorkCommand,
+  cachePruneCommand,
+  scheduleCommands,
 ) where
 
 import Data.Aeson (FromJSON (..), ToJSON (..), withObject, (.:), (.=))
@@ -56,6 +64,14 @@ import Haskavel.Cli.Queue (
   queueFailedCommand,
   queueRetryCommand,
   queueWorkCommand,
+ )
+import Haskavel.Cli.Schedule (
+  ScheduleCliConfig (..),
+  cachePruneCommand,
+  scheduleCommands,
+  scheduleListCommand,
+  scheduleRunCommand,
+  scheduleWorkCommand,
  )
 import Haskavel.Contract (SomeManualContract, TsDecl)
 import Haskavel.Contract.TypeScript (

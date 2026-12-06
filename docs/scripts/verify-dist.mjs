@@ -24,6 +24,7 @@ const REQUIRED_PAGES = [
   'guide/uploads-and-storage.html',
   'guide/mail-and-capture.html',
   'guide/queues-and-jobs.html',
+  'guide/scheduling-cache-and-rate-limits.html',
   'guide/frontend-and-views.html',
   'guide/cli-and-dev-workflow.html',
   'guide/stage-0-walkthrough.html',
@@ -75,6 +76,8 @@ const REQUIRED_SEARCH_TERMS = [
   'Eloquent',
   'enqueueMailTx',
   'enqueueJobTx',
+  'cacheRemember',
+  'parseCronExpr',
   'UploadPolicy',
 ]
 

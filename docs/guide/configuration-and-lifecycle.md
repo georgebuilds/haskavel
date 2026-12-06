@@ -54,6 +54,15 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 | `MAIL_FROM_ADDRESS` | `mail.mailFromAddress` | `"noreply@example.test"` | Required non-placeholder address; omitting or reusing `"noreply@example.test"` fails with `UnsafeProductionDefault`. Rejects CRLF/NUL in all modes. |
 | `MAIL_FROM_NAME` | `mail.mailFromName` | Falls back to `APP_NAME` | Falls back to `APP_NAME`; rejects blank text and CRLF/NUL characters. |
 | `MAIL_CAPTURE_DIR` | `mail.mailCaptureDir` | `"storage/mail-capture"` | Validated against NUL bytes and `..` traversal segments; unused unless `MAIL_DRIVER=capture`. |
+| `SCHEDULER_DISTRIBUTED_LOCKS` | `schedule.schedulerDistributedLocks` | `False` | Defaults to `True` on PostgreSQL 16 in `production` and `False` on SQLite; setting `true` on SQLite fails with `UnsafeProductionDefault`. |
+| `SCHEDULER_TICK_SECONDS` | `schedule.schedulerTickSeconds` | `15` | Bounded positive seconds in `1..3600`. |
+| `SCHEDULER_LEASE_SECONDS` | `schedule.schedulerLeaseSeconds` | `120` | Bounded positive seconds in `5..86400`. |
+| `CACHE_DRIVER` | `cache.cacheDriver` | `memory` | Defaults to `postgres` in `production`; setting `memory` in `production` fails with `UnsafeProductionDefault` unless `ALLOW_LOCAL_STATE_IN_PRODUCTION=true`. |
+| `CACHE_DEFAULT_TTL_SECONDS` | `cache.cacheDefaultTtlSeconds` | `300` | Positive seconds (`>= 1`). |
+| `RATE_LIMIT_DRIVER` | `rateLimit.rateLimitDriver` | `memory` | Defaults to `postgres` in `production`; setting `memory` in `production` fails with `UnsafeProductionDefault` unless `ALLOW_LOCAL_STATE_IN_PRODUCTION=true`. |
+| `RATE_LIMIT_API_MAX_REQUESTS` / `RATE_LIMIT_API_WINDOW_SECONDS` | `rateLimit.apiMaxRequests` / `apiWindowSeconds` | `60` / `60` | Bounded `1..100000` requests per `1..86400` seconds. |
+| `RATE_LIMIT_WEB_MAX_REQUESTS` / `RATE_LIMIT_WEB_WINDOW_SECONDS` | `rateLimit.webMaxRequests` / `webWindowSeconds` | `120` / `60` | Bounded `1..100000` requests per `1..86400` seconds. |
+| `ALLOW_LOCAL_STATE_IN_PRODUCTION` | `allowLocalStateInProduction` | `False` | Explicit single-instance opt-in permitting `CACHE_DRIVER=memory` or `RATE_LIMIT_DRIVER=memory` in `production`; logs a `LogWarn` alert during `acquireCoreResources`. |
 
 `computeConfigFingerprint` hashes all resource-affecting fields (including pool settings, trusted proxy CIDRs, database URL, session secret, and mail settings) with SHA-256 Base16 via `crypton`, while `renderRedactedSummary` prints a safe startup banner with credentials masked.
 
@@ -70,7 +79,7 @@ The `.env` parser (`parseDotEnv`) supports blank lines, `#` full-line comments, 
 
 Business actions run in `AppM` (`ReaderT AppEnv IO`) and HTTP handlers run in `WebM` (`ReaderT RequestContext AppM`) without a string-keyed service container or ambient task-local state:
 
-- `AppEnv` holds immutable capability records (`Clock`, `Logger`, `Mailer`, `Storage`) alongside `CoreConfig`, `Maybe (Pool SqlBackend)`, `SessionStore`, and `ShutdownHandle`.
+- `AppEnv` holds immutable capability records (`Clock`, `Logger`, `Mailer`, `Storage`, `CacheStore`, `RateLimiter`) alongside `CoreConfig`, `Maybe (Pool SqlBackend)`, `SessionStore`, and `ShutdownHandle`.
 - `Haskavel.Services` provides default runtime constructors: `systemClock`, `stderrJsonLogger`, `noopLogger`, `logCaptureMailer`, and `localDiskStorage`, plus `mkObjectKey` which rejects empty keys, absolute paths, `..` traversal segments, backslashes, and NUL bytes. `Haskavel.Mail` adds `fileCaptureMailer`, `mailerFromConfig`, and the development-only `/_dev/mail` preview mount (see [Typed mail and local capture](/guide/mail-and-capture)).
 - `hoistAppMToHandler` and `hoistWebMToHandler` map synchronous `AppHttpError` values (`NotFoundError`, `ValidationError`, `UnauthorizedError`, `ForbiddenError`, `ConflictError`, `RequestTimeoutError`, `PayloadTooLargeError`) to JSON Servant `ServerError` responses while letting `SomeAsyncException` propagate unmodified.
 - `Haskavel.Test` supplies deterministic STM-backed fakes (`FakeClock`, `CapturingLogger`, `CapturingMailer`, `InMemoryStorage`), `mkTestAppEnv`, and `mkTestRequestContext` so tests run in process without PostgreSQL or network access.

@@ -8,6 +8,7 @@ module Application (
   starterRegistry,
   starterExtensions,
   starterJobRegistry,
+  starterRateLimitRules,
   starterAppMounts,
   uploadAttachmentBodyOverride,
   starterBodyLimitOverrides,
@@ -70,6 +71,7 @@ import Haskavel.Config (
   AppEnvMode (Production),
   CoreConfig (..),
   MailConfig (..),
+  RateLimitConfig,
   ServerConfig (..),
   computeConfigFingerprint,
   renderConfigErrors,
@@ -107,6 +109,13 @@ import Haskavel.Extension (
 import Haskavel.Inertia (InertiaRuntime (..), hXInertia, isInertiaRequest, renderInertiaError)
 import Haskavel.Jobs (JobRegistry, emptyJobRegistry, registerJob, registerMailSendJob)
 import Haskavel.Mail (devMailPreviewMount, mailerFromConfig)
+import Haskavel.RateLimit (
+  RateLimitRule,
+  defaultApiRateLimitRule,
+  defaultWebRateLimitRule,
+  principalOrIpRateLimitKey,
+  withRateLimitMiddleware,
+ )
 import Haskavel.Routing (
   RouteMeta (..),
   mountSubApp,
@@ -168,6 +177,7 @@ import Routes.Web (
   webLinks,
   webRouteInventory,
  )
+import Schedule.Tasks (dailyDigestJob)
 import Servant.API (Get, JSON, NamedRoutes, (:<|>) (..), (:>))
 import Servant.Server (
   Context (..),
@@ -231,9 +241,17 @@ starterExtensions =
 
 starterJobRegistry :: JobRegistry
 starterJobRegistry =
-  case registerMailSendJob emptyJobRegistry >>= registerJob notifyPostPublishedJob of
+  case registerMailSendJob emptyJobRegistry
+    >>= registerJob notifyPostPublishedJob
+    >>= registerJob dailyDigestJob of
     Left err -> error ("Invalid starter job registry: " <> show err)
     Right reg -> reg
+
+starterRateLimitRules :: RateLimitConfig -> (Wai.Request -> IO Text) -> [RateLimitRule]
+starterRateLimitRules rlCfg keyFn =
+  [ defaultApiRateLimitRule rlCfg keyFn
+  , defaultWebRateLimitRule rlCfg keyFn
+  ]
 
 starterPrincipalLoader :: Maybe (Pool SqlBackend) -> PrincipalLoader
 starterPrincipalLoader mPool acctId =
@@ -345,6 +363,8 @@ buildStarterAppEnvWithStorage storageCfg resources = do
       , sessionStore = resources.sessionStore
       , passwordHasher = resources.passwordHasher
       , loginThrottle = resources.loginThrottle
+      , cache = resources.cache
+      , rateLimiter = resources.rateLimiter
       , principalLoader = starterPrincipalLoader resources.dbPool
       , shutdown = resources.shutdown
       , assetVersion = resources.assetVersion
@@ -369,6 +389,8 @@ acquireStarterAppEnv scope cfg = do
           , sessionStore = resources.sessionStore
           , passwordHasher = resources.passwordHasher
           , loginThrottle = resources.loginThrottle
+          , cache = resources.cache
+          , rateLimiter = resources.rateLimiter
           , logger = resources.logger
           , shutdown = resources.shutdown
           , assetVersion = resolvedAssetVer
@@ -770,8 +792,11 @@ buildWaiApplicationWithSharedProps rawEnv viewRt extraPropsFn extensions appMoun
           { bodyLimitOverrides = starterBodyLimitOverrides viewRt.uploadPolicy.maxRequestEnvelope
           , csrfErrorResponseHook = Just inertiaCsrfErrorHook
           }
+      rlKeyFn = principalOrIpRateLimitKey env.config env.sessionStore parsedCidrs
+      rlRules = starterRateLimitRules env.config.rateLimit rlKeyFn
   pure
-    $ withBrowserSecurityDefaults secCfg
+    $ withRateLimitMiddleware env.rateLimiter env.clock env.logger rlRules
+      . withBrowserSecurityDefaults secCfg
       . withRequestTimeout env.config.server.requestTimeout env.logger
     $ mountSubApp allMounts primaryServantApp
 

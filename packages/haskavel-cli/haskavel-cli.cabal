@@ -43,6 +43,7 @@ library
     Haskavel.Cli.New
     Haskavel.Cli.Project
     Haskavel.Cli.Queue
+    Haskavel.Cli.Schedule
     Haskavel.Cli.Skills
     Haskavel.Cli.Tinker
   other-modules:
@@ -100,6 +101,7 @@ test-suite haskavel-cli-test
     Haskavel.Cli.NewSpec
     Haskavel.Cli.ProjectSpec
     Haskavel.Cli.QueueSpec
+    Haskavel.Cli.ScheduleSpec
     Haskavel.Cli.SkillsSpec
     Haskavel.Cli.TinkerSpec
   build-tool-depends: haskavel-cli:haskavel

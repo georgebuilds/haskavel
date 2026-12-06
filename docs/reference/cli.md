@@ -32,6 +32,10 @@ The `-v0` flag silences Cabal's own build messages, which matters when you pipe 
 | `queue:work [OPTIONS]` | project | Shipped | Process durable PostgreSQL 16 background jobs with leases, heartbeats, and `SIGTERM` drain |
 | `queue:failed [--queue NAME] [--limit N] [--json]` | project | Shipped | List quarantined failed background jobs with structured `last_error` diagnostics |
 | `queue:retry <job-id> \| --all [--json]` | project | Shipped | Re-queue one failed job by ID or all failed jobs with reset attempt counts |
+| `schedule:list [--json]` | project | Shipped | List registered recurring scheduled tasks, cron expressions, and overlap policies |
+| `schedule:run [--local] [--json]` | project | Shipped | Evaluate due scheduled tasks once using PostgreSQL 16 advisory locks (or `--local` in dev/test) |
+| `schedule:work [--tick-seconds N] [--json]` | project | Shipped | Run the continuous PostgreSQL 16 distributed scheduler loop with graceful `SIGTERM` drain |
+| `cache:prune [--json]` | project | Shipped | Prune expired entries from the active cache store |
 | Extension commands, such as `storage:s3-status` | extension | Shipped | Any `CliCommand` an enabled extension registers |
 
 Running `haskavel` with no arguments, or with `-h` or `--help`, is the same as `haskavel list`.
@@ -223,6 +227,26 @@ All three commands operate against PostgreSQL 16 and fail closed on SQLite with 
 
 See [Queues and background jobs](/guide/queues-and-jobs) for authoring jobs, schema evolution, lease heartbeats, and crash recovery.
 
+## `schedule:list`, `schedule:run`, `schedule:work`, `cache:prune`
+
+```sh
+haskavel schedule:list [--json]
+haskavel schedule:run [--local] [--json]
+haskavel schedule:work [--tick-seconds N] [--json]
+haskavel cache:prune [--json]
+```
+
+Distributed scheduling (`schedule:work` and `schedule:run` without `--local`) requires PostgreSQL 16 advisory locks (`1819436653` and `1819436654`) and fails closed on SQLite with JSON error `"ScheduleSqliteDistributedUnsupported"` and exit code `1`. `schedule:run --local` works in `development` and `test` only and fails in `production` with `"ScheduleLocalForbiddenInProduction"` and exit code `2`.
+
+| Command | Canonical `--json` stdout (`schemaVersion: 1`) | Exit codes |
+| --- | --- | --- |
+| `schedule:list` | `{"schemaVersion":1,"tasks":[{"cron":"*/15 * * * *","description":"...","leaseSeconds":60,"name":"maintenance.prune-expired-sessions","overlapPolicy":"skip_if_running"}]}` | `0` ok, `2` invalid flags |
+| `schedule:run` | `{"acquiredLeadership":true,"evaluatedAt":"2026-12-05T09:00:00Z","mode":"distributed_postgres","outcomes":[...],"schemaVersion":1}` | `0` ok, `1` DB or SQLite distributed-lock error, `2` invalid flags, config error, or `--local` in production |
+| `schedule:work` | `{"drainedCleanly":true,"mode":"distributed_postgres","schemaVersion":1,"tasksExecuted":4,"ticksCompleted":12}` | `0` clean `SIGTERM`/`SIGINT` drain, `1` DB or SQLite distributed-lock error, `2` invalid flags or config error |
+| `cache:prune` | `{"backendScope":"shared_postgres","prunedEntries":17,"schemaVersion":1}` | `0` ok, `1` DB error, `2` invalid flags or config error |
+
+See [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) for cron syntax, overlap policies, cache helpers, and shared HTTP rate-limit middleware.
+
 ## `dev`
 
 ```sh
@@ -263,3 +287,4 @@ Pure expressions do not need PostgreSQL. `Dev.runTinker :: AppM a -> IO a` and `
 - [Routing and contracts](/guide/routing-and-contracts) explains what `route:list` and `contract:generate` read.
 - [Migrations and schema drift](/guide/migrations) covers every `migrate*` command, flag, JSON output shape, and recovery workflow.
 - [Queues and background jobs](/guide/queues-and-jobs) covers job authoring, worker leases, poison recovery, and `Haskavel.Test.Jobs`.
+- [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) covers cron scheduling, advisory locks, typed caching, and shared rate limits.
