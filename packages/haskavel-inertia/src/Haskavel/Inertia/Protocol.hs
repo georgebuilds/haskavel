@@ -7,6 +7,8 @@ module Haskavel.Inertia.Protocol (
   hXInertiaPartialData,
   hXInertiaPartialExcept,
   hXInertiaErrorBag,
+  hXInertiaReset,
+  hXInertiaExceptOnceProps,
   hVary,
   varyInertiaAcceptValue,
 
@@ -27,22 +29,36 @@ module Haskavel.Inertia.Protocol (
   sharedAuthFromPrincipal,
   sharedPropsToObject,
 
-  -- * Inertia 3.11 liveProps wire builders
+  -- * Inertia 3.11 liveProps, merge, deferred, and once metadata
   LiveListenerSpec (..),
   LivePropSpec (..),
   liveProp,
   livePropWithThrottle,
   withLivePropsEnvelope,
+  OncePropMeta (..),
+  PageMetadata (..),
+  emptyPageMetadata,
+  mergeProp,
+  prependProp,
+  deepMergeProp,
+  matchPropsOn,
+  deferredPropGroup,
+  oncePropMeta,
+  livePropsMeta,
 
   -- * Protocol helpers
   isInertiaRequest,
+  isMatchingPartialReload,
+  parseCsvHeaderKeys,
   isAssetVersionMismatch,
   checkAssetVersionConflict,
   filterPartialProps,
   mergeSharedProps,
   buildPageEnvelope,
+  buildPageEnvelopeWith,
   escapeJsonForScriptTag,
   renderInertiaDocument,
+  renderInertiaDocumentWithSsr,
 ) where
 
 import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
@@ -55,6 +71,8 @@ import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
+import Data.Int (Int64)
+import Data.List (nub)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
@@ -64,6 +82,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Haskavel.Auth (Principal (..), isAuthenticated)
 import Haskavel.Broadcast (Channel (..))
+import Haskavel.Inertia.Ssr (SsrPage, injectSsrIntoHtml)
 import Network.HTTP.Types (
   Header,
   HeaderName,
@@ -76,7 +95,7 @@ import Network.Wai qualified as Wai
 
 hXInertia, hXInertiaVersion, hXInertiaLocation :: HeaderName
 hXInertiaPartialComponent, hXInertiaPartialData, hXInertiaPartialExcept :: HeaderName
-hXInertiaErrorBag, hVary :: HeaderName
+hXInertiaErrorBag, hXInertiaReset, hXInertiaExceptOnceProps, hVary :: HeaderName
 hXInertia = "X-Inertia"
 hXInertiaVersion = "X-Inertia-Version"
 hXInertiaLocation = "X-Inertia-Location"
@@ -84,6 +103,8 @@ hXInertiaPartialComponent = "X-Inertia-Partial-Component"
 hXInertiaPartialData = "X-Inertia-Partial-Data"
 hXInertiaPartialExcept = "X-Inertia-Partial-Except"
 hXInertiaErrorBag = "X-Inertia-Error-Bag"
+hXInertiaReset = "X-Inertia-Reset"
+hXInertiaExceptOnceProps = "X-Inertia-Except-Once-Props"
 hVary = "Vary"
 
 varyInertiaAcceptValue :: ByteString
@@ -238,6 +259,24 @@ checkAssetVersionConflict serverVersion req cookieHdrs =
 preservedSharedPropKeys :: Set Text
 preservedSharedPropKeys = Set.fromList ["auth", "errors", "flash", "csrfToken"]
 
+-- | Returns 'True' when the request is a matching Inertia partial reload for @compName@.
+isMatchingPartialReload :: Bool -> Text -> RequestHeaders -> Bool
+isMatchingPartialReload isInertia compName hdrs =
+  isInertia && lookup hXInertiaPartialComponent hdrs == Just (TE.encodeUtf8 compName)
+
+-- | Parses a comma-separated Inertia header into a set of trimmed non-empty keys.
+parseCsvHeaderKeys :: HeaderName -> RequestHeaders -> Set Text
+parseCsvHeaderKeys hdrName hdrs =
+  case lookup hdrName hdrs of
+    Nothing -> Set.empty
+    Just raw ->
+      Set.fromList
+        . filter (not . T.null)
+        . map T.strip
+        . T.splitOn ","
+        . TE.decodeUtf8Lenient
+        $ raw
+
 {- | Filters page props on X-Inertia-Partial-Data and/or X-Inertia-Partial-Except
 only when X-Inertia-Partial-Component matches the target page component.
 When both Partial-Data and Partial-Except are supplied, Partial-Data is applied
@@ -246,24 +285,19 @@ first and Partial-Except removes keys from that subset. Reserved shared keys
 -}
 filterPartialProps :: Bool -> Text -> RequestHeaders -> Aeson.Object -> Aeson.Object
 filterPartialProps isInertia compName hdrs baseObj
-  | not isInertia = baseObj
-  | lookup hXInertiaPartialComponent hdrs /= Just (TE.encodeUtf8 compName) = baseObj
+  | not (isMatchingPartialReload isInertia compName hdrs) = baseObj
   | otherwise =
       let afterOnly =
             case lookup hXInertiaPartialData hdrs of
               Nothing -> baseObj
-              Just onlyRaw ->
-                let wanted = Set.union preservedSharedPropKeys (parseCsvKeys onlyRaw)
+              Just _ ->
+                let wanted = Set.union preservedSharedPropKeys (parseCsvHeaderKeys hXInertiaPartialData hdrs)
                  in KM.filterWithKey (\k _ -> Set.member (Key.toText k) wanted) baseObj
        in case lookup hXInertiaPartialExcept hdrs of
             Nothing -> afterOnly
-            Just exceptRaw ->
-              let excluded = Set.difference (parseCsvKeys exceptRaw) preservedSharedPropKeys
+            Just _ ->
+              let excluded = Set.difference (parseCsvHeaderKeys hXInertiaPartialExcept hdrs) preservedSharedPropKeys
                in KM.filterWithKey (\k _ -> not (Set.member (Key.toText k) excluded)) afterOnly
-  where
-    parseCsvKeys :: ByteString -> Set Text
-    parseCsvKeys =
-      Set.fromList . filter (not . T.null) . map T.strip . T.splitOn "," . TE.decodeUtf8Lenient
 
 {- | Escapes '<', '>', '&', U+2028, and U+2029 inside JSON bytes embedded in
 @\<script type="application/json" data-page="app"\>@ so HTML parsers cannot break
@@ -287,16 +321,120 @@ escapeJsonForScriptTag = Builder.toLazyByteString . go . LBS.toStrict
                   Builder.byteString "\\u2029" <> go (BS.drop 3 bs)
             byte -> Builder.word8 byte <> go (BS.drop 1 bs)
 
+-- | Wire metadata entry for an Inertia 3.11 @onceProps@ key (@{ prop, expiresAt }@).
+data OncePropMeta = OncePropMeta
+  { onceProp :: !Text
+  , onceExpiresAt :: !(Maybe Int64)
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON OncePropMeta where
+  toJSON m =
+    object
+      [ "prop" .= m.onceProp
+      , "expiresAt" .= m.onceExpiresAt
+      ]
+
+-- | Stage 5 subset Inertia v3 page envelope metadata (all optional keys omitted when empty).
+data PageMetadata = PageMetadata
+  { metaDeferredProps :: !(Map Text [Text])
+  , metaMergeProps :: ![Text]
+  , metaPrependProps :: ![Text]
+  , metaDeepMergeProps :: ![Text]
+  , metaMatchPropsOn :: ![Text]
+  , metaOnceProps :: !(Map Text OncePropMeta)
+  , metaLiveProps :: !(Map Text LivePropSpec)
+  , metaEncryptHistory :: !Bool
+  , metaClearHistory :: !Bool
+  }
+  deriving stock (Eq, Show)
+
+emptyPageMetadata :: PageMetadata
+emptyPageMetadata =
+  PageMetadata
+    { metaDeferredProps = Map.empty
+    , metaMergeProps = []
+    , metaPrependProps = []
+    , metaDeepMergeProps = []
+    , metaMatchPropsOn = []
+    , metaOnceProps = Map.empty
+    , metaLiveProps = Map.empty
+    , metaEncryptHistory = False
+    , metaClearHistory = False
+    }
+
+mergeProp :: Text -> PageMetadata -> PageMetadata
+mergeProp k m = m {metaMergeProps = nub (m.metaMergeProps <> [k])}
+
+prependProp :: Text -> PageMetadata -> PageMetadata
+prependProp k m = m {metaPrependProps = nub (m.metaPrependProps <> [k])}
+
+deepMergeProp :: Text -> PageMetadata -> PageMetadata
+deepMergeProp k m = m {metaDeepMergeProps = nub (m.metaDeepMergeProps <> [k])}
+
+matchPropsOn :: Text -> PageMetadata -> PageMetadata
+matchPropsOn k m = m {metaMatchPropsOn = nub (m.metaMatchPropsOn <> [k])}
+
+deferredPropGroup :: Text -> Text -> PageMetadata -> PageMetadata
+deferredPropGroup grp propKey m =
+  m
+    { metaDeferredProps =
+        Map.insertWith (\new old -> nub (old <> new)) grp [propKey] m.metaDeferredProps
+    }
+
+oncePropMeta :: Text -> Text -> Maybe Int64 -> PageMetadata -> PageMetadata
+oncePropMeta onceKey propKey mExp m =
+  m {metaOnceProps = Map.insert onceKey (OncePropMeta propKey mExp) m.metaOnceProps}
+
+livePropsMeta :: Map Text LivePropSpec -> PageMetadata -> PageMetadata
+livePropsMeta liveMap m = m {metaLiveProps = Map.union liveMap m.metaLiveProps}
+
 buildPageEnvelope :: Text -> Value -> Text -> Text -> Value
 buildPageEnvelope compName mergedProps urlTxt versionTxt =
-  object
-    [ "component" .= compName
-    , "props" .= mergedProps
-    , "url" .= urlTxt
-    , "version" .= versionTxt
-    , "clearHistory" .= False
-    , "encryptHistory" .= False
-    ]
+  buildPageEnvelopeWith compName mergedProps urlTxt versionTxt [] emptyPageMetadata
+
+{- | Builds an Inertia v3 page envelope with optional Stage 5 metadata
+(@deferredProps@, @mergeProps@, @prependProps@, @deepMergeProps@,
+@matchPropsOn@, @onceProps@, @liveProps@, @encryptHistory@, @clearHistory@).
+Keys listed in @X-Inertia-Reset@ are omitted from merge metadata arrays so the
+client replaces them while the props themselves stay present.
+-}
+buildPageEnvelopeWith ::
+  Text ->
+  Value ->
+  Text ->
+  Text ->
+  RequestHeaders ->
+  PageMetadata ->
+  Value
+buildPageEnvelopeWith compName mergedProps urlTxt versionTxt hdrs meta =
+  let resetKeys = parseCsvHeaderKeys hXInertiaReset hdrs
+      isResetKey k =
+        Set.member k resetKeys
+          || any (\rk -> (rk <> ".") `T.isPrefixOf` k) (Set.toList resetKeys)
+      effMerge = filter (not . isResetKey) meta.metaMergeProps
+      effPrepend = filter (not . isResetKey) meta.metaPrependProps
+      effDeepMerge = filter (not . isResetKey) meta.metaDeepMergeProps
+      effMatchOn = filter (not . isResetKey) meta.metaMatchPropsOn
+      baseFields =
+        [ "component" .= compName
+        , "props" .= mergedProps
+        , "url" .= urlTxt
+        , "version" .= versionTxt
+        , "clearHistory" .= meta.metaClearHistory
+        , "encryptHistory" .= meta.metaEncryptHistory
+        ]
+      optFields =
+        concat
+          [ ["deferredProps" .= meta.metaDeferredProps | not (Map.null meta.metaDeferredProps)]
+          , ["mergeProps" .= effMerge | not (null effMerge)]
+          , ["prependProps" .= effPrepend | not (null effPrepend)]
+          , ["deepMergeProps" .= effDeepMerge | not (null effDeepMerge)]
+          , ["matchPropsOn" .= effMatchOn | not (null effMatchOn)]
+          , ["onceProps" .= meta.metaOnceProps | not (Map.null meta.metaOnceProps)]
+          , ["liveProps" .= meta.metaLiveProps | not (Map.null meta.metaLiveProps)]
+          ]
+   in object (baseFields <> optFields)
 
 -- | One channel + event-name subscription pair inside an Inertia 3.11 @liveProps@ entry.
 data LiveListenerSpec = LiveListenerSpec
@@ -367,3 +505,9 @@ renderInertiaDocument pageObj mCompanion =
         <> "<script type=\"application/json\" data-page=\"app\">"
         <> escapedJson
         <> "</script></body></html>"
+
+-- | Renders the minimal HTML5 root document and injects validated SSR markup when present.
+renderInertiaDocumentWithSsr :: Value -> Maybe LazyByteString -> Maybe SsrPage -> LazyByteString
+renderInertiaDocumentWithSsr pageObj mCompanion mSsr =
+  let baseHtml = renderInertiaDocument pageObj mCompanion
+   in maybe baseHtml (`injectSsrIntoHtml` baseHtml) mSsr

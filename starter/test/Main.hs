@@ -34,6 +34,7 @@ import Feature.DataLayerSpec qualified
 import Feature.DriverWiringSpec qualified
 import Feature.HtmlCompanionSpec qualified
 import Feature.InertiaProtocolSpec qualified
+import Feature.InertiaSsrAndHistorySpec qualified
 import Feature.InertiaStarterSpec qualified
 import Feature.MailSpec qualified
 import Feature.ManualOverrideSpec qualified
@@ -198,6 +199,7 @@ main = hspec $ do
   Feature.ManualOverrideSpec.spec
   Feature.RoutingAndMountSpec.spec
   Feature.InertiaProtocolSpec.spec
+  Feature.InertiaSsrAndHistorySpec.spec
   Feature.InertiaStarterSpec.spec
   Feature.MailSpec.spec
   Feature.HtmlCompanionSpec.spec

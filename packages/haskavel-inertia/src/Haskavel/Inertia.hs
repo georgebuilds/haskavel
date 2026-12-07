@@ -2,6 +2,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE TypeOperators #-}
@@ -12,14 +13,32 @@ Module      : Haskavel.Inertia
 Description : Framework-agnostic Inertia v3 server adapter and Servant route combinators.
 License     : MIT
 
-Provides type-checked Inertia v3 'Page' responses, 'InertiaGet' and
-'BrowserForm' route combinators, compile-time 'PageRegistry' discovery, and
-'InertiaRuntime' protocol negotiation without frontend runtime dependencies.
+Provides type-checked Inertia v3 'Page' and 'PageWith' responses, 'InertiaGet',
+'InertiaGetLazy', and 'BrowserForm' route combinators, compile-time
+'PageRegistry' discovery, opt-in transport-free SSR hooks, and 'InertiaRuntime'
+protocol negotiation without frontend runtime dependencies.
 -}
 module Haskavel.Inertia (
   Page (..),
   page,
+  DeferredPropEntry (..),
+  OncePropEntry (..),
+  PageWith (..),
+  pageWith,
+  withDeferredProp,
+  withDeferredPropDefault,
+  withOnceProp,
+  withOncePropAs,
+  withMergeProp,
+  withPrependProp,
+  withDeepMergeProp,
+  withMatchPropsOn,
+  withLiveProp,
+  withEncryptHistory,
+  withClearHistory,
+  hoistPageWith,
   InertiaGet,
+  InertiaGetLazy,
   BrowserForm,
   BrowserPost,
   BrowserMultipartPost,
@@ -44,12 +63,15 @@ module Haskavel.Inertia (
   pageRegistryComponentNames,
   pageRegistryPropsNames,
   module Haskavel.Inertia.Protocol,
+  module Haskavel.Inertia.Ssr,
 ) where
 
+import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad.Except (catchError, throwError)
 import Control.Monad.IO.Class (liftIO)
-import Data.Aeson (Object, Value (..), object, (.=))
+import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
+import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
@@ -57,8 +79,10 @@ import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Char (isSpace)
+import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Proxy (Proxy (..))
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -79,6 +103,7 @@ import Haskavel.Contract (
   decodeContract,
  )
 import Haskavel.Inertia.Protocol
+import Haskavel.Inertia.Ssr
 import Haskavel.Routing (HasRouteInventory (..), RouteMeta (..), StreamDownload)
 import Haskavel.Services (LogLevel (..), Logger, logWithLevel)
 import Haskavel.Web.Security (
@@ -96,6 +121,7 @@ import Haskavel.Web.Session (
   currentSessionState,
   peekFlashBag,
   popFlashBag,
+  readEncryptHistoryHandle,
   sessionSetCookieHeadersFromHandle,
   sessionSetCookieHeadersIfMaterialized,
  )
@@ -152,7 +178,144 @@ newtype Page (pageId :: Symbol) props = Page {unPage :: props}
 page :: props -> Page pageId props
 page = Page
 
+-- | Deferred prop thunk that only executes when explicitly requested in a partial reload.
+data DeferredPropEntry m = DeferredPropEntry
+  { deferredKey :: !Text
+  , deferredGroup :: !Text
+  , deferredEval :: !(m Value)
+  }
+
+-- | Once prop thunk that skips execution when @X-Inertia-Except-Once-Props@ excludes its key.
+data OncePropEntry m = OncePropEntry
+  { onceKey :: !Text
+  , oncePropKey :: !Text
+  , onceExpiresAt :: !(Maybe Int64)
+  , onceEval :: !(m Value)
+  }
+
+{- | Inertia v3 page builder with lazy deferred/once prop thunks and Stage 5
+merge, liveProps, and history metadata.
+-}
+data PageWith (pageId :: Symbol) props m = PageWith
+  { pageBaseAction :: !(m props)
+  , pageDeferred :: ![DeferredPropEntry m]
+  , pageOnce :: ![OncePropEntry m]
+  , pageMeta :: !PageMetadata
+  }
+
+-- | Wraps a base page prop action into a 'PageWith' builder.
+pageWith :: m props -> PageWith pageId props m
+pageWith baseAct =
+  PageWith
+    { pageBaseAction = baseAct
+    , pageDeferred = []
+    , pageOnce = []
+    , pageMeta = emptyPageMetadata
+    }
+
+-- | Registers a deferred prop thunk under an explicit deferred group name.
+withDeferredProp ::
+  (Functor m, ToJSON a) =>
+  Text ->
+  Text ->
+  m a ->
+  PageWith pageId props m ->
+  PageWith pageId props m
+withDeferredProp propKey grp act pw =
+  pw
+    { pageDeferred =
+        pw.pageDeferred
+          <> [ DeferredPropEntry
+                 { deferredKey = propKey
+                 , deferredGroup = grp
+                 , deferredEval = fmap toJSON act
+                 }
+             ]
+    }
+
+-- | Registers a deferred prop thunk under the @"default"@ deferred group.
+withDeferredPropDefault ::
+  (Functor m, ToJSON a) =>
+  Text ->
+  m a ->
+  PageWith pageId props m ->
+  PageWith pageId props m
+withDeferredPropDefault propKey = withDeferredProp propKey "default"
+
+-- | Registers a once prop thunk keyed by its prop name with optional epoch-ms expiry.
+withOnceProp ::
+  (Functor m, ToJSON a) =>
+  Text ->
+  Maybe Int64 ->
+  m a ->
+  PageWith pageId props m ->
+  PageWith pageId props m
+withOnceProp propKey = withOncePropAs propKey propKey
+
+-- | Registers a once prop thunk with an explicit cache alias key, prop key, and optional expiry.
+withOncePropAs ::
+  (Functor m, ToJSON a) =>
+  Text ->
+  Text ->
+  Maybe Int64 ->
+  m a ->
+  PageWith pageId props m ->
+  PageWith pageId props m
+withOncePropAs onceAlias propKey mExp act pw =
+  pw
+    { pageOnce =
+        pw.pageOnce
+          <> [ OncePropEntry
+                 { onceKey = onceAlias
+                 , oncePropKey = propKey
+                 , onceExpiresAt = mExp
+                 , onceEval = fmap toJSON act
+                 }
+             ]
+    }
+
+withMergeProp :: Text -> PageWith pageId props m -> PageWith pageId props m
+withMergeProp k pw = pw {pageMeta = mergeProp k pw.pageMeta}
+
+withPrependProp :: Text -> PageWith pageId props m -> PageWith pageId props m
+withPrependProp k pw = pw {pageMeta = prependProp k pw.pageMeta}
+
+withDeepMergeProp :: Text -> PageWith pageId props m -> PageWith pageId props m
+withDeepMergeProp k pw = pw {pageMeta = deepMergeProp k pw.pageMeta}
+
+withMatchPropsOn :: Text -> PageWith pageId props m -> PageWith pageId props m
+withMatchPropsOn k pw = pw {pageMeta = matchPropsOn k pw.pageMeta}
+
+withLiveProp :: Text -> LivePropSpec -> PageWith pageId props m -> PageWith pageId props m
+withLiveProp k spec pw = pw {pageMeta = livePropsMeta (Map.singleton k spec) pw.pageMeta}
+
+withEncryptHistory :: PageWith pageId props m -> PageWith pageId props m
+withEncryptHistory pw = pw {pageMeta = pw.pageMeta {metaEncryptHistory = True}}
+
+withClearHistory :: PageWith pageId props m -> PageWith pageId props m
+withClearHistory pw = pw {pageMeta = pw.pageMeta {metaClearHistory = True}}
+
+-- | Hoists all base, deferred, and once thunks inside a 'PageWith' via a natural transformation.
+hoistPageWith ::
+  (forall x. m x -> n x) ->
+  PageWith pageId props m ->
+  PageWith pageId props n
+hoistPageWith nt pw =
+  PageWith
+    { pageBaseAction = nt pw.pageBaseAction
+    , pageDeferred =
+        [ d {deferredEval = nt d.deferredEval}
+        | d <- pw.pageDeferred
+        ]
+    , pageOnce =
+        [ o {onceEval = nt o.onceEval}
+        | o <- pw.pageOnce
+        ]
+    , pageMeta = pw.pageMeta
+    }
+
 data InertiaGet (pageId :: Symbol) props
+data InertiaGetLazy (pageId :: Symbol) props
 data BrowserForm (method :: StdMethod) req
 data BrowserMultipartPost
 data BrowserDelete
@@ -179,11 +342,16 @@ data InertiaRuntime = InertiaRuntime
   , secretAudit :: !(Maybe (SecretAuditConfig, Logger))
   , htmlCompanionShell :: !(Wai.Request -> IO (Maybe LazyByteString))
   , renderRootShell :: !(Value -> Maybe LazyByteString -> LazyByteString)
+  , ssrRender :: !(Maybe SsrRenderer)
   }
 
--- | Non-orphan HasLink instances live alongside InertiaGet, BrowserForm, and BrowserDelete.
+-- | Non-orphan HasLink instances live alongside InertiaGet, InertiaGetLazy, BrowserForm, and BrowserDelete.
 instance HasLink (InertiaGet pageId props) where
   type MkLink (InertiaGet pageId props) a = a
+  toLink toA _ = toA
+
+instance HasLink (InertiaGetLazy pageId props) where
+  type MkLink (InertiaGetLazy pageId props) a = a
   toLink toA _ = toA
 
 instance HasLink (BrowserForm method req) where
@@ -204,6 +372,21 @@ instance HasLink BrowserGetRedirect where
 
 -- | Non-orphan HasRouteInventory instances for Inertia browser combinators.
 instance (KnownSymbol pageId, HasContract props) => HasRouteInventory (InertiaGet pageId props) where
+  routeInventory _ =
+    [ RouteMeta
+        { routeMethod = "GET"
+        , routeSegments = []
+        , routeQueryParams = []
+        , routeNameParts = []
+        , routeSurface = "inertia:page"
+        , routeAccess = "undeclared"
+        , inertiaComponent = Just (T.pack (symbolVal (Proxy @pageId)))
+        , requestContract = Nothing
+        , responseContract = Just (contractNameOf (Proxy @props))
+        }
+    ]
+
+instance (KnownSymbol pageId, HasContract props) => HasRouteInventory (InertiaGetLazy pageId props) where
   routeInventory _ =
     [ RouteMeta
         { routeMethod = "GET"
@@ -436,6 +619,54 @@ instance
           respond
           Route
 
+ssrErrorTag :: SsrError -> Text
+ssrErrorTag SsrDisabled = "disabled"
+ssrErrorTag SsrCircuitOpen = "circuit_open"
+ssrErrorTag (SsrTimeout _) = "timeout"
+ssrErrorTag (SsrRemoteRejected _) = "remote_rejected"
+ssrErrorTag (SsrPayloadTooLarge _ _) = "payload_too_large"
+ssrErrorTag (SsrInvalidResponse _) = "invalid_response"
+ssrErrorTag (SsrTransportError _) = "transport_error"
+
+logSsrFallback :: InertiaRuntime -> Text -> IO ()
+logSsrFallback rt reasonTag =
+  case rt.secretAudit of
+    Nothing -> pure ()
+    Just (_, logger) ->
+      logWithLevel
+        logger
+        LogWarn
+        Nothing
+        "inertia.ssr.fallback"
+        (Map.singleton "reason" (Aeson.toJSON reasonTag))
+
+renderHtmlWithOptionalSsr ::
+  InertiaRuntime ->
+  Wai.Request ->
+  Bool ->
+  Value ->
+  IO LazyByteString
+renderHtmlWithOptionalSsr rt req isHead pageEnvelope
+  | isHead = pure LBS.empty
+  | otherwise = do
+      mCompanion <- rt.htmlCompanionShell req
+      let baseHtml = rt.renderRootShell pageEnvelope mCompanion
+      case rt.ssrRender of
+        Nothing -> pure baseHtml
+        Just runSsr -> do
+          outcome <- try @SomeException (runSsr pageEnvelope)
+          case outcome of
+            Left ex
+              | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+              | otherwise -> do
+                  logSsrFallback rt "unexpected_exception"
+                  pure baseHtml
+            Right (Left err) -> do
+              logSsrFallback rt (ssrErrorTag err)
+              pure baseHtml
+            Right (Right ssrPage) ->
+              pure (injectSsrIntoHtml ssrPage baseHtml)
+
 serveInertiaGet ::
   HasContract props =>
   Text ->
@@ -463,6 +694,7 @@ serveInertiaGet compName rt req handlerAction = do
             if isHead
               then peekFlashBag rt.sessionHandle
               else popFlashBag rt.sessionHandle
+        sessionEncrypt <- liftIO (readEncryptHistoryHandle rt.sessionHandle)
         extraObj <- liftIO (rt.extraSharedProps req)
         cookieHdrs <-
           liftIO $
@@ -489,8 +721,19 @@ serveInertiaGet compName rt req handlerAction = do
                 , extra = extraObj
                 }
             mergedProps = mergeSharedProps filteredObj shared
+            meta =
+              emptyPageMetadata
+                { metaEncryptHistory = sessionEncrypt
+                , metaClearHistory = bag.pendingClearHistory
+                }
             pageEnvelope =
-              buildPageEnvelope compName mergedProps (TE.decodeUtf8Lenient rawUrlBytes) rt.assetVersion
+              buildPageEnvelopeWith
+                compName
+                mergedProps
+                (TE.decodeUtf8Lenient rawUrlBytes)
+                rt.assetVersion
+                hdrs
+                meta
         liftIO . auditEnvelopeOrRespond rt isInertia pageEnvelope $
           if isInertia
             then
@@ -505,7 +748,7 @@ serveInertiaGet compName rt req handlerAction = do
                   )
                   (if isHead then LBS.empty else Aeson.encode pageEnvelope)
             else do
-              mCompanion <- if isHead then pure Nothing else rt.htmlCompanionShell req
+              htmlBody <- renderHtmlWithOptionalSsr rt req isHead pageEnvelope
               pure $
                 Wai.responseLBS
                   status200
@@ -514,7 +757,205 @@ serveInertiaGet compName rt req handlerAction = do
                     ]
                       <> cookieHdrs
                   )
-                  (if isHead then LBS.empty else rt.renderRootShell pageEnvelope mCompanion)
+                  htmlBody
+
+instance
+  (KnownSymbol pageId, HasContract props, HasContextEntry ctx InertiaRuntime) =>
+  HasServer (InertiaGetLazy pageId props) ctx
+  where
+  type ServerT (InertiaGetLazy pageId props) m = PageWith pageId props m
+  hoistServerWithContext _ _ nt pw = hoistPageWith nt pw
+  route Proxy ctx delayed = leafRouter $ \env req respond ->
+    let rt = getContextEntry ctx
+        checked = addMethodCheck delayed (methodGate [methodGet, methodHead] req)
+     in runAction
+          (fmap (serveInertiaGetLazy (T.pack (symbolVal (Proxy @pageId))) rt req) checked)
+          env
+          req
+          respond
+          Route
+
+serveInertiaGetLazy ::
+  HasContract props =>
+  Text ->
+  InertiaRuntime ->
+  Wai.Request ->
+  PageWith pageId props Handler ->
+  Handler Wai.Response
+serveInertiaGetLazy compName rt req pw = do
+  let hdrs = Wai.requestHeaders req
+      isInertia = isInertiaRequest hdrs
+      isHead = Wai.requestMethod req == methodHead
+      rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
+  initialCookies <-
+    liftIO $
+      if isHead
+        then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
+        else rtCookiesIO rt
+  case checkAssetVersionConflict rt.assetVersion req initialCookies of
+    Just conflictResp -> pure conflictResp
+    Nothing ->
+      catchInertiaServerError rt req $ do
+        propsVal <- pw.pageBaseAction
+        let matchingPartial = isMatchingPartialReload isInertia compName hdrs
+            hasOnly = matchingPartial && isJust (lookup hXInertiaPartialData hdrs)
+            onlyKeys = if hasOnly then parseCsvHeaderKeys hXInertiaPartialData hdrs else Set.empty
+            exceptKeys = if matchingPartial then parseCsvHeaderKeys hXInertiaPartialExcept hdrs else Set.empty
+            exceptOnceKeys = parseCsvHeaderKeys hXInertiaExceptOnceProps hdrs
+            shouldEvalDeferred key =
+              matchingPartial
+                && hasOnly
+                && Set.member key onlyKeys
+                && not (Set.member key exceptKeys)
+        evaluatedDeferred <-
+          fmap concat $
+            mapM
+              ( \entry ->
+                  if shouldEvalDeferred entry.deferredKey
+                    then do
+                      val <- entry.deferredEval
+                      pure [(Key.fromText entry.deferredKey, val)]
+                    else pure []
+              )
+              pw.pageDeferred
+        onceResults <-
+          mapM
+            ( \entry ->
+                let explicitlyRequested =
+                      matchingPartial
+                        && hasOnly
+                        && Set.member entry.oncePropKey onlyKeys
+                        && not (Set.member entry.oncePropKey exceptKeys)
+                    excludedByPartial =
+                      matchingPartial
+                        && ( (hasOnly && not (Set.member entry.oncePropKey onlyKeys))
+                               || Set.member entry.oncePropKey exceptKeys
+                           )
+                    excludedByOnceHeader =
+                      Set.member entry.onceKey exceptOnceKeys && not explicitlyRequested
+                    metaEntry = (entry.onceKey, OncePropMeta entry.oncePropKey entry.onceExpiresAt)
+                 in if excludedByPartial
+                      then pure (Nothing, Nothing)
+                      else
+                        if excludedByOnceHeader
+                          then pure (Nothing, Just metaEntry)
+                          else do
+                            val <- entry.onceEval
+                            pure (Just (Key.fromText entry.oncePropKey, val), Just metaEntry)
+            )
+            pw.pageOnce
+        let evaluatedOnce = [kv | (Just kv, _) <- onceResults]
+            emittedOnceMeta = Map.fromList [me | (_, Just me) <- onceResults]
+            skippedLazyKeys =
+              Set.fromList $
+                [ entry.deferredKey
+                | entry <- pw.pageDeferred
+                , not (shouldEvalDeferred entry.deferredKey)
+                ]
+                  <> [ entry.oncePropKey
+                     | (entry, (mVal, _)) <- zip pw.pageOnce onceResults
+                     , case mVal of
+                         Nothing -> True
+                         Just _ -> False
+                     ]
+        (bag, csrf) <-
+          liftIO $
+            if isHead
+              then peekFlashBag rt.sessionHandle
+              else popFlashBag rt.sessionHandle
+        sessionEncrypt <- liftIO (readEncryptHistoryHandle rt.sessionHandle)
+        extraObj <- liftIO (rt.extraSharedProps req)
+        cookieHdrs <-
+          liftIO $
+            if isHead
+              then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
+              else rtCookiesIO rt
+        let baseObj =
+              case contractToValue propsVal of
+                Object o -> o
+                other -> KM.singleton "data" other
+            filteredBaseObj =
+              KM.filterWithKey
+                (\k _ -> not (Set.member (Key.toText k) skippedLazyKeys))
+                (filterPartialProps isInertia compName hdrs baseObj)
+            lazyObj = KM.fromList (evaluatedDeferred <> evaluatedOnce)
+            combinedObj = KM.union lazyObj filteredBaseObj
+            shared =
+              SharedProps
+                { auth = sharedAuthFromPrincipal rt.principal
+                , flash =
+                    SharedFlash
+                      { success = bag.flashSuccess
+                      , notice = bag.flashNotice
+                      , error = bag.flashError
+                      , oldInput = bag.oldInput
+                      }
+                , errors = bag.pendingErrors
+                , csrfToken = csrf
+                , extra = extraObj
+                }
+            mergedProps = mergeSharedProps combinedObj shared
+            deferredMeta =
+              if matchingPartial
+                then Map.empty
+                else
+                  Map.unionWith
+                    (<>)
+                    ( ( foldl
+                          (\acc entry -> deferredPropGroup entry.deferredGroup entry.deferredKey acc)
+                          emptyPageMetadata
+                          pw.pageDeferred
+                      ).metaDeferredProps
+                    )
+                    pw.pageMeta.metaDeferredProps
+            propRootPresent k =
+              let rootKey = fst (T.breakOn "." k)
+               in KM.member (Key.fromText rootKey) combinedObj
+            filterMergeKeys ks =
+              if matchingPartial then filter propRootPresent ks else ks
+            finalMeta =
+              pw.pageMeta
+                { metaDeferredProps = deferredMeta
+                , metaMergeProps = filterMergeKeys pw.pageMeta.metaMergeProps
+                , metaPrependProps = filterMergeKeys pw.pageMeta.metaPrependProps
+                , metaDeepMergeProps = filterMergeKeys pw.pageMeta.metaDeepMergeProps
+                , metaMatchPropsOn = filterMergeKeys pw.pageMeta.metaMatchPropsOn
+                , metaOnceProps = Map.union emittedOnceMeta pw.pageMeta.metaOnceProps
+                , metaEncryptHistory = pw.pageMeta.metaEncryptHistory || sessionEncrypt
+                , metaClearHistory = pw.pageMeta.metaClearHistory || bag.pendingClearHistory
+                }
+            pageEnvelope =
+              buildPageEnvelopeWith
+                compName
+                mergedProps
+                (TE.decodeUtf8Lenient rawUrlBytes)
+                rt.assetVersion
+                hdrs
+                finalMeta
+        liftIO . auditEnvelopeOrRespond rt isInertia pageEnvelope $
+          if isInertia
+            then
+              pure $
+                Wai.responseLBS
+                  status200
+                  ( [ (hContentType, "application/json; charset=utf-8")
+                    , (hXInertia, "true")
+                    , (hVary, varyInertiaAcceptValue)
+                    ]
+                      <> cookieHdrs
+                  )
+                  (if isHead then LBS.empty else Aeson.encode pageEnvelope)
+            else do
+              htmlBody <- renderHtmlWithOptionalSsr rt req isHead pageEnvelope
+              pure $
+                Wai.responseLBS
+                  status200
+                  ( [ (hContentType, "text/html; charset=utf-8")
+                    , (hVary, varyInertiaAcceptValue)
+                    ]
+                      <> cookieHdrs
+                  )
+                  htmlBody
 
 instance
   (ReflectMethod method, HasContract req, HasContextEntry ctx InertiaRuntime) =>
@@ -721,6 +1162,15 @@ instance CollectPages sub => CollectPages (Access level :> sub) where
   collectPages _ = collectPages (Proxy @sub)
 
 instance (KnownSymbol pageId, HasContract props) => CollectPages (InertiaGet pageId props) where
+  collectPages _ =
+    [ PageEntry
+        { pageComponent = T.pack (symbolVal (Proxy @pageId))
+        , pagePropsContractName = contractNameOf (Proxy @props)
+        , pageDecls = contractDeclsOf (Proxy @props)
+        }
+    ]
+
+instance (KnownSymbol pageId, HasContract props) => CollectPages (InertiaGetLazy pageId props) where
   collectPages _ =
     [ PageEntry
         { pageComponent = T.pack (symbolVal (Proxy @pageId))

@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-20",
+  "title": "History encryption sets encryptHistory true and one-shot clearHistory survives 303 redirect and HEAD peeks before clearing",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "encrypted-page-emits-encryptHistory-true",
+      "method": "GET",
+      "path": "/encrypted-page",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "captureSessionCookies": true,
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Encrypted",
+        "url": "/encrypted-page",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": true
+      }
+    },
+    {
+      "name": "post-trigger-clear-history-redirects-303",
+      "method": "POST",
+      "path": "/trigger-clear-history",
+      "useSessionCookies": true,
+      "useXsrfHeader": true,
+      "captureSessionCookies": true,
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\":\"logout\"}",
+      "expectStatus": 303,
+      "expectHeaders": {
+        "Location": "/demo"
+      }
+    },
+    {
+      "name": "head-request-preserves-pending-clearHistory",
+      "method": "HEAD",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectBodyEmpty": true
+    },
+    {
+      "name": "next-get-emits-clearHistory-true-once",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "captureSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": true,
+        "encryptHistory": false
+      }
+    },
+    {
+      "name": "subsequent-get-resets-clearHistory-to-false",
+      "method": "GET",
+      "path": "/demo",
+      "useSessionCookies": true,
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Show",
+        "url": "/demo",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      }
+    }
+  ]
+}

@@ -37,7 +37,7 @@ python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.js
 
 - `<pkg>-{{ pins.releaseVersion }}/LICENSE` matches the root MIT `LICENSE` byte-for-byte.
 - `<pkg>-{{ pins.releaseVersion }}/CHANGELOG.md` is bundled and documents `{{ pins.releaseVersion }}`.
-- `haskavel-inertia-{{ pins.releaseVersion }}.tar.gz` bundles all sixteen `test/Fixtures/Conformance/ic-*.json` conformance fixtures so extracted tarball builds run `cabal test haskavel-inertia-test` offline.
+- `haskavel-inertia-{{ pins.releaseVersion }}.tar.gz` bundles all twenty-one `test/Fixtures/Conformance/ic-*.json` conformance fixtures so extracted tarball builds run `cabal test haskavel-inertia-test` offline.
 - None of the tarballs leak `.git/`, `.notes/`, `dist-newstyle/`, `node_modules/`, or `.env` files.
 
 ## Distributing and installing the `haskavel` CLI

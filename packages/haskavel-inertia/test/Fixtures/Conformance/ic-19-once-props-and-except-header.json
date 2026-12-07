@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-19",
+  "title": "Once props emit onceProps metadata, skip re-evaluation on X-Inertia-Except-Once-Props, and re-evaluate when explicitly requested in Partial-Data",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "initial-visit-evaluates-once-props-and-emits-metadata",
+      "method": "GET",
+      "path": "/lazy-once",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Once",
+        "url": "/lazy-once",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "title",
+        "plans",
+        "tier",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectJsonPaths": {
+        "props.plans": [
+          "free",
+          "pro"
+        ],
+        "props.tier": "pro",
+        "onceProps.plans.prop": "plans",
+        "onceProps.plans.expiresAt": null,
+        "onceProps.billingTier.prop": "tier",
+        "onceProps.billingTier.expiresAt": 1900000000000
+      }
+    },
+    {
+      "name": "except-once-props-header-omits-prop-values-while-preserving-onceProps-metadata",
+      "method": "GET",
+      "path": "/lazy-once",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Except-Once-Props": "plans,billingTier"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Once",
+        "url": "/lazy-once",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "title",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectPropsAbsent": [
+        "plans",
+        "tier"
+      ],
+      "expectJsonPaths": {
+        "onceProps.plans.prop": "plans",
+        "onceProps.billingTier.prop": "tier",
+        "onceProps.billingTier.expiresAt": 1900000000000
+      }
+    },
+    {
+      "name": "explicit-partial-data-overrides-except-once-props",
+      "method": "GET",
+      "path": "/lazy-once",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Partial-Component": "Demo/Once",
+        "X-Inertia-Partial-Data": "plans",
+        "X-Inertia-Except-Once-Props": "plans,billingTier"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Once",
+        "url": "/lazy-once",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "plans",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectPropsAbsent": [
+        "title",
+        "tier"
+      ],
+      "expectJsonPaths": {
+        "props.plans": [
+          "free",
+          "pro"
+        ],
+        "onceProps.plans.prop": "plans"
+      }
+    }
+  ]
+}

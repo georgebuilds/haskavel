@@ -185,6 +185,19 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 | `HASKAVEL_ENV_FILE` | `Haskavel.Config` | Use an explicit `.env` path |
 | `TEST_DATABASE_URL` | `defaultTestDbConfig` | Admin URL for PostgreSQL test fixtures. Falls back to `DATABASE_URL`, then `postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test` |
 
+## Optional starter Inertia SSR keys
+
+Validated at startup by `InertiaSsrClient.parseInertiaSsrConfigForMode` when `INERTIA_SSR_ENABLED=true` (disabled by default; `haskavel-inertia` itself stays transport-free with zero HTTP/TLS/JS dependencies):
+
+| Key | Default | Rule |
+| --- | --- | --- |
+| `INERTIA_SSR_ENABLED` | `false` | Boolean opt-in enabling the loopback/Unix-socket SSR client on initial non-`HEAD` HTML document responses |
+| `INERTIA_SSR_URL` | `http://127.0.0.1:13714/render` | Must start with `http://` or `unix://` without userinfo (`@`), whitespace, or control characters; `Production` refuses non-loopback HTTP endpoints unless `INERTIA_SSR_ALLOW_REMOTE=true` |
+| `INERTIA_SSR_TIMEOUT_MS` | `500` | Positive integer strictly less than `SERVER_REQUEST_TIMEOUT * 1000` milliseconds |
+| `INERTIA_SSR_ALLOW_REMOTE` | `false` | Explicit opt-in permitting non-loopback `INERTIA_SSR_URL` endpoints in `Production` |
+| `INERTIA_SSR_FAILURE_THRESHOLD` | `3` | Positive integer consecutive SSR failures before the fail-open circuit breaker opens |
+| `INERTIA_SSR_COOLDOWN_MS` | `30000` | Positive integer cooldown window in milliseconds while the circuit breaker stays open (zero SSR daemon calls, automatic CSR fallback) |
+
 ## Optional S3 driver keys
 
 Validated conditionally by `s3Extension` only when `STORAGE_DRIVER=s3` on a binary built with `cabal.project.drivers` (`+with-s3`):

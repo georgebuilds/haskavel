@@ -1249,6 +1249,7 @@ renderApplicationHs =
     , "                    , secretAudit = Nothing"
     , "                    , htmlCompanionShell = const (pure Nothing)"
     , "                    , renderRootShell = renderShell"
+    , "                    , ssrRender = Nothing"
     , "                    }"
     , "                accessCtx = mkAccessContext reqCtx"
     , "                ctx = runtime :. accessCtx :. EmptyContext"

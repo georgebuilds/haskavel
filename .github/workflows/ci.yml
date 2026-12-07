@@ -947,6 +947,7 @@ jobs:
           cabal test haskavel-core-test --test-show-details=direct --test-option='--match=Notifications'
           cabal test haskavel-inertia-test --test-show-details=direct
           cabal test application-test --test-show-details=direct --test-option='--match=BroadcastNotificationsSpec'
+          cabal test application-test --test-show-details=direct --test-option='--match=InertiaSsrAndHistorySpec'
 
       - name: Setup drivers overlay and run Track 5.3b OAuth stub-IdP suite and routes.ts flavour parity
         uses: ./.github/actions/setup-haskell-ci

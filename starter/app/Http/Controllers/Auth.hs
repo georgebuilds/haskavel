@@ -72,6 +72,7 @@ import Haskavel.Core.App (
   askAppEnv,
   askRequestContext,
   askWaiRequest,
+  clearHistoryWeb,
   currentPrincipal,
   flashError,
   flashErrors,
@@ -484,6 +485,7 @@ submitLogout :: EmptyBody -> WebM BrowserAction
 submitLogout _ = do
   reqCtx <- askRequestContext
   liftIO (revokeHandleSession reqCtx.sessionHandle)
+  clearHistoryWeb
   redirectSeeOther webLinks.auth.loginPage
 
 showVerifyEmail :: WebM (Page "Auth/VerifyEmail" VerifyEmailProps)

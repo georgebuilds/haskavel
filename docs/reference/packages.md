@@ -127,8 +127,9 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 
 | Module | Responsibility |
 | --- | --- |
-| `Haskavel.Inertia` | `Page`, `page`, `InertiaGet`, `BrowserForm` (`BrowserPost`, `BrowserPut`, `BrowserPatch`), `BrowserDelete`, `BrowserAction`, `redirectSeeOther`, `InertiaRuntime`, and `PageRegistry` |
-| `Haskavel.Inertia.Protocol` | Inertia header names, version conflict checks, partial reload filtering, script-tag JSON escaping, page envelopes, and `renderInertiaDocument` |
+| `Haskavel.Inertia` | `Page`, `page`, `PageWith`, `pageWith`, `InertiaGet`, `InertiaGetLazy`, `BrowserForm` (`BrowserPost`, `BrowserPut`, `BrowserPatch`), `BrowserDelete`, `BrowserAction`, `redirectSeeOther`, `InertiaRuntime`, and `PageRegistry` |
+| `Haskavel.Inertia.Protocol` | Inertia header names (`X-Inertia-Reset`, `X-Inertia-Except-Once-Props`), version conflict checks, partial reload filtering, script-tag JSON escaping, `PageMetadata` (`deferredProps`, `mergeProps`, `prependProps`, `deepMergeProps`, `matchPropsOn`, `onceProps`, `liveProps`), and `renderInertiaDocument` / `renderInertiaDocumentWithSsr` |
+| `Haskavel.Inertia.Ssr` | Transport-free opt-in `SsrRenderer` hook, `SsrPage`, `SsrError`, 2 MiB `parseSsrPageBytes` validator, `isLoopbackSsrEndpoint`, `injectSsrIntoHtml`, and fail-open `SsrCircuitBreaker` |
 
 ### `haskavel-test`
 

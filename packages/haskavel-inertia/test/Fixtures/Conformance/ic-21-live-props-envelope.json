@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-21",
+  "title": "Live props envelope emits Inertia 3.11 liveProps channel listeners and throttle metadata",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "live-props-emits-listeners-and-throttle",
+      "method": "GET",
+      "path": "/lazy-live",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Live",
+        "url": "/lazy-live",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "notifications",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectJsonPaths": {
+        "props.notifications": [
+          "welcome"
+        ],
+        "liveProps.notifications.throttle": 250,
+        "liveProps.notifications.listeners": [
+          {
+            "channel": {
+              "name": "accounts.user-7",
+              "type": "private"
+            },
+            "events": [
+              "NotificationCreated"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

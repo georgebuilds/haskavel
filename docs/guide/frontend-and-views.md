@@ -19,13 +19,13 @@ The workspace keeps frontend tooling strictly separated from the reusable Haskel
 - `packages/haskavel-core/src/Haskavel/Views.hs` and `Haskavel.Views.Vite` use generic Shakespeare `Render r` functions over Servant links and do not import `Yesod`, `RenderRoute`, or `WidgetFor`.
 - `starter/app/Views/` accepts pure view-model records only and does not import `Models.*`, `Database.Persist`, or `Haskavel.Data.Tx`.
 
-## Stage 1 Inertia v3 protocol summary
+## Inertia v3 protocol summary
 
-For the canonical `v0.1` capability table (Supported, Experimental, and Unavailable) backed 1:1 by the sixteen client-independent conformance fixtures (`IC-01` through `IC-16`), see the [Inertia v3 feature matrix](/reference/inertia-matrix).
+For the canonical `v0.2` capability table (Supported, Experimental, and Unavailable) backed 1:1 by the twenty-one client-independent conformance fixtures (`IC-01` through `IC-21`), see the [Inertia v3 feature matrix](/reference/inertia-matrix).
 
-Haskavel ships the core Inertia v3 protocol in `Haskavel.Inertia` and `Haskavel.Inertia.Protocol`:
+Haskavel ships the Inertia v3 protocol in `Haskavel.Inertia`, `Haskavel.Inertia.Protocol`, and `Haskavel.Inertia.Ssr`:
 
-| Capability | Stage 1 status | Wire behavior |
+| Capability | Status | Wire behavior |
 | --- | --- | --- |
 | Initial HTML root shell | Shipped | Renders `<div id="app"></div>` and `<script type="application/json" data-page="app">` with `<`, `>`, `&`, `U+2028`, and `U+2029` escaped by `escapeJsonForScriptTag`. |
 | JSON navigation and cache safety | Shipped | Responds with `application/json; charset=utf-8` and `X-Inertia: true` when requested; emits `Vary: X-Inertia, Accept` on every HTML, JSON, and error response. |
@@ -34,7 +34,8 @@ Haskavel ships the core Inertia v3 protocol in `Haskavel.Inertia` and `Haskavel.
 | Shared props, PRG redirects, and error bags | Shipped | Merges `SharedProps` (`auth`, `flash`, `errors`, `csrfToken`), responds to mutations with `303 See Other`, scopes errors under `X-Inertia-Error-Bag` when present, and clears flash and error bags after one hop. |
 | CSRF enforcement and error pages | Shipped | Validates `X-XSRF-TOKEN` in constant time (`419 Page Expired` on mismatch) and renders `Errors/Status` on `404`, `403`, and `419` responses. |
 | Multipart file uploads | Shipped | `BrowserMultipartPost` streams multipart uploads through `Haskavel.Storage.Upload`, magic-byte verification, and CSRF validation (see [File uploads and local storage](/guide/uploads-and-storage)). |
-| Deferred props, merge props, history encryption, and JS SSR | Unavailable (Planned Stage 5) | See the [Inertia v3 feature matrix](/reference/inertia-matrix) (`IC-15` and `IC-16`): envelopes deterministically emit `clearHistory: false` and `encryptHistory: false` without emitting fake deferred/merge keys or requiring a JS SSR runtime. |
+| Deferred, merge, once, `liveProps`, and history encryption/clearing | Shipped | `InertiaGetLazy` / `PageWith` plus `Deferred`, `Once`, and `Merge` contract wrappers support lazy deferred groups (`IC-17`), merge/prepend/deep-merge + `X-Inertia-Reset` (`IC-18`), `onceProps` + `X-Inertia-Except-Once-Props` (`IC-19`), `encryptHistory` / one-shot `clearHistory` (`IC-20`), and `@inertiajs/core 3.11.0` `liveProps` (`IC-21`). |
+| Opt-in transport-free SSR hook | Experimental | `Haskavel.Inertia.Ssr` provides a zero-dependency `SsrRenderer` callback invoked after `secretAudit` only on non-`HEAD` HTML document requests, with a 2 MiB response ceiling, loopback validation, and fail-open circuit breaker (`starter/app/InertiaSsrClient.hs` implements the opt-in loopback HTTP/Unix client). |
 
 ## Vue 3 starter and typed contracts
 

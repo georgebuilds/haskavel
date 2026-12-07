@@ -365,13 +365,22 @@ def audit_inertia_matrix_texts(
         else:
             fixture_ids.add(fid)
 
-    # Inspect Protocol coverage Markdown table rows: every Supported row must cite >= 1 IC-XX
+    # Inspect Protocol coverage Markdown table rows (every Supported row must cite >= 1 IC-XX)
+    # and Conformance fixture catalog table rows (dynamic expected fixture count and filename parity).
     in_coverage_table = False
+    in_catalog_table = False
     supported_rows_checked = 0
+    catalog_ids: set[str] = set()
+    catalog_files: set[str] = set()
     for line_no, raw_line in enumerate(matrix_md.splitlines(), start=1):
         line = raw_line.strip()
         if line.startswith("| Inertia v3 capability |"):
             in_coverage_table = True
+            in_catalog_table = False
+            continue
+        if line.startswith("| Fixture ID |"):
+            in_catalog_table = True
+            in_coverage_table = False
             continue
         if in_coverage_table:
             if not line.startswith("|"):
@@ -389,6 +398,20 @@ def audit_inertia_matrix_texts(
                         errors.append(
                             f"docs/reference/inertia-matrix.md:{line_no}: Supported row '{capability}' cites zero IC-XX fixture IDs"
                         )
+        elif in_catalog_table:
+            if not line.startswith("|"):
+                in_catalog_table = False
+                continue
+            if set(line.replace("|", "").replace("-", "").replace(":", "").strip()) == set():
+                continue
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if len(cells) >= 2:
+                row_ids = FIXTURE_ID_RE.findall(cells[0])
+                fname_cell = cells[1].strip("`").strip()
+                if len(row_ids) == 1:
+                    catalog_ids.add(f"IC-{row_ids[0]}")
+                if fname_cell:
+                    catalog_files.add(fname_cell)
 
     if supported_rows_checked == 0:
         errors.append("docs/reference/inertia-matrix.md: could not locate Supported rows in Protocol coverage table")
@@ -397,8 +420,25 @@ def audit_inertia_matrix_texts(
     orphan_fixtures = sorted(fixture_ids - matrix_ref_ids)
     missing_fixtures = sorted(matrix_ref_ids - fixture_ids)
 
-    if len(fixture_ids) != 16:
-        errors.append(f"Expected exactly 16 conformance fixtures (IC-01..IC-16), found {len(fixture_ids)}")
+    expected_count = len(catalog_ids) if catalog_ids else len(matrix_ref_ids)
+    if len(fixture_ids) < 16:
+        errors.append(f"Expected at least 16 conformance fixtures (IC-01..IC-16+), found {len(fixture_ids)}")
+    if catalog_ids and fixture_ids != catalog_ids:
+        errors.append(
+            f"Conformance fixture catalog mismatch: catalog declares {len(catalog_ids)} IDs, Fixtures/Conformance/ has {len(fixture_ids)}"
+        )
+    if catalog_files and set(fixtures.keys()) != catalog_files:
+        extra_files = sorted(set(fixtures.keys()) - catalog_files)
+        missing_files = sorted(catalog_files - set(fixtures.keys()))
+        errors.append(
+            f"Conformance fixture catalog filename mismatch: extra={extra_files}, missing={missing_files}"
+        )
+    if fixture_ids:
+        expected_seq = {f"IC-{n:02d}" for n in range(1, len(fixture_ids) + 1)}
+        if fixture_ids != expected_seq:
+            errors.append(
+                f"Conformance fixture IDs must be sequential IC-01..IC-{len(fixture_ids):02d}, got {sorted(fixture_ids)}"
+            )
     if orphan_fixtures:
         errors.append(
             f"Orphan conformance fixture(s) not referenced in docs/reference/inertia-matrix.md: {', '.join(orphan_fixtures)}"
@@ -410,6 +450,7 @@ def audit_inertia_matrix_texts(
 
     report = {
         "fixtureCount": len(fixture_ids),
+        "expectedCount": expected_count,
         "matrixRefs": len(matrix_ref_ids),
         "orphanFixtures": orphan_fixtures,
         "missingFixtures": missing_fixtures,
@@ -425,6 +466,7 @@ def inspect_tarball_members(
     license_bytes: bytes | None,
     root_license_bytes: bytes,
     changelog_text: str | None,
+    expected_inertia_fixtures: int = 16,
 ) -> tuple[int, list[str]]:
     """Inspect extracted metadata of a single sdist tarball; return (inertia_fixture_count, errors)."""
     errors: list[str] = []
@@ -460,9 +502,9 @@ def inspect_tarball_members(
             if m.startswith(fix_prefix) and FIXTURE_FILENAME_RE.match(Path(m).name)
         ]
         inertia_fixtures_bundled = len(bundled)
-        if inertia_fixtures_bundled != 16:
+        if inertia_fixtures_bundled != expected_inertia_fixtures:
             errors.append(
-                f"{pkg_name}-{version}.tar.gz: expected 16 bundled conformance fixtures under test/Fixtures/Conformance/, found {inertia_fixtures_bundled}"
+                f"{pkg_name}-{version}.tar.gz: expected {expected_inertia_fixtures} bundled conformance fixtures under test/Fixtures/Conformance/, found {inertia_fixtures_bundled}"
             )
 
     return inertia_fixtures_bundled, errors
@@ -896,6 +938,7 @@ def run_audit(
                     lic_bytes,
                     root_license_bytes,
                     chg_text,
+                    expected_inertia_fixtures=max(16, inertia_matrix_audit.get("fixtureCount", 16)),
                 )
                 if name == "haskavel-inertia":
                     inertia_fixtures_bundled = bundled_count

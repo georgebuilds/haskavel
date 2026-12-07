@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-18",
+  "title": "Merge, prepend, deepMerge, and matchPropsOn metadata emit cleanly and X-Inertia-Reset omits reset keys from merge arrays while keeping props",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "initial-merge-metadata-emission",
+      "method": "GET",
+      "path": "/lazy-merge",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Merge",
+        "url": "/lazy-merge",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "feed",
+        "alerts",
+        "filters",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectJsonPaths": {
+        "mergeProps": [
+          "feed"
+        ],
+        "prependProps": [
+          "alerts"
+        ],
+        "deepMergeProps": [
+          "filters"
+        ],
+        "matchPropsOn": [
+          "feed.id"
+        ]
+      }
+    },
+    {
+      "name": "x-inertia-reset-omits-reset-keys-from-merge-metadata-while-keeping-props",
+      "method": "GET",
+      "path": "/lazy-merge",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Reset": "feed,filters"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Merge",
+        "url": "/lazy-merge",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectEnvelopeKeysAbsent": [
+        "mergeProps",
+        "deepMergeProps",
+        "matchPropsOn"
+      ],
+      "expectPropsPresent": [
+        "feed",
+        "alerts",
+        "filters",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectJsonPaths": {
+        "prependProps": [
+          "alerts"
+        ]
+      }
+    }
+  ]
+}

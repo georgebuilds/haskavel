@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "id": "IC-17",
+  "title": "Deferred props omit lazy keys on initial load, advertise deferredProps groups, and evaluate only requested keys on partial reload",
+  "category": "supported",
+  "appEnvMode": "development",
+  "principalMode": "authenticated",
+  "steps": [
+    {
+      "name": "initial-visit-omits-deferred-props-and-emits-groups",
+      "method": "GET",
+      "path": "/lazy-deferred",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Deferred",
+        "url": "/lazy-deferred",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectPropsPresent": [
+        "title",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectPropsAbsent": [
+        "metrics",
+        "recommendations"
+      ],
+      "expectJsonPaths": {
+        "props.title": "Dashboard",
+        "deferredProps.analytics": [
+          "metrics"
+        ],
+        "deferredProps.default": [
+          "recommendations"
+        ]
+      }
+    },
+    {
+      "name": "partial-reload-evaluates-only-requested-analytics-group",
+      "method": "GET",
+      "path": "/lazy-deferred",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Partial-Component": "Demo/Deferred",
+        "X-Inertia-Partial-Data": "metrics"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Deferred",
+        "url": "/lazy-deferred",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectEnvelopeKeysAbsent": [
+        "deferredProps"
+      ],
+      "expectPropsPresent": [
+        "metrics",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectPropsAbsent": [
+        "title",
+        "recommendations"
+      ],
+      "expectJsonPaths": {
+        "props.metrics": "computed-metrics-v1"
+      }
+    },
+    {
+      "name": "partial-reload-evaluates-only-requested-default-group",
+      "method": "GET",
+      "path": "/lazy-deferred",
+      "headers": {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "vite-conformance-v1",
+        "X-Inertia-Partial-Component": "Demo/Deferred",
+        "X-Inertia-Partial-Data": "recommendations"
+      },
+      "body": "",
+      "expectStatus": 200,
+      "expectHeaders": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Inertia": "true",
+        "Vary": "X-Inertia, Accept"
+      },
+      "expectEnvelope": {
+        "component": "Demo/Deferred",
+        "url": "/lazy-deferred",
+        "version": "vite-conformance-v1",
+        "clearHistory": false,
+        "encryptHistory": false
+      },
+      "expectEnvelopeKeysAbsent": [
+        "deferredProps"
+      ],
+      "expectPropsPresent": [
+        "recommendations",
+        "auth",
+        "flash",
+        "errors",
+        "csrfToken"
+      ],
+      "expectPropsAbsent": [
+        "title",
+        "metrics"
+      ],
+      "expectJsonPaths": {
+        "props.recommendations": [
+          "rec-1",
+          "rec-2"
+        ]
+      }
+    }
+  ]
+}

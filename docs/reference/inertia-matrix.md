@@ -1,22 +1,22 @@
 ---
-description: Honest Inertia v3 protocol feature coverage matrix for Haskavel v0.1, classifying every capability as Supported, Experimental, or Unavailable and linking directly to the client-independent IC-01 through IC-16 conformance fixtures.
+description: Honest Inertia v3 protocol feature coverage matrix for Haskavel v0.2, classifying every capability as Supported, Experimental, or Unavailable and linking directly to the client-independent IC-01 through IC-21 conformance fixtures.
 ---
 
 # Inertia v3 feature matrix
 
-`packages/haskavel-inertia` is a standalone, MIT-licensed Inertia v3 server adapter over Servant and WAI. It does not depend on Vue 3, React, Node.js, Vite, `starter/`, `shakespeare`, `blaze-html`, or Template Haskell, so custom clients and future frontend starters share the exact same HTTP wire contract.
+`packages/haskavel-inertia` is a standalone, MIT-licensed Inertia v3 server adapter over Servant and WAI. It does not depend on Vue 3, React, Node.js, Vite, `starter/`, `shakespeare`, `blaze-html`, HTTP/TLS clients, or Template Haskell, so custom clients and frontend starters share the exact same HTTP wire contract.
 
-Every claim on this page is verified directly in CI against sixteen client-independent JSON conformance fixtures (`IC-01` through `IC-16`) executed by `Haskavel.InertiaConformanceSpec` over `Network.Wai.Test` without a browser or Node.js runtime.
+Every claim on this page is verified directly in CI against twenty-one client-independent JSON conformance fixtures (`IC-01` through `IC-21`) executed by `Haskavel.InertiaConformanceSpec` over `Network.Wai.Test` without a browser or Node.js runtime.
 
 ## Status classifications
 
-- **Supported:** Shipped in `haskavel-inertia` (`0.1.0.0`), covered by Haskell PVP stability guarantees, and verified by one or more `IC-XX` conformance fixtures under `packages/haskavel-inertia/test/Fixtures/Conformance/`.
+- **Supported:** Shipped in `haskavel-inertia` (`0.2.0.0`), covered by Haskell PVP stability guarantees, and verified by one or more `IC-XX` conformance fixtures under `packages/haskavel-inertia/test/Fixtures/Conformance/`.
 - **Experimental:** Shipped with narrower constraints or application-layer coupling (noted alongside its boundaries below) and subject to API refinement before `1.0`.
-- **Unavailable (Planned Stage 5):** Not implemented in `v0.1`. Explicit boundary probes (`IC-15` and `IC-16`) verify clean, non-silent server behavior so clients do not encounter unexpected crashes or fabricated envelope keys.
+- **Unavailable:** Not implemented in `v0.2`. Explicit boundary probes (`IC-15` and `IC-16`) verify clean, non-silent server behavior on standard routes without emitting fabricated envelope keys.
 
 ## Protocol coverage table
 
-| Inertia v3 capability | Status | Fixture ID(s) | Published wire and API behavior in Haskavel `v0.1` |
+| Inertia v3 capability | Status | Fixture ID(s) | Published wire and API behavior in Haskavel `v0.2` |
 | --- | --- | --- | --- |
 | Initial HTML root shell (`<script type="application/json" data-page="app">`) | Supported | `IC-01` | Renders `<div id="app"></div>` and the Inertia v3 JSON script element with `Content-Type: text/html; charset=utf-8` and `Vary: X-Inertia, Accept`. |
 | Script-element JSON XSS and Unicode line-separator escaping | Supported | `IC-02` | `escapeJsonForScriptTag` escapes `<`, `>`, `&`, `U+2028`, and `U+2029` while preserving exact JSON round-trip fidelity. |
@@ -29,14 +29,20 @@ Every claim on this page is verified directly in CI against sixteen client-indep
 | `HEAD` requests without consuming one-shot flash | Supported | `IC-11` | Uses non-destructive `peekFlashBag` and emits an empty body on both `200` page routes and error responses while keeping headers intact. |
 | Structured Inertia error pages (`Errors/Status` for `404`, `409`, `422`, `500`) | Supported | `IC-12`, `IC-13` | Renders `Errors/Status` in HTML and JSON modes with `Production` `422` Aeson redaction, `500` safe redaction, and runtime secret-leak blocking. |
 | Shared props precedence and secret-free `auth.user` projection | Supported | `IC-14` | Reserved keys override colliding page props and `extraSharedProps`; page props override `extraSharedProps`; `SharedUser` strips internal session and account IDs; anonymous visits emit `auth.user: null`. |
-| Typed `PageRegistry` and single-source TypeScript prop/route contracts | Supported | `IC-01`, `IC-03` | `CollectPages` and `pageRegistryFromApi` derive component-to-contract mappings at compile time and reject duplicate conflicting component registrations. |
-| Streaming multipart uploads (`BrowserMultipartPost`) and companion HTML shell injection (`htmlCompanionShell`) | Experimental | `IC-06`, `IC-10` | `BrowserMultipartPost` enforces CSRF `419` and `303` redirects in `haskavel-inertia` while delegating MIME and size policy to `Haskavel.Storage.Upload`; `htmlCompanionShell` lets applications inject non-JS companion markup before the script payload and may refine its hook signature before `1.0`. |
-| Deferred props, merge / prepend / deep-merge props, `X-Inertia-Reset`, and once props (`X-Inertia-Except-Once-Props`) | Unavailable (Planned Stage 5) | `IC-15` | Not implemented in `v0.1`. Probes carrying `X-Inertia-Reset` or `X-Inertia-Except-Once-Props` return clean standard `200` envelopes without emitting fake `deferredProps`, `mergeProps`, `prependProps`, `deepMergeProps`, `matchPropsOn`, or `onceProps` keys. |
-| History encryption (`encryptHistory` / `clearHistory`), client prefetch tuning, and optional JS SSR | Unavailable (Planned Stage 5) | `IC-16` | Envelopes deterministically emit `clearHistory: false` and `encryptHistory: false`; `haskavel-inertia` stays free of Node.js and JS SSR runtimes and renders the client-mount root shell cleanly; `Purpose: prefetch` executes as a standard stateless read and non-`"true"` `X-Inertia` values fall back to HTML mode cleanly. |
+| Typed `PageRegistry` and single-source TypeScript prop/route contracts | Supported | `IC-01`, `IC-03` | `CollectPages` and `pageRegistryFromApi` derive component-to-contract mappings for both `InertiaGet` and `InertiaGetLazy`, emitting `field?: T` for `Deferred` and `Once` contract wrappers and rejecting duplicate conflicting component registrations. |
+| Default-route safety probes (`X-Inertia-Reset`, `X-Inertia-Except-Once-Props`, `Purpose: prefetch`, `X-Inertia: false`) | Supported | `IC-15`, `IC-16` | Standard `InertiaGet` routes without lazy metadata emit `clearHistory: false` and `encryptHistory: false` without fabricating `deferredProps`, `mergeProps`, `prependProps`, `deepMergeProps`, `matchPropsOn`, or `onceProps`; `Purpose: prefetch` executes as a stateless read and `X-Inertia: false` falls back to HTML cleanly. |
+| Deferred props (`InertiaGetLazy`, `PageWith`, `withDeferredProp`, `deferredProps`) | Supported | `IC-17` | Deferred prop thunks do not execute on initial visits; keys are omitted from `props` and grouped under `deferredProps`. On matching partial reloads with `X-Inertia-Partial-Data`, only requested deferred thunks execute and `deferredProps` metadata is omitted. |
+| Merge, prepend, deep-merge, `matchPropsOn`, and `X-Inertia-Reset` | Supported | `IC-18` | `withMergeProp`, `withPrependProp`, `withDeepMergeProp`, and `withMatchPropsOn` emit `mergeProps`, `prependProps`, `deepMergeProps`, and `matchPropsOn`. Keys listed in `X-Inertia-Reset` are omitted from merge metadata arrays while keeping the props present in `props`. |
+| Once props (`withOnceProp`, `withOncePropAs`, `X-Inertia-Except-Once-Props`, `onceProps`) | Supported | `IC-19` | Once prop thunks emit `onceProps` entries (`{ prop, expiresAt }`), skip thunk execution and omit values when excluded by `X-Inertia-Except-Once-Props` (while retaining `onceProps` metadata for client cache preservation), and re-evaluate when explicitly requested in `X-Inertia-Partial-Data`. |
+| History encryption and one-shot history clearing (`encryptHistory`, `clearHistory`) | Supported | `IC-20` | `withEncryptHistory` and `encryptHistoryWeb` set `encryptHistory: true`; `withClearHistory` and `clearHistoryWeb` set `clearHistory: true` once across `303` redirects (including post-logout revoked sessions) while preserving state across non-destructive `HEAD` requests. |
+| Realtime `@inertiajs/core 3.11.0` `liveProps` envelope metadata (`withLiveProp`, `withLivePropsEnvelope`) | Supported | `IC-21` | Emits `liveProps` channel listener specifications and optional refresh throttle in milliseconds without adding transport dependencies to `haskavel-inertia`. |
+| Streaming multipart uploads (`BrowserMultipartPost`), companion HTML shell injection (`htmlCompanionShell`), and opt-in transport-free SSR hook (`Haskavel.Inertia.Ssr`) | Experimental | `IC-06`, `IC-10`, `IC-16` | `BrowserMultipartPost` enforces CSRF `419` and `303` redirects while delegating MIME and size policy to `Haskavel.Storage.Upload`; `htmlCompanionShell` injects non-JS companion markup; `ssrRender` on `InertiaRuntime` invokes a transport-free `SsrRenderer` strictly after `secretAudit` and only on non-`HEAD` HTML document responses, with a 2 MiB ceiling, loopback validation, fail-open circuit breaker, and zero HTTP/TLS/JS dependencies in `haskavel-inertia` (reference loopback HTTP/Unix client lives in `starter/app/InertiaSsrClient.hs`). |
+| Infinite scroll metadata (`scrollProps` and `X-Inertia-Infinite-Scroll-Merge-Intent`) | Unavailable | `IC-15` | Not implemented in `v0.2`. Envelopes never fabricate `scrollProps` keys; applications use cursor pagination and `mergeProps` / `prependProps` instead. |
+| Top-level `flash` envelope key and `rescuedProps` | Unavailable | `IC-15`, `IC-16` | Flash messages remain under `props.flash` (`SharedFlash`) for backward compatibility with `v0.1` starters; top-level `flash` and `rescuedProps` keys are not emitted. |
 
-## Conformance fixture catalog (`IC-01` through `IC-16`)
+## Conformance fixture catalog (`IC-01` through `IC-21`)
 
-All sixteen fixtures live under `packages/haskavel-inertia/test/Fixtures/Conformance/` and are bundled inside the `haskavel-inertia` `cabal sdist` source tarball via `extra-source-files: test/Fixtures/Conformance/*.json`.
+All twenty-one fixtures live under `packages/haskavel-inertia/test/Fixtures/Conformance/` and are bundled inside the `haskavel-inertia` `cabal sdist` source tarball via `extra-source-files: test/Fixtures/Conformance/*.json`.
 
 | Fixture ID | File | Category | Coverage summary |
 | --- | --- | --- | --- |
@@ -54,8 +60,13 @@ All sixteen fixtures live under `packages/haskavel-inertia/test/Fixtures/Conform
 | `IC-12` | `ic-12-errors-status-404-409.json` | Supported | `404` and `409` `Errors/Status` envelopes in both HTML root document and Inertia JSON modes. |
 | `IC-13` | `ic-13-errors-status-422-and-500.json` | Supported | `Production` `422` parser redaction, `500` `Errors/Status` rendering, and runtime secret-audit blocking. |
 | `IC-14` | `ic-14-shared-props-precedence.json` | Supported | `SharedProps` collision precedence, secret-free `SharedUser`, and anonymous `auth.user: null`. |
-| `IC-15` | `ic-15-unsupported-v3-deferred-merge-probes.json` | Unavailable probe | Clean `200` behavior on `X-Inertia-Reset` and `X-Inertia-Except-Once-Props` without fabricated keys. |
-| `IC-16` | `ic-16-history-encryption-and-ssr-boundaries.json` | Unavailable probe | Deterministic `clearHistory: false` and `encryptHistory: false`, client-mount HTML without JS SSR, `Purpose: prefetch`, and `X-Inertia: false` HTML fallback. |
+| `IC-15` | `ic-15-unsupported-v3-deferred-merge-probes.json` | Default probe | Clean `200` behavior on standard routes receiving `X-Inertia-Reset` and `X-Inertia-Except-Once-Props` without fabricated keys. |
+| `IC-16` | `ic-16-history-encryption-and-ssr-boundaries.json` | Default probe | Deterministic `clearHistory: false` and `encryptHistory: false` on default routes, client-mount HTML without SSR, `Purpose: prefetch`, and `X-Inertia: false` HTML fallback. |
+| `IC-17` | `ic-17-deferred-lazy-props.json` | Supported | Deferred prop omission on initial load, `deferredProps` group emission, and lazy partial-reload evaluation. |
+| `IC-18` | `ic-18-merge-prepend-deep-merge-reset.json` | Supported | `mergeProps`, `prependProps`, `deepMergeProps`, `matchPropsOn`, and `X-Inertia-Reset` metadata stripping while preserving props. |
+| `IC-19` | `ic-19-once-props-and-except-header.json` | Supported | `onceProps` metadata, `X-Inertia-Except-Once-Props` exclusion without re-evaluating thunks, and explicit `Partial-Data` override. |
+| `IC-20` | `ic-20-history-encryption-and-clear.json` | Supported | `encryptHistory: true` emission and one-shot `clearHistory: true` delivery surviving `303` redirects and `HEAD` peeks. |
+| `IC-21` | `ic-21-live-props-envelope.json` | Supported | `@inertiajs/core 3.11.0` `liveProps` channel listeners and throttle metadata emission. |
 
 ## Running the conformance suite locally
 
@@ -74,5 +85,6 @@ python3 scripts/verify-release-readiness.py
 ## Related pages
 
 - [Frontend, Inertia, and views](/guide/frontend-and-views) covers Vue 3 contracts, Vite 6 manifest loading, and the Hamlet + HTMX companion path.
+- [Realtime SSE and notifications](/guide/realtime-and-notifications) covers multiplexed SSE channels and `liveProps` wiring.
 - [Public distribution and packaging](/guide/public-distribution) explains MIT package boundaries, `cabal sdist` tarballs, CLI installation, and trademark policy.
 - [Compatibility and PVP policy](/reference/compatibility) documents the pinned toolchain matrix and PVP API baseline.
