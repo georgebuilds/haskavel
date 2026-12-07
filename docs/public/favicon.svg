@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <style>
+    .l { fill: #27194e; }
+    .r { fill: #5d3d91; }
+    .h { fill: #845ec4; }
+    @media (prefers-color-scheme: dark) {
+      .l { fill: #c4aaf5; }
+      .r { fill: #7854ba; }
+      .h { fill: #a07ae3; }
+    }
+  </style>
+  <g transform="translate(24.0 72.5) scale(0.9063)">
+    <path class="l" fill-rule="evenodd" d="M8 8L124.1 202.7L8.5 397.4L94.2 397.4L167.2 275.4L240.6 397.4L326.5 397.4L95.1 8Z"/>
+    <path class="r" fill-rule="evenodd" d="M171.1 95.9L230.1 195.3L230.1 119.1L249.2 107.9L269.5 119.2L269.5 243.1L331.7 279.1L504 170.2L504 102L436.3 63.3L367.5 102.6L367.5 184L319.9 212.4L319.9 90.4L249.2 50.2Z M417.6 153.8L454 131.8L435.9 120.9L417.6 131.3Z M348 393L504 302.6L504 193.9L447.4 228.5L447.4 270.5L331.6 336.9L306.3 322.7Z"/>
+    <path class="h" fill-rule="evenodd" d="M171.1 95.9L230.1 195.3L230.1 119.1L249.2 107.9L269.5 119.2L319.9 90.4L249.2 50.2Z M269.5 243.1L331.7 279.1L504 170.2L504 102Z"/>
+  </g>
+</svg>

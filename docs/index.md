@@ -17,7 +17,27 @@ const link = (path: string) => withBase(path)
   <section class="lh-hero">
     <div class="lh-hero-copy">
       <p class="lh-stage">Public Beta · v0.1</p>
-      <h1>Hask<span>avel</span></h1>
+      <div class="lh-hero-lockup">
+        <img
+          class="lh-hero-logo lh-logo-light"
+          :src="link('/logo.svg')"
+          alt=""
+          aria-hidden="true"
+          width="512"
+          height="405"
+          decoding="async"
+        />
+        <img
+          class="lh-hero-logo lh-logo-dark"
+          :src="link('/logo-dark.svg')"
+          alt=""
+          aria-hidden="true"
+          width="512"
+          height="405"
+          decoding="async"
+        />
+        <h1>Hask<span>avel</span></h1>
+      </div>
       <p class="lh-lede">An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.</p>
       <p class="lh-intro">Typed Servant routes, shared JSON and TypeScript contracts, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, durable queues, scheduling, cache, shared rate limiting, correlated observability and health probes, opt-in S3/SMTP drivers, non-root container deployment, and a supervised GHCi + Vite 6 reload loop.</p>
       <div class="lh-actions">

@@ -43,6 +43,24 @@ const target = computed(() =>
         :target="target"
       >
         <slot name="nav-bar-title-before" />
+        <img
+          class="lh-nav-logo lh-logo-light"
+          :src="withBase('/logo.svg')"
+          alt=""
+          aria-hidden="true"
+          width="30"
+          height="24"
+          decoding="async"
+        />
+        <img
+          class="lh-nav-logo lh-logo-dark"
+          :src="withBase('/logo-dark.svg')"
+          alt=""
+          aria-hidden="true"
+          width="30"
+          height="24"
+          decoding="async"
+        />
         <VPImage v-if="theme.logo" class="logo" :image="theme.logo" />
         <span v-if="theme.siteTitle" v-html="theme.siteTitle"></span>
         <span v-else-if="theme.siteTitle === undefined">{{ site.title }}</span>
@@ -76,6 +94,13 @@ const target = computed(() =>
   .VPNavBarTitle.has-sidebar .lh-brand-group {
     border-bottom-color: var(--vp-c-divider);
   }
+}
+
+.lh-nav-logo {
+  height: 24px;
+  width: auto;
+  margin-right: 8px;
+  flex-shrink: 0;
 }
 
 :deep(.logo) {

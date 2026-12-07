@@ -25,6 +25,24 @@ const MIT_API_PACKAGES = [
   'haskavel-oauth',
 ]
 
+const REQUIRED_BRAND_ASSETS = [
+  'logo.svg',
+  'logo-dark.svg',
+  'favicon.svg',
+  'favicon.ico',
+  'favicon-16x16.png',
+  'favicon-32x32.png',
+  'favicon-48x48.png',
+  'apple-touch-icon.png',
+  'android-chrome-192x192.png',
+  'android-chrome-512x512.png',
+  'android-chrome-maskable-512x512.png',
+  'mstile-150x150.png',
+  'site.webmanifest',
+  'browserconfig.xml',
+  'og-image.png',
+]
+
 const REQUIRED_PAGES = [
   'index.html',
   '404.html',
@@ -255,6 +273,46 @@ for (const rel of REQUIRED_PAGES) {
   }
 }
 
+for (const rel of REQUIRED_BRAND_ASSETS) {
+  const full = join(DIST, rel)
+  if (!existsSync(full) || statSync(full).size === 0) {
+    errors.push(`Missing or empty required brand asset: ${rel}`)
+  }
+}
+
+const manifestPath = join(DIST, 'site.webmanifest')
+if (existsSync(manifestPath)) {
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    if (manifest.start_url !== BASE) {
+      errors.push(`site.webmanifest: expected start_url "${BASE}", got "${manifest.start_url}"`)
+    }
+    if (manifest.scope !== BASE) {
+      errors.push(`site.webmanifest: expected scope "${BASE}", got "${manifest.scope}"`)
+    }
+    for (const icon of manifest.icons ?? []) {
+      if (typeof icon.src !== 'string' || !icon.src.startsWith(BASE)) {
+        errors.push(`site.webmanifest: icon src must start with ${BASE}, got "${icon.src}"`)
+      } else {
+        const iconFile = join(DIST, icon.src.slice(BASE.length))
+        if (!existsSync(iconFile) || statSync(iconFile).size === 0) {
+          errors.push(`site.webmanifest: missing icon target ${icon.src}`)
+        }
+      }
+    }
+  } catch (err) {
+    errors.push(`site.webmanifest: invalid JSON (${err instanceof Error ? err.message : String(err)})`)
+  }
+}
+
+const browserconfigPath = join(DIST, 'browserconfig.xml')
+if (existsSync(browserconfigPath)) {
+  const browserconfig = readFileSync(browserconfigPath, 'utf8')
+  if (!browserconfig.includes(`src="${BASE}mstile-150x150.png"`)) {
+    errors.push(`browserconfig.xml: expected tile icon src="${BASE}mstile-150x150.png"`)
+  }
+}
+
 // 2. Verify /haskavel/api/ Haddock portal (unless --skip-api)
 const apiRoot = join(DIST, 'api')
 let apiHtmlCount = 0
@@ -475,9 +533,44 @@ for (const file of allHtmlFiles) {
 
   // Latest HTML pages
   latestHtmlCount += 1
+  const requiredLatestHeadNeedles = [
+    `href="${BASE}favicon.ico"`,
+    `href="${BASE}favicon.svg"`,
+    `href="${BASE}favicon-32x32.png"`,
+    `href="${BASE}favicon-16x16.png"`,
+    `href="${BASE}apple-touch-icon.png"`,
+    `href="${BASE}site.webmanifest"`,
+    `content="${BASE}browserconfig.xml"`,
+    'name="theme-color" content="#fffcfa" media="(prefers-color-scheme: light)"',
+    'name="theme-color" content="#1c181a" media="(prefers-color-scheme: dark)"',
+    'name="msapplication-TileColor" content="#1c181a"',
+    'property="og:image:type" content="image/png"',
+    'property="og:image:width" content="1200"',
+    'property="og:image:height" content="630"',
+    'property="og:image:alt" content="Haskavel"',
+    'name="twitter:card" content="summary_large_image"',
+    'name="twitter:image:alt" content="Haskavel"',
+  ]
+  for (const needle of requiredLatestHeadNeedles) {
+    if (!html.includes(needle)) {
+      errors.push(`${relFile}: missing required brand/SEO head tag (${needle})`)
+    }
+  }
+  if (!/<meta\b[^>]*property="og:image"[^>]*content="https:\/\/[^"]+\/og-image\.png"/i.test(html)) {
+    errors.push(`${relFile}: missing absolute og:image meta tag pointing to og-image.png`)
+  }
+  if (!/<meta\b[^>]*name="twitter:image"[^>]*content="https:\/\/[^"]+\/og-image\.png"/i.test(html)) {
+    errors.push(`${relFile}: missing absolute twitter:image meta tag pointing to og-image.png`)
+  }
+  if (!/"@type":"SoftwareSourceCode"[^<]*"image":"https:\/\/[^"]+\/og-image\.png"/.test(html)) {
+    errors.push(`${relFile}: SoftwareSourceCode JSON-LD missing absolute og-image.png image URL`)
+  }
   if (relFile === '404.html') {
     verify404ClientBundle(DIST, BASE, '404.html', false, errors)
   } else {
+    if (!html.includes(`${BASE}logo.svg`) || !html.includes(`${BASE}logo-dark.svg`)) {
+      errors.push(`${relFile}: missing light/dark vector logo references (${BASE}logo.svg / logo-dark.svg)`)
+    }
     if (
       !html.includes('lh-alpha-banner') ||
       !html.includes('Public Beta v0.1') ||
@@ -750,7 +843,7 @@ console.log(
   [
     `verify-dist passed:`,
     `${totalHtmlScanned} HTML pages scanned (latest=${latestHtmlCount}, snapshots=${snapshotHtmlCount}, api=${apiHtmlCount})`,
-    `${REQUIRED_PAGES.length} required routes verified`,
+    `${REQUIRED_PAGES.length} required routes + ${REQUIRED_BRAND_ASSETS.length} brand assets verified`,
     `${sitemapUrlCount} sitemap URLs under ${BASE}`,
     `${rootRelativeBypassCount} base-path bypasses`,
     `${brokenLinkOrFragmentCount} broken links/fragments`,

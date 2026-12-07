@@ -5,11 +5,13 @@ import { generateLlmsFiles } from '../scripts/generate-llms.mjs'
 const docsVersion = process.env.DOCS_VERSION ?? 'latest'
 const isSnapshot = docsVersion !== 'latest'
 const base = process.env.DOCS_BASE ?? '/haskavel/'
+const normalizedBase = base.endsWith('/') ? base : `${base}/`
 const outDir = process.env.DOCS_OUT_DIR ?? '.vitepress/dist'
 const docsOrigin = process.env.DOCS_ORIGIN ?? 'https://georgebuilds.github.io'
 // Set DOCS_ORIGIN to change the origin used by canonical metadata and sitemap.xml.
-const siteUrl = new URL(base, docsOrigin)
+const siteUrl = new URL(normalizedBase, docsOrigin)
 const canonicalSiteUrl = new URL('/haskavel/', docsOrigin)
+const ogImageUrl = new URL('og-image.png', isSnapshot ? canonicalSiteUrl : siteUrl).href
 
 const quickstart: DefaultTheme.SidebarItem = {
   text: 'Quickstart',
@@ -155,9 +157,35 @@ export default defineConfig({
     }
   },
   head: [
+    ['link', { rel: 'icon', href: `${normalizedBase}favicon.ico`, sizes: '48x48' }],
+    ['link', { rel: 'icon', href: `${normalizedBase}favicon.svg`, type: 'image/svg+xml' }],
+    [
+      'link',
+      { rel: 'icon', href: `${normalizedBase}favicon-32x32.png`, type: 'image/png', sizes: '32x32' },
+    ],
+    [
+      'link',
+      { rel: 'icon', href: `${normalizedBase}favicon-16x16.png`, type: 'image/png', sizes: '16x16' },
+    ],
+    [
+      'link',
+      { rel: 'apple-touch-icon', href: `${normalizedBase}apple-touch-icon.png`, sizes: '180x180' },
+    ],
+    ['link', { rel: 'manifest', href: `${normalizedBase}site.webmanifest` }],
+    ['meta', { name: 'theme-color', content: '#fffcfa', media: '(prefers-color-scheme: light)' }],
+    ['meta', { name: 'theme-color', content: '#1c181a', media: '(prefers-color-scheme: dark)' }],
+    ['meta', { name: 'msapplication-TileColor', content: '#1c181a' }],
+    ['meta', { name: 'msapplication-config', content: `${normalizedBase}browserconfig.xml` }],
     ['meta', { property: 'og:site_name', content: 'Haskavel' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { name: 'twitter:card', content: 'summary' }],
+    ['meta', { property: 'og:image', content: ogImageUrl }],
+    ['meta', { property: 'og:image:type', content: 'image/png' }],
+    ['meta', { property: 'og:image:width', content: '1200' }],
+    ['meta', { property: 'og:image:height', content: '630' }],
+    ['meta', { property: 'og:image:alt', content: 'Haskavel' }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+    ['meta', { name: 'twitter:image', content: ogImageUrl }],
+    ['meta', { name: 'twitter:image:alt', content: 'Haskavel' }],
     [
       'script',
       { type: 'application/ld+json' },
@@ -168,6 +196,7 @@ export default defineConfig({
         description:
           'An MIT-licensed, Laravel-inspired full-stack web framework for Haskell with typed Servant routes, Inertia v3 + Vue 3 and Hamlet/HTMX frontends, single-connection SQL transactions, durable PostgreSQL 16 queues, scheduling, typed cache, shared rate limiting, observability and health probes, opt-in S3 and SMTP drivers, and non-root containerized deployment.',
         url: siteUrl.href,
+        image: ogImageUrl,
         codeRepository: 'https://github.com/georgebuilds/haskavel',
         programmingLanguage: ['Haskell', 'TypeScript', 'SQL'],
         license: 'https://opensource.org/licenses/MIT',
