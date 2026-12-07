@@ -9,6 +9,7 @@ description: "An MIT-licensed, Laravel-inspired full-stack web framework for Has
 
 <script setup lang="ts">
 import { withBase } from 'vitepress'
+import TinkerTerminal from './.vitepress/theme/TinkerTerminal.vue'
 
 const link = (path: string) => withBase(path)
 </script>
@@ -47,8 +48,12 @@ const link = (path: string) => withBase(path)
         <a class="lh-button lh-button-secondary" href="/haskavel/api/index.html" target="_self">API Reference (Haddock)</a>
       </div>
     </div>
+    <TinkerTerminal />
+  </section>
+
+  <section class="lh-request-band" aria-labelledby="request-flow">
     <div class="lh-example">
-      <h2>Follow one request</h2>
+      <h2 id="request-flow">Follow one request</h2>
       <ol class="lh-trace">
         <li><span>Route</span><code>Access 'VerifiedAccess :&gt; Routes.Web / Routes.Api<small>Compile-time checked Servant NamedRoutes with explicit access levels</small></code></li>
         <li><span>Handler</span><code>AppM / WebM<small>Concrete ReaderT monads over explicit capability records</small></code></li>
