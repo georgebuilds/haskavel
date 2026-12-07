@@ -1,0 +1,44 @@
+cabal-version:   3.4
+name:            miso-notes-shared
+version:         0.2.0.0
+synopsis:        Shared zero-C domain contracts and validation for the Haskavel Miso Notes example
+description:     Pure Haskell library shared unchanged between the native server and WebAssembly browser client with zero CPP forks.
+license:         MIT
+license-file:    LICENSE
+author:          George Fernandez
+maintainer:      George Fernandez
+build-type:      Simple
+
+common shared-opts
+  default-language: GHC2021
+  default-extensions:
+    DataKinds
+    DerivingStrategies
+    DerivingVia
+    DuplicateRecordFields
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+    StrictData
+    TypeFamilies
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wpartial-fields
+    -Wredundant-constraints
+
+library
+  import:          shared-opts
+  hs-source-dirs:  src
+  exposed-modules:
+    Domain.Notes
+  build-depends:
+    , aeson              >= 2.2  && < 2.4
+    , base               >= 4.18 && < 4.22
+    , containers         >= 0.6  && < 0.8
+    , haskavel-contract  >= 0.2  && < 0.3
+    , text               >= 2.0  && < 2.2
+    , time               >= 1.12 && < 1.16

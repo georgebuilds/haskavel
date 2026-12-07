@@ -55,6 +55,7 @@ RUN set -eu; \
 WORKDIR /build
 COPY cabal.project cabal.project.freeze cabal.project.drivers cabal.project.drivers.freeze ./
 COPY scripts/audit-plan.py scripts/audit-plan.py
+COPY packages/haskavel-contract/haskavel-contract.cabal packages/haskavel-contract/
 COPY packages/haskavel-core/haskavel-core.cabal packages/haskavel-core/
 COPY packages/haskavel-inertia/haskavel-inertia.cabal packages/haskavel-inertia/
 COPY packages/haskavel-test/haskavel-test.cabal packages/haskavel-test/
@@ -69,6 +70,10 @@ COPY starter/application.cabal starter/
 RUN cat <<EOF > cabal.project.local
 tests: False
 jobs: ${CABAL_JOBS}
+
+package haskavel-contract
+  optimization: 1
+  ghc-options: -Werror +RTS -A64m -n2m -RTS
 
 package haskavel-core
   optimization: 1
@@ -90,6 +95,10 @@ EOF
 RUN cat <<EOF > cabal.project.drivers.local
 tests: False
 jobs: ${CABAL_JOBS}
+
+package haskavel-contract
+  optimization: 1
+  ghc-options: -Werror +RTS -A64m -n2m -RTS
 
 package haskavel-core
   optimization: 1

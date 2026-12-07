@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 FRAMEWORK_PACKAGES: tuple[dict[str, Any], ...] = (
+    {"name": "haskavel-contract", "dir": "packages/haskavel-contract", "plan": "default"},
     {"name": "haskavel-core", "dir": "packages/haskavel-core", "plan": "default"},
     {"name": "haskavel-inertia", "dir": "packages/haskavel-inertia", "plan": "default"},
     {"name": "haskavel-test", "dir": "packages/haskavel-test", "plan": "default"},
@@ -33,6 +34,7 @@ FRAMEWORK_PACKAGES: tuple[dict[str, Any], ...] = (
 )
 
 ALL_CHECK_DIRS: tuple[str, ...] = (
+    "packages/haskavel-contract",
     "packages/haskavel-core",
     "packages/haskavel-inertia",
     "packages/haskavel-test",

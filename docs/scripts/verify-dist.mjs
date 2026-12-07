@@ -14,6 +14,7 @@ const skipApi = args.has('--skip-api')
 const skipSnapshots = args.has('--skip-snapshots')
 
 const MIT_API_PACKAGES = [
+  'haskavel-contract',
   'haskavel-core',
   'haskavel-inertia',
   'haskavel-test',
@@ -54,6 +55,7 @@ const REQUIRED_PAGES = [
   'guide/operator-diagnostics.html',
   'guide/frontend-and-views.html',
   'guide/react-inertia.html',
+  'guide/haskell-frontends.html',
   'guide/cli-and-dev-workflow.html',
   'guide/upgrading.html',
   'guide/public-distribution.html',
@@ -98,6 +100,7 @@ const REQUIRED_PAGES = [
 
 const POST_V01_PAGES = new Set([
   'guide/durable-workflows.html',
+  'guide/haskell-frontends.html',
   'guide/react-inertia.html',
   'guide/redis-valkey-drivers.html',
   'guide/realtime-and-notifications.html',

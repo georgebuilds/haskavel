@@ -19,9 +19,9 @@ done
 
 VERSION="$(awk '/^version:[[:space:]]*/ {print $2; exit}' packages/haskavel-core/haskavel-core.cabal)"
 
-# Ensure the 8 MIT framework libraries are registered in BUILDDIR/packagedb without rebuilding store deps for Haddock.
+# Ensure the 9 MIT framework libraries are registered in BUILDDIR/packagedb without rebuilding store deps for Haddock.
 cabal build --project-file="$PROJECT_FILE" --builddir="$BUILDDIR" \
-  lib:haskavel-core lib:haskavel-inertia lib:haskavel-test lib:haskavel-cli \
+  lib:haskavel-contract lib:haskavel-core lib:haskavel-inertia lib:haskavel-test lib:haskavel-cli \
   lib:haskavel-driver-s3 lib:haskavel-driver-smtp lib:haskavel-driver-redis lib:haskavel-oauth >/dev/null
 
 python3 - "$REPO_ROOT" "$BUILDDIR" "$OUT_DIR" "$VERSION" <<'PY'
@@ -52,6 +52,7 @@ if not local_pkgdb.is_dir():
     raise RuntimeError(f"Expected local package database at {local_pkgdb}")
 
 FRAMEWORK_WAVES = [
+    [("haskavel-contract", "packages/haskavel-contract")],
     [("haskavel-core", "packages/haskavel-core")],
     [
         ("haskavel-inertia", "packages/haskavel-inertia"),
@@ -327,6 +328,21 @@ NAV_BAR = (
 )
 
 HREF_RE = re.compile(r'href="([^"#]+)(#[^"]*)?"')
+
+# Preserve backwards-compatible Haddock URL for Haskavel.Contract (re-exported by haskavel-core
+# from haskavel-contract so v0.1 docs snapshots and existing bookmarks keep resolving cleanly).
+reexport_stub = out_dir / "haskavel-core" / "Haskavel-Contract.html"
+if (out_dir / "haskavel-contract" / "Haskavel-Contract.html").is_file() and not reexport_stub.exists():
+    reexport_stub.write_text(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta http-equiv="refresh" content="0; url=../haskavel-contract/Haskavel-Contract.html">'
+        '<link rel="canonical" href="/haskavel/api/haskavel-contract/Haskavel-Contract.html">'
+        '<title>Haskavel.Contract (re-exported from haskavel-contract)</title></head><body>'
+        '<p><code>Haskavel.Contract</code> is re-exported by <code>haskavel-core</code> from '
+        '<a href="../haskavel-contract/Haskavel-Contract.html">haskavel-contract</a>.</p>'
+        '</body></html>\n',
+        encoding="utf-8",
+    )
 
 rewritten_ext_links = 0
 html_files = sorted(out_dir.rglob("*.html"))

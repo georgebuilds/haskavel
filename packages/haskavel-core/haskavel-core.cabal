@@ -53,7 +53,6 @@ library
     Haskavel.Cache
     Haskavel.Config
     Haskavel.Config.Secret
-    Haskavel.Contract
     Haskavel.Contract.TypeScript
     Haskavel.Core.App
     Haskavel.Core.Dev
@@ -88,11 +87,14 @@ library
     Haskavel.Workflow.Engine
     Haskavel.Workflow.Store
     Haskavel.Workflow.Types
+  reexported-modules:
+    Haskavel.Contract
   build-depends:
     , aeson                 >= 2.2  && < 2.4
     , async                 >= 2.2  && < 2.3
     , base                  >= 4.18 && < 4.22
     , base64-bytestring     >= 1.2  && < 1.3
+    , haskavel-contract     >= 0.2  && < 0.3
     , blaze-html            >= 0.9  && < 0.10
     , blaze-markup          >= 0.8  && < 0.9
     , bytestring            >= 0.11 && < 0.13

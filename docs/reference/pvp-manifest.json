@@ -10,14 +10,272 @@
     "indexState": "2026-12-04T01:29:38Z"
   },
   "packages": {
+    "haskavel-contract": {
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
+      "license": "MIT",
+      "plan": "default",
+      "exposedModuleCount": 2,
+      "trackedWildcardTypes": 14,
+      "surfaceSha256": "7478623ac062e65570f6285ab46d2233bc100dde92c146dfebe35e974a7f69fa",
+      "modules": {
+        "Haskavel.Contract": [
+          "AssertPageMatch",
+          "Deferred (..)",
+          "FieldSpec (..)",
+          "HasContract (..)",
+          "ManualContractMeta (..)",
+          "Merge (..)",
+          "ObjectContract",
+          "Once (..)",
+          "Patch (..)",
+          "RequireHasContract",
+          "SomeManualContract (..)",
+          "TsDecl (..)",
+          "TsType (..)",
+          "ValueContract (..)",
+          "VariantSpec",
+          "VariantTs (..)",
+          "ViaContract (..)",
+          "boolContract",
+          "contractDeclsOf",
+          "contractNameOf",
+          "contractParseValue",
+          "contractToValue",
+          "decodeContract",
+          "deferredField",
+          "emptyVariant",
+          "encodeContract",
+          "encodePrettySortedJson",
+          "escapeJsonForScriptTag",
+          "idContract",
+          "int64DecimalContract",
+          "integerDecimalContract",
+          "isoDateContract",
+          "listContract",
+          "manualOverrideContract",
+          "mapTextContract",
+          "mergeField",
+          "nullableField",
+          "objectContract",
+          "onceField",
+          "optField",
+          "patchField",
+          "reqField",
+          "rfc3339UtcContract",
+          "safeIntContract",
+          "taggedSumContract",
+          "textContract",
+          "variant"
+        ],
+        "Haskavel.Contract.Validation": [
+          "FieldErrors (..)",
+          "Validation (..)",
+          "allFieldErrors",
+          "andThen",
+          "eitherToValidation",
+          "emptyFieldErrors",
+          "failField",
+          "field",
+          "firstFieldErrors",
+          "fromEitherField",
+          "inBounds",
+          "isEmptyFieldErrors",
+          "mapValidationError",
+          "matchesPattern",
+          "maxLength",
+          "mergeFieldErrors",
+          "minLength",
+          "positiveInt64",
+          "requireNonBlank",
+          "singletonFieldError",
+          "validEmail",
+          "validSlug",
+          "validateAll",
+          "validatePatch",
+          "validationToEither"
+        ]
+      },
+      "typeShapes": {
+        "Haskavel.Contract": {
+          "Deferred": [
+            {
+              "constructor": "Deferred",
+              "fields": [
+                "unDeferred"
+              ]
+            }
+          ],
+          "FieldSpec": [
+            {
+              "constructor": "FieldSpec",
+              "fields": [
+                "fieldName",
+                "fieldType",
+                "fieldOptional"
+              ]
+            }
+          ],
+          "ManualContractMeta": [
+            {
+              "constructor": "ManualContractMeta",
+              "fields": [
+                "tsTypeName",
+                "tsDefinition",
+                "encodeManual",
+                "decodeManual",
+                "fixtureRelPath",
+                "goldenSamples"
+              ]
+            }
+          ],
+          "Merge": [
+            {
+              "constructor": "Merge",
+              "fields": [
+                "unMerge"
+              ]
+            }
+          ],
+          "Once": [
+            {
+              "constructor": "Once",
+              "fields": [
+                "unOnce"
+              ]
+            }
+          ],
+          "Patch": [
+            {
+              "constructor": "Keep",
+              "arity": 0
+            },
+            {
+              "constructor": "Clear",
+              "arity": 0
+            },
+            {
+              "constructor": "Set",
+              "arity": 1
+            }
+          ],
+          "SomeManualContract": [
+            {
+              "constructor": "SomeManualContract",
+              "gadt": true
+            }
+          ],
+          "TsDecl": [
+            {
+              "constructor": "TsBrandedId",
+              "arity": 1
+            },
+            {
+              "constructor": "TsInterface",
+              "arity": 2
+            },
+            {
+              "constructor": "TsTaggedUnion",
+              "arity": 3
+            },
+            {
+              "constructor": "TsManualOverride",
+              "arity": 3
+            }
+          ],
+          "TsType": [
+            {
+              "constructor": "TsString",
+              "arity": 0
+            },
+            {
+              "constructor": "TsNumber",
+              "arity": 0
+            },
+            {
+              "constructor": "TsBoolean",
+              "arity": 0
+            },
+            {
+              "constructor": "TsNullable",
+              "arity": 1
+            },
+            {
+              "constructor": "TsArray",
+              "arity": 1
+            },
+            {
+              "constructor": "TsRecord",
+              "arity": 1
+            },
+            {
+              "constructor": "TsNamed",
+              "arity": 1
+            },
+            {
+              "constructor": "TsLiteral",
+              "arity": 1
+            }
+          ],
+          "ValueContract": [
+            {
+              "constructor": "ValueContract",
+              "fields": [
+                "vcEncode",
+                "vcDecode",
+                "vcTsType",
+                "vcDecls"
+              ]
+            }
+          ],
+          "VariantTs": [
+            {
+              "constructor": "VariantTs",
+              "fields": [
+                "variantTag",
+                "variantFields"
+              ]
+            }
+          ],
+          "ViaContract": [
+            {
+              "constructor": "ViaContract",
+              "fields": [
+                "unViaContract"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Contract.Validation": {
+          "FieldErrors": [
+            {
+              "constructor": "FieldErrors",
+              "fields": [
+                "unFieldErrors"
+              ]
+            }
+          ],
+          "Validation": [
+            {
+              "constructor": "VFailure",
+              "arity": 1
+            },
+            {
+              "constructor": "VSuccess",
+              "arity": 1
+            }
+          ]
+        }
+      }
+    },
     "haskavel-core": {
       "version": "0.2.0.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 44,
-      "trackedWildcardTypes": 254,
-      "surfaceSha256": "71c5b42b00913aee34766996a993be699c3cae0186fadd55352265f130b9ffe4",
+      "exposedModuleCount": 43,
+      "trackedWildcardTypes": 236,
+      "surfaceSha256": "27bca68e0c8cedb02aff1caac0793e71e50215d0b5aaab950956745571f60db7",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -217,54 +475,6 @@
           "mkSqliteDatabaseUrl",
           "redactDatabaseUrl",
           "sqliteFilePathFromUrl"
-        ],
-        "Haskavel.Contract": [
-          "AssertPageMatch",
-          "Deferred (..)",
-          "FieldSpec (..)",
-          "HasContract (..)",
-          "ManualContractMeta (..)",
-          "Merge (..)",
-          "ObjectContract",
-          "Once (..)",
-          "Patch (..)",
-          "RequireHasContract",
-          "SomeManualContract (..)",
-          "TsDecl (..)",
-          "TsType (..)",
-          "ValueContract (..)",
-          "VariantSpec",
-          "VariantTs (..)",
-          "ViaContract (..)",
-          "boolContract",
-          "contractDeclsOf",
-          "contractNameOf",
-          "contractParseValue",
-          "contractToValue",
-          "decodeContract",
-          "deferredField",
-          "emptyVariant",
-          "encodeContract",
-          "encodePrettySortedJson",
-          "idContract",
-          "int64DecimalContract",
-          "integerDecimalContract",
-          "isoDateContract",
-          "listContract",
-          "manualOverrideContract",
-          "mapTextContract",
-          "mergeField",
-          "nullableField",
-          "objectContract",
-          "onceField",
-          "optField",
-          "patchField",
-          "reqField",
-          "rfc3339UtcContract",
-          "safeIntContract",
-          "taggedSumContract",
-          "textContract",
-          "variant"
         ],
         "Haskavel.Contract.TypeScript": [
           "ContractEmitError (..)",
@@ -1792,155 +2002,6 @@
             }
           ]
         },
-        "Haskavel.Contract": {
-          "Deferred": [
-            {
-              "constructor": "Deferred",
-              "fields": [
-                "unDeferred"
-              ]
-            }
-          ],
-          "FieldSpec": [
-            {
-              "constructor": "FieldSpec",
-              "fields": [
-                "fieldName",
-                "fieldType",
-                "fieldOptional"
-              ]
-            }
-          ],
-          "ManualContractMeta": [
-            {
-              "constructor": "ManualContractMeta",
-              "fields": [
-                "tsTypeName",
-                "tsDefinition",
-                "encodeManual",
-                "decodeManual",
-                "fixtureRelPath",
-                "goldenSamples"
-              ]
-            }
-          ],
-          "Merge": [
-            {
-              "constructor": "Merge",
-              "fields": [
-                "unMerge"
-              ]
-            }
-          ],
-          "Once": [
-            {
-              "constructor": "Once",
-              "fields": [
-                "unOnce"
-              ]
-            }
-          ],
-          "Patch": [
-            {
-              "constructor": "Keep",
-              "arity": 0
-            },
-            {
-              "constructor": "Clear",
-              "arity": 0
-            },
-            {
-              "constructor": "Set",
-              "arity": 1
-            }
-          ],
-          "SomeManualContract": [
-            {
-              "constructor": "SomeManualContract",
-              "gadt": true
-            }
-          ],
-          "TsDecl": [
-            {
-              "constructor": "TsBrandedId",
-              "arity": 1
-            },
-            {
-              "constructor": "TsInterface",
-              "arity": 2
-            },
-            {
-              "constructor": "TsTaggedUnion",
-              "arity": 3
-            },
-            {
-              "constructor": "TsManualOverride",
-              "arity": 3
-            }
-          ],
-          "TsType": [
-            {
-              "constructor": "TsString",
-              "arity": 0
-            },
-            {
-              "constructor": "TsNumber",
-              "arity": 0
-            },
-            {
-              "constructor": "TsBoolean",
-              "arity": 0
-            },
-            {
-              "constructor": "TsNullable",
-              "arity": 1
-            },
-            {
-              "constructor": "TsArray",
-              "arity": 1
-            },
-            {
-              "constructor": "TsRecord",
-              "arity": 1
-            },
-            {
-              "constructor": "TsNamed",
-              "arity": 1
-            },
-            {
-              "constructor": "TsLiteral",
-              "arity": 1
-            }
-          ],
-          "ValueContract": [
-            {
-              "constructor": "ValueContract",
-              "fields": [
-                "vcEncode",
-                "vcDecode",
-                "vcTsType",
-                "vcDecls"
-              ]
-            }
-          ],
-          "VariantTs": [
-            {
-              "constructor": "VariantTs",
-              "fields": [
-                "variantTag",
-                "variantFields"
-              ]
-            }
-          ],
-          "ViaContract": [
-            {
-              "constructor": "ViaContract",
-              "fields": [
-                "unViaContract"
-              ]
-            }
-          ]
-        },
         "Haskavel.Contract.TypeScript": {
           "ContractEmitError": [
             {
@@ -1993,12 +2054,6 @@
             {
               "constructor": "UnregisteredManualDecl",
               "arity": 2
-            }
-          ],
-          "SomeManualContract": [
-            {
-              "constructor": "SomeManualContract",
-              "gadt": true
             }
           ]
         },
@@ -3464,38 +3519,6 @@
               ]
             }
           ],
-          "FieldErrors": [
-            {
-              "constructor": "FieldErrors",
-              "fields": [
-                "unFieldErrors"
-              ]
-            }
-          ],
-          "Patch": [
-            {
-              "constructor": "Keep",
-              "arity": 0
-            },
-            {
-              "constructor": "Clear",
-              "arity": 0
-            },
-            {
-              "constructor": "Set",
-              "arity": 1
-            }
-          ],
-          "Validation": [
-            {
-              "constructor": "VFailure",
-              "arity": 1
-            },
-            {
-              "constructor": "VSuccess",
-              "arity": 1
-            }
-          ],
           "WebM": [
             {
               "constructor": "WebM",
@@ -3994,24 +4017,6 @@
                 "ruleFieldName",
                 "ruleMessage"
               ]
-            }
-          ],
-          "FieldErrors": [
-            {
-              "constructor": "FieldErrors",
-              "fields": [
-                "unFieldErrors"
-              ]
-            }
-          ],
-          "Validation": [
-            {
-              "constructor": "VFailure",
-              "arity": 1
-            },
-            {
-              "constructor": "VSuccess",
-              "arity": 1
             }
           ]
         },

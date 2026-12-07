@@ -181,6 +181,8 @@ runs:
           fi
           cat <<'EOF'
 
+        package haskavel-contract
+          ghc-options: -Werror +RTS -A64m -n2m -RTS
         package haskavel-core
           ghc-options: -Werror +RTS -A64m -n2m -RTS
         package haskavel-inertia

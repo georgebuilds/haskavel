@@ -2,6 +2,8 @@
 
 ## 0.2.0.0 -- 2026-12-06
 
+* Reused `escapeJsonForScriptTag` from `haskavel-contract` while preserving its re-export from `Haskavel.Inertia.Protocol`.
+
 * Aligned with the `0.2.0.0` lockstep release train; verified zero server protocol changes required to serve the new React 19 + `@inertiajs/react` starter.
 * Added Inertia v3 lazy page support (`InertiaGetLazy`, `PageWith`, `withDeferredProp`, `withOnceProp`, `withMergeProp`, `withPrependProp`, `withDeepMergeProp`, `withMatchPropsOn`, `withLiveProp`, `withEncryptHistory`, `withClearHistory`), `PageMetadata` / `buildPageEnvelopeWith`, `X-Inertia-Reset` and `X-Inertia-Except-Once-Props` handling, `liveProps` metadata helpers, and conformance fixtures `IC-17` through `IC-21`.
 * Added transport-free opt-in SSR module `Haskavel.Inertia.Ssr` (`SsrPage`, `SsrError`, `SsrRenderer`, 2 MiB `parseSsrPageBytes`, `isLoopbackSsrEndpoint`, `injectSsrIntoHtml`, `SsrCircuitBreaker`) and `ssrRender` on `InertiaRuntime` with zero new dependencies.

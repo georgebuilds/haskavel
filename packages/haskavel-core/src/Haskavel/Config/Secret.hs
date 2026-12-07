@@ -1,3 +1,4 @@
+{-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
 
 module Haskavel.Config.Secret (
@@ -29,6 +30,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.TypeLits (ErrorMessage (..), TypeError)
+import Haskavel.Contract (HasContract (..))
 
 newtype Secret a = Secret {unSecret :: a}
 
@@ -43,6 +45,17 @@ instance
   ToJSON (Secret a)
   where
   toJSON = error "unreachable: ToJSON (Secret a) is rejected at compile time"
+
+instance
+  {-# OVERLAPPING #-}
+  TypeError
+    ( 'Text
+        "Secret values cannot be used in a Haskavel contract (`HasContract (Secret a)` is forbidden)."
+        ':$$: 'Text "Remove `Secret` fields from DTOs, API responses, and Inertia page props."
+    ) =>
+  HasContract (Secret a)
+  where
+  contract = error "unreachable: HasContract (Secret a) is rejected at compile time"
 
 mkSecret :: a -> Secret a
 mkSecret = Secret
@@ -87,6 +100,17 @@ instance
   ToJSON DatabaseUrl
   where
   toJSON = error "unreachable: ToJSON DatabaseUrl is rejected at compile time"
+
+instance
+  {-# OVERLAPPING #-}
+  TypeError
+    ( 'Text
+        "DatabaseUrl values cannot be used in a Haskavel contract (`HasContract DatabaseUrl` is forbidden)."
+        ':$$: 'Text "Do not expose database connection strings in DTOs or Inertia props."
+    ) =>
+  HasContract DatabaseUrl
+  where
+  contract = error "unreachable: HasContract DatabaseUrl is rejected at compile time"
 
 mkDatabaseUrl :: ByteString -> DatabaseUrl
 mkDatabaseUrl = DatabaseUrl . mkSecret

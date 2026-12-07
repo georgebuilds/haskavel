@@ -121,9 +121,11 @@ reservedPackageNames =
     [ "base"
     , "main"
     , "haskavel"
+    , "haskavel-contract"
     , "haskavel-core"
     , "haskavel-cli"
     , "haskavel-inertia"
+    , "haskavel-miso"
     , "haskavel-test"
     , "haskavel-driver-s3"
     , "haskavel-driver-smtp"
@@ -233,7 +235,8 @@ parseNewOptions = go Nothing Nothing DbSqlite FrontendVue Nothing False False Fa
 
 requiredFrameworkSubdirs :: [FilePath]
 requiredFrameworkSubdirs =
-  [ "packages/haskavel-core"
+  [ "packages/haskavel-contract"
+  , "packages/haskavel-core"
   , "packages/haskavel-inertia"
   , "packages/haskavel-test"
   , "packages/haskavel-cli"
@@ -452,6 +455,7 @@ renderCabalProjectWithFramework pkgName absFwRoot =
   T.unlines
     [ "packages:"
     , "  ."
+    , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-contract")
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-core")
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-inertia")
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-test")
@@ -463,6 +467,9 @@ renderCabalProjectWithFramework pkgName absFwRoot =
     , "tests: True"
     , "benchmarks: False"
     , "optimization: 1"
+    , ""
+    , "package haskavel-contract"
+    , "  optimization: False"
     , ""
     , "package haskavel-core"
     , "  optimization: False"
@@ -498,6 +505,7 @@ renderCabalProjectStandalone pkgName =
     , "  location: https://github.com/georgebuilds/haskavel.git"
     , "  tag: v0.2.0.0"
     , "  subdir:"
+    , "    packages/haskavel-contract"
     , "    packages/haskavel-core"
     , "    packages/haskavel-inertia"
     , "    packages/haskavel-test"

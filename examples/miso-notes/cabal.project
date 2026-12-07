@@ -1,0 +1,22 @@
+import: ../../cabal.project.freeze
+
+packages:
+  ../../packages/haskavel-contract
+  shared
+  server
+
+with-compiler: ghc-9.10.3
+index-state: 2026-12-04T01:29:38Z
+
+tests: False
+benchmarks: False
+optimization: 1
+
+package haskavel-contract
+  optimization: False
+
+package miso-notes-shared
+  optimization: False
+
+package miso-notes-server
+  optimization: False
