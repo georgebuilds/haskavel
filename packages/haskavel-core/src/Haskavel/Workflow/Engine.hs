@@ -894,8 +894,16 @@ registerWorkflowResumeJob cfg registry =
                   , now < wakeAt ->
                       liftIO
                         ( throwIO
-                            ( WorkflowStorageError
+                            ( JobTransientError
                                 "Delayed workflow.resume popped before worker clock reached wake_at; retrying."
+                            )
+                        )
+                  | ex.wfExecStatus `elem` [WfPending, WfWaitingTimer, WfCompensating]
+                  , Nothing <- ex.wfExecLeaseExpiresAt ->
+                      liftIO
+                        ( throwIO
+                            ( JobTransientError
+                                "Workflow execution temporarily locked by concurrent update during workflow.resume; retrying."
                             )
                         )
                 _ -> pure ()

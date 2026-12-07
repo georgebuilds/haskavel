@@ -1434,7 +1434,8 @@ starterDevHooks =
             (ioError . userError . T.unpack . renderConfigErrors)
             pure
             (decodeStarterConfig starterExtensions src)
-        scope <- newResourceScope
+        mScope <- CoreDev.currentDevResourceScope
+        scope <- maybe newResourceScope pure mScope
         buildStarterAppEnvWithSource scope src starterCfg.storage resources
     , devBuildWaiApp = \env -> do
         res <- loadStarterConfig starterExtensions

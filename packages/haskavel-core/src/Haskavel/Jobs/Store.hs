@@ -4,10 +4,14 @@ module Haskavel.Jobs.Store (
   enqueueRawJobTx,
   claimNextJobPg,
   renewJobLeasePg,
+  renewJobLeaseAttemptPg,
   reclaimExpiredLeasesPg,
   completeJobPg,
+  completeJobAttemptPg,
   scheduleJobRetryPg,
+  scheduleJobRetryAttemptPg,
   markJobFailedPg,
+  markJobFailedAttemptPg,
   listFailedJobsPg,
   retryFailedJobPg,
   retryAllFailedJobsPg,
@@ -202,6 +206,31 @@ validatePayloadVersionConsistency expectedVer (Object km) =
           Left (JobInvalidOption "Payload payloadVersion field must be an integer")
 validatePayloadVersionConsistency _ _ = Right ()
 
+reconcilePayloadIdempotencyKey :: Maybe Text -> Value -> Either JobError (Maybe Text)
+reconcilePayloadIdempotencyKey mOptKey (Object km) =
+  case KM.lookup "idempotencyKey" km of
+    Nothing -> Right mOptKey
+    Just Null -> Right mOptKey
+    Just (String rawEmbedded) -> do
+      mEmbedded <- validateOptionalToken "payload.idempotencyKey" (Just rawEmbedded)
+      case (mOptKey, mEmbedded) of
+        (Nothing, Just emb) -> Right (Just emb)
+        (Just opt, Just emb)
+          | opt == emb -> Right (Just opt)
+          | otherwise ->
+              Left
+                ( JobInvalidOption
+                    ( "Payload idempotencyKey ("
+                        <> emb
+                        <> ") does not match enqIdempotencyKey ("
+                        <> opt
+                        <> ")"
+                    )
+                )
+        _ -> Right mOptKey
+    Just _ -> Left (JobInvalidOption "Payload idempotencyKey field must be a string")
+reconcilePayloadIdempotencyKey mOptKey _ = Right mOptKey
+
 data ValidatedEnqueue = ValidatedEnqueue
   { veQueue :: !Text
   , veJobType :: !Text
@@ -246,7 +275,8 @@ validateEnqueue defaultQueue rawJobType payloadVer payloadVal opts defMaxAttempt
     then Left (JobInvalidOption ("timeoutSeconds must be >= 1, got " <> T.pack (show effectiveTimeout)))
     else pure ()
   validatePayloadVersionConsistency payloadVer payloadVal
-  idemKey <- validateOptionalToken "idempotencyKey" opts.enqIdempotencyKey
+  optIdemKey <- validateOptionalToken "idempotencyKey" opts.enqIdempotencyKey
+  idemKey <- reconcilePayloadIdempotencyKey optIdemKey payloadVal
   corrId <- validateOptionalToken "correlationId" opts.enqCorrelationId
   (mRunAt, delaySecs) <-
     case (opts.enqDelay, opts.enqRunAt) of
@@ -498,6 +528,25 @@ renewJobLeasePg pool jobId workerId leaseSeconds =
         (leaseSecsDouble, rowId, workerId)
     pure (affected == 1)
 
+renewJobLeaseAttemptPg :: Pool SqlBackend -> JobId -> Text -> Int -> NominalDiffTime -> IO Bool
+renewJobLeaseAttemptPg pool jobId workerId attempt leaseSeconds =
+  withPgConn pool $ \conn -> do
+    rowId <- requireJobRowId jobId
+    let leaseSecsDouble :: Double
+        leaseSecsDouble = max 1.0 (realToFrac leaseSeconds)
+    affected <-
+      PG.execute
+        conn
+        "UPDATE job_queue \
+        \SET lease_expires_at = now() + make_interval(secs => ?), \
+        \    updated_at = now() \
+        \WHERE id = ? \
+        \  AND status = 'locked' \
+        \  AND locked_by = ? \
+        \  AND attempts = ?"
+        (leaseSecsDouble, rowId, workerId, attempt)
+    pure (affected == 1)
+
 reclaimExpiredLeasesPg :: Pool SqlBackend -> [Text] -> IO ReclaimSummary
 reclaimExpiredLeasesPg pool queues =
   withPgConn pool $ \conn ->
@@ -567,6 +616,28 @@ completeJobPg pool jobId workerId =
         (rowId, workerId)
     pure (affected == 1)
 
+completeJobAttemptPg :: Pool SqlBackend -> JobId -> Text -> Int -> IO Bool
+completeJobAttemptPg pool jobId workerId attempt =
+  withPgConn pool $ \conn -> do
+    rowId <- requireJobRowId jobId
+    affected <-
+      PG.execute
+        conn
+        "UPDATE job_queue \
+        \SET status = 'completed', \
+        \    completed_at = now(), \
+        \    locked_at = NULL, \
+        \    locked_by = NULL, \
+        \    lease_expires_at = NULL, \
+        \    last_error = NULL, \
+        \    updated_at = now() \
+        \WHERE id = ? \
+        \  AND status = 'locked' \
+        \  AND locked_by = ? \
+        \  AND attempts = ?"
+        (rowId, workerId, attempt)
+    pure (affected == 1)
+
 scheduleJobRetryPg ::
   Pool SqlBackend -> JobId -> Text -> NominalDiffTime -> JobFailureRecord -> IO Bool
 scheduleJobRetryPg pool jobId workerId delaySeconds failureRec =
@@ -592,6 +663,32 @@ scheduleJobRetryPg pool jobId workerId delaySeconds failureRec =
         (delayDouble, errBytes, rowId, workerId)
     pure (affected == 1)
 
+scheduleJobRetryAttemptPg ::
+  Pool SqlBackend -> JobId -> Text -> Int -> NominalDiffTime -> JobFailureRecord -> IO Bool
+scheduleJobRetryAttemptPg pool jobId workerId attempt delaySeconds failureRec =
+  withPgConn pool $ \conn -> do
+    rowId <- requireJobRowId jobId
+    let delayDouble :: Double
+        delayDouble = max 0.0 (realToFrac delaySeconds)
+        errBytes = LBS.toStrict (Aeson.encode failureRec)
+    affected <-
+      PG.execute
+        conn
+        "UPDATE job_queue \
+        \SET status = 'retry', \
+        \    run_at = now() + make_interval(secs => ?), \
+        \    locked_at = NULL, \
+        \    locked_by = NULL, \
+        \    lease_expires_at = NULL, \
+        \    last_error = ?::jsonb, \
+        \    updated_at = now() \
+        \WHERE id = ? \
+        \  AND status = 'locked' \
+        \  AND locked_by = ? \
+        \  AND attempts = ?"
+        (delayDouble, errBytes, rowId, workerId, attempt)
+    pure (affected == 1)
+
 markJobFailedPg :: Pool SqlBackend -> JobId -> Text -> JobFailureRecord -> IO Bool
 markJobFailedPg pool jobId workerId failureRec =
   withPgConn pool $ \conn -> do
@@ -612,6 +709,29 @@ markJobFailedPg pool jobId workerId failureRec =
         \  AND status = 'locked' \
         \  AND locked_by = ?"
         (errBytes, rowId, workerId)
+    pure (affected == 1)
+
+markJobFailedAttemptPg :: Pool SqlBackend -> JobId -> Text -> Int -> JobFailureRecord -> IO Bool
+markJobFailedAttemptPg pool jobId workerId attempt failureRec =
+  withPgConn pool $ \conn -> do
+    rowId <- requireJobRowId jobId
+    let errBytes = LBS.toStrict (Aeson.encode failureRec)
+    affected <-
+      PG.execute
+        conn
+        "UPDATE job_queue \
+        \SET status = 'failed', \
+        \    failed_at = now(), \
+        \    locked_at = NULL, \
+        \    locked_by = NULL, \
+        \    lease_expires_at = NULL, \
+        \    last_error = ?::jsonb, \
+        \    updated_at = now() \
+        \WHERE id = ? \
+        \  AND status = 'locked' \
+        \  AND locked_by = ? \
+        \  AND attempts = ?"
+        (errBytes, rowId, workerId, attempt)
     pure (affected == 1)
 
 listFailedJobsPg :: Pool SqlBackend -> Maybe Text -> Int -> IO [JobEnvelope]

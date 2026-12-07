@@ -41,6 +41,7 @@ import Haskavel.Jobs (
   defaultEnqueueOptions,
   emptyJobRegistry,
   enqueueJobTx,
+  enqueueRawJobTx,
   isRetryableJobError,
   jobStatusFromText,
   jobStatusToText,
@@ -321,6 +322,34 @@ spec = describe "Haskavel.Jobs (JQ-01..JQ-05, JQ-14 SQLite)" $ do
         j2 <- either (fail . show) pure r2
         j2 `shouldBe` j1
         countRows pool "job_queue" >>= (`shouldBe` 1)
+
+    it "adopts payload idempotencyKey when enqIdempotencyKey is Nothing and rejects mismatches" $
+      withSqliteJobQueuePool $ \pool -> do
+        let payloadWithKey =
+              object
+                [ "entityId" .= (7 :: Int64)
+                , "idempotencyKey" .= ("payload-idem-7" :: Text)
+                ]
+        r1 <-
+          runTxPool
+            pool
+            (enqueueRawJobTx "default" "test.sample_job" 1 payloadWithKey defaultEnqueueOptions 5 60)
+        r2 <-
+          runTxPool
+            pool
+            (enqueueRawJobTx "default" "test.sample_job" 1 payloadWithKey defaultEnqueueOptions 5 60)
+        j1 <- either (fail . show) pure r1
+        j2 <- either (fail . show) pure r2
+        j2 `shouldBe` j1
+        countRows pool "job_queue" >>= (`shouldBe` 1)
+
+        let mismatchedOpts = defaultEnqueueOptions {enqIdempotencyKey = Just "different-key"}
+        rMismatch <-
+          runTxPool pool (enqueueRawJobTx "default" "test.sample_job" 1 payloadWithKey mismatchedOpts 5 60)
+        case rMismatch of
+          Left (JobInvalidOption msg) -> msg `shouldSatisfy` T.isInfixOf "idempotencyKey"
+          other ->
+            expectationFailure ("Expected JobInvalidOption for mismatched idempotencyKey, got: " <> show other)
 
   describe "JQ-14 (SQLite): worker store operations fail closed with dialect guard error" $ do
     it "rejects every PG-only worker operation against a SQLite pool" $

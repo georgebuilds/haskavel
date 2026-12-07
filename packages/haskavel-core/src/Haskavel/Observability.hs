@@ -19,6 +19,7 @@ module Haskavel.Observability (
   runWithSpan,
   noopTracer,
   structuredLogTracer,
+  structuredLogTracerWithAudit,
 
   -- * Vendor-neutral metrics hooks
   MetricName,
@@ -77,6 +78,7 @@ import Data.Ord (Down (..), comparing)
 import Data.Pool (Pool, withResource)
 import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -310,7 +312,22 @@ when @enabled == True@; falls back to silent 'SpanContext' propagation when @Fal
 Records 'SpanError' on synchronous exceptions and rethrows; never swallows 'SomeAsyncException'.
 -}
 structuredLogTracer :: Clock -> Logger -> Bool -> Tracer
-structuredLogTracer clock logger enabled
+structuredLogTracer clock logger enabled =
+  structuredLogTracerWithAudit
+    clock
+    logger
+    enabled
+    SecretAuditConfig
+      { forbiddenKeySubstrings = Set.empty
+      , allowedExactKeys = Set.empty
+      , canarySecretValues = []
+      }
+
+{- | Built-in tracer emitting @"obs.span.completed"@ JSON log lines via 'logWithCorrelation'
+while scrubbing secret canaries from recorded error messages using 'scrubSecretsText'.
+-}
+structuredLogTracerWithAudit :: Clock -> Logger -> Bool -> SecretAuditConfig -> Tracer
+structuredLogTracerWithAudit clock logger enabled auditCfg
   | not enabled = noopTracer
   | otherwise =
       let startImpl kind name mParent attrs = do
@@ -327,7 +344,8 @@ structuredLogTracer clock logger enabled
                           (lvl, statusTxt, errFields) =
                             case status of
                               SpanOk -> (LogInfo, "ok" :: Text, [])
-                              SpanError errMsg -> (LogWarn, "error", [("error", toJSON errMsg)])
+                              SpanError errMsg ->
+                                (LogWarn, "error", [("error", toJSON (scrubSecretsText auditCfg errMsg))])
                           parentFields =
                             case ctx.parentSpanId of
                               Nothing -> []

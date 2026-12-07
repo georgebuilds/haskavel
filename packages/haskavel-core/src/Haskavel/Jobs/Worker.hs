@@ -18,12 +18,22 @@ module Haskavel.Jobs.Worker (
 ) where
 
 import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (async, cancel, mapConcurrently_, race, wait)
-import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO)
+import Control.Concurrent.Async (async, cancel, mapConcurrently_, race, wait, waitCatchSTM)
+import Control.Concurrent.STM (
+  STM,
+  TVar,
+  atomically,
+  modifyTVar',
+  newTVarIO,
+  orElse,
+  readTVarIO,
+  retry,
+ )
 import Control.Exception (
   SomeAsyncException,
   SomeException,
   fromException,
+  onException,
   throwIO,
   try,
  )
@@ -40,7 +50,7 @@ import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (toLower)
 import Data.Foldable (traverse_)
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Pool (Pool)
@@ -65,12 +75,12 @@ import Haskavel.Jobs.Store (
   ClaimedJob (..),
   ReclaimSummary (..),
   claimNextJobPg,
-  completeJobPg,
+  completeJobAttemptPg,
   enqueueRawJobTx,
-  markJobFailedPg,
+  markJobFailedAttemptPg,
   reclaimExpiredLeasesPg,
-  renewJobLeasePg,
-  scheduleJobRetryPg,
+  renewJobLeaseAttemptPg,
+  scheduleJobRetryAttemptPg,
  )
 import Haskavel.Jobs.Types (
   BackoffPolicy (..),
@@ -393,13 +403,15 @@ runWorkerLoop env reg opts = do
         unless shutting $ do
           stepRes <-
             try @SomeException $ do
-              whenSlot0 slotIdx $ do
-                nowNsec <- env.clock.monotonicNsec
-                lastNsec <- readIORef lastReclaimNsecRef
-                when (nowNsec >= lastNsec && nowNsec - lastNsec >= reclaimIntervalNsec) $ do
-                  writeIORef lastReclaimNsecRef nowNsec
-                  reclaimed <- reclaimExpiredLeasesPg pool opts.woQueues
-                  addReclaimedCount statsVar reclaimed.rsQuarantinedExpiredCount
+              nowNsec <- env.clock.monotonicNsec
+              shouldReclaim <-
+                atomicModifyIORef' lastReclaimNsecRef $ \lastNsec ->
+                  if nowNsec >= lastNsec && nowNsec - lastNsec >= reclaimIntervalNsec
+                    then (nowNsec, True)
+                    else (lastNsec, False)
+              when shouldReclaim $ do
+                reclaimed <- reclaimExpiredLeasesPg pool opts.woQueues
+                addReclaimedCount statsVar reclaimed.rsQuarantinedExpiredCount
               mClaimed <- claimNextJobPg pool opts.woQueues opts.woWorkerId opts.woLeaseSeconds
               case mClaimed of
                 Just claimed -> do
@@ -430,30 +442,50 @@ runWorkerLoop env reg opts = do
               stopped <- waitForShutdownOrDelay env.shutdown pollMicros
               unless stopped (slotLoop slotIdx)
   slotAsyncs <- traverse (async . slotLoop) [0 .. opts.woConcurrency - 1]
-  waitForShutdown env.shutdown
-  drainOutcome <- raceWithDeadline opts.woDrainTimeout (traverse_ wait slotAsyncs)
-  drainedCleanly <-
-    case drainOutcome of
-      Just () -> pure True
-      Nothing -> do
-        traverse_ cancel slotAsyncs
-        logWithClock
-          env.clock
-          env.logger
-          LogWarn
-          Nothing
-          "worker.drain_timeout"
-          ( Map.fromList
-              [ ("drainTimeoutSeconds", toJSON (realToFrac opts.woDrainTimeout :: Double))
-              , ("workerId", toJSON opts.woWorkerId)
-              ]
+  let waitAnySlotFailure :: STM SomeException
+      waitAnySlotFailure =
+        foldr
+          ( \a acc ->
+              ( do
+                  res <- waitCatchSTM a
+                  case res of
+                    Left ex -> pure ex
+                    Right () -> retry
+              )
+                `orElse` acc
           )
-        pure False
-  finalStats <- readTVarIO statsVar
-  pure (toSummary opts drainedCleanly finalStats)
-  where
-    whenSlot0 0 act = act
-    whenSlot0 _ _ = pure ()
+          retry
+          slotAsyncs
+  waitRes <-
+    race (waitForShutdown env.shutdown) (atomically waitAnySlotFailure)
+      `onException` traverse_ cancel slotAsyncs
+  case waitRes of
+    Right fatalEx -> do
+      traverse_ cancel slotAsyncs
+      throwIO fatalEx
+    Left () -> do
+      drainOutcome <-
+        raceWithDeadline opts.woDrainTimeout (traverse_ wait slotAsyncs)
+          `onException` traverse_ cancel slotAsyncs
+      drainedCleanly <-
+        case drainOutcome of
+          Just () -> pure True
+          Nothing -> do
+            traverse_ cancel slotAsyncs
+            logWithClock
+              env.clock
+              env.logger
+              LogWarn
+              Nothing
+              "worker.drain_timeout"
+              ( Map.fromList
+                  [ ("drainTimeoutSeconds", toJSON (realToFrac opts.woDrainTimeout :: Double))
+                  , ("workerId", toJSON opts.woWorkerId)
+                  ]
+              )
+            pure False
+      finalStats <- readTVarIO statsVar
+      pure (toSummary opts drainedCleanly finalStats)
 
 extractPayloadTraceparent :: Value -> Maybe SpanContext
 extractPayloadTraceparent (Object obj) =
@@ -505,7 +537,7 @@ executeClaimedJob env pool (JobRegistry reg) opts claimed = do
                   delayNominalDiffTime opts.woHeartbeatSeconds
                   renewRes <-
                     try @SomeException
-                      (renewJobLeasePg pool claimed.cjId opts.woWorkerId opts.woLeaseSeconds)
+                      (renewJobLeaseAttemptPg pool claimed.cjId opts.woWorkerId claimed.cjAttempts opts.woLeaseSeconds)
                   case renewRes of
                     Left ex
                       | isAsyncException ex -> throwIO ex
@@ -539,7 +571,7 @@ executeClaimedJob env pool (JobRegistry reg) opts claimed = do
             case raceRes of
               Left () -> pure OutcomeLeaseLost
               Right (Right ()) -> do
-                completed <- completeJobPg pool claimed.cjId opts.woWorkerId
+                completed <- completeJobAttemptPg pool claimed.cjId opts.woWorkerId claimed.cjAttempts
                 if completed
                   then do
                     logJobEvent env (Just spanCtx) LogInfo claimed opts "job.completed" Map.empty
@@ -574,7 +606,8 @@ handleJobFailure env mSpanCtx pool opts claimed err = do
     then do
       u <- randomUnitDouble
       let delaySecs = computeBackoffDelay opts.woBackoffPolicy claimed.cjAttempts u
-      updated <- scheduleJobRetryPg pool claimed.cjId opts.woWorkerId delaySecs failureRec
+      updated <-
+        scheduleJobRetryAttemptPg pool claimed.cjId opts.woWorkerId claimed.cjAttempts delaySecs failureRec
       if updated
         then do
           logJobEvent
@@ -595,7 +628,7 @@ handleJobFailure env mSpanCtx pool opts claimed err = do
           logJobEvent env mSpanCtx LogWarn claimed opts "job.lease_lost" Map.empty
           pure OutcomeLeaseLost
     else do
-      updated <- markJobFailedPg pool claimed.cjId opts.woWorkerId failureRec
+      updated <- markJobFailedAttemptPg pool claimed.cjId opts.woWorkerId claimed.cjAttempts failureRec
       if updated
         then do
           logJobEvent

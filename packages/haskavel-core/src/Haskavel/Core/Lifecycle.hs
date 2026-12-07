@@ -62,7 +62,7 @@ import Control.Exception (
   throwIO,
   uninterruptibleMask_,
  )
-import Control.Monad (void)
+import Control.Monad (unless, void)
 import Data.Aeson (encode, object, toJSON, (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -70,12 +70,14 @@ import Data.ByteString.Char8 qualified as BS8
 import Data.Foldable (traverse_)
 import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Int (Int64)
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime)
+import Data.Word (Word64)
 import GHC.IO.Exception (IOErrorType (InvalidArgument), IOException (IOError))
 import Haskavel.Config (ServerConfig (..))
 import Haskavel.Services (LogLevel (..), Logger, logInfo, logWithLevel)
@@ -387,7 +389,7 @@ data DrainResult
 data ShutdownHandle = ShutdownHandle
   { shutdownRequestedVar :: !(TVar Bool)
   , inFlightVar :: !(TVar Int)
-  , scopedTasksVar :: !(TVar [Async ()])
+  , scopedTasksVar :: !(TVar (Word64, Map Word64 (Async ())))
   , closeSocketVar :: !(TVar (Maybe (IO ())))
   }
 
@@ -396,7 +398,7 @@ newShutdownHandle =
   ShutdownHandle
     <$> newTVarIO False
     <*> newTVarIO 0
-    <*> newTVarIO []
+    <*> newTVarIO (0, Map.empty)
     <*> newTVarIO Nothing
 
 {- | Marks ShutdownHandle as draining without closing the Warp listening socket yet.
@@ -442,13 +444,26 @@ currentInFlightCount handle = readTVarIO handle.inFlightVar
 spawnScopedTask :: ShutdownHandle -> IO () -> IO (Async ())
 spawnScopedTask handle action =
   mask $ \restore -> do
-    worker <- async (restore action)
+    doneVar <- newTVarIO False
+    taskId <- atomically $ stateTVar handle.scopedTasksVar $ \(nextId, m) ->
+      let !tid = nextId + 1
+       in (tid, (tid, m))
+    worker <-
+      async $
+        restore action
+          `finally` atomically
+            ( do
+                writeTVar doneVar True
+                modifyTVar' handle.scopedTasksVar (\(n, m) -> (n, Map.delete taskId m))
+            )
     alreadyShuttingDown <- atomically $ do
       shutting <- readTVar handle.shutdownRequestedVar
       if shutting
         then pure True
         else do
-          modifyTVar' handle.scopedTasksVar (worker :)
+          finished <- readTVar doneVar
+          unless finished $
+            modifyTVar' handle.scopedTasksVar (\(n, m) -> (n, Map.insert taskId worker m))
           pure False
     if alreadyShuttingDown
       then do
@@ -458,7 +473,7 @@ spawnScopedTask handle action =
 
 cancelScopedTasks :: ShutdownHandle -> IO ()
 cancelScopedTasks handle = do
-  tasks <- atomically $ stateTVar handle.scopedTasksVar (\xs -> (xs, []))
+  tasks <- atomically $ stateTVar handle.scopedTasksVar (\(n, m) -> (Map.elems m, (n, Map.empty)))
   traverse_ cancel tasks
 
 drainInFlight :: NominalDiffTime -> ShutdownHandle -> IO DrainResult

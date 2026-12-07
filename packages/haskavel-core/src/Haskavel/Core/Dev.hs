@@ -5,12 +5,14 @@ module Haskavel.Core.Dev (
   devTriggerGc,
   devShutdown,
   withDevApp,
+  withDevResourceScope,
+  currentDevResourceScope,
   runTinker,
   runTinkerTx,
   module Haskavel.Core.Dev.BootStore,
 ) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (ThreadId, myThreadId, threadDelay)
 import Control.Concurrent.Async (Async, async, cancel)
 import Control.Concurrent.STM (
   TVar,
@@ -25,12 +27,14 @@ import Control.Concurrent.STM (
   writeTVar,
  )
 import Control.Exception (bracket_, finally, onException)
-import Control.Monad (forever)
+import Control.Monad (forever, when)
 import Data.Aeson (encode, object, (.=))
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (traverse_)
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import Data.Word (Word32, Word64)
@@ -61,8 +65,9 @@ import Haskavel.Data (transaction_)
 import Haskavel.Data.Migrations (defaultMigrationConfig, readSchemaFingerprint)
 import Haskavel.Data.SchemaCheck (modelWitness)
 import Haskavel.Data.Tx (TxM)
-import Haskavel.Observability (noopTracer, structuredLogTracer)
+import Haskavel.Observability (noopTracer, structuredLogTracerWithAudit)
 import Haskavel.Services (stderrJsonLogger, systemClock)
+import Haskavel.Web.Security (defaultSecretAuditConfig)
 import Network.HTTP.Types (hContentType, methodGet, methodPost, status200)
 import Network.Socket (
   AddrInfo (..),
@@ -81,7 +86,70 @@ import Network.Socket (
 import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp qualified as Warp
 import System.IO (hFlush, stdout)
+import System.IO.Unsafe (unsafePerformIO)
 import System.Mem (performMajorGC)
+
+{-# NOINLINE devResourceScopesRef #-}
+devResourceScopesRef :: IORef (Map ThreadId ResourceScope)
+devResourceScopesRef = unsafePerformIO (newIORef Map.empty)
+
+-- | Binds a 'ResourceScope' on the current thread for 'devBuildAppEnv' callers.
+withDevResourceScope :: ResourceScope -> IO a -> IO a
+withDevResourceScope scope action = do
+  tid <- myThreadId
+  bracket_
+    (atomicModifyIORef' devResourceScopesRef (\m -> (Map.insert tid scope m, ())))
+    (atomicModifyIORef' devResourceScopesRef (\m -> (Map.delete tid m, ())))
+    action
+
+-- | Returns the active 'ResourceScope' bound by 'withDevResourceScope', if any.
+currentDevResourceScope :: IO (Maybe ResourceScope)
+currentDevResourceScope = do
+  tid <- myThreadId
+  Map.lookup tid <$> readIORef devResourceScopesRef
+
+genScopeStoreSlot :: Store (Word32, TVar (Maybe ResourceScope))
+genScopeStoreSlot = Store (bootStoreIndex + 2)
+
+readRetainedGenScopeVar :: IO (TVar (Maybe ResourceScope))
+readRetainedGenScopeVar = do
+  mStore <- lookupStore (bootStoreIndex + 2)
+  case mStore of
+    Nothing -> do
+      v <- newTVarIO Nothing
+      writeStore genScopeStoreSlot (bootStoreLayoutVersion, v)
+      pure v
+    Just _ -> do
+      (ver, v) <- readStore genScopeStoreSlot
+      if ver == bootStoreLayoutVersion
+        then pure v
+        else do
+          deleteStore genScopeStoreSlot
+          v' <- newTVarIO Nothing
+          writeStore genScopeStoreSlot (bootStoreLayoutVersion, v')
+          pure v'
+
+releasePreviousGenScope :: IO ()
+releasePreviousGenScope = do
+  mStore <- lookupStore (bootStoreIndex + 2)
+  case mStore of
+    Nothing -> pure ()
+    Just _ -> do
+      (ver, v) <- readStore genScopeStoreSlot
+      when (ver == bootStoreLayoutVersion) $ do
+        mPrev <- atomically $ do
+          prev <- readTVar v
+          writeTVar v Nothing
+          pure prev
+        traverse_ releaseResourceScope mPrev
+
+clearRetainedGenScope :: IO ()
+clearRetainedGenScope = do
+  releasePreviousGenScope
+  mStore <- lookupStore (bootStoreIndex + 2)
+  case mStore of
+    Nothing -> pure ()
+    Just _ -> deleteStore genScopeStoreSlot
 
 resourcesStoreSlot :: Store (Word32, TVar AppResources)
 resourcesStoreSlot = Store (bootStoreIndex + 1)
@@ -166,7 +234,7 @@ devReload hooks = do
       scope <- newResourceScope
       ( do
           resources <- hooks.devAcquireResources scope cfg
-          env <- hooks.devBuildAppEnv resources
+          env <- withDevResourceScope scope (hooks.devBuildAppEnv resources)
           waiApp <- hooks.devBuildWaiApp env
           worker <- spawnScopedWorker
           genVar <- newTVarIO (1 :: Word32)
@@ -281,82 +349,74 @@ devReload hooks = do
       oldWorkers <- readTVarIO shell.scopedWorkers
       oldGen <- readTVarIO shell.generation
       oldPoolRev <- readTVarIO shell.poolRevision
-      if newCfgFp == oldCfgFp && newSchFp == oldSchFp
-        then do
-          mResVar <- readRetainedResources
+      mResVar <- readRetainedResources
+      case (newCfgFp == oldCfgFp && newSchFp == oldSchFp, mResVar) of
+        (True, Just resVar) -> do
           let freshLogger = stderrJsonLogger cfg.logLevel
               freshTracer =
                 if cfg.observability.obsTracingEnabled
-                  then structuredLogTracer systemClock freshLogger True
+                  then structuredLogTracerWithAudit systemClock freshLogger True (defaultSecretAuditConfig cfg)
                   else noopTracer
-          reusedResources <-
-            case mResVar of
-              Just resVar -> do
-                prevRes <- readTVarIO resVar
-                let nextRes =
-                      prevRes
-                        { coreConfig = cfg
-                        , configFingerprint = cfgFp
-                        , dbPool = oldPool
-                        , logger = freshLogger
-                        , tracer = freshTracer
-                        , assetVersion = cfg.assetVersion
-                        }
-                atomically (writeTVar resVar nextRes)
-                pure nextRes
-              Nothing -> do
-                tempScope <- newResourceScope
-                freshRes <- hooks.devAcquireResources tempScope cfg
-                let nextRes =
-                      freshRes
-                        { coreConfig = cfg
-                        , configFingerprint = cfgFp
-                        , dbPool = oldPool
-                        , logger = freshLogger
-                        , tracer = freshTracer
-                        , assetVersion = cfg.assetVersion
-                        }
-                newResVar <- newTVarIO nextRes
-                writeRetainedResources newResVar
-                pure nextRes
-          newEnv <- hooks.devBuildAppEnv reusedResources
-          newApp <- hooks.devBuildWaiApp newEnv
-          traverse_ cancel oldWorkers
-          freshWorker <- spawnScopedWorker
-          let nextGen = oldGen + 1
-          writeIORef shell.currentWaiApp newApp
-          atomically $ do
-            writeTVar shell.scopedWorkers [freshWorker]
-            writeTVar shell.generation nextGen
-            writeTVar shell.statusVar (ServingCurrent (fromIntegral nextGen) CompatibleSwap)
-          t1 <- getMonotonicTimeNSec
-          pure
-            ReloadOutcome
-              { outcomeGeneration = nextGen
-              , outcomeMode = CompatibleSwap
-              , outcomeInnerPort = shell.innerPort
-              , outcomePoolRevision = oldPoolRev
-              , outcomeSwapMs = fromIntegral (t1 - t0) / 1_000_000.0
-              , outcomeActiveWorkers = 1
-              , outcomeConfigFingerprint = newCfgFp
-              , outcomeSchemaFingerprint = newSchFp
-              }
-        else do
+          prevRes <- readTVarIO resVar
+          let nextRes =
+                prevRes
+                  { coreConfig = cfg
+                  , configFingerprint = cfgFp
+                  , dbPool = oldPool
+                  , logger = freshLogger
+                  , tracer = freshTracer
+                  , assetVersion = cfg.assetVersion
+                  }
+          atomically (writeTVar resVar nextRes)
+          genScope <- newResourceScope
+          ( do
+              newEnv <- withDevResourceScope genScope (hooks.devBuildAppEnv nextRes)
+              newApp <- hooks.devBuildWaiApp newEnv
+              traverse_ cancel oldWorkers
+              freshWorker <- spawnScopedWorker
+              let nextGen = oldGen + 1
+              writeIORef shell.currentWaiApp newApp
+              genScopeVar <- readRetainedGenScopeVar
+              mOldGenScope <- atomically $ do
+                prevGen <- readTVar genScopeVar
+                writeTVar genScopeVar (Just genScope)
+                writeTVar shell.scopedWorkers [freshWorker]
+                writeTVar shell.generation nextGen
+                writeTVar shell.statusVar (ServingCurrent (fromIntegral nextGen) CompatibleSwap)
+                pure prevGen
+              drainInFlightCount hooks.devDrainTimeoutUs shell.inFlightRequests
+              traverse_ releaseResourceScope mOldGenScope
+              t1 <- getMonotonicTimeNSec
+              pure
+                ReloadOutcome
+                  { outcomeGeneration = nextGen
+                  , outcomeMode = CompatibleSwap
+                  , outcomeInnerPort = shell.innerPort
+                  , outcomePoolRevision = oldPoolRev
+                  , outcomeSwapMs = fromIntegral (t1 - t0) / 1_000_000.0
+                  , outcomeActiveWorkers = 1
+                  , outcomeConfigFingerprint = newCfgFp
+                  , outcomeSchemaFingerprint = newSchFp
+                  }
+            )
+            `onException` releaseResourceScope genScope
+        _ -> do
           atomically (writeTVar shell.statusVar (DrainingAndRebuilding (fromIntegral oldGen)))
           drainInFlightCount hooks.devDrainTimeoutUs shell.inFlightRequests
           traverse_ cancel oldWorkers
+          releasePreviousGenScope
           oldRelease
           newScope <- newResourceScope
           ( do
               newResources <- hooks.devAcquireResources newScope cfg
-              newEnv <- hooks.devBuildAppEnv newResources
+              newEnv <- withDevResourceScope newScope (hooks.devBuildAppEnv newResources)
               newApp <- hooks.devBuildWaiApp newEnv
               freshWorker <- spawnScopedWorker
               let nextGen = oldGen + 1
                   nextPoolRev = oldPoolRev + 1
               writeIORef shell.currentWaiApp newApp
-              mResVar <- readRetainedResources
-              case mResVar of
+              mRetainedVar <- readRetainedResources
+              case mRetainedVar of
                 Just resVar -> atomically (writeTVar resVar newResources)
                 Nothing -> newTVarIO newResources >>= writeRetainedResources
               atomically $ do
@@ -418,6 +478,7 @@ devShutdown = do
       workers <- readTVarIO shell.scopedWorkers
       traverse_ cancel workers
       cancel shell.innerWarpThread
+      clearRetainedGenScope
       releaseAct <- readTVarIO shell.releaseResources
       releaseAct
       clearRetainedResources
@@ -434,7 +495,7 @@ withDevApp hooks action = do
       devCfg = cfg {pool = pc {maxConnections = min 2 pc.maxConnections, idleSeconds = 5}}
   withResourceScope $ \scope -> do
     resources <- hooks.devAcquireResources scope devCfg
-    env <- hooks.devBuildAppEnv resources
+    env <- withDevResourceScope scope (hooks.devBuildAppEnv resources)
     action env
 
 runTinker :: DevHooks -> AppM a -> IO a
