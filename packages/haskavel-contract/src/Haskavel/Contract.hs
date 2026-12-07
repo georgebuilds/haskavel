@@ -78,6 +78,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (Day, UTCTime)
 import Data.Time.Format (defaultTimeLocale, formatTime, parseTimeM)
+import Data.Word (Word8)
 import GHC.TypeLits (ErrorMessage (..), Symbol, TypeError)
 import Text.Read (readMaybe)
 
@@ -468,7 +469,9 @@ safeIntContract =
         case toBoundedInteger @Int64 sci of
           Just n64
             | n64 >= negate jsMaxSafeInt && n64 <= jsMaxSafeInt ->
-                pure (fromIntegral n64)
+                if n64 >= fromIntegral (minBound :: Int) && n64 <= fromIntegral (maxBound :: Int)
+                  then pure (fromIntegral n64)
+                  else fail "Integer outside platform Int range"
           _ ->
             fail
               "Integer outside JavaScript safe integer range [-9007199254740991, 9007199254740991]"
@@ -626,17 +629,26 @@ cannot break out of the script element and JSON round-trips verbatim.
 escapeJsonForScriptTag :: LazyByteString -> LazyByteString
 escapeJsonForScriptTag = Builder.toLazyByteString . go . LBS.toStrict
   where
+    isSpecial :: Word8 -> Bool
+    isSpecial w = w == 0x3C || w == 0x3E || w == 0x26 || w == 0xE2
+
     go :: ByteString -> Builder
     go bs
       | BS.null bs = mempty
       | otherwise =
-          case BS.index bs 0 of
-            0x3C -> Builder.byteString "\\u003c" <> go (BS.drop 1 bs)
-            0x3E -> Builder.byteString "\\u003e" <> go (BS.drop 1 bs)
-            0x26 -> Builder.byteString "\\u0026" <> go (BS.drop 1 bs)
-            0xE2
-              | BS.length bs >= 3 && BS.index bs 1 == 0x80 && BS.index bs 2 == 0xA8 ->
-                  Builder.byteString "\\u2028" <> go (BS.drop 3 bs)
-              | BS.length bs >= 3 && BS.index bs 1 == 0x80 && BS.index bs 2 == 0xA9 ->
-                  Builder.byteString "\\u2029" <> go (BS.drop 3 bs)
-            byte -> Builder.word8 byte <> go (BS.drop 1 bs)
+          let (safeChunk, rest) = BS.break isSpecial bs
+              prefix = if BS.null safeChunk then mempty else Builder.byteString safeChunk
+           in if BS.null rest
+                then prefix
+                else
+                  prefix
+                    <> case BS.index rest 0 of
+                      0x3C -> Builder.byteString "\\u003c" <> go (BS.drop 1 rest)
+                      0x3E -> Builder.byteString "\\u003e" <> go (BS.drop 1 rest)
+                      0x26 -> Builder.byteString "\\u0026" <> go (BS.drop 1 rest)
+                      0xE2
+                        | BS.length rest >= 3 && BS.index rest 1 == 0x80 && BS.index rest 2 == 0xA8 ->
+                            Builder.byteString "\\u2028" <> go (BS.drop 3 rest)
+                        | BS.length rest >= 3 && BS.index rest 1 == 0x80 && BS.index rest 2 == 0xA9 ->
+                            Builder.byteString "\\u2029" <> go (BS.drop 3 rest)
+                      byte -> Builder.word8 byte <> go (BS.drop 1 rest)

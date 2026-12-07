@@ -1,12 +1,14 @@
 module Main (main) where
 
-import Data.Aeson (FromJSON, ToJSON, eitherDecode)
+import Data.Aeson (FromJSON, ToJSON, Value (Number), eitherDecode)
+import Data.Aeson.Types (parseEither)
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.List (isInfixOf)
 import Data.Text (Text)
 import Haskavel.Contract (
   HasContract (..),
   Patch (..),
+  ValueContract (..),
   ViaContract (..),
   decodeContract,
   encodeContract,
@@ -14,6 +16,7 @@ import Haskavel.Contract (
   objectContract,
   patchField,
   reqField,
+  safeIntContract,
   textContract,
  )
 import Haskavel.Contract.Validation (
@@ -78,10 +81,10 @@ main = do
       putStrLn ("FAIL [validation]: expected VFailure, got " <> show ok)
       exitFailure
 
-  -- 3. escapeJsonForScriptTag XSS & Unicode line separator escaping
+  -- 3. escapeJsonForScriptTag XSS, chunking, non-separator 0xE2 UTF-8, & Unicode line separator escaping
   let dangerous =
         NotePatchPayload
-          { title = "</script><img src=x onerror=alert(1)>&\x2028\x2029"
+          { title = "</script><img src=x onerror=alert(1)>&\x2028\x2029€42"
           , body = Set "a < b && c > d"
           }
       escaped = escapeJsonForScriptTag (encodeContract dangerous)
@@ -95,5 +98,18 @@ main = do
   assertTrue "Contains \\u2028" ("\\u2028" `isInfixOf` escapedStr)
   assertTrue "Contains \\u2029" ("\\u2029" `isInfixOf` escapedStr)
   assertEq "Escaped JSON round-trips verbatim" (Right dangerous) (eitherDecode escaped)
+
+  -- 4. safeIntContract enforces JS safe integer and platform Int bounds
+  assertEq "safeIntContract accepts 42" (Right 42) (parseEither safeIntContract.vcDecode (Number 42))
+  assertTrue
+    "safeIntContract rejects > 2^53-1"
+    (either (const True) (const False) (parseEither safeIntContract.vcDecode (Number 9007199254740992)))
+  assertTrue
+    "safeIntContract rejects < -(2^53-1)"
+    ( either
+        (const True)
+        (const False)
+        (parseEither safeIntContract.vcDecode (Number (-9007199254740992)))
+    )
 
   putStrLn "haskavel-contract-test: OK"

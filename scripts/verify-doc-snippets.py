@@ -42,6 +42,7 @@ GHC_FLAGS = [
 ]
 
 FRAMEWORK_LIBS = (
+    "haskavel-contract",
     "haskavel-core",
     "haskavel-inertia",
     "haskavel-test",

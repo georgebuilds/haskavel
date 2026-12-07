@@ -2,13 +2,13 @@
 
 All notable changes to Haskavel are documented in this file.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and all six MIT-licensed framework packages adhere to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) using four-component versions `A.B.C.D`.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and all MIT-licensed framework packages adhere to the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) using four-component versions `A.B.C.D`.
 
 ## [Unreleased]
 
 ## [0.2.0.0] - 2026-12-06
 
-Opens the `0.2.0.0` lockstep release series across all six MIT-licensed framework packages (`haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, and `haskavel-driver-smtp`), hardens PVP and build-plan isolation checks, and adds first-class React 19 + TypeScript Inertia v3 project scaffolding.
+Opens the `0.2.0.0` lockstep release series across all nine MIT-licensed native framework packages (`haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, `haskavel-driver-smtp`, `haskavel-driver-redis`, and `haskavel-oauth`) plus opt-in client-only `haskavel-miso`, hardens PVP and build-plan isolation checks, and completes Stage 5.
 
 ### Added
 
@@ -27,7 +27,7 @@ Opens the `0.2.0.0` lockstep release series across all six MIT-licensed framewor
 ### Changed
 
 - **Breaking (`haskavel-cli`):** Added `FrontendPreset` (`FrontendVue` | `FrontendReact`) and the `newFrontend` / `resFrontend` fields to exported `NewOptions` and `NewProjectResult` records in `Haskavel.Cli.New`, emitting `"frontend": "vue" | "react"` in `haskavel new --json`.
-- **Lockstep package series (`0.2.0.0`):** Aligned all six MIT framework packages, `starter/application.cabal`, `haskavel version`, driver version constants (`s3DriverVersion`, `smtpDriverVersion`), and `haskavel new` generated internal bounds (`>= 0.2 && < 0.3`, `tag: v0.2.0.0`).
+- **Lockstep package series (`0.2.0.0`):** Aligned all nine native MIT framework packages, opt-in `haskavel-miso`, `starter/application.cabal`, `haskavel version`, driver version constants (`s3DriverVersion`, `smtpDriverVersion`, `redisDriverVersion`, `oauthDriverVersion`), and `haskavel new` generated internal bounds (`>= 0.2 && < 0.3`, `tag: v0.2.0.0`).
 - **Drivers TLS stack policy (`docs/guide/production-drivers.md`):** Documented the pinned `tls-1.6.0` / `connection-0.3.1` drivers freeze constraint and the zero-`onServerCertificate`-override verification rule for optional TLS drivers.
 
 ## [0.1.0.0] - 2026-12-06

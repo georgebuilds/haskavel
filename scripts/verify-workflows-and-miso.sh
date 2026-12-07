@@ -57,6 +57,10 @@ if [[ "$RUN_WASM" == "true" ]]; then
     exit 1
   fi
 
+  if [[ ! -f "$HOME/.ghc-wasm/.cabal/packages/hackage.haskell.org/01-index.tar" ]]; then
+    wasm32-wasi-cabal update
+  fi
+
   wasm32-wasi-cabal build all --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm --ghc-options="-Werror"
 
   WASM_STORE_DIR="${HOME}/.ghc-wasm/.cabal/store"

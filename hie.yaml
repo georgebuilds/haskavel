@@ -1,5 +1,9 @@
 cradle:
   cabal:
+    - path: "./packages/haskavel-contract/src"
+      component: "lib:haskavel-contract"
+    - path: "./packages/haskavel-contract/test"
+      component: "haskavel-contract:test:haskavel-contract-test"
     - path: "./packages/haskavel-core/src"
       component: "lib:haskavel-core"
     - path: "./packages/haskavel-core/test"

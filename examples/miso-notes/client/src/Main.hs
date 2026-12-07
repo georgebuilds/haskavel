@@ -55,7 +55,8 @@ data Action
   | SetBody !MisoString
   | SubmitCreate
   | ClearNoteSummary !NoteId
-  | NoteSaved !(Either ApiClientError NoteDto)
+  | NoteCreated !(Either ApiClientError NoteDto)
+  | NotePatched !(Either ApiClientError NoteDto)
   deriving stock (Eq, Show)
 
 initialModelFromProps :: NotesPageProps -> Model
@@ -102,18 +103,14 @@ updateModel action = do
               put m {fieldErrors = errs, statusBanner = Just "Please fix the highlighted fields."}
             VSuccess _ -> do
               put m {fieldErrors = emptyFieldErrors, statusBanner = Just "Saving note..."}
-              postContract "/api/notes" m.csrfToken req NoteSaved
+              postContract "/api/notes" m.csrfToken req NoteCreated
     ClearNoteSummary nid ->
       let patchReq = PatchNoteRequest {title = Keep, summary = Clear, body = Keep}
           url = "/api/notes/" <> T.pack (show nid.unNoteId)
-       in patchContract url m.csrfToken patchReq NoteSaved
-    NoteSaved (Left (ApiValidationError errs)) ->
-      put m {fieldErrors = errs, statusBanner = Just "Validation failed."}
-    NoteSaved (Left (ApiHttpError code msg)) ->
-      put m {statusBanner = Just ("Request failed (" <> T.pack (show code) <> "): " <> msg)}
-    NoteSaved (Left (ApiDecodeError msg)) ->
-      put m {statusBanner = Just ("Decode error: " <> msg)}
-    NoteSaved (Right saved) ->
+       in patchContract url m.csrfToken patchReq NotePatched
+    NoteCreated (Left err) ->
+      handleApiError m err
+    NoteCreated (Right saved) ->
       let replaced = replaceOrAppend saved m.notes
        in put
             m
@@ -122,8 +119,26 @@ updateModel action = do
               , draftSummary = mkPatchDraft Nothing
               , draftBody = ""
               , fieldErrors = emptyFieldErrors
-              , statusBanner = Just ("Saved note #" <> T.pack (show saved.id.unNoteId))
+              , statusBanner = Just ("Created note #" <> T.pack (show saved.id.unNoteId))
               }
+    NotePatched (Left err) ->
+      handleApiError m err
+    NotePatched (Right saved) ->
+      let replaced = replaceOrAppend saved m.notes
+       in put
+            m
+              { notes = replaced
+              , statusBanner = Just ("Updated note #" <> T.pack (show saved.id.unNoteId))
+              }
+  where
+    handleApiError :: Model -> ApiClientError -> Effect () () Model Action
+    handleApiError m = \case
+      ApiValidationError errs ->
+        put m {fieldErrors = errs, statusBanner = Just "Validation failed."}
+      ApiHttpError code msg ->
+        put m {statusBanner = Just ("Request failed (" <> T.pack (show code) <> "): " <> msg)}
+      ApiDecodeError msg ->
+        put m {statusBanner = Just ("Decode error: " <> msg)}
 
 replaceOrAppend :: NoteDto -> [NoteDto] -> [NoteDto]
 replaceOrAppend saved [] = [saved]

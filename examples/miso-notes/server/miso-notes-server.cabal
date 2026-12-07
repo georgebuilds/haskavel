@@ -16,6 +16,7 @@ common shared-opts
     DerivingStrategies
     DerivingVia
     DuplicateRecordFields
+    LambdaCase
     NoFieldSelectors
     OverloadedRecordDot
     OverloadedStrings

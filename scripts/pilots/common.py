@@ -190,7 +190,7 @@ def write_pilot_cabal_local(pilot_dir: Path, pkg_name: str) -> Path:
         "semaphore: True",
         "",
     ]
-    for pkg in ("haskavel-core", "haskavel-inertia", "haskavel-test", "haskavel-cli", pkg_name):
+    for pkg in ("haskavel-contract", "haskavel-core", "haskavel-inertia", "haskavel-test", "haskavel-cli", pkg_name):
         lines.append(f"package {pkg}")
         lines.append(f"  ghc-options: -Werror {rts}")
     local_file = pilot_dir / "cabal.project.local"

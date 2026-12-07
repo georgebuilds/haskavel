@@ -121,9 +121,11 @@ reservedPackageNames =
     [ "base"
     , "main"
     , "haskavel"
+    , "haskavel-contract"
     , "haskavel-core"
     , "haskavel-cli"
     , "haskavel-inertia"
+    , "haskavel-miso"
     , "haskavel-test"
     , "haskavel-driver-s3"
     , "haskavel-driver-smtp"
@@ -453,6 +455,7 @@ renderCabalProjectWithFramework pkgName absFwRoot =
   T.unlines
     [ "packages:"
     , "  ."
+    , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-contract")
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-core")
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-inertia")
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-test")
@@ -464,6 +467,9 @@ renderCabalProjectWithFramework pkgName absFwRoot =
     , "tests: True"
     , "benchmarks: False"
     , "optimization: 1"
+    , ""
+    , "package haskavel-contract"
+    , "  optimization: False"
     , ""
     , "package haskavel-core"
     , "  optimization: False"

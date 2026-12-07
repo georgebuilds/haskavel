@@ -392,6 +392,8 @@ jobs:
           jobs: $ncpus
           semaphore: True
 
+          package haskavel-contract
+            ghc-options: -Werror +RTS -A64m -n2m -RTS
           package haskavel-core
             ghc-options: -Werror +RTS -A64m -n2m -RTS
           package haskavel-inertia
@@ -1035,4 +1037,6 @@ jobs:
           curl -fsSL --retry 5 "https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta/-/archive/${GHC_WASM_META_COMMIT}/ghc-wasm-meta-${GHC_WASM_META_COMMIT}.tar.gz" \
             | tar xz -C "$TMPD" --strip-components=1
           (cd "$TMPD" && FLAVOUR=9.12 SKIP_GHC_CHECK=1 ./setup.sh)
+          source "$HOME/.ghc-wasm/env"
+          wasm32-wasi-cabal update
           bash scripts/verify-workflows-and-miso.sh --wasm --json-out /tmp/workflows-and-miso-report.json

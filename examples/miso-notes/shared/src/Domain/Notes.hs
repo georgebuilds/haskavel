@@ -38,6 +38,7 @@ import Haskavel.Contract (
 import Haskavel.Contract.Validation (
   FieldErrors,
   Validation (..),
+  failField,
   maxLength,
   minLength,
   requireNonBlank,
@@ -173,12 +174,20 @@ validateCreateNote req =
     <*> traverse validateSummary req.summary
     <*> validateBody req.body
 
+validateRequiredPatch ::
+  Text -> (a -> Validation FieldErrors b) -> Patch a -> Validation FieldErrors (Patch b)
+validateRequiredPatch fieldName validator p =
+  case p of
+    Keep -> VSuccess Keep
+    Clear -> failField fieldName (fieldName <> " cannot be cleared")
+    Set v -> Set <$> validator v
+
 validatePatchNote :: PatchNoteRequest -> Validation FieldErrors ValidatedPatchNote
 validatePatchNote req =
   ValidatedPatchNote
-    <$> validatePatch "title" validateTitle req.title
+    <$> validateRequiredPatch "title" validateTitle req.title
     <*> validatePatch "summary" validateSummary req.summary
-    <*> validatePatch "body" validateBody req.body
+    <*> validateRequiredPatch "body" validateBody req.body
 
 applyNotePatch :: ValidatedPatchNote -> NoteDto -> NoteDto
 applyNotePatch p note =

@@ -84,7 +84,7 @@ To keep the core framework cleanly MIT-licensed and isolated from optional drive
 
 ## Pre-tag vs. post-tag `haskavel new` workflows
 
-`haskavel new <app>` generates a standalone `cabal.project` with a git `source-repository-package` block pointing to `https://github.com/georgebuilds/haskavel.git` at `tag: {{ pins.releaseTag }}` with the four core subdirectories (`packages/haskavel-core`, `packages/haskavel-inertia`, `packages/haskavel-test`, `packages/haskavel-cli`).
+`haskavel new <app>` generates a standalone `cabal.project` with a git `source-repository-package` block pointing to `https://github.com/georgebuilds/haskavel.git` at `tag: {{ pins.releaseTag }}` with the five core subdirectories (`packages/haskavel-contract`, `packages/haskavel-core`, `packages/haskavel-inertia`, `packages/haskavel-test`, `packages/haskavel-cli`).
 
 - **Before `{{ pins.releaseTag }}` is tagged on GitHub (or while testing local framework edits):** Pass `--framework-path /path/to/haskavel` to `haskavel new` so Cabal builds directly against your local checkout and copies `cabal.project.freeze`.
 - **After `{{ pins.releaseTag }}` is tagged on GitHub:** Run `haskavel new my-app` without `--framework-path`; Cabal fetches the tagged core packages cleanly without requiring a local monorepo checkout.

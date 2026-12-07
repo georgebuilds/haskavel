@@ -829,6 +829,9 @@ RUN cat <<EOF > cabal.project.local
 tests: False
 jobs: ${CABAL_JOBS}
 
+package haskavel-contract
+  optimization: 1
+  ghc-options: -Werror +RTS -A64m -n2m -RTS
 package haskavel-core
   optimization: 1
   ghc-options: -Werror +RTS -A64m -n2m -RTS
@@ -1224,8 +1227,8 @@ def run_pilot_b_container_smoke(
 
     with tempfile.TemporaryDirectory(prefix="haskavel-pilot-b-ctx-") as ctx_raw:
         ctx_dir = Path(ctx_raw)
-        # Copy ONLY the four public MIT framework packages + Pilot B app (zero starter/)
-        for pkg in ("haskavel-core", "haskavel-inertia", "haskavel-test", "haskavel-cli"):
+        # Copy ONLY the five public MIT core framework packages + Pilot B app (zero starter/)
+        for pkg in ("haskavel-contract", "haskavel-core", "haskavel-inertia", "haskavel-test", "haskavel-cli"):
             shutil.copytree(
                 repo_root / "packages" / pkg,
                 ctx_dir / "packages" / pkg,
