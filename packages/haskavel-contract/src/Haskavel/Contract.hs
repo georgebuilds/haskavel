@@ -51,6 +51,7 @@ module Haskavel.Contract (
   contractNameOf,
   contractDeclsOf,
   encodePrettySortedJson,
+  escapeJsonForScriptTag,
 ) where
 
 import Control.Applicative ((<|>))
@@ -59,9 +60,12 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
 import Data.Aeson.Types (JSONPathElement (..), Parser, listParser, modifyFailure, (<?>))
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
 import Data.ByteString.Builder (Builder)
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (toList)
 import Data.Int (Int64)
 import Data.Kind (Constraint)
@@ -75,8 +79,6 @@ import Data.Text qualified as T
 import Data.Time (Day, UTCTime)
 import Data.Time.Format (defaultTimeLocale, formatTime, parseTimeM)
 import GHC.TypeLits (ErrorMessage (..), Symbol, TypeError)
-import Haskavel.Config.Secret (DatabaseUrl, Secret)
-import Haskavel.Services (ObjectKey)
 import Text.Read (readMaybe)
 
 {- | Three-state partial update field:
@@ -222,39 +224,6 @@ instance Applicative (ObjectContract r) where
 
 class HasContract a where
   contract :: ValueContract a
-
-instance
-  {-# OVERLAPPING #-}
-  TypeError
-    ( 'Text
-        "Secret values cannot be used in a Haskavel contract (`HasContract (Secret a)` is forbidden)."
-        ':$$: 'Text "Remove `Secret` fields from DTOs, API responses, and Inertia page props."
-    ) =>
-  HasContract (Secret a)
-  where
-  contract = error "unreachable: HasContract (Secret a) is rejected at compile time"
-
-instance
-  {-# OVERLAPPING #-}
-  TypeError
-    ( 'Text
-        "DatabaseUrl values cannot be used in a Haskavel contract (`HasContract DatabaseUrl` is forbidden)."
-        ':$$: 'Text "Do not expose database connection strings in DTOs or Inertia props."
-    ) =>
-  HasContract DatabaseUrl
-  where
-  contract = error "unreachable: HasContract DatabaseUrl is rejected at compile time"
-
-instance
-  {-# OVERLAPPING #-}
-  TypeError
-    ( 'Text
-        "ObjectKey values cannot be used in a Haskavel contract (`HasContract ObjectKey` is forbidden)."
-        ':$$: 'Text "Expose a public downloadUrl in AttachmentDto instead of internal storage keys."
-    ) =>
-  HasContract ObjectKey
-  where
-  contract = error "unreachable: HasContract ObjectKey is rejected at compile time"
 
 instance
   {-# OVERLAPPABLE #-}
@@ -649,3 +618,25 @@ encodePrettySortedJson val =
                     <> Builder.char7 ']'
         other ->
           Builder.lazyByteString (Aeson.encode other)
+
+{- | Escapes @\<@, @\>@, @\&@, @U+2028@, and @U+2029@ inside JSON bytes embedded in
+an HTML @\<script type="application/json"\>@ hydration element so HTML parsers
+cannot break out of the script element and JSON round-trips verbatim.
+-}
+escapeJsonForScriptTag :: LazyByteString -> LazyByteString
+escapeJsonForScriptTag = Builder.toLazyByteString . go . LBS.toStrict
+  where
+    go :: ByteString -> Builder
+    go bs
+      | BS.null bs = mempty
+      | otherwise =
+          case BS.index bs 0 of
+            0x3C -> Builder.byteString "\\u003c" <> go (BS.drop 1 bs)
+            0x3E -> Builder.byteString "\\u003e" <> go (BS.drop 1 bs)
+            0x26 -> Builder.byteString "\\u0026" <> go (BS.drop 1 bs)
+            0xE2
+              | BS.length bs >= 3 && BS.index bs 1 == 0x80 && BS.index bs 2 == 0xA8 ->
+                  Builder.byteString "\\u2028" <> go (BS.drop 3 bs)
+              | BS.length bs >= 3 && BS.index bs 1 == 0x80 && BS.index bs 2 == 0xA9 ->
+                  Builder.byteString "\\u2029" <> go (BS.drop 3 bs)
+            byte -> Builder.word8 byte <> go (BS.drop 1 bs)

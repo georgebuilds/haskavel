@@ -800,6 +800,7 @@ RUN set -eu; \\
     ghcup --no-verbose install cabal "${CABAL_VERSION}" --set
 
 WORKDIR /build
+COPY packages/haskavel-contract/haskavel-contract.cabal packages/haskavel-contract/
 COPY packages/haskavel-core/haskavel-core.cabal packages/haskavel-core/
 COPY packages/haskavel-inertia/haskavel-inertia.cabal packages/haskavel-inertia/
 COPY packages/haskavel-test/haskavel-test.cabal packages/haskavel-test/
@@ -810,6 +811,7 @@ COPY app/cabal.project.freeze ./cabal.project.freeze
 RUN cat <<'EOF' > cabal.project
 packages:
   app
+  packages/haskavel-contract
   packages/haskavel-core
   packages/haskavel-inertia
   packages/haskavel-test

@@ -80,6 +80,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Operator diagnostics', link: '/guide/operator-diagnostics' },
     { text: 'Frontend, Inertia, and views', link: '/guide/frontend-and-views' },
     { text: 'React 19 and Inertia v3', link: '/guide/react-inertia' },
+    { text: 'Haskell frontends (Miso & WASM)', link: '/guide/haskell-frontends' },
     { text: 'CLI and dev workflow', link: '/guide/cli-and-dev-workflow' },
     { text: 'Upgrading and dependency pins', link: '/guide/upgrading' },
     { text: 'Public distribution and packaging', link: '/guide/public-distribution' },

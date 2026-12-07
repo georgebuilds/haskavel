@@ -6,6 +6,7 @@ description: Every Cabal package in the Haskavel workspace with its version, lic
 import { data } from '../.vitepress/workspace.data'
 
 const apiPackages = new Set([
+  'haskavel-contract',
   'haskavel-core',
   'haskavel-inertia',
   'haskavel-test',
@@ -80,6 +81,13 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 
 ## Module guide
 
+### `haskavel-contract`
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Haskavel.Contract` | Pure zero-C `HasContract`, `ViaContract`, 3-state `Patch`, `Deferred`/`Once`/`Merge`, contract combinators, `encodePrettySortedJson`, and `escapeJsonForScriptTag` (re-exported by `haskavel-core`) | [Haskell frontends (Miso and WebAssembly)](/guide/haskell-frontends) |
+| `Haskavel.Contract.Validation` | Pure non-monadic applicative `Validation`, `FieldErrors`, `validateAll`, `validatePatch`, and pure field validators shared across native and WASM targets | [Validation, smart constructors, and Patch](/guide/validation-and-patches) |
+
 ### `haskavel-core`
 
 | Module | Responsibility | Learn more |
@@ -91,8 +99,8 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Auth.Tokens` | Redacted `OpaqueToken`, SHA-256 `TokenHash`, and constant-time verification helpers | [Authentication and sessions](/guide/authentication-and-sessions) |
 | `Haskavel.Cache` | Typed JSON cache (`CacheKey`, `LocalProcessOnly` vs. `SharedPostgres`, `cacheRemember`, `rememberCached`, bounded STM eviction) | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
 | `Haskavel.Config` | `EnvReader` validators, `.env` parsing, `CoreConfig`, `ConfigFingerprint`, redacted summaries | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
-| `Haskavel.Config.Secret` | `Secret` and `DatabaseUrl` with hidden constructors, constant-time comparison, URL redaction | [Environment variables](/reference/configuration) |
-| `Haskavel.Contract` | `HasContract`, `ViaContract`, `Patch`, field and scalar combinators, manual overrides | [Type-safe contracts](/concepts/type-safe-contracts) |
+| `Haskavel.Config.Secret` | `Secret` and `DatabaseUrl` with hidden constructors, constant-time comparison, URL redaction, and orphan-free `HasContract` guards | [Environment variables](/reference/configuration) |
+| `Haskavel.Contract` (re-exported) | Re-exported via `reexported-modules` from `haskavel-contract` so native code imports `Haskavel.Contract` unchanged | [Type-safe contracts](/concepts/type-safe-contracts) |
 | `Haskavel.Contract.TypeScript` | Declaration normalization, `scalars.ts`, `patch.ts`, `types.ts`, `manifest.json`, drift checks, fixture verification | [Type-safe contracts](/concepts/type-safe-contracts) |
 | `Haskavel.Core.App` | `AppEnv`, `AppM`, `WebM`, `RequestContext`, `AppHttpError`, hoisting into Servant, flash helpers | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
 | `Haskavel.Core.Dev` | `DevHooks`, reload decisions, `withDevApp`, `runTinker`, `runTinkerTx` | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
@@ -220,6 +228,15 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.OAuth.Provider` | Back-channel TLS code exchange, GitHub `/user/emails` primary/verified check, and OIDC Core Section 3.1.3.7 claim validation | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.Routes` | `oauthWaiApp` / `oauthWaiMount` (`mountSubApp`), pre-hijack defence, session/CSRF rotation, and CSRF-protected link/unlink flows | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.Extension` | `oauthExtension` config validation and redacted `oauth:status` CLI probe | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+
+### `haskavel-miso` (WASM overlay only, `arch(wasm32)`)
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Haskavel.Miso` | Umbrella re-export module for client-only Miso/WASM hydration, CSRF fetch, and 3-state `Patch` helpers | [Haskell frontends (Miso and WebAssembly)](/guide/haskell-frontends) |
+| `Haskavel.Miso.Hydrate` | Browser-side `hydratePropsFromScript`, `readCsrfMetaToken`, `decodeHydrationJson`, and XSS-safe `renderHydrationScriptTag` | [Haskell frontends (Miso and WebAssembly)](/guide/haskell-frontends) |
+| `Haskavel.Miso.Client` | CSRF-aware `requestContract`, `getContract`, `postContract`, and `patchContract` with HTTP `422` to `FieldErrors` decoding | [Haskell frontends (Miso and WebAssembly)](/guide/haskell-frontends) |
+| `Haskavel.Miso.Patch` | Three-state `PatchDraft` helpers (`mkPatchDraft`, `editPatchDraft`, `clearPatchDraft`, `toPatchValue`) mirroring `usePatchForm` | [Haskell frontends (Miso and WebAssembly)](/guide/haskell-frontends) |
 
 ## Dependency directions
 

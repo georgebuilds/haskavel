@@ -1,0 +1,20 @@
+-- Isolated GHC WebAssembly overlay for Haskavel's opt-in Miso/WASM client stack.
+-- Pinned ghc-wasm-meta commit: 6900cbe85411a6ee8a0b39b6696f224356b1f134 (FLAVOUR=9.12)
+-- Built strictly with wasm32-wasi-cabal --project-file=cabal.project.wasm;
+-- never imported by native cabal.project or cabal.project.drivers.
+
+packages:
+  packages/haskavel-contract
+  packages/haskavel-miso
+  examples/miso-notes/shared
+  examples/miso-notes/client
+
+index-state: 2026-12-07T00:50:20Z
+
+tests: False
+benchmarks: False
+optimization: 2
+
+constraints:
+  miso +aeson -template-haskell,
+  text -simdutf

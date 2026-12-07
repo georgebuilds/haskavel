@@ -233,7 +233,8 @@ parseNewOptions = go Nothing Nothing DbSqlite FrontendVue Nothing False False Fa
 
 requiredFrameworkSubdirs :: [FilePath]
 requiredFrameworkSubdirs =
-  [ "packages/haskavel-core"
+  [ "packages/haskavel-contract"
+  , "packages/haskavel-core"
   , "packages/haskavel-inertia"
   , "packages/haskavel-test"
   , "packages/haskavel-cli"
@@ -498,6 +499,7 @@ renderCabalProjectStandalone pkgName =
     , "  location: https://github.com/georgebuilds/haskavel.git"
     , "  tag: v0.2.0.0"
     , "  subdir:"
+    , "    packages/haskavel-contract"
     , "    packages/haskavel-core"
     , "    packages/haskavel-inertia"
     , "    packages/haskavel-test"

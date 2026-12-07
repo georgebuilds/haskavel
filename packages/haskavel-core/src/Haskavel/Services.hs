@@ -74,6 +74,7 @@ import Data.Time (UTCTime, getCurrentTime)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.TypeLits (ErrorMessage (..), TypeError)
+import Haskavel.Contract (HasContract (..))
 import Network.Wai qualified as Wai
 import System.Directory (
   canonicalizePath,
@@ -336,6 +337,17 @@ instance
   ToJSON ObjectKey
   where
   toJSON = error "unreachable: ToJSON ObjectKey is rejected at compile time"
+
+instance
+  {-# OVERLAPPING #-}
+  TypeError
+    ( 'Text
+        "ObjectKey values cannot be used in a Haskavel contract (`HasContract ObjectKey` is forbidden)."
+        ':$$: 'Text "Expose a public downloadUrl in AttachmentDto instead of internal storage keys."
+    ) =>
+  HasContract ObjectKey
+  where
+  contract = error "unreachable: HasContract ObjectKey is rejected at compile time"
 
 unObjectKey :: ObjectKey -> Text
 unObjectKey (ObjectKey key) = key

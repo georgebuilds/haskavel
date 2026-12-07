@@ -13,6 +13,7 @@ const DIST_DIR = join(DOCS_DIR, '.vitepress', 'dist')
 const SNAPSHOTS_WORK_DIR = join(DOCS_DIR, '.vitepress', 'dist-snapshots')
 
 const FRAMEWORK_CABAL_FILES = [
+  'packages/haskavel-contract/haskavel-contract.cabal',
   'packages/haskavel-core/haskavel-core.cabal',
   'packages/haskavel-inertia/haskavel-inertia.cabal',
   'packages/haskavel-test/haskavel-test.cabal',

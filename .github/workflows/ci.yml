@@ -50,9 +50,10 @@ jobs:
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
 
-      - name: Check all eight Cabal package descriptions
+      - name: Check all nine Cabal package descriptions
         run: |
           for pkg in \
+            packages/haskavel-contract \
             packages/haskavel-core \
             packages/haskavel-inertia \
             packages/haskavel-test \
@@ -1014,7 +1015,24 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_workflow_ci
         run: |
+          cabal test haskavel-contract-test --test-show-details=direct
           cabal test haskavel-cli-test --test-show-details=direct --test-option='--match=WorkflowSpec'
           cabal test application-test --test-show-details=direct --test-option='--match=WorkflowSpec'
           cabal test application-test --test-show-details=direct --test-option='--match=WorkflowMonadIOFail'
           cabal test application-test --test-show-details=direct --test-option='--match=Starter SQLite Parity'
+
+      - name: Compile examples/miso-notes/shared and server natively against haskavel-contract
+        run: |
+          (cd packages/haskavel-miso && cabal check)
+          (cd examples/miso-notes && cabal build --builddir=../../dist-newstyle-miso-native miso-notes-shared miso-notes-server --ghc-options="-Werror")
+
+      - name: Build pinned Miso/WASM client, audit WASM plan licenses, and measure bundle (main and manual dispatch)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        run: |
+          GHC_WASM_META_COMMIT=6900cbe85411a6ee8a0b39b6696f224356b1f134
+          TMPD="$(mktemp -d)"
+          trap 'rm -rf "$TMPD"' EXIT
+          curl -fsSL --retry 5 "https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta/-/archive/${GHC_WASM_META_COMMIT}/ghc-wasm-meta-${GHC_WASM_META_COMMIT}.tar.gz" \
+            | tar xz -C "$TMPD" --strip-components=1
+          (cd "$TMPD" && FLAVOUR=9.12 SKIP_GHC_CHECK=1 ./setup.sh)
+          bash scripts/verify-workflows-and-miso.sh --wasm --json-out /tmp/workflows-and-miso-report.json

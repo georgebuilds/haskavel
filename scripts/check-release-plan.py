@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 FRAMEWORK_PACKAGES: tuple[tuple[str, str], ...] = (
+    ("haskavel-contract", "packages/haskavel-contract"),
     ("haskavel-core", "packages/haskavel-core"),
     ("haskavel-inertia", "packages/haskavel-inertia"),
     ("haskavel-test", "packages/haskavel-test"),
@@ -24,6 +25,7 @@ FRAMEWORK_PACKAGES: tuple[tuple[str, str], ...] = (
 )
 
 CORE_SUBDIRS: tuple[str, ...] = (
+    "packages/haskavel-contract",
     "packages/haskavel-core",
     "packages/haskavel-inertia",
     "packages/haskavel-test",

@@ -290,6 +290,12 @@ const SECTIONS = [
           'Scaffold and build a React 19 and TypeScript Inertia v3 application with haskavel new --frontend react, shared contracts, usePatchForm, and Vite 6 React Refresh.',
       },
       {
+        rel: 'guide/haskell-frontends.md',
+        title: 'Haskell frontends (Miso and WebAssembly)',
+        description:
+          'Pure zero-C MIT packages/haskavel-contract shared across native GHC and WebAssembly, opt-in client-only packages/haskavel-miso (arch(wasm32)) under pinned cabal.project.wasm, examples/miso-notes/, and measured empirical frontend comparison rubric.',
+      },
+      {
         rel: 'guide/cli-and-dev-workflow.md',
         title: 'CLI and dev workflow',
         description:

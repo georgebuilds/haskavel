@@ -66,11 +66,8 @@ import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
-import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
-import Data.ByteString.Lazy qualified as LBS
 import Data.Int (Int64)
 import Data.List (nub)
 import Data.Map.Strict (Map)
@@ -82,6 +79,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Haskavel.Auth (Principal (..), isAuthenticated)
 import Haskavel.Broadcast (Channel (..))
+import Haskavel.Contract (escapeJsonForScriptTag)
 import Haskavel.Inertia.Ssr (SsrPage, injectSsrIntoHtml)
 import Network.HTTP.Types (
   Header,
@@ -298,28 +296,6 @@ filterPartialProps isInertia compName hdrs baseObj
             Just _ ->
               let excluded = Set.difference (parseCsvHeaderKeys hXInertiaPartialExcept hdrs) preservedSharedPropKeys
                in KM.filterWithKey (\k _ -> not (Set.member (Key.toText k) excluded)) afterOnly
-
-{- | Escapes '<', '>', '&', U+2028, and U+2029 inside JSON bytes embedded in
-@\<script type="application/json" data-page="app"\>@ so HTML parsers cannot break
-out of the script element and JSON round-trips verbatim.
--}
-escapeJsonForScriptTag :: LazyByteString -> LazyByteString
-escapeJsonForScriptTag = Builder.toLazyByteString . go . LBS.toStrict
-  where
-    go :: ByteString -> Builder.Builder
-    go bs
-      | BS.null bs = mempty
-      | otherwise =
-          case BS.index bs 0 of
-            0x3C -> Builder.byteString "\\u003c" <> go (BS.drop 1 bs)
-            0x3E -> Builder.byteString "\\u003e" <> go (BS.drop 1 bs)
-            0x26 -> Builder.byteString "\\u0026" <> go (BS.drop 1 bs)
-            0xE2
-              | BS.length bs >= 3 && BS.index bs 1 == 0x80 && BS.index bs 2 == 0xA8 ->
-                  Builder.byteString "\\u2028" <> go (BS.drop 3 bs)
-              | BS.length bs >= 3 && BS.index bs 1 == 0x80 && BS.index bs 2 == 0xA9 ->
-                  Builder.byteString "\\u2029" <> go (BS.drop 3 bs)
-            byte -> Builder.word8 byte <> go (BS.drop 1 bs)
 
 -- | Wire metadata entry for an Inertia 3.11 @onceProps@ key (@{ prop, expiresAt }@).
 data OncePropMeta = OncePropMeta
