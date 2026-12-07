@@ -29,12 +29,14 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
+import Data.Char (isControl, isDigit)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Word (Word64)
 import Haskavel.Services (Clock (..))
+import Text.Read (readMaybe)
 
 -- | Validated SSR daemon response payload (@{ "head": [...], "body": "..." }@).
 data SsrPage = SsrPage
@@ -82,24 +84,47 @@ parseSsrPageBytes raw
         Right ssrPage -> Right ssrPage
 
 {- | Returns 'True' only for loopback HTTP endpoints (@127.0.0.1@, @localhost@,
-@[::1]@) or local @unix://@ socket paths. Used in Production unless remote SSR
-is explicitly opted in.
+@[::1]@) with no RFC 3986 userinfo (@\@@) and valid optional port @1..65535@,
+or non-empty local @unix://@ socket paths without whitespace or control characters.
+Used in Production unless remote SSR is explicitly opted in.
 -}
 isLoopbackSsrEndpoint :: Text -> Bool
 isLoopbackSsrEndpoint raw =
-  let lower = T.toLower (T.strip raw)
-   in "unix://" `T.isPrefixOf` lower
-        || matchesHttpHost "127.0.0.1" lower
-        || matchesHttpHost "localhost" lower
-        || matchesHttpHost "[::1]" lower
+  let trimmed = T.strip raw
+      lower = T.toLower trimmed
+   in not (T.null trimmed)
+        && not (T.any (\c -> isControl c || c == ' ') trimmed)
+        && ( isValidUnixEndpoint lower
+               || matchesHttpHost "127.0.0.1" lower
+               || matchesHttpHost "localhost" lower
+               || matchesHttpHost "[::1]" lower
+           )
   where
+    isValidUnixEndpoint :: Text -> Bool
+    isValidUnixEndpoint url =
+      case T.stripPrefix "unix://" url of
+        Nothing -> False
+        Just rest ->
+          let (sockPath, _) = T.breakOn "|" rest
+           in not (T.null sockPath)
+
+    matchesHttpHost :: Text -> Text -> Bool
     matchesHttpHost host url =
       case T.stripPrefix ("http://" <> host) url of
         Nothing -> False
-        Just rest ->
-          T.null rest
-            || ":" `T.isPrefixOf` rest
-            || "/" `T.isPrefixOf` rest
+        Just rest
+          | T.null rest -> True
+          | "/" `T.isPrefixOf` rest -> True
+          | ":" `T.isPrefixOf` rest ->
+              let (portTxt, afterPort) = T.breakOn "/" (T.drop 1 rest)
+               in (T.null afterPort || "/" `T.isPrefixOf` afterPort)
+                    && not (T.null portTxt)
+                    && T.length portTxt <= 5
+                    && T.all isDigit portTxt
+                    && case readMaybe @Int (T.unpack portTxt) of
+                      Just p -> p >= 1 && p <= 65535
+                      Nothing -> False
+          | otherwise -> False
 
 {- | Injects validated SSR @head@ markup immediately before @\</head\>@ and
 replaces the empty @\<div id="app"\>\</div\>@ mount point with @ssrBody@.
@@ -177,10 +202,10 @@ withSsrCircuitBreaker breaker inner envelope = do
         Left ex
           | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
           | otherwise -> do
-              recordFailure nowNs
+              recordFailure
               pure (Left (SsrTransportError "SSR renderer raised an unexpected error"))
         Right (Left err) -> do
-          recordFailure nowNs
+          recordFailure
           pure (Left err)
         Right (Right ssrPage) -> do
           atomicModifyIORef' breaker.breakerStateRef (\_ -> (BreakerState 0 Nothing, ()))
@@ -189,12 +214,13 @@ withSsrCircuitBreaker breaker inner envelope = do
     cooldownNs :: Word64
     cooldownNs = fromIntegral breaker.breakerConfig.ssrCooldownMs * 1_000_000
 
-    recordFailure :: Word64 -> IO ()
-    recordFailure nowNs =
+    recordFailure :: IO ()
+    recordFailure = do
+      failNs <- breaker.breakerClock.monotonicNsec
       atomicModifyIORef' breaker.breakerStateRef $ \cur ->
         let nextFails = cur.consecutiveFailures + 1
             nextOpen =
               if nextFails >= breaker.breakerConfig.ssrFailureThreshold
-                then Just (nowNs + cooldownNs)
+                then Just (failNs + cooldownNs)
                 else cur.openUntilNsec
          in (BreakerState nextFails nextOpen, ())

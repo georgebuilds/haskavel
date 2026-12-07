@@ -1123,7 +1123,13 @@ bindHandleAccount sh acctId = do
 revokeHandleSession :: SessionHandle -> IO ()
 revokeHandleSession sh = do
   st <- readIORef sh.activeStateRef
-  when st.activeMaterialized $
+  when st.activeMaterialized $ do
+    mRec <- sh.store.loadSession st.activeSessionId
+    case mRec of
+      Just rec
+        | rec.flashBag.pendingClearHistory ->
+            writeIORef sh.pendingClearHistoryCookieRef True
+      _ -> pure ()
     sh.store.revokeSession st.activeSessionId
   writeIORef sh.activeStateRef st {activeAccountId = Nothing, activeRevoked = True}
   recordRequestSessionMutation sh.requestCache False

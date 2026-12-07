@@ -29,6 +29,7 @@ import Haskavel.Contract (
   Once (..),
   contractDeclsOf,
   contractToValue,
+  decodeContract,
   deferredField,
   mergeField,
   objectContract,
@@ -41,6 +42,8 @@ import Haskavel.Inertia (
   BrowserPost,
   InertiaGet,
   InertiaRuntime (..),
+  PageMetadata (..),
+  PageWith (..),
   SharedAuth (..),
   SharedFlash (..),
   SharedProps (..),
@@ -65,12 +68,14 @@ import Haskavel.Inertia (
   mergeSharedProps,
   newSsrCircuitBreaker,
   page,
+  pageWith,
   parseSsrPageBytes,
   redirectSeeOther,
   renderInertiaDocument,
   renderInertiaError,
   sharedAuthFromPrincipal,
   varyInertiaAcceptValue,
+  withClearHistory,
   withSsrCircuitBreaker,
  )
 import Haskavel.Services (Clock (..), noopLogger, systemClock)
@@ -654,6 +659,23 @@ spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
         KM.member "plans" obj `shouldBe` False
         KM.lookup "feed" obj `shouldBe` Just (String "feed-v1")
       other -> expectationFailure ("Expected JSON object, got " <> show other)
+    decodeContract @AdvancedPropContract "{\"feed\":\"feed-v1\"}"
+      `shouldBe` Right
+        AdvancedPropContract
+          { advMetrics = Deferred Nothing
+          , advPlans = Once Nothing
+          , advFeed = Merge "feed-v1"
+          }
+    decodeContract @AdvancedPropContract
+      "{\"metrics\":\"m1\",\"plans\":\"p1\",\"feed\":\"feed-v2\"}"
+      `shouldBe` Right
+        AdvancedPropContract
+          { advMetrics = Deferred (Just "m1")
+          , advPlans = Once (Just "p1")
+          , advFeed = Merge "feed-v2"
+          }
+    let clearedPw = withClearHistory (pageWith (pure () :: IO ()))
+    clearedPw.pageMeta.metaClearHistory `shouldBe` True
 
   it "enforces SSR 2 MiB ceiling, loopback URL validation, and circuit breaker open isolation" $ do
     let validJson = "{\"head\":[\"<title>SSR</title>\"],\"body\":\"<div id=\\\"app\\\">SSR body</div>\"}"
@@ -673,6 +695,11 @@ spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
     isLoopbackSsrEndpoint "http://127.0.0.1.evil.test:13714/render" `shouldBe` False
     isLoopbackSsrEndpoint "http://ssr.internal:13714/render" `shouldBe` False
     isLoopbackSsrEndpoint "https://127.0.0.1:13714/render" `shouldBe` False
+    isLoopbackSsrEndpoint "http://127.0.0.1:80@attacker.example/render" `shouldBe` False
+    isLoopbackSsrEndpoint "http://localhost:pass@169.254.169.254/latest/meta-data/" `shouldBe` False
+    isLoopbackSsrEndpoint "http://[::1]:80@attacker.example/" `shouldBe` False
+    isLoopbackSsrEndpoint "http://127.0.0.1:evil.test/" `shouldBe` False
+    isLoopbackSsrEndpoint "unix://" `shouldBe` False
 
     let injected =
           injectSsrIntoHtml
@@ -708,7 +735,20 @@ spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
           pure (Right (SsrPage [] "<div id=\"app\">ok</div>"))
     resOk <- okRenderer (object [])
     resOk `shouldBe` Right (SsrPage [] "<div id=\"app\">ok</div>")
-    readIORef callCountRef >>= (`shouldBe` 3)
+    -- Slow failure advances clock during call; cooldown must be measured from failure time
+    slowBreaker <-
+      newSsrCircuitBreaker fakeClk SsrCircuitBreakerConfig {ssrFailureThreshold = 1, ssrCooldownMs = 1000}
+    writeIORef nowNsRef (10_000_000_000 :: Word64)
+    let slowFailing = withSsrCircuitBreaker slowBreaker $ \_ -> do
+          modifyIORef' callCountRef (+ 1)
+          writeIORef nowNsRef (12_000_000_000 :: Word64)
+          pure (Left (SsrTimeout 2000))
+    _ <- slowFailing (object [])
+    -- At t = 12.5s (500ms after failure at 12s), breaker MUST still be open (cooldown until 13s)
+    writeIORef nowNsRef (12_500_000_000 :: Word64)
+    resStillOpen <- slowFailing (object [])
+    resStillOpen `shouldBe` Left SsrCircuitOpen
+    readIORef callCountRef >>= (`shouldBe` 4)
 
   it "runs secretAudit before ssrRender and skips ssrRender on HEAD and X-Inertia JSON requests" $ do
     ssrCallsRef <- newIORef (0 :: Int)
@@ -762,6 +802,17 @@ spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
 
     jsonResp <- sendWai cleanApp methodGet "/demo" [(hXInertia, "true")] ""
     simpleStatus jsonResp `shouldBe` status200
+    readIORef ssrCallsRef >>= (`shouldBe` 0)
+
+    -- 409 asset version conflict and 303 mutation redirect never invoke ssrRender
+    conflictResp <-
+      sendWai
+        cleanApp
+        methodGet
+        "/demo"
+        [(hXInertia, "true"), (hXInertiaVersion, "stale-v0")]
+        ""
+    simpleStatus conflictResp `shouldBe` status409
     readIORef ssrCallsRef >>= (`shouldBe` 0)
 
     -- Initial HTML GET invokes ssrRender once and injects head + body

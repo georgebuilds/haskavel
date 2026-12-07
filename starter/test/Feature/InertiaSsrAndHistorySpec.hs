@@ -5,7 +5,7 @@ import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (withAsync)
 import Control.Exception (SomeAsyncException, SomeException, bracket, fromException, throwIO, try)
 import Control.Monad (forever)
-import Data.Aeson (Value (..), eitherDecode)
+import Data.Aeson (Value (..), eitherDecode, object)
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -20,20 +20,33 @@ import Data.Text.Encoding qualified as TE
 import Data.Word (Word64)
 import Haskavel.Auth (Principal (..))
 import Haskavel.Config (AppEnvMode (..), ConfigSource (..), ConfigSourceKind (..))
+import Haskavel.Config.Secret (mkSecret)
 import Haskavel.Core.App (AppEnv (..))
 import Haskavel.Inertia (
   SsrCircuitBreakerConfig (..),
+  SsrError (..),
+  SsrPage (..),
   hXInertia,
   maxSsrResponseBytes,
  )
 import Haskavel.Services (Clock (..), systemClock)
 import Haskavel.Test (actingAsPrincipal, mkTestAppEnv)
+import Haskavel.Web.Session (
+  defaultSessionConfig,
+  newInMemorySessionStore,
+  putFlashClearHistory,
+  resolveOrInitSession,
+  revokeHandleSession,
+  sessionSetCookieHeadersFromHandle,
+ )
 import Http.Controllers.Posts (defaultStarterViewRuntime)
 import InertiaSsrClient (
   InertiaSsrConfig (..),
+  SsrTarget (..),
   defaultInertiaSsrConfig,
   newHttpSsrRenderer,
   parseInertiaSsrConfigForMode,
+  parseSsrTarget,
  )
 import Network.HTTP.Types (
   Header,
@@ -48,8 +61,9 @@ import Network.HTTP.Types (
  )
 import Network.Socket (
   AddrInfo (..),
-  Family (AF_INET),
+  Family (AF_INET, AF_UNIX),
   PortNumber,
+  SockAddr (SockAddrUnix),
   SocketOption (ReuseAddr),
   SocketType (Stream),
   accept,
@@ -73,6 +87,9 @@ import Network.Wai.Test (
   setPath,
   srequest,
  )
+import Numeric (showHex)
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
 sendReq :: Wai.Application -> ByteString -> ByteString -> [Header] -> LazyByteString -> IO SResponse
@@ -390,3 +407,120 @@ spec = do
           Right (Object obj) ->
             KM.lookup "clearHistory" obj `shouldBe` Just (Bool False)
           other -> expectationFailure ("Expected Auth/Login JSON envelope, got " <> show other)
+
+    it "promotes pendingClearHistory to cookie when clearHistory is called before revokeHandleSession" $ do
+      store <- newInMemorySessionStore systemClock defaultSessionConfig
+      let sec = mkSecret "0123456789abcdef0123456789abcdef01234567"
+      (sh, _) <- resolveOrInitSession store sec defaultSessionConfig Nothing defaultRequest
+      putFlashClearHistory sh
+      revokeHandleSession sh
+      hdrs <- sessionSetCookieHeadersFromHandle False sh
+      let cookies = [TE.decodeUtf8Lenient v | (k, v) <- hdrs, k == "Set-Cookie"]
+      any ("haskavel_clear_history=1" `T.isPrefixOf`) cookies `shouldBe` True
+      any (\c -> "haskavel_session=" `T.isPrefixOf` c && "Max-Age=0" `T.isInfixOf` c) cookies
+        `shouldBe` True
+
+  describe
+    "Feature.InertiaSsrAndHistorySpec chunked, integer-overflow, Unix socket, and URL parser hardening"
+    $ do
+      it "validates parseSsrTarget across IPv6, unix sockets, userinfo, control chars, and port bounds" $ do
+        parseSsrTarget "http://[::1]:13714/render" `shouldBe` Right (SsrHttpEndpoint "::1" 13714 "/render")
+        parseSsrTarget "HTTP://127.0.0.1:8080/ssr"
+          `shouldBe` Right (SsrHttpEndpoint "127.0.0.1" 8080 "/ssr")
+        parseSsrTarget "unix:///tmp/ssr.sock|/custom"
+          `shouldBe` Right (SsrUnixSocket "/tmp/ssr.sock" "/custom")
+        case parseSsrTarget "http://127.0.0.1:80@attacker.example/render" of
+          Left _ -> pure ()
+          Right ok -> expectationFailure ("Expected userinfo rejection, got " <> show ok)
+        case parseSsrTarget "http://127.0.0.1:70000/render" of
+          Left _ -> pure ()
+          Right ok -> expectationFailure ("Expected out-of-range port rejection, got " <> show ok)
+        case parseSsrTarget "http://127.0.0.1:13714/render\r\nX-Injected: 1" of
+          Left _ -> pure ()
+          Right ok -> expectationFailure ("Expected control-char rejection, got " <> show ok)
+
+      it
+        "decodes valid chunked SSR responses and rejects overflowing hex chunk sizes and overflowing Content-Length"
+        $ do
+          modeRef <- newIORef ("valid-chunked" :: Text)
+          let responder _ = do
+                m <- readIORef modeRef
+                case m of
+                  "valid-chunked" ->
+                    let part1 = "{\"head\":[\"<title>Chunked</title>\"]," :: ByteString
+                        part2 = "\"body\":\"<div id=\\\"app\\\">chunk-ok</div>\"}" :: ByteString
+                        chunkFrame b = BS8.pack (showHex (BS.length b) "") <> "\r\n" <> b <> "\r\n"
+                     in pure $
+                          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                            <> chunkFrame part1
+                            <> chunkFrame part2
+                            <> "0\r\n\r\n"
+                  "overflow-chunk" ->
+                    pure
+                      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nffffffff00000000\r\nhello\r\n0\r\n\r\n"
+                  "bad-chunk-term" ->
+                    pure
+                      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhelloXX0\r\n\r\n"
+                  _ ->
+                    pure
+                      "HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551616\r\nConnection: close\r\n\r\n{}"
+
+          withMockSsrServer responder $ \port _ -> do
+            let ssrCfg =
+                  defaultInertiaSsrConfig
+                    { ssrEnabled = True
+                    , ssrEndpoint = "http://127.0.0.1:" <> T.pack (show port) <> "/render"
+                    , ssrTimeoutMs = 2000
+                    , ssrBreakerConfig = SsrCircuitBreakerConfig {ssrFailureThreshold = 10, ssrCooldownMs = 1000}
+                    }
+            renderer <- newHttpSsrRenderer systemClock ssrCfg
+
+            writeIORef modeRef "valid-chunked"
+            renderer (object [])
+              >>= (`shouldBe` Right (SsrPage ["<title>Chunked</title>"] "<div id=\"app\">chunk-ok</div>"))
+
+            writeIORef modeRef "overflow-chunk"
+            resOverflowChunk <- renderer (object [])
+            case resOverflowChunk of
+              Left (SsrPayloadTooLarge _ _) -> pure ()
+              other -> expectationFailure ("Expected SsrPayloadTooLarge for overflowing hex chunk, got " <> show other)
+
+            writeIORef modeRef "bad-chunk-term"
+            resBadTerm <- renderer (object [])
+            case resBadTerm of
+              Left (SsrInvalidResponse _) -> pure ()
+              other ->
+                expectationFailure
+                  ("Expected SsrInvalidResponse for malformed chunk terminator, got " <> show other)
+
+            writeIORef modeRef "overflow-cl"
+            resOverflowCl <- renderer (object [])
+            case resOverflowCl of
+              Left (SsrPayloadTooLarge _ _) -> pure ()
+              other ->
+                expectationFailure
+                  ("Expected SsrPayloadTooLarge for overflowing Content-Length, got " <> show other)
+
+      it "communicates with a local unix:// SSR daemon socket" $
+        withSystemTempDirectory "haskavel-ssr-unix" $ \tmpDir -> do
+          let sockPath = tmpDir </> "ssr.sock"
+              ssrPayload =
+                "{\"head\":[\"<meta name=\\\"unix\\\" content=\\\"1\\\">\"],\"body\":\"<div id=\\\"app\\\">unix-ok</div>\"}"
+          bracket (socket AF_UNIX Stream defaultProtocol) close $ \listenSock -> do
+            bind listenSock (SockAddrUnix sockPath)
+            listen listenSock 4
+            let acceptOnce = do
+                  (clientSock, _) <- accept listenSock
+                  bracket (pure clientSock) close $ \s -> do
+                    _ <- recv s 16384
+                    sendAll s (http200Json ssrPayload)
+            withAsync acceptOnce $ \_ -> do
+              let ssrCfg =
+                    defaultInertiaSsrConfig
+                      { ssrEnabled = True
+                      , ssrEndpoint = "unix://" <> T.pack sockPath
+                      , ssrTimeoutMs = 2000
+                      }
+              renderer <- newHttpSsrRenderer systemClock ssrCfg
+              renderer (object [])
+                >>= (`shouldBe` Right (SsrPage ["<meta name=\"unix\" content=\"1\">"] "<div id=\"app\">unix-ok</div>"))

@@ -364,7 +364,7 @@ const SECTIONS = [
         rel: 'reference/inertia-matrix.md',
         title: 'Inertia v3 feature matrix',
         description:
-          'Honest Supported, Experimental, and Unavailable Inertia v3 protocol coverage table mapped 1:1 to sixteen client-independent JSON conformance fixtures (IC-01 through IC-16) executed by Haskavel.InertiaConformanceSpec.',
+          'Honest Supported, Experimental, and Unavailable Inertia v3 protocol coverage table mapped 1:1 to twenty-one client-independent JSON conformance fixtures (IC-01 through IC-21) executed by Haskavel.InertiaConformanceSpec.',
       },
       {
         rel: 'reference/compatibility.md',

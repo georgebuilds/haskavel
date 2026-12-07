@@ -65,13 +65,14 @@ import Config (
   storageConfigToUploadPolicy,
  )
 import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
-import Data.Aeson (Object, Value, encode, object, (.=))
+import Data.Aeson (Object, Value, encode, object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Int (Int64)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (maybeToList)
 import Data.Pool (Pool)
 import Data.Proxy (Proxy (..))
@@ -151,6 +152,7 @@ import Haskavel.Extension (
  )
 import Haskavel.Inertia (
   InertiaRuntime (..),
+  SsrError (..),
   SsrRenderer,
   hXInertia,
   isInertiaRequest,
@@ -184,11 +186,13 @@ import Haskavel.Routing (
  )
 import Haskavel.Services (
   Clock (..),
+  LogLevel (..),
   Logger,
   Mailer,
   Storage,
   localDiskStorage,
   logInfo,
+  logWithLevel,
   systemClock,
  )
 import Haskavel.Storage.Upload (UploadPolicy (..))
@@ -1348,7 +1352,30 @@ mkStarterWaiAppFromConfigWithProbes env cfg extraProbes = do
          in case parseInertiaSsrConfigForMode env.config.appEnv reqTimeoutSec src of
               Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
               Right ssrCfg
-                | ssrCfg.ssrEnabled -> Just <$> newHttpSsrRenderer env.clock ssrCfg
+                | ssrCfg.ssrEnabled -> do
+                    rawRenderer <- newHttpSsrRenderer env.clock ssrCfg
+                    let loggedRenderer envelope = do
+                          res <- rawRenderer envelope
+                          case res of
+                            Left err ->
+                              let reasonTag :: Text
+                                  reasonTag = case err of
+                                    SsrDisabled -> "disabled"
+                                    SsrCircuitOpen -> "circuit_open"
+                                    SsrTimeout _ -> "timeout"
+                                    SsrRemoteRejected _ -> "remote_rejected"
+                                    SsrPayloadTooLarge _ _ -> "payload_too_large"
+                                    SsrInvalidResponse _ -> "invalid_response"
+                                    SsrTransportError _ -> "transport_error"
+                               in logWithLevel
+                                    env.logger
+                                    LogWarn
+                                    Nothing
+                                    "inertia.ssr.fallback"
+                                    (Map.singleton "reason" (toJSON reasonTag))
+                            Right _ -> pure ()
+                          pure res
+                    pure (Just loggedRenderer)
                 | otherwise -> pure Nothing
   let viewRt =
         StarterViewRuntime

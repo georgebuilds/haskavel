@@ -19,7 +19,15 @@ module InertiaSsrClient (
   newHttpSsrRenderer,
 ) where
 
-import Control.Exception (SomeAsyncException, SomeException, bracket, fromException, throwIO, try)
+import Control.Exception (
+  SomeAsyncException,
+  SomeException,
+  bracket,
+  bracketOnError,
+  fromException,
+  throwIO,
+  try,
+ )
 import Data.Aeson (Value)
 import Data.Aeson qualified as Aeson
 import Data.ByteString (ByteString)
@@ -110,29 +118,34 @@ or a local Unix domain socket target (@unix:///path/to/sock@ or @unix:///path/to
 parseSsrTarget :: Text -> Either Text SsrTarget
 parseSsrTarget raw =
   let trimmed = T.strip raw
+      lowerPrefix = T.toLower (T.take 7 trimmed)
    in if T.null trimmed || hasUnsafeControlChars trimmed
         then Left "INERTIA_SSR_URL must be a valid non-empty URL without whitespace or control characters."
-        else case T.stripPrefix "unix://" trimmed of
-          Just rest ->
-            let (sockPathTxt, rawReqPath) = T.breakOn "|" rest
-                reqPath =
-                  case T.stripPrefix "|" rawReqPath of
-                    Nothing -> "/render"
-                    Just "" -> "/render"
-                    Just p -> if "/" `T.isPrefixOf` p then p else "/" <> p
-             in if T.null sockPathTxt
-                  then Left "INERTIA_SSR_URL unix:// endpoint must include a socket path."
-                  else Right (SsrUnixSocket (T.unpack sockPathTxt) reqPath)
-          Nothing ->
-            case T.stripPrefix "http://" trimmed of
-              Nothing ->
-                Left "INERTIA_SSR_URL must start with http:// or unix://."
-              Just afterScheme ->
-                let (authority, pathPart) = T.breakOn "/" afterScheme
-                    reqPath = if T.null pathPart then "/render" else pathPart
-                 in case parseHostPort authority of
-                      Left err -> Left err
-                      Right (host, port) -> Right (SsrHttpEndpoint host port reqPath)
+        else
+          if lowerPrefix == "unix://"
+            then
+              let rest = T.drop 7 trimmed
+                  (sockPathTxt, rawReqPath) = T.breakOn "|" rest
+                  reqPath =
+                    case T.stripPrefix "|" rawReqPath of
+                      Nothing -> "/render"
+                      Just "" -> "/render"
+                      Just p -> if "/" `T.isPrefixOf` p then p else "/" <> p
+               in if T.null sockPathTxt
+                    then Left "INERTIA_SSR_URL unix:// endpoint must include a socket path."
+                    else Right (SsrUnixSocket (T.unpack sockPathTxt) reqPath)
+            else
+              if lowerPrefix == "http://"
+                then
+                  let afterScheme = T.drop 7 trimmed
+                      (authority, pathPart) = T.breakOn "/" afterScheme
+                      reqPath = if T.null pathPart then "/render" else pathPart
+                   in if "@" `T.isInfixOf` authority
+                        then Left "INERTIA_SSR_URL must not contain userinfo (@) in the authority component."
+                        else case parseHostPort authority of
+                          Left err -> Left err
+                          Right (host, port) -> Right (SsrHttpEndpoint host port reqPath)
+                else Left "INERTIA_SSR_URL must start with http:// or unix://."
 
 parseHostPort :: Text -> Either Text (Text, Int)
 parseHostPort authority
@@ -290,19 +303,34 @@ postSsrEnvelope target timeoutMs envelope = do
     Right (Just res) -> pure res
 
 openTargetSocket :: SsrTarget -> IO Socket
-openTargetSocket (SsrUnixSocket sockPath _) = do
-  sock <- socket AF_UNIX Stream defaultProtocol
-  connect sock (SockAddrUnix sockPath)
-  pure sock
+openTargetSocket (SsrUnixSocket sockPath _) =
+  bracketOnError (socket AF_UNIX Stream defaultProtocol) close $ \sock -> do
+    connect sock (SockAddrUnix sockPath)
+    pure sock
 openTargetSocket (SsrHttpEndpoint host port _) = do
   let hints = defaultHints {addrSocketType = Stream, addrFlags = [AI_ADDRCONFIG]}
   addrs <- getAddrInfo (Just hints) (Just (T.unpack host)) (Just (show port))
   case addrs of
     [] -> ioError (userError "Failed to resolve SSR host.")
-    (addr : _) -> do
-      sock <- socket (addrFamily addr) (addrSocketType addr) (addrProtocol addr)
-      connect sock (addrAddress addr)
-      pure sock
+    _ -> tryAddrs addrs
+  where
+    tryAddrs :: [AddrInfo] -> IO Socket
+    tryAddrs [] = ioError (userError "Failed to connect to SSR host.")
+    tryAddrs [addr] = connectOne addr
+    tryAddrs (addr : rest) = do
+      res <- try @SomeException (connectOne addr)
+      case res of
+        Right sock -> pure sock
+        Left ex
+          | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+          | otherwise -> tryAddrs rest
+
+    connectOne :: AddrInfo -> IO Socket
+    connectOne addr =
+      bracketOnError
+        (socket (addrFamily addr) (addrSocketType addr) (addrProtocol addr))
+        close
+        (\sock -> connect sock (addrAddress addr) >> pure sock)
 
 readBoundedHttpResponse :: Socket -> IO (Either SsrError SsrPage)
 readBoundedHttpResponse sock = do
@@ -329,7 +357,10 @@ readHeadersLoop :: Socket -> ByteString -> IO (Either SsrError (ByteString, Byte
 readHeadersLoop sock acc =
   case BS.breakSubstring "\r\n\r\n" acc of
     (hdrs, rest)
-      | not (BS.null rest) -> pure (Right (hdrs, BS.drop 4 rest))
+      | not (BS.null rest) ->
+          if BS.length hdrs > maxSsrHeaderBytes
+            then pure (Left (SsrInvalidResponse "SSR response headers exceeded 16 KiB limit."))
+            else pure (Right (hdrs, BS.drop 4 rest))
       | BS.length acc > maxSsrHeaderBytes ->
           pure (Left (SsrInvalidResponse "SSR response headers exceeded 16 KiB limit."))
       | otherwise -> do
@@ -345,7 +376,7 @@ parseHttpResponseHead raw =
     (statusLine : hdrLines) ->
       case BS8.words statusLine of
         (proto : codeBs : _)
-          | "HTTP/1." `BS.isPrefixOf` proto && codeBs == "200" ->
+          | "HTTP/1." `BS.isPrefixOf` proto && codeBs == "200" -> do
               let parsedHdrs =
                     [ (BS8.map toLower (BS8.strip k), BS8.strip (BS.drop 1 v))
                     | line <- hdrLines
@@ -356,14 +387,23 @@ parseHttpResponseHead raw =
                     any
                       (\(k, v) -> k == "transfer-encoding" && "chunked" `BS.isInfixOf` BS8.map toLower v)
                       parsedHdrs
-                  mContentLen =
-                    case lookup "content-length" parsedHdrs of
-                      Nothing -> Nothing
-                      Just clBs
-                        | BS8.all isDigit clBs && not (BS.null clBs) ->
-                            readMaybe @Int (BS8.unpack clBs)
-                        | otherwise -> Nothing
-               in Right (isChunked, mContentLen)
+              mContentLen <-
+                case lookup "content-length" parsedHdrs of
+                  Nothing -> Right Nothing
+                  Just clBs
+                    | not (BS.null clBs) && BS8.all isDigit clBs ->
+                        if BS.length clBs > 18
+                          then Left (SsrPayloadTooLarge (maxSsrResponseBytes + 1) maxSsrResponseBytes)
+                          else case readMaybe @Integer (BS8.unpack clBs) of
+                            Just clInt
+                              | clInt > fromIntegral maxSsrResponseBytes ->
+                                  Left
+                                    (SsrPayloadTooLarge (fromIntegral (min clInt (fromIntegral (maxBound :: Int)))) maxSsrResponseBytes)
+                              | clInt >= 0 -> Right (Just (fromIntegral clInt))
+                            _ -> Left (SsrInvalidResponse "Invalid Content-Length header from SSR daemon.")
+                    | otherwise ->
+                        Left (SsrInvalidResponse "Malformed Content-Length header from SSR daemon.")
+              Right (isChunked, mContentLen)
           | otherwise ->
               Left (SsrInvalidResponse ("SSR daemon returned non-200 status: " <> TE.decodeUtf8Lenient codeBs))
         _ -> Left (SsrInvalidResponse "Malformed HTTP status line from SSR daemon.")
@@ -393,20 +433,37 @@ readChunkedBody sock initial = loop initial [] 0
       case eLine of
         Left err -> pure (Left err)
         Right (sizeLine, afterSize) ->
-          let hexPart = BS8.takeWhile isHexDigit (BS8.strip sizeLine)
-           in case readHex (BS8.unpack hexPart) of
-                [(0, "")] -> pure (Right (BS.concat (reverse revAcc)))
-                [(chunkLen, "")]
-                  | total + chunkLen > maxSsrResponseBytes ->
-                      pure (Left (SsrPayloadTooLarge (total + chunkLen) maxSsrResponseBytes))
-                  | otherwise -> do
-                      eData <- takeExact (chunkLen + 2) afterSize
-                      case eData of
-                        Left err -> pure (Left err)
-                        Right (chunkWithCrlf, rest) ->
-                          let chunkBytes = BS.take chunkLen chunkWithCrlf
-                           in loop rest (chunkBytes : revAcc) (total + chunkLen)
-                _ -> pure (Left (SsrInvalidResponse "Malformed chunk size in SSR chunked response."))
+          case parseChunkSizeLine sizeLine of
+            Left err -> pure (Left err)
+            Right 0 -> pure (Right (BS.concat (reverse revAcc)))
+            Right chunkLenInt
+              | chunkLenInt > fromIntegral (maxSsrResponseBytes - total) ->
+                  pure (Left (SsrPayloadTooLarge (maxSsrResponseBytes + 1) maxSsrResponseBytes))
+              | otherwise -> do
+                  let chunkLen = fromIntegral chunkLenInt :: Int
+                  eData <- takeExact (chunkLen + 2) afterSize
+                  case eData of
+                    Left err -> pure (Left err)
+                    Right (chunkWithCrlf, rest) ->
+                      let (chunkBytes, trailingCrlf) = BS.splitAt chunkLen chunkWithCrlf
+                       in if trailingCrlf /= "\r\n"
+                            then pure (Left (SsrInvalidResponse "Malformed chunk terminator in SSR response."))
+                            else loop rest (chunkBytes : revAcc) (total + chunkLen)
+
+    parseChunkSizeLine :: ByteString -> Either SsrError Integer
+    parseChunkSizeLine sizeLine =
+      let trimmed = BS8.strip sizeLine
+          (hexPart, afterHex) = BS8.span isHexDigit trimmed
+          trimmedAfter = BS8.strip afterHex
+          validTrailing = BS.null trimmedAfter || BS8.take 1 trimmedAfter == ";"
+       in if BS.null hexPart || not validTrailing
+            then Left (SsrInvalidResponse "Malformed chunk size in SSR chunked response.")
+            else
+              if BS.length hexPart > 16
+                then Left (SsrPayloadTooLarge (maxSsrResponseBytes + 1) maxSsrResponseBytes)
+                else case readHex @Integer (BS8.unpack hexPart) of
+                  [(n, "")] | n >= 0 -> Right n
+                  _ -> Left (SsrInvalidResponse "Malformed chunk size in SSR chunked response.")
 
     takeCrlfLine :: ByteString -> IO (Either SsrError (ByteString, ByteString))
     takeCrlfLine buf =
