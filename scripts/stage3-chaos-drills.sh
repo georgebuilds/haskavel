@@ -570,7 +570,7 @@ run_ch03() {
     | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['succeeded']==3 and d['retried']==1, d"
 
   psql_exec "${db}" "UPDATE job_queue SET run_at = now() - interval '5 seconds' WHERE id = ${poison_id};" >/dev/null
-  docker run --rm --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
+  docker run --rm --user "$(id -u):$(id -g)" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
     -e APP_ENV=test -e DATABASE_URL="${db_url}" \
     "${DEFAULT_IMAGE}" worker --queue default --once --json \
     | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['failed']==1, d"
@@ -581,13 +581,12 @@ run_ch03() {
     | python3 -c "import json,sys; d=json.load(sys.stdin); assert len(d['failedJobs'])==1 and d['failedJobs'][0]['id']=='${poison_id}' and d['failedJobs'][0]['lastError']['kind']=='transient', d"
 
   rm -f "${shared_dir}/fault.flag"
-  docker run --rm -v "${shared_dir}:/app/storage/tmp" --entrypoint rm "${DEFAULT_IMAGE}" -f /app/storage/tmp/fault.flag
   docker run --rm --network "${net}" \
     -e APP_ENV=test -e DATABASE_URL="${db_url}" \
     "${DEFAULT_IMAGE}" cli queue:retry "${poison_id}" --json \
     | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['retriedCount']==1, d"
 
-  docker run --rm --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
+  docker run --rm --user "$(id -u):$(id -g)" --network "${net}" -v "${shared_dir}:/app/storage/tmp" \
     -e APP_ENV=test -e DATABASE_URL="${db_url}" \
     "${DEFAULT_IMAGE}" worker --queue default --once --json \
     | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['succeeded']==1, d"

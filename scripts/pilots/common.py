@@ -242,9 +242,8 @@ def run_fourmolu_check(pilot_dir: Path) -> dict[str, Any]:
 
 
 def install_and_build_frontend(pilot_dir: Path, repo_root: Path) -> dict[str, Any]:
-    npm_cache = Path(
-        os.environ.get("HASKAVEL_NPM_CACHE_DIR", str(Path.home() / "orca" / ".cache" / "haskavel" / "npm"))
-    )
+    default_npm_cache = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "haskavel" / "npm"
+    npm_cache = Path(os.environ.get("HASKAVEL_NPM_CACHE_DIR", str(default_npm_cache)))
     npm_cache.mkdir(parents=True, exist_ok=True)
     starter_nm = repo_root / "starter" / "node_modules"
     pilot_nm = pilot_dir / "node_modules"

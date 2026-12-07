@@ -44,17 +44,31 @@ import Control.Concurrent.STM (
   tryPutTMVar,
   writeTVar,
  )
-import Control.Exception (IOException, SomeException, bracket, bracket_, catch, finally, try)
+import Control.Exception (
+  IOException,
+  SomeAsyncException,
+  SomeException,
+  bracket,
+  bracket_,
+  catch,
+  finally,
+  fromException,
+  mask,
+  throwIO,
+  try,
+ )
 import Control.Monad (forever, unless, void, when)
 import Data.Aeson (Value (..), eitherDecode, object, (.:), (.:?), (.=))
 import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
+import Data.ByteString.Builder qualified as BB
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.CaseInsensitive qualified as CI
 import Data.Char (isDigit, isSpace, toLower)
+import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Int (Int64)
 import Data.List (isPrefixOf, isSuffixOf)
 import Data.Maybe (fromMaybe)
@@ -83,6 +97,7 @@ import Network.HTTP.Types (
   hContentLength,
   hContentType,
   methodGet,
+  methodHead,
   methodPost,
   mkStatus,
   status200,
@@ -919,7 +934,9 @@ debounceLoop pendingVar onBatch = forever $ do
     Nothing -> pure ()
     Just (_, kinds) ->
       onBatch firstNs kinds `catch` \(ex :: SomeException) ->
-        logInfo ("Reload worker caught exception: " <> T.pack (show ex))
+        case fromException @SomeAsyncException ex of
+          Just _ -> throwIO ex
+          Nothing -> logInfo ("Reload worker caught exception: " <> T.pack (show ex))
 
 spawnViteChild :: ProjectContext -> RuntimeDevConfig -> IO ViteChild
 spawnViteChild ctx rtCfg = do
@@ -1688,10 +1705,21 @@ outerGateApp stateVar outerInFlightVar drainTimeoutUs viteReadyVar req respond =
           "Not Found"
     _ -> do
       st <- waitWhileTransitioning stateVar drainTimeoutUs
-      bracket_
-        (atomically (modifyTVar' outerInFlightVar (+ 1)))
-        (atomically (modifyTVar' outerInFlightVar (subtract 1)))
-        (dispatchByState st req respond)
+      if isSseProxyRequest req
+        then dispatchByState stateVar st req respond
+        else
+          bracket_
+            (atomically (modifyTVar' outerInFlightVar (+ 1)))
+            (atomically (modifyTVar' outerInFlightVar (subtract 1)))
+            (dispatchByState stateVar st req respond)
+
+isSseProxyRequest :: Wai.Request -> Bool
+isSseProxyRequest req =
+  Wai.pathInfo req == ["broadcasting", "stream"]
+    || maybe
+      False
+      (\v -> "text/event-stream" `BS8.isInfixOf` BS8.map toLower v)
+      (lookup hAccept (Wai.requestHeaders req))
 
 waitWhileTransitioning :: TVar SupervisorState -> Int -> IO SupervisorState
 waitWhileTransitioning stateVar timeoutMicros = do
@@ -1709,8 +1737,8 @@ waitWhileTransitioning stateVar timeoutMicros = do
         pure st
       _ -> pure st
 
-dispatchByState :: SupervisorState -> Wai.Application
-dispatchByState st req respond =
+dispatchByState :: TVar SupervisorState -> SupervisorState -> Wai.Application
+dispatchByState stateVar st req respond =
   let reloadHdr = ("X-Haskavel-Reload", reloadHeaderValue st.reloadStatus)
    in case st.reloadStatus of
         ShuttingDown ->
@@ -1745,9 +1773,9 @@ dispatchByState st req respond =
               [(hContentType, "text/plain; charset=utf-8"), reloadHdr]
               "Draining in-flight requests and rebuilding resources..."
         ServingCurrent _ _ ->
-          proxyForward st.innerPort reloadHdr Nothing req respond
+          proxyForward stateVar st.innerPort reloadHdr Nothing req respond
         FailedServingStale _ diag ->
-          proxyForward st.innerPort reloadHdr (Just diag) req respond
+          proxyForward stateVar st.innerPort reloadHdr (Just diag) req respond
 
 maxDevProxyBodyBytes :: Int64
 maxDevProxyBodyBytes = 16 * 1024 * 1024
@@ -1770,8 +1798,8 @@ readBoundedRequestBody maxBytes req =
                 then pure (Left ())
                 else go nextBytes (chunk : accChunks)
 
-proxyForward :: Int -> Header -> Maybe CompileDiagnostic -> Wai.Application
-proxyForward innerPort reloadHdr mStaleDiag req respond = do
+proxyForward :: TVar SupervisorState -> Int -> Header -> Maybe CompileDiagnostic -> Wai.Application
+proxyForward stateVar innerPort reloadHdr mStaleDiag req respond = do
   bodyRes <- readBoundedRequestBody maxDevProxyBodyBytes req
   case bodyRes of
     Left () ->
@@ -1782,23 +1810,190 @@ proxyForward innerPort reloadHdr mStaleDiag req respond = do
           "Request body exceeds development proxy limit."
     Right body -> do
       let targetPath = Wai.rawPathInfo req <> Wai.rawQueryString req
-      res <- proxyHttpLocal innerPort (Wai.requestMethod req) targetPath (Wai.requestHeaders req) body
-      case res of
+          wireReq = buildProxyWireRequest innerPort (Wai.requestMethod req) targetPath (Wai.requestHeaders req) body
+      openRes <- openInnerSocketAndReadHead innerPort wireReq
+      case openRes of
         Left err ->
           respond $
             Wai.responseLBS
               status503
               [(hContentType, "text/plain; charset=utf-8"), reloadHdr]
               (LBS.fromStrict (TE.encodeUtf8 ("Inner dev server unreachable: " <> err)))
-        Right (stCode, respHdrs, respBody) -> do
-          let cleanedHdrs = reloadHdr : filter (not . isHopByHop . fst) respHdrs
+        Right (sock, stCode, respHdrs, leftover) -> do
+          closedRef <- newIORef False
+          let closeOnce = do
+                already <- atomicModifyIORef' closedRef (\c -> (True, c))
+                unless already (void (try @IOException (close sock)))
+              cleanedHdrs = reloadHdr : filter (not . isHopByHop . fst) respHdrs
               isHtml =
-                maybe False ("text/html" `BS8.isInfixOf`) (lookup hContentType respHdrs)
-              finalBody =
-                case (mStaleDiag, isHtml) of
-                  (Just diag, True) -> injectStaleBanner respBody diag
-                  _ -> respBody
-          respond (Wai.responseLBS stCode cleanedHdrs finalBody)
+                maybe False (\v -> "text/html" `BS8.isInfixOf` BS8.map toLower v) (lookup hContentType respHdrs)
+              isEventStream =
+                maybe
+                  False
+                  (\v -> "text/event-stream" `BS8.isInfixOf` BS8.map toLower v)
+                  (lookup hContentType respHdrs)
+              isChunked =
+                any
+                  (\(k, v) -> k == "transfer-encoding" && "chunked" `BS8.isInfixOf` BS8.map toLower v)
+                  respHdrs
+          ( if Wai.requestMethod req == methodHead
+              then do
+                closeOnce
+                respond (Wai.responseLBS stCode cleanedHdrs LBS.empty)
+              else case (mStaleDiag, isHtml) of
+                (Just diag, True) -> do
+                  restBytes <- recvAll sock `finally` closeOnce
+                  let fullRaw = leftover <> restBytes
+                      respBody = if isChunked then decodeChunked fullRaw else LBS.fromStrict fullRaw
+                      finalBody = injectStaleBanner respBody diag
+                  respond (Wai.responseLBS stCode cleanedHdrs finalBody)
+                _ ->
+                  respond $
+                    Wai.responseStream stCode cleanedHdrs $ \write flush -> do
+                      let streamBody =
+                            if isChunked
+                              then streamChunkedFromSocket sock leftover write flush
+                              else streamRawFromSocket sock leftover write flush
+                      ( if isEventStream
+                          then race_ (waitForSseTeardown stateVar) streamBody
+                          else streamBody
+                        )
+                        `finally` closeOnce
+            )
+            `finally` closeOnce
+
+waitForSseTeardown :: TVar SupervisorState -> IO ()
+waitForSseTeardown stateVar =
+  atomically $ do
+    st <- readTVar stateVar
+    case st.reloadStatus of
+      ShuttingDown -> pure ()
+      DrainingAndRebuilding _ -> pure ()
+      _ -> check False
+
+openInnerSocketAndReadHead ::
+  Int ->
+  ByteString ->
+  IO (Either Text (Socket, Status, [Header], ByteString))
+openInnerSocketAndReadHead port wireReq =
+  mask $ \restore -> do
+    res <- try @SomeException $ do
+      let hints = defaultHints {addrSocketType = Stream}
+      addrs <- restore (getAddrInfo (Just hints) (Just "127.0.0.1") (Just (show port)))
+      addr <- case addrs of
+        a : _ -> pure a
+        [] -> fail "Cannot resolve 127.0.0.1"
+      sock <- openSocket addr
+      ( do
+          restore (connect sock (addrAddress addr))
+          restore (NBS.sendAll sock wireReq)
+          headRes <- restore (readHttpResponseHead sock)
+          case headRes of
+            Left err -> do
+              void (try @IOException (close sock))
+              pure (Left err)
+            Right (stCode, hdrs, leftover) ->
+              pure (Right (sock, stCode, hdrs, leftover))
+        )
+        `catch` \(ex :: SomeException) -> do
+          void (try @IOException (close sock))
+          throwIO ex
+    case res of
+      Left ex ->
+        case fromException @SomeAsyncException ex of
+          Just _ -> throwIO ex
+          Nothing -> pure (Left (T.pack (show ex)))
+      Right r -> pure r
+
+readHttpResponseHead :: Socket -> IO (Either Text (Status, [Header], ByteString))
+readHttpResponseHead sock = go BS.empty
+  where
+    maxHeaderBytes = 65536
+    go buf =
+      case BS.breakSubstring "\r\n\r\n" buf of
+        (headPart, rest)
+          | not (BS.null rest) ->
+              let afterHead = BS.drop 4 rest
+               in case parseResponseHeadBlock headPart of
+                    Left err -> pure (Left err)
+                    Right (code, hdrs)
+                      | code >= 100 && code < 200 -> go afterHead
+                      | otherwise -> pure (Right (mkStatus code "", hdrs, afterHead))
+          | BS.length buf > maxHeaderBytes ->
+              pure (Left "Inner server HTTP response headers exceeded 64 KiB")
+          | otherwise -> do
+              chunk <- NBS.recv sock 16384
+              if BS.null chunk
+                then pure (Left "Malformed HTTP response from inner server")
+                else go (buf <> chunk)
+
+streamRawFromSocket :: Socket -> ByteString -> (BB.Builder -> IO ()) -> IO () -> IO ()
+streamRawFromSocket sock initial write flush = do
+  unless (BS.null initial) $ do
+    write (BB.byteString initial)
+    flush
+  loop
+  where
+    loop = do
+      chunk <- NBS.recv sock 16384
+      unless (BS.null chunk) $ do
+        write (BB.byteString chunk)
+        flush
+        loop
+
+streamChunkedFromSocket :: Socket -> ByteString -> (BB.Builder -> IO ()) -> IO () -> IO ()
+streamChunkedFromSocket sock initial write flush = loop initial
+  where
+    loop buf = do
+      mLine <- takeLine buf
+      case mLine of
+        Nothing -> pure ()
+        Just (sizeLine, rest) ->
+          let sizeClean = BS8.takeWhile (/= ';') (BS8.strip sizeLine)
+           in case readMaybe @Int ("0x" <> BS8.unpack sizeClean) of
+                Just n | n > 0 -> do
+                  mAfter <- forwardExact n rest
+                  case mAfter of
+                    Nothing -> pure ()
+                    Just afterChunk -> do
+                      mNext <- dropCrlf afterChunk
+                      case mNext of
+                        Nothing -> pure ()
+                        Just nextBuf -> loop nextBuf
+                _ -> pure ()
+
+    takeLine buf =
+      case BS.breakSubstring "\r\n" buf of
+        (line, rest)
+          | not (BS.null rest) -> pure (Just (line, BS.drop 2 rest))
+          | BS.length buf > 4096 -> pure Nothing
+          | otherwise -> do
+              more <- NBS.recv sock 4096
+              if BS.null more
+                then pure Nothing
+                else takeLine (buf <> more)
+
+    forwardExact remaining buf
+      | remaining <= 0 = pure (Just buf)
+      | not (BS.null buf) =
+          let (takePart, rest) = BS.splitAt remaining buf
+           in do
+                write (BB.byteString takePart)
+                flush
+                forwardExact (remaining - BS.length takePart) rest
+      | otherwise = do
+          more <- NBS.recv sock (min 16384 remaining)
+          if BS.null more
+            then pure Nothing
+            else forwardExact remaining more
+
+    dropCrlf buf
+      | BS.length buf >= 2 = pure (Just (BS.drop 2 buf))
+      | otherwise = do
+          more <- NBS.recv sock 4096
+          if BS.null more
+            then pure Nothing
+            else dropCrlf (buf <> more)
 
 respondDiagnostic ::
   Wai.Request ->
@@ -1867,7 +2062,13 @@ buildProxyWireRequest port method targetPath reqHdrs reqBody =
         fromMaybe ("127.0.0.1:" <> BS8.pack (show port)) (lookup "host" reqHdrs)
       fwdHdrs =
         filter
-          (\(k, _) -> k /= hConnection && k /= "host" && k /= hContentLength && k /= "transfer-encoding")
+          ( \(k, _) ->
+              k /= hConnection
+                && k /= "host"
+                && k /= hContentLength
+                && k /= "transfer-encoding"
+                && k /= "expect"
+          )
           reqHdrs
       hdrLines =
         [ method <> " " <> targetPath <> " HTTP/1.1"
@@ -1919,21 +2120,29 @@ parseHttpResponse raw =
       | BS.null rest -> Left "Malformed HTTP response from inner server"
       | otherwise ->
           let bodyRaw = BS.drop 4 rest
-              ls = BS8.split '\n' headPart
-           in case ls of
-                [] -> Left "Empty HTTP response"
-                (statusLine : headerLines) ->
-                  let code = parseStatusCode statusLine
-                      hdrs = foldr parseHeader [] headerLines
-                      isChunked =
-                        any
-                          (\(k, v) -> k == "transfer-encoding" && "chunked" `BS8.isInfixOf` BS8.map toLower v)
-                          hdrs
-                      decodedBody =
-                        if isChunked
-                          then decodeChunked bodyRaw
-                          else LBS.fromStrict bodyRaw
-                   in Right (mkStatus code "", hdrs, decodedBody)
+           in case parseResponseHeadBlock headPart of
+                Left err -> Left err
+                Right (code, hdrs)
+                  | code >= 100 && code < 200 -> parseHttpResponse bodyRaw
+                  | otherwise ->
+                      let isChunked =
+                            any
+                              (\(k, v) -> k == "transfer-encoding" && "chunked" `BS8.isInfixOf` BS8.map toLower v)
+                              hdrs
+                          decodedBody =
+                            if isChunked
+                              then decodeChunked bodyRaw
+                              else LBS.fromStrict bodyRaw
+                       in Right (mkStatus code "", hdrs, decodedBody)
+
+parseResponseHeadBlock :: ByteString -> Either Text (Int, [Header])
+parseResponseHeadBlock headPart =
+  case BS8.split '\n' headPart of
+    [] -> Left "Empty HTTP response"
+    (statusLine : headerLines) ->
+      let code = parseStatusCode statusLine
+          hdrs = foldr parseHeader [] headerLines
+       in Right (code, hdrs)
   where
     parseStatusCode line =
       case BS8.words (stripCR line) of

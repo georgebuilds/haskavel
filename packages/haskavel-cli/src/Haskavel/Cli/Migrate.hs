@@ -42,7 +42,7 @@ module Haskavel.Cli.Migrate (
   migrationErrorDetails,
 ) where
 
-import Control.Exception (SomeException, fromException, throwIO, try)
+import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad (when)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Char (isDigit)
@@ -271,6 +271,7 @@ guarded asJson body = do
   case res of
     Right rc -> pure rc
     Left ex
+      | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
       | Just (rc :: ExitCode) <- fromException ex -> throwIO rc
       | Just (migErr :: MigrationError) <- fromException ex -> reportMigrationError asJson migErr
       | Just (sqlErr :: PG.SqlError) <- fromException ex -> do

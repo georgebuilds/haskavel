@@ -598,7 +598,7 @@ def run_od_04(repo_root: Path, app_bin: Path, starter_cli: Path, pg_admin_url: s
                     port=port,
                     app_env="production",
                     extra={
-                        "OBS_READYZ_TIMEOUT_MS": "500",
+                        "OBS_READINESS_TIMEOUT_MS": "500",
                         "SHUTDOWN_READINESS_GRACE_MS": "1500",
                     },
                 )

@@ -146,6 +146,11 @@ defaultProjectCommandNames =
   , "schedule:work"
   , "storage:s3-check"
   , "storage:s3-status"
+  , "workflow:cancel"
+  , "workflow:inspect"
+  , "workflow:list"
+  , "workflow:replay"
+  , "workflow:signal"
   ]
 
 main :: IO ()

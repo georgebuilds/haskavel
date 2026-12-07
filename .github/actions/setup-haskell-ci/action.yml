@@ -225,8 +225,18 @@ runs:
           cabal-default-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
 
     - name: Cache Cabal store (drivers)
-      if: inputs.store-cache-profile == 'drivers'
+      if: inputs.store-cache-profile == 'drivers' && inputs.store-cache-mode == 'read-write'
       uses: actions/cache@v6
+      with:
+        path: ${{ steps.setup-haskell.outputs.cabal-store }}
+        key: cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze') }}
+        restore-keys: |
+          cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
+          cabal-default-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-
+
+    - name: Restore Cabal store (drivers, read-only)
+      if: inputs.store-cache-profile == 'drivers' && inputs.store-cache-mode != 'read-write'
+      uses: actions/cache/restore@v6
       with:
         path: ${{ steps.setup-haskell.outputs.cabal-store }}
         key: cabal-drivers-${{ runner.os }}-${{ runner.arch }}-ghc-${{ inputs.ghc-version }}-${{ hashFiles('cabal.project', 'cabal.project.drivers', 'cabal.project.drivers.freeze') }}
