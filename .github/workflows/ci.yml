@@ -973,3 +973,48 @@ jobs:
           DRIVERS_CLI="$(cabal list-bin -v0 exe:starter-cli --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers)"
           (cd starter && "$DEFAULT_CLI" contract:generate --check --json)
           (cd starter && "$DRIVERS_CLI" contract:generate --check --json)
+
+  workflows-and-miso-check:
+    name: Durable workflows and Miso/WASM (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: haskavel_workflow_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Haskell CI environment
+        uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          project-local-file: cabal.project.local
+          store-cache-profile: default
+          store-cache-mode: restore
+          save-toolchain-caches: "false"
+          restore-dist-cache: "true"
+          save-dist-cache: "false"
+
+      - name: Run durable workflow suites (PostgreSQL 16 multi-worker, SQLite --local, compile-fail, and CLI)
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_workflow_ci
+        run: |
+          cabal test haskavel-cli-test --test-show-details=direct --test-option='--match=WorkflowSpec'
+          cabal test application-test --test-show-details=direct --test-option='--match=WorkflowSpec'
+          cabal test application-test --test-show-details=direct --test-option='--match=WorkflowMonadIOFail'
+          cabal test application-test --test-show-details=direct --test-option='--match=Starter SQLite Parity'

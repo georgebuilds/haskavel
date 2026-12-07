@@ -15,9 +15,9 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 40,
-      "trackedWildcardTypes": 234,
-      "surfaceSha256": "104ac173c643d3ad60b6fd507461d81f7b83ee85dd95a18fe388aca7556bfcb2",
+      "exposedModuleCount": 44,
+      "trackedWildcardTypes": 254,
+      "surfaceSha256": "71c5b42b00913aee34766996a993be699c3cae0186fadd55352265f130b9ffe4",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -1016,6 +1016,104 @@
           "verifySessionToken",
           "withRequestSessionMemoization",
           "xsrfCookieName"
+        ],
+        "Haskavel.Workflow": [
+          "module Haskavel.Workflow.Engine",
+          "module Haskavel.Workflow.Store",
+          "module Haskavel.Workflow.Types"
+        ],
+        "Haskavel.Workflow.Engine": [
+          "cancelWorkflow",
+          "inspectWorkflow",
+          "listWorkflows",
+          "reapExpiredWorkflowLeases",
+          "registerWorkflowResumeJob",
+          "replayWorkflow",
+          "runWorkflowPass",
+          "signalWorkflow",
+          "startWorkflow"
+        ],
+        "Haskavel.Workflow.Store": [
+          "assertFencingTokenTx",
+          "cancelWorkflowTx",
+          "claimWorkflowExecutionTx",
+          "consumeOldestUnreadSignalFencedTx",
+          "consumeOrParkWaitingSignalFencedTx",
+          "enqueueWorkflowResumeTx",
+          "insertPatchMarkerFencedTx",
+          "insertStepLogFencedTx",
+          "inspectWorkflowTx",
+          "listWorkflowExecutionsTx",
+          "loadWorkflowExecutionTx",
+          "loadWorkflowPatchMarkersTx",
+          "loadWorkflowSignalsTx",
+          "loadWorkflowStepLogsTx",
+          "markStepLogCompensatedFencedTx",
+          "reapExpiredWorkflowLeasesTx",
+          "renewWorkflowLeaseTx",
+          "resetWorkflowForReplayTx",
+          "signalWorkflowTx",
+          "startWorkflowTx",
+          "updateWorkflowStatusFencedTx",
+          "yieldOrParkTimerFencedTx"
+        ],
+        "Haskavel.Workflow.Types": [
+          "CompensationHandler",
+          "CompensationPolicy (..)",
+          "FencingToken (..)",
+          "SchemaVersion",
+          "SignalName (..)",
+          "StepKey (..)",
+          "StepKind (..)",
+          "StepLogStatus (..)",
+          "WorkflowDefinition (..)",
+          "WorkflowEngineConfig (..)",
+          "WorkflowError (..)",
+          "WorkflowExecution (..)",
+          "WorkflowId (..)",
+          "WorkflowInspection (..)",
+          "WorkflowM (..)",
+          "WorkflowPassOutcome (..)",
+          "WorkflowPatchMarker (..)",
+          "WorkflowRegistry (..)",
+          "WorkflowResumeJobV1 (..)",
+          "WorkflowSignalEntry (..)",
+          "WorkflowStatus (..)",
+          "WorkflowStepLogEntry (..)",
+          "activity",
+          "activityIdempotencyKey",
+          "compensationIdempotencyKey",
+          "defaultCompensationPolicy",
+          "defaultWorkflowEngineConfig",
+          "deprecatePatch",
+          "emptyWorkflowRegistry",
+          "failWorkflow",
+          "isTerminalWorkflowStatus",
+          "lookupWorkflowDefinition",
+          "mkSignalName",
+          "mkStepKey",
+          "parseWorkflowIdText",
+          "patched",
+          "registerCompensation",
+          "registerWorkflow",
+          "sleepUntil",
+          "stepKindFromText",
+          "stepKindToText",
+          "stepLogStatusFromText",
+          "stepLogStatusToText",
+          "stepTx",
+          "validateWorkflowDialect",
+          "waitForSignal",
+          "withCompensation",
+          "workflowNow",
+          "workflowRandom",
+          "workflowReaperAdvisoryLockClass",
+          "workflowReaperAdvisoryLockKey",
+          "workflowResumeJobType",
+          "workflowStatusFromText",
+          "workflowStatusToText",
+          "workflowUuid",
+          "workflowWakeIdempotencyKey"
         ]
       },
       "typeShapes": {
@@ -4240,6 +4338,383 @@
               ]
             }
           ]
+        },
+        "Haskavel.Workflow.Types": {
+          "CompensationPolicy": [
+            {
+              "constructor": "CompensationPolicy",
+              "fields": [
+                "compMaxRetries"
+              ]
+            }
+          ],
+          "FencingToken": [
+            {
+              "constructor": "FencingToken",
+              "fields": [
+                "unFencingToken"
+              ]
+            }
+          ],
+          "SignalName": [
+            {
+              "constructor": "SignalName",
+              "fields": [
+                "unSignalName"
+              ]
+            }
+          ],
+          "StepKey": [
+            {
+              "constructor": "StepKey",
+              "fields": [
+                "unStepKey"
+              ]
+            }
+          ],
+          "StepKind": [
+            {
+              "constructor": "StepKindTx",
+              "arity": 0
+            },
+            {
+              "constructor": "StepKindActivity",
+              "arity": 0
+            },
+            {
+              "constructor": "StepKindPrimitive",
+              "arity": 0
+            },
+            {
+              "constructor": "StepKindCompensationReg",
+              "arity": 0
+            }
+          ],
+          "StepLogStatus": [
+            {
+              "constructor": "StepLogCompleted",
+              "arity": 0
+            },
+            {
+              "constructor": "StepLogCompensated",
+              "arity": 0
+            },
+            {
+              "constructor": "StepLogFailed",
+              "arity": 0
+            }
+          ],
+          "WorkflowDefinition": [
+            {
+              "constructor": "WorkflowDefinition",
+              "fields": [
+                "wfDefName",
+                "wfDefVersion",
+                "wfDefRun",
+                "wfDefCompensations"
+              ]
+            }
+          ],
+          "WorkflowEngineConfig": [
+            {
+              "constructor": "WorkflowEngineConfig",
+              "fields": [
+                "wfWorkerId",
+                "wfLeaseSeconds",
+                "wfMaxStepsPerPass",
+                "wfPassBudgetSeconds",
+                "wfJobTimeoutSeconds",
+                "wfMaxSignalBytes",
+                "wfWorkerConcurrency",
+                "wfLocalSqliteMode",
+                "wfCompensationPolicy",
+                "wfBeforeStepCommitHook"
+              ]
+            }
+          ],
+          "WorkflowError": [
+            {
+              "constructor": "WorkflowNotFound",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowInvalidOption",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowTerminalState",
+              "arity": 2
+            },
+            {
+              "constructor": "WorkflowSignalTooLarge",
+              "arity": 2
+            },
+            {
+              "constructor": "WorkflowFencingLost",
+              "arity": 2
+            },
+            {
+              "constructor": "WorkflowDeterminismError",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowStepFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowCompensationExhausted",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowMultiWorkerSqliteUnsupported",
+              "arity": 0
+            },
+            {
+              "constructor": "WorkflowUnknownName",
+              "arity": 2
+            },
+            {
+              "constructor": "WorkflowStorageError",
+              "arity": 1
+            }
+          ],
+          "WorkflowExecution": [
+            {
+              "constructor": "WorkflowExecution",
+              "fields": [
+                "wfExecId",
+                "wfExecName",
+                "wfExecVersion",
+                "wfExecIdempotencyKey",
+                "wfExecStatus",
+                "wfExecInput",
+                "wfExecOutput",
+                "wfExecError",
+                "wfExecLeaseOwner",
+                "wfExecLeaseExpiresAt",
+                "wfExecFencingToken",
+                "wfExecCorrelationId",
+                "wfExecTraceId",
+                "wfExecWakeAt",
+                "wfExecCreatedAt",
+                "wfExecUpdatedAt"
+              ]
+            }
+          ],
+          "WorkflowId": [
+            {
+              "constructor": "WorkflowId",
+              "fields": [
+                "unWorkflowId"
+              ]
+            }
+          ],
+          "WorkflowInspection": [
+            {
+              "constructor": "WorkflowInspection",
+              "fields": [
+                "wiExecution",
+                "wiSteps",
+                "wiPatches",
+                "wiSignals"
+              ]
+            }
+          ],
+          "WorkflowM": [
+            {
+              "constructor": "WfPure",
+              "gadt": true
+            },
+            {
+              "constructor": "WfBind",
+              "gadt": true
+            },
+            {
+              "constructor": "WfFail",
+              "gadt": true
+            },
+            {
+              "constructor": "WfStepTx",
+              "gadt": true
+            },
+            {
+              "constructor": "WfActivity",
+              "gadt": true
+            },
+            {
+              "constructor": "WfNow",
+              "gadt": true
+            },
+            {
+              "constructor": "WfUuid",
+              "gadt": true
+            },
+            {
+              "constructor": "WfRandom",
+              "gadt": true
+            },
+            {
+              "constructor": "WfPatched",
+              "gadt": true
+            },
+            {
+              "constructor": "WfDeprecatePatch",
+              "gadt": true
+            },
+            {
+              "constructor": "WfSleepUntil",
+              "gadt": true
+            },
+            {
+              "constructor": "WfWaitForSignal",
+              "gadt": true
+            },
+            {
+              "constructor": "WfRegisterComp",
+              "gadt": true
+            }
+          ],
+          "WorkflowPassOutcome": [
+            {
+              "constructor": "WorkflowPassNotClaimed",
+              "arity": 0
+            },
+            {
+              "constructor": "WorkflowPassCompleted",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowPassYielded",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowPassWaitingTimer",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowPassWaitingSignal",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowPassFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowPassCompensationFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowPassDeterminismFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "WorkflowPassCancelled",
+              "arity": 0
+            },
+            {
+              "constructor": "WorkflowPassFencingLost",
+              "arity": 0
+            }
+          ],
+          "WorkflowPatchMarker": [
+            {
+              "constructor": "WorkflowPatchMarker",
+              "fields": [
+                "wpmWorkflowId",
+                "wpmPatchId",
+                "wpmRecordedAt"
+              ]
+            }
+          ],
+          "WorkflowRegistry": [
+            {
+              "constructor": "WorkflowRegistry",
+              "fields": [
+                "unWorkflowRegistry"
+              ]
+            }
+          ],
+          "WorkflowResumeJobV1": [
+            {
+              "constructor": "WorkflowResumeJobV1",
+              "fields": [
+                "wrjPayloadVersion",
+                "wrjWorkflowId",
+                "wrjWakeSeq"
+              ]
+            }
+          ],
+          "WorkflowSignalEntry": [
+            {
+              "constructor": "WorkflowSignalEntry",
+              "fields": [
+                "wsigId",
+                "wsigWorkflowId",
+                "wsigName",
+                "wsigIdempotencyKey",
+                "wsigPayload",
+                "wsigConsumedAt",
+                "wsigCreatedAt"
+              ]
+            }
+          ],
+          "WorkflowStatus": [
+            {
+              "constructor": "WfPending",
+              "arity": 0
+            },
+            {
+              "constructor": "WfRunning",
+              "arity": 0
+            },
+            {
+              "constructor": "WfWaitingTimer",
+              "arity": 0
+            },
+            {
+              "constructor": "WfWaitingSignal",
+              "arity": 0
+            },
+            {
+              "constructor": "WfCompensating",
+              "arity": 0
+            },
+            {
+              "constructor": "WfCompensationFailed",
+              "arity": 0
+            },
+            {
+              "constructor": "WfCancelled",
+              "arity": 0
+            },
+            {
+              "constructor": "WfCompleted",
+              "arity": 0
+            },
+            {
+              "constructor": "WfFailed",
+              "arity": 0
+            },
+            {
+              "constructor": "WfDeterminismFailed",
+              "arity": 0
+            }
+          ],
+          "WorkflowStepLogEntry": [
+            {
+              "constructor": "WorkflowStepLogEntry",
+              "fields": [
+                "wslWorkflowId",
+                "wslStepSeq",
+                "wslStepKey",
+                "wslSchemaVersion",
+                "wslKind",
+                "wslStatus",
+                "wslOutput",
+                "wslCompletedAt"
+              ]
+            }
+          ]
         }
       }
     },
@@ -4609,9 +5084,9 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 12,
+      "exposedModuleCount": 13,
       "trackedWildcardTypes": 14,
-      "surfaceSha256": "f81645200b0696c7cb58daa15d9be9686da390082f5c177ef7df1a7e3d1f46df",
+      "surfaceSha256": "c5cabf0d62af139d644598d43604d23bdc874f3d9df3780400f7a1a372aa4f52",
       "modules": {
         "Haskavel.Test": [
           "module Haskavel.Test.Broadcast",
@@ -4625,7 +5100,8 @@
           "module Haskavel.Test.Mail",
           "module Haskavel.Test.Notifications",
           "module Haskavel.Test.Observability",
-          "module Haskavel.Test.Security"
+          "module Haskavel.Test.Security",
+          "module Haskavel.Test.Workflow"
         ],
         "Haskavel.Test.Broadcast": [
           "CapturingBroadcastBroker (..)",
@@ -4781,6 +5257,15 @@
           "withForwardedHeaders",
           "withMultipartContentType",
           "withRemoteHost"
+        ],
+        "Haskavel.Test.Workflow": [
+          "advanceWorkflowClock",
+          "assertWorkflowStatus",
+          "assertWorkflowStepCount",
+          "assertWorkflowStepStatus",
+          "deliverWorkflowSignal",
+          "expireWorkflowLease",
+          "runWorkflowToIdle"
         ]
       },
       "typeShapes": {
@@ -4949,9 +5434,9 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 11,
-      "trackedWildcardTypes": 38,
-      "surfaceSha256": "c03c11e4dcdb8cb08f355bc55abf48613eeb5e7bbb3575c7f691104b158a2ebb",
+      "exposedModuleCount": 12,
+      "trackedWildcardTypes": 44,
+      "surfaceSha256": "b82bb96d394ea94c7b4e660452b5eab5779e52ef3887a4c8606bb7a6d889c23a",
       "modules": {
         "Haskavel.Cli.Command": [
           "CommandListEntry (..)",
@@ -5132,6 +5617,25 @@
           "parseTinkerOptions",
           "runTinkerCommand",
           "tinkerUsageText"
+        ],
+        "Haskavel.Cli.Workflow": [
+          "WorkflowCancelOptions (..)",
+          "WorkflowCliConfig (..)",
+          "WorkflowInspectOptions (..)",
+          "WorkflowListOptions (..)",
+          "WorkflowReplayOptions (..)",
+          "WorkflowSignalOptions (..)",
+          "parseWorkflowCancelOptions",
+          "parseWorkflowInspectOptions",
+          "parseWorkflowListOptions",
+          "parseWorkflowReplayOptions",
+          "parseWorkflowSignalOptions",
+          "workflowCancelCommand",
+          "workflowCommands",
+          "workflowInspectCommand",
+          "workflowListCommand",
+          "workflowReplayCommand",
+          "workflowSignalCommand"
         ]
       },
       "typeShapes": {
@@ -5585,6 +6089,76 @@
                 "tinkerTarget",
                 "tinkerEval",
                 "tinkerHelp"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Cli.Workflow": {
+          "WorkflowCancelOptions": [
+            {
+              "constructor": "WorkflowCancelOptions",
+              "fields": [
+                "wcoWorkflowId",
+                "wcoReason",
+                "wcoJson",
+                "wcoHelp"
+              ]
+            }
+          ],
+          "WorkflowCliConfig": [
+            {
+              "constructor": "WorkflowCliConfig",
+              "fields": [
+                "wccLoadAppEnv",
+                "wccWorkflowRegistry",
+                "wccEngineConfig"
+              ]
+            }
+          ],
+          "WorkflowInspectOptions": [
+            {
+              "constructor": "WorkflowInspectOptions",
+              "fields": [
+                "wioWorkflowId",
+                "wioJson",
+                "wioHelp"
+              ]
+            }
+          ],
+          "WorkflowListOptions": [
+            {
+              "constructor": "WorkflowListOptions",
+              "fields": [
+                "wloStatus",
+                "wloName",
+                "wloLimit",
+                "wloJson",
+                "wloHelp"
+              ]
+            }
+          ],
+          "WorkflowReplayOptions": [
+            {
+              "constructor": "WorkflowReplayOptions",
+              "fields": [
+                "wroWorkflowId",
+                "wroFromStep",
+                "wroConfirm",
+                "wroJson",
+                "wroHelp"
+              ]
+            }
+          ],
+          "WorkflowSignalOptions": [
+            {
+              "constructor": "WorkflowSignalOptions",
+              "fields": [
+                "wsoWorkflowId",
+                "wsoSignalName",
+                "wsoIdempotencyKey",
+                "wsoPayload",
+                "wsoJson",
+                "wsoHelp"
               ]
             }
           ]

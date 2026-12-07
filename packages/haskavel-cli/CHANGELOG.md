@@ -2,6 +2,7 @@
 
 ## 0.2.0.0 -- 2026-12-06
 
+* Added `Haskavel.Cli.Workflow` (`workflowCommands`: `workflow:list`, `workflow:inspect`, `workflow:signal`, `workflow:cancel`, and audited `workflow:replay --from-step N --confirm`) and embedded migration `0012_create_workflows.sql` (PG16 + SQLite) into `haskavel new` templates.
 * Added `FrontendPreset` (`FrontendVue` | `FrontendReact`) and `--frontend vue|react` support to `haskavel new` (`NewOptions`, `NewProjectResult`), embedding a React 19 + `@inertiajs/react ^3.11.0` + Vite 6 starter with `usePatchForm` and `ViteDev` React Refresh preamble while preserving byte-identical default Vue 3 output.
 
 ## 0.1.0.0 -- 2026-12-06

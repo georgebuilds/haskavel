@@ -119,6 +119,7 @@ frameworkExposedModules =
     , "Haskavel.Cli.Schedule"
     , "Haskavel.Cli.Skills"
     , "Haskavel.Cli.Tinker"
+    , "Haskavel.Cli.Workflow"
     , "Haskavel.Config"
     , "Haskavel.Config.Secret"
     , "Haskavel.Contract"
@@ -179,11 +180,16 @@ frameworkExposedModules =
     , "Haskavel.Test.Notifications"
     , "Haskavel.Test.Observability"
     , "Haskavel.Test.Security"
+    , "Haskavel.Test.Workflow"
     , "Haskavel.Validation"
     , "Haskavel.Views"
     , "Haskavel.Views.Vite"
     , "Haskavel.Web.Security"
     , "Haskavel.Web.Session"
+    , "Haskavel.Workflow"
+    , "Haskavel.Workflow.Engine"
+    , "Haskavel.Workflow.Store"
+    , "Haskavel.Workflow.Types"
     ]
 
 parseSkillsCheckOptions :: [Text] -> Either Text SkillsCheckOptions

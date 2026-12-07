@@ -43,6 +43,7 @@ const REQUIRED_PAGES = [
   'guide/uploads-and-storage.html',
   'guide/mail-and-capture.html',
   'guide/queues-and-jobs.html',
+  'guide/durable-workflows.html',
   'guide/scheduling-cache-and-rate-limits.html',
   'guide/production-drivers.html',
   'guide/redis-valkey-drivers.html',
@@ -96,6 +97,7 @@ const REQUIRED_PAGES = [
 ]
 
 const POST_V01_PAGES = new Set([
+  'guide/durable-workflows.html',
   'guide/react-inertia.html',
   'guide/redis-valkey-drivers.html',
   'guide/realtime-and-notifications.html',

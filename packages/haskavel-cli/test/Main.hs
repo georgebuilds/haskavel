@@ -11,6 +11,7 @@ import Haskavel.Cli.QueueSpec qualified as QueueSpec
 import Haskavel.Cli.ScheduleSpec qualified as ScheduleSpec
 import Haskavel.Cli.SkillsSpec qualified as SkillsSpec
 import Haskavel.Cli.TinkerSpec qualified as TinkerSpec
+import Haskavel.Cli.WorkflowSpec qualified as WorkflowSpec
 import Test.Hspec (hspec)
 
 main :: IO ()
@@ -26,3 +27,4 @@ main = hspec $ do
   ScheduleSpec.spec
   SkillsSpec.spec
   TinkerSpec.spec
+  WorkflowSpec.spec

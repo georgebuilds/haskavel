@@ -20,6 +20,7 @@ module Haskavel.Test (
   module Haskavel.Test.Notifications,
   module Haskavel.Test.Observability,
   module Haskavel.Test.Security,
+  module Haskavel.Test.Workflow,
 ) where
 
 import Haskavel.Test.Broadcast
@@ -34,3 +35,4 @@ import Haskavel.Test.Mail
 import Haskavel.Test.Notifications
 import Haskavel.Test.Observability
 import Haskavel.Test.Security
+import Haskavel.Test.Workflow
