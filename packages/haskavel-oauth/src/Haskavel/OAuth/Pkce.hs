@@ -146,7 +146,7 @@ deriveLegacyAes256Key secret =
 legacyAeadAad :: ByteString
 legacyAeadAad = "haskavel-oauth-code-verifier-v1"
 
-{- | Encrypts a PKCE @code_verifier@ using 'Haskavel.Crypto.FieldAead'
+{- | Encrypts a PKCE @code_verifier@ using "Haskavel.Crypto.FieldAead"
 (HKDF-SHA256 purpose-scoped AES-256-GCM with a fresh 12-byte CSPRNG IV).
 Encoded as @v1.oauth-pkce-v1.\<b64url-iv\>.\<b64url-ciphertext\>.\<b64url-tag\>@.
 -}
@@ -159,7 +159,7 @@ encryptCodeVerifier appSecret verifier = do
     Right sealed -> pure (encryptedFieldEnvelope sealed)
 
 {- | Decrypts and authenticates an AES-256-GCM encrypted PKCE @code_verifier@.
-Accepts both 'Haskavel.Crypto.FieldAead' 5-segment envelopes and legacy
+Accepts both "Haskavel.Crypto.FieldAead" 5-segment envelopes and legacy
 4-segment @v1.\<iv\>.\<ct\>.\<tag\>@ envelopes created before the upgrade.
 -}
 decryptCodeVerifier :: Secret ByteString -> Text -> Either Text Text

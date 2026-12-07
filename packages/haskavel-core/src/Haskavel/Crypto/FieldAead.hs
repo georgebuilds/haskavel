@@ -20,7 +20,7 @@ primitives:
   'reencryptFieldIfNeeded'.
 * 'EncryptedField' provides 'PersistField' and 'PersistFieldSql' instances while
   forbidding 'ToJSON' and 'HasContract' at compile time via 'TypeError', matching
-  'Haskavel.Config.Secret.Secret' and 'Haskavel.Auth.Password.PasswordHash'.
+  'Secret' and @PasswordHash@ from "Haskavel.Auth.Password".
 -}
 module Haskavel.Crypto.FieldAead (
   -- * Identifiers, purposes, and AAD
@@ -345,7 +345,7 @@ instance PersistField EncryptedField where
 instance PersistFieldSql EncryptedField where
   sqlType _ = SqlString
 
--- | Structured errors returned by 'Haskavel.Crypto.FieldAead' operations.
+-- | Structured errors returned by "Haskavel.Crypto.FieldAead" operations.
 data FieldAeadError
   = FieldAeadInvalidKeyId !Text
   | FieldAeadInvalidPurpose !Text

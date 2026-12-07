@@ -229,7 +229,7 @@ generateTotpSecretBytes byteLen
       raw <- getRandomBytes byteLen :: IO ByteString
       pure (Right (TotpSecret (mkSecret raw)))
 
--- | Expose raw secret bytes (for example when sealing with 'Haskavel.Crypto.FieldAead').
+-- | Expose raw secret bytes (for example when sealing with "Haskavel.Crypto.FieldAead").
 exposeTotpSecretBytes :: TotpSecret -> ByteString
 exposeTotpSecretBytes s = exposeSecret s.unTotpSecret
 
