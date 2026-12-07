@@ -57,6 +57,7 @@ library
     Haskavel.Cli.Tinker
     Haskavel.Cli.Workflow
   other-modules:
+    Haskavel.Cli.New.MinimalTemplates
     Haskavel.Cli.New.ReactTemplates
     Haskavel.Cli.New.Templates
   build-depends:

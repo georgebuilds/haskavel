@@ -11,10 +11,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Purpose-scoped field encryption (`haskavel-core`):** Added `Haskavel.Crypto.FieldAead` with RFC 5869 HKDF-SHA256 per-purpose key derivation, AES-256-GCM sealing that authenticates the envelope version, key ID, purpose, and caller AAD, `kid` keyring rotation with previous keys, `needsReencrypt` / `reencryptFieldIfNeeded`, and a `PersistField` `EncryptedField` column wrapper whose `ToJSON` and `HasContract` instances fail at compile time.
 - **RFC 6238 TOTP and recovery codes (`haskavel-core`):** Added `Haskavel.Auth.Totp` with pure-Haskell HMAC-SHA1/256/512 TOTP and HOTP, RFC 4648 Base32 secret encoding, `otpauth://` enrollment URIs, constant-time window verification that returns the matched time step for replay rejection, and single-use domain-separated SHA-256 recovery codes built on `Haskavel.Auth.Tokens`.
 - **Legacy password verifier hook (`haskavel-core`):** Added `LegacyPasswordVerifier`, `newPasswordHasherWithLegacy`, and `mkLegacyPasswordHash` in `Haskavel.Auth.Password`. Legacy verification runs inside the existing `BoundedRunner`, failed legacy checks still run the dummy Argon2id verification, and the existing `checkNeedsRehash` login path upgrades legacy hashes to Argon2id transparently.
+- **Clean app skeleton (`haskavel-cli`):** Added `haskavel new --minimal`, orthogonal to `--db` and `--frontend`, which emits a welcome route, `/api/status`, `/healthz` and `/readyz` probes, auth and session wiring, one baseline PostgreSQL 16 and SQLite 3 migration, the Vite + Inertia shell, smoke tests, and six tailored `.agents/skills/` guides without the demo `Posts` and `Attachments` modules, pages, or twelve demo migrations.
 
 ### Changed
 
 - **OAuth PKCE verifier encryption (`haskavel-oauth`):** `encryptCodeVerifier` now delegates to `Haskavel.Crypto.FieldAead` (5-segment `v1.oauth-pkce-v1.<iv>.<ct>.<tag>` envelopes), and `decryptCodeVerifier` still accepts legacy 4-segment envelopes so in-flight login attempts survive the upgrade.
+- **CLI JSON manifest (`haskavel-cli`):** `haskavel new --json` now reports `"profile": "full" | "minimal"` alongside `createdCount`, `createdFiles`, `database`, `frontend`, `packageName`, `schemaVersion`, and `targetDir`.
 
 ## [0.2.1.0] - 2026-12-07
 

@@ -84,7 +84,16 @@ cd ./my-publishing-app
 npm install
 ```
 
+```sh [Clean skeleton (SQLite)]
+CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
+"$CLI_BIN" new ./my-app --minimal --framework-path "$PWD"
+cd ./my-app
+npm install
+```
+
 :::
+
+The `--minimal` skeleton keeps the welcome route, health probes, auth and session wiring, one baseline migration, and the Vite + Inertia shell while omitting the demo blog modules, pages, and twelve demo migrations. It combines with `--db postgres` and `--frontend react`; replace the `/posts` checks below with `/` when you scaffold with it.
 
 `haskavel new` generates both `.env` (with a fresh 64-character CSPRNG `SESSION_SECRET`) and `.env.example`, copies `cabal.project.freeze` so dependency versions stay deterministic, and creates both PostgreSQL migrations (`database/migrations/`) and SQLite companions (`database/migrations/sqlite/`).
 

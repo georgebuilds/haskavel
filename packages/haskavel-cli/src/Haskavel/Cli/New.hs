@@ -5,23 +5,29 @@ License     : MIT
 
 Generates standalone Haskavel application workspaces with zero-Docker SQLite
 defaults, optional PostgreSQL 16 profiles, dual-dialect migrations, and pinned
-framework references.
+framework references. The default full scaffold mirrors the demo starter; the
+@--minimal@ profile emits a clean skeleton with a welcome route, health probes,
+auth and session wiring, and one baseline migration.
 -}
 module Haskavel.Cli.New (
   FrontendPreset (..),
+  ScaffoldProfile (..),
   NewOptions (..),
   NewProjectResult (..),
   isValidCabalPackageName,
   derivePackageNameFromPath,
   parseNewOptions,
+  parseNewOptionsWithProfile,
   newUsageText,
   renderCabalFile,
   renderCabalProjectStandalone,
   renderCabalProjectWithFramework,
   runNewCommand,
+  runNewCommandWithProfile,
 ) where
 
-import Data.Aeson (ToJSON (..), object, (.=))
+import Data.Aeson (ToJSON (..), Value (..), object, (.=))
+import Data.Aeson.KeyMap qualified as KM
 import Data.Char (isAsciiLower, isDigit, toLower)
 import Data.Foldable (for_)
 import Data.List (sort)
@@ -32,6 +38,16 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.IO qualified as TIO
 import Haskavel.Cli.Json (schemaVersion, writeCanonicalJson, writeCliJsonError)
+import Haskavel.Cli.New.MinimalTemplates (
+  minimalSkillFiles,
+  minimalStaticFiles,
+  renderMinimalApplicationHs,
+  renderMinimalCabalFile,
+  renderMinimalCliMainHs,
+  renderMinimalDotEnv,
+  renderMinimalHieYaml,
+  renderMinimalSmokeSpecHs,
+ )
 import Haskavel.Cli.New.ReactTemplates (
   reactAppConfigTransform,
   reactContractsAndTsSkill,
@@ -57,6 +73,12 @@ import System.IO (hFlush, stderr)
 data FrontendPreset
   = FrontendVue
   | FrontendReact
+  deriving stock (Eq, Show)
+
+-- | Scaffold profile requested by @haskavel new@: the full demo application or a clean skeleton.
+data ScaffoldProfile
+  = ScaffoldFull
+  | ScaffoldMinimal
   deriving stock (Eq, Show)
 
 data NewOptions = NewOptions
@@ -88,6 +110,10 @@ frontendJsonText :: FrontendPreset -> Text
 frontendJsonText FrontendVue = "vue"
 frontendJsonText FrontendReact = "react"
 
+profileJsonText :: ScaffoldProfile -> Text
+profileJsonText ScaffoldFull = "full"
+profileJsonText ScaffoldMinimal = "minimal"
+
 instance ToJSON NewProjectResult where
   toJSON r =
     object
@@ -100,6 +126,13 @@ instance ToJSON NewProjectResult where
       , "targetDir" .= T.pack r.resTargetDir
       ]
 
+-- | Adds the requested scaffold profile to the schemaVersion 1 project manifest.
+projectManifest :: ScaffoldProfile -> NewProjectResult -> Value
+projectManifest profile result =
+  case toJSON result of
+    Object fields -> Object (KM.insert "profile" (String (profileJsonText profile)) fields)
+    other -> other
+
 newUsageText :: Text
 newUsageText =
   T.unlines
@@ -109,6 +142,7 @@ newUsageText =
     , "  --name <cabal-pkg-name>         Cabal package name (default: hyphenated basename)"
     , "  --db <sqlite|postgres>          Database backend profile (default: sqlite)"
     , "  --frontend <vue|react>          Inertia frontend starter (default: vue)"
+    , "  --minimal                       Emit a clean application skeleton without demo blog tables"
     , "  --framework-path <repo-root>    Pin local packages/haskavel-* and copy freeze constraints"
     , "  --force                         Allow writing into an existing non-empty directory"
     , "  --json                          Emit schemaVersion: 1 manifest of created files to stdout"
@@ -178,58 +212,70 @@ parseFrontendPresetArg raw =
     other ->
       Left ("Invalid --frontend value '" <> other <> "' (expected vue or react)")
 
+-- | Parses @new@ flags and reports the requested scaffold profile alongside the options.
 parseNewOptions :: [Text] -> Either Text NewOptions
-parseNewOptions = go Nothing Nothing DbSqlite FrontendVue Nothing False False False
+parseNewOptions args =
+  case parseNewOptionsWithProfile args of
+    Left err -> Left err
+    Right (opts, ScaffoldFull) -> Right opts
+    Right (_, ScaffoldMinimal) ->
+      Left "--minimal requires parseNewOptionsWithProfile (or run via haskavel new --minimal)"
+
+-- | Parses @new@ flags, including the blog-free @--minimal@ scaffold profile.
+parseNewOptionsWithProfile :: [Text] -> Either Text (NewOptions, ScaffoldProfile)
+parseNewOptionsWithProfile = go Nothing Nothing DbSqlite FrontendVue ScaffoldFull Nothing False False False
   where
-    go mTarget mName dbDialect frontend mFw force asJson help []
-      | help = Right (NewOptions "" mName dbDialect frontend mFw force asJson True)
+    go mTarget mName dbDialect frontend profile mFw force asJson help []
+      | help = Right (NewOptions "" mName dbDialect frontend mFw force asJson True, profile)
       | otherwise =
           case mTarget of
             Nothing ->
               Left
-                "Usage: haskavel new <target-dir> [--name <cabal-pkg-name>] [--db <sqlite|postgres>] [--frontend <vue|react>] [--framework-path <repo-root>] [--force] [--json]"
-            Just t -> Right (NewOptions t mName dbDialect frontend mFw force asJson False)
-    go mTarget mName dbDialect frontend mFw force asJson _ ("--help" : rest) =
-      go mTarget mName dbDialect frontend mFw force asJson True rest
-    go mTarget mName dbDialect frontend mFw force asJson _ ("-h" : rest) =
-      go mTarget mName dbDialect frontend mFw force asJson True rest
-    go mTarget _ dbDialect frontend mFw force asJson help ("--name" : val : rest) =
-      go mTarget (Just val) dbDialect frontend mFw force asJson help rest
-    go _ _ _ _ _ _ _ _ ["--name"] =
+                "Usage: haskavel new <target-dir> [--name <cabal-pkg-name>] [--db <sqlite|postgres>] [--frontend <vue|react>] [--minimal] [--framework-path <repo-root>] [--force] [--json]"
+            Just t -> Right (NewOptions t mName dbDialect frontend mFw force asJson False, profile)
+    go mTarget mName dbDialect frontend profile mFw force asJson _ ("--help" : rest) =
+      go mTarget mName dbDialect frontend profile mFw force asJson True rest
+    go mTarget mName dbDialect frontend profile mFw force asJson _ ("-h" : rest) =
+      go mTarget mName dbDialect frontend profile mFw force asJson True rest
+    go mTarget _ dbDialect frontend profile mFw force asJson help ("--name" : val : rest) =
+      go mTarget (Just val) dbDialect frontend profile mFw force asJson help rest
+    go _ _ _ _ _ _ _ _ _ ["--name"] =
       Left "--name requires a Cabal package name"
-    go mTarget mName _ frontend mFw force asJson help ("--db" : val : rest) = do
+    go mTarget mName _ frontend profile mFw force asJson help ("--db" : val : rest) = do
       parsed <- parseDbDialectArg val
-      go mTarget mName parsed frontend mFw force asJson help rest
-    go _ _ _ _ _ _ _ _ ["--db"] =
+      go mTarget mName parsed frontend profile mFw force asJson help rest
+    go _ _ _ _ _ _ _ _ _ ["--db"] =
       Left "--db requires sqlite or postgres"
-    go mTarget mName dbDialect _ mFw force asJson help ("--frontend" : val : rest) = do
+    go mTarget mName dbDialect _ profile mFw force asJson help ("--frontend" : val : rest) = do
       parsed <- parseFrontendPresetArg val
-      go mTarget mName dbDialect parsed mFw force asJson help rest
-    go _ _ _ _ _ _ _ _ ["--frontend"] =
+      go mTarget mName dbDialect parsed profile mFw force asJson help rest
+    go _ _ _ _ _ _ _ _ _ ["--frontend"] =
       Left "--frontend requires vue or react"
-    go mTarget mName dbDialect frontend _ force asJson help ("--framework-path" : val : rest) =
-      go mTarget mName dbDialect frontend (Just (T.unpack val)) force asJson help rest
-    go _ _ _ _ _ _ _ _ ["--framework-path"] =
+    go mTarget mName dbDialect frontend _ mFw force asJson help ("--minimal" : rest) =
+      go mTarget mName dbDialect frontend ScaffoldMinimal mFw force asJson help rest
+    go mTarget mName dbDialect frontend profile _ force asJson help ("--framework-path" : val : rest) =
+      go mTarget mName dbDialect frontend profile (Just (T.unpack val)) force asJson help rest
+    go _ _ _ _ _ _ _ _ _ ["--framework-path"] =
       Left "--framework-path requires a repository path"
-    go mTarget mName dbDialect frontend mFw _ asJson help ("--force" : rest) =
-      go mTarget mName dbDialect frontend mFw True asJson help rest
-    go mTarget mName dbDialect frontend mFw force _ help ("--json" : rest) =
-      go mTarget mName dbDialect frontend mFw force True help rest
-    go mTarget mName dbDialect frontend mFw force asJson help (arg : rest)
+    go mTarget mName dbDialect frontend profile mFw _ asJson help ("--force" : rest) =
+      go mTarget mName dbDialect frontend profile mFw True asJson help rest
+    go mTarget mName dbDialect frontend profile mFw force _ help ("--json" : rest) =
+      go mTarget mName dbDialect frontend profile mFw force True help rest
+    go mTarget mName dbDialect frontend profile mFw force asJson help (arg : rest)
       | Just val <- T.stripPrefix "--name=" arg =
-          go mTarget (Just val) dbDialect frontend mFw force asJson help rest
+          go mTarget (Just val) dbDialect frontend profile mFw force asJson help rest
       | Just val <- T.stripPrefix "--db=" arg = do
           parsed <- parseDbDialectArg val
-          go mTarget mName parsed frontend mFw force asJson help rest
+          go mTarget mName parsed frontend profile mFw force asJson help rest
       | Just val <- T.stripPrefix "--frontend=" arg = do
           parsed <- parseFrontendPresetArg val
-          go mTarget mName dbDialect parsed mFw force asJson help rest
+          go mTarget mName dbDialect parsed profile mFw force asJson help rest
       | Just val <- T.stripPrefix "--framework-path=" arg =
-          go mTarget mName dbDialect frontend (Just (T.unpack val)) force asJson help rest
+          go mTarget mName dbDialect frontend profile (Just (T.unpack val)) force asJson help rest
       | "-" `T.isPrefixOf` arg =
           Left ("Unknown option for new: " <> arg)
       | Nothing <- mTarget =
-          go (Just (T.unpack arg)) mName dbDialect frontend mFw force asJson help rest
+          go (Just (T.unpack arg)) mName dbDialect frontend profile mFw force asJson help rest
       | otherwise =
           Left ("Unexpected extra argument for new: " <> arg)
 
@@ -242,8 +288,13 @@ requiredFrameworkSubdirs =
   , "packages/haskavel-cli"
   ]
 
+-- | Runs @haskavel new@ with the full demo scaffold.
 runNewCommand :: NewOptions -> IO ExitCode
-runNewCommand opts = do
+runNewCommand = runNewCommandWithProfile ScaffoldFull
+
+-- | Runs @haskavel new@ with an explicit scaffold profile.
+runNewCommandWithProfile :: ScaffoldProfile -> NewOptions -> IO ExitCode
+runNewCommandWithProfile profile opts = do
   let rawTarget = opts.newTargetDir
   if null rawTarget || '\0' `elem` rawTarget
     then
@@ -307,25 +358,47 @@ runNewCommand opts = do
                             case opts.newFrontend of
                               FrontendVue -> renderPackageJson pkgName
                               FrontendReact -> renderReactPackageJson pkgName
-                          staticFilesForPreset = selectStaticFilesForFrontend opts.newFrontend
-                          skillFilesForPreset = selectSkillFilesForFrontend opts.newFrontend
-                          dynamicFiles :: [(FilePath, Text)]
-                          dynamicFiles =
-                            [ ("cabal.project", cabalProjContent)
-                            , (cabalRelPath, renderCabalFileForFrontend opts.newFrontend pkgName)
-                            , ("hie.yaml", renderHieYaml pkgName)
-                            , (".gitignore", renderGitignore)
-                            , (".env", renderDotEnv opts.newDbDialect pkgName freshSecret)
-                            , (".env.example", renderDotEnv opts.newDbDialect pkgName placeholderSecret)
-                            , ("database/.gitkeep", "")
-                            , ("package.json", packageJsonContent)
-                            , ("app/Application.hs", renderApplicationHs)
-                            , ("app/Jobs/.gitkeep", "")
-                            , ("cmd/CliMain.hs", renderCliMainHs)
-                            , ("test/Main.hs", renderTestMainHs)
-                            , ("test/Feature/SmokeSpec.hs", renderSmokeSpecHs)
-                            ]
-                              <> maybe [] (\frz -> [("cabal.project.freeze", frz)]) mFreezeContent
+                          isReact = opts.newFrontend == FrontendReact
+                          (dynamicFiles, staticFilesForPreset, skillFilesForPreset) =
+                            case profile of
+                              ScaffoldFull ->
+                                ( [ ("cabal.project", cabalProjContent)
+                                  , (cabalRelPath, renderCabalFileForFrontend opts.newFrontend pkgName)
+                                  , ("hie.yaml", renderHieYaml pkgName)
+                                  , (".gitignore", renderGitignore)
+                                  , (".env", renderDotEnv opts.newDbDialect pkgName freshSecret)
+                                  , (".env.example", renderDotEnv opts.newDbDialect pkgName placeholderSecret)
+                                  , ("database/.gitkeep", "")
+                                  , ("package.json", packageJsonContent)
+                                  , ("app/Application.hs", renderApplicationHs)
+                                  , ("app/Jobs/.gitkeep", "")
+                                  , ("cmd/CliMain.hs", renderCliMainHs)
+                                  , ("test/Main.hs", renderTestMainHs)
+                                  , ("test/Feature/SmokeSpec.hs", renderSmokeSpecHs)
+                                  ]
+                                    <> maybe [] (\frz -> [("cabal.project.freeze", frz)]) mFreezeContent
+                                , selectStaticFilesForFrontend opts.newFrontend
+                                , selectSkillFilesForFrontend opts.newFrontend
+                                )
+                              ScaffoldMinimal ->
+                                ( [ ("cabal.project", cabalProjContent)
+                                  , (cabalRelPath, renderMinimalCabalFile isReact pkgName)
+                                  , ("hie.yaml", renderMinimalHieYaml pkgName)
+                                  , (".gitignore", renderGitignore)
+                                  , (".env", renderMinimalDotEnv opts.newDbDialect pkgName freshSecret)
+                                  , (".env.example", renderMinimalDotEnv opts.newDbDialect pkgName placeholderSecret)
+                                  , ("database/.gitkeep", "")
+                                  , ("package.json", packageJsonContent)
+                                  , ("app/Application.hs", renderMinimalApplicationHs isReact)
+                                  , ("app/Jobs/.gitkeep", "")
+                                  , ("cmd/CliMain.hs", renderMinimalCliMainHs)
+                                  , ("test/Main.hs", renderTestMainHs)
+                                  , ("test/Feature/SmokeSpec.hs", renderMinimalSmokeSpecHs)
+                                  ]
+                                    <> maybe [] (\frz -> [("cabal.project.freeze", frz)]) mFreezeContent
+                                , minimalStaticFiles isReact
+                                , minimalSkillFiles isReact
+                                )
                           allFiles =
                             dynamicFiles
                               <> staticFilesForPreset
@@ -344,8 +417,12 @@ runNewCommand opts = do
                               , resCreatedFiles = createdSorted
                               }
                       if opts.newJson
-                        then writeCanonicalJson result
+                        then writeCanonicalJson (projectManifest profile result)
                         else do
+                          let profileTag =
+                                case profile of
+                                  ScaffoldFull -> ""
+                                  ScaffoldMinimal -> ", minimal"
                           TIO.hPutStrLn
                             stderr
                             ( "Created Haskavel project '"
@@ -354,6 +431,7 @@ runNewCommand opts = do
                                 <> dialectJsonText opts.newDbDialect
                                 <> ", "
                                 <> frontendJsonText opts.newFrontend
+                                <> profileTag
                                 <> ") in "
                                 <> T.pack absTarget
                                 <> " ("

@@ -5654,8 +5654,8 @@
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 12,
-      "trackedWildcardTypes": 44,
-      "surfaceSha256": "b82bb96d394ea94c7b4e660452b5eab5779e52ef3887a4c8606bb7a6d889c23a",
+      "trackedWildcardTypes": 45,
+      "surfaceSha256": "121946b66859153c2413a1de467ae28f89106d83f1d0db9488515065fa6378cb",
       "modules": {
         "Haskavel.Cli.Command": [
           "CommandListEntry (..)",
@@ -5767,14 +5767,17 @@
           "FrontendPreset (..)",
           "NewOptions (..)",
           "NewProjectResult (..)",
+          "ScaffoldProfile (..)",
           "derivePackageNameFromPath",
           "isValidCabalPackageName",
           "newUsageText",
           "parseNewOptions",
+          "parseNewOptionsWithProfile",
           "renderCabalFile",
           "renderCabalProjectStandalone",
           "renderCabalProjectWithFramework",
-          "runNewCommand"
+          "runNewCommand",
+          "runNewCommandWithProfile"
         ],
         "Haskavel.Cli.Project": [
           "ProjectContext (..)",
@@ -6128,6 +6131,16 @@
                 "resFrontend",
                 "resCreatedFiles"
               ]
+            }
+          ],
+          "ScaffoldProfile": [
+            {
+              "constructor": "ScaffoldFull",
+              "arity": 0
+            },
+            {
+              "constructor": "ScaffoldMinimal",
+              "arity": 0
             }
           ]
         },

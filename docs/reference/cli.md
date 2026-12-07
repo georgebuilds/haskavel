@@ -189,10 +189,12 @@ The starter's default output directory is `starter/resources/js/generated/`, con
 ## `new`
 
 ```sh
-haskavel new <target-dir> [--name PKG] [--db sqlite|postgres] [--frontend vue|react] [--framework-path REPO] [--force] [--json]
+haskavel new <target-dir> [--name PKG] [--db sqlite|postgres] [--frontend vue|react] [--minimal] [--framework-path REPO] [--force] [--json]
 ```
 
-Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names, invalid `--db` or `--frontend` presets, or existing non-empty directories without `--force`), writes the full starter layout configured for SQLite (default) or PostgreSQL (`--db postgres`) with Vue 3 (default) or React 19 (`--frontend react`) plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "database", "frontend", "packageName", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
+Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names, invalid `--db` or `--frontend` presets, or existing non-empty directories without `--force`), writes the full starter layout configured for SQLite (default) or PostgreSQL (`--db postgres`) with Vue 3 (default) or React 19 (`--frontend react`) plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "database", "frontend", "packageName", "profile", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
+
+`--minimal` is orthogonal to `--db` and `--frontend`. It emits a clean application skeleton with a welcome route, `/api/status`, `/healthz` and `/readyz` probes, auth and session wiring, one baseline migration, the Vite + Inertia shell, and the six `.agents/skills/` guides, without the demo blog `Posts` and `Attachments` modules, pages, or the twelve demo migrations. `profile` is `"full"` when the flag is absent and `"minimal"` when it is present.
 
 ## `make:controller`, `make:request`, `make:model`, `make:job`
 

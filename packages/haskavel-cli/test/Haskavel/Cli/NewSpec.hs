@@ -1,6 +1,6 @@
 module Haskavel.Cli.NewSpec (spec) where
 
-import Data.Aeson (Value (..), eitherDecode)
+import Data.Aeson (Result (..), Value (..), eitherDecode, fromJSON)
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString.Lazy.Char8 qualified as BL8
 import Data.Char (isHexDigit)
@@ -9,9 +9,11 @@ import Data.Text.IO qualified as TIO
 import Haskavel.Cli.New (
   FrontendPreset (..),
   NewOptions (..),
+  ScaffoldProfile (..),
   derivePackageNameFromPath,
   isValidCabalPackageName,
   parseNewOptions,
+  parseNewOptionsWithProfile,
   runNewCommand,
  )
 import Haskavel.Config.Secret (DbDialect (..))
@@ -20,7 +22,15 @@ import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (readProcessWithExitCode)
-import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
+import Test.Hspec (
+  Spec,
+  describe,
+  expectationFailure,
+  it,
+  shouldBe,
+  shouldMatchList,
+  shouldSatisfy,
+ )
 
 spec :: Spec
 spec = describe "Haskavel.Cli.New" $ do
@@ -186,6 +196,7 @@ spec = describe "Haskavel.Cli.New" $ do
                   KM.lookup "packageName" obj `shouldBe` Just (String "smoke-blog")
                   KM.lookup "database" obj `shouldBe` Just (String "sqlite")
                   KM.lookup "frontend" obj `shouldBe` Just (String "vue")
+                  KM.lookup "profile" obj `shouldBe` Just (String "full")
                 Right other -> expectationFailure ("Expected JSON object, got: " <> show other)
               doesFileExist (targetDir </> "resources/js/app.ts") >>= (`shouldBe` True)
               doesFileExist (targetDir </> "resources/js/app.tsx") >>= (`shouldBe` False)
@@ -347,3 +358,233 @@ spec = describe "Haskavel.Cli.New" $ do
               (rcBadFe, _, _) <-
                 readProcessWithExitCode cliBin ["new", badFeDir, "--frontend", "angular"] ""
               rcBadFe `shouldBe` ExitFailure 2
+
+  describe "parseNewOptionsWithProfile and --minimal" $ do
+    it "parses --minimal independently of --db and --frontend" $ do
+      parseNewOptionsWithProfile ["./mini-app"]
+        `shouldBe` Right
+          ( NewOptions
+              { newTargetDir = "./mini-app"
+              , newPackageName = Nothing
+              , newDbDialect = DbSqlite
+              , newFrontend = FrontendVue
+              , newFrameworkPath = Nothing
+              , newForce = False
+              , newJson = False
+              , newHelp = False
+              }
+          , ScaffoldFull
+          )
+      parseNewOptionsWithProfile ["./mini-app", "--minimal"]
+        `shouldBe` Right
+          ( NewOptions
+              { newTargetDir = "./mini-app"
+              , newPackageName = Nothing
+              , newDbDialect = DbSqlite
+              , newFrontend = FrontendVue
+              , newFrameworkPath = Nothing
+              , newForce = False
+              , newJson = False
+              , newHelp = False
+              }
+          , ScaffoldMinimal
+          )
+      parseNewOptionsWithProfile
+        ["./mini-app", "--db", "postgres", "--frontend", "react", "--minimal", "--force"]
+        `shouldBe` Right
+          ( NewOptions
+              { newTargetDir = "./mini-app"
+              , newPackageName = Nothing
+              , newDbDialect = DbPostgres
+              , newFrontend = FrontendReact
+              , newFrameworkPath = Nothing
+              , newForce = True
+              , newJson = False
+              , newHelp = False
+              }
+          , ScaffoldMinimal
+          )
+      parseNewOptionsWithProfile ["./mini-app", "--minimal", "--name=mini-api"]
+        `shouldBe` Right
+          ( NewOptions
+              { newTargetDir = "./mini-app"
+              , newPackageName = Just "mini-api"
+              , newDbDialect = DbSqlite
+              , newFrontend = FrontendVue
+              , newFrameworkPath = Nothing
+              , newForce = False
+              , newJson = False
+              , newHelp = False
+              }
+          , ScaffoldMinimal
+          )
+
+    it "keeps parseNewOptions on the full scaffold and names --minimal when it cannot be represented" $ do
+      case parseNewOptions ["./mini-app", "--minimal"] of
+        Left err -> err `shouldSatisfy` T.isInfixOf "--minimal"
+        Right other ->
+          expectationFailure ("Expected parseNewOptions to reject --minimal, got: " <> show other)
+
+  describe "minimal scaffold generation" $ do
+    it
+      "emits a clean Vue skeleton without blog tables, demo pages, or blog migrations"
+      $ do
+        mExe <- findExecutable "haskavel"
+        case mExe of
+          Nothing -> expectationFailure "Expected haskavel executable on PATH"
+          Just cliBin ->
+            withSystemTempDirectory "lh-new-minimal-vue" $ \tmpDir -> do
+              let targetDir = tmpDir </> "mini-app"
+              (rc, outStr, errStr) <-
+                readProcessWithExitCode cliBin ["new", targetDir, "--minimal", "--json"] ""
+              rc `shouldBe` ExitSuccess
+              errStr `shouldBe` ""
+              case eitherDecode @Value (BL8.pack outStr) of
+                Left err ->
+                  expectationFailure ("Invalid minimal new --json output: " <> err <> "\n" <> outStr)
+                Right (Object obj) -> do
+                  KM.lookup "schemaVersion" obj `shouldBe` Just (Number 1)
+                  KM.lookup "packageName" obj `shouldBe` Just (String "mini-app")
+                  KM.lookup "database" obj `shouldBe` Just (String "sqlite")
+                  KM.lookup "frontend" obj `shouldBe` Just (String "vue")
+                  KM.lookup "profile" obj `shouldBe` Just (String "minimal")
+                  case KM.lookup "createdFiles" obj of
+                    Just value ->
+                      case (fromJSON value :: Result [T.Text]) of
+                        Error err ->
+                          expectationFailure ("createdFiles was not a list of paths: " <> err)
+                        Success createdFiles -> do
+                          KM.lookup "createdCount" obj
+                            `shouldBe` Just (Number (fromIntegral (length createdFiles)))
+                          createdFiles `shouldMatchList` map T.pack minimalVueFileList
+                    Nothing ->
+                      expectationFailure "Expected createdFiles in minimal new --json output"
+                Right other -> expectationFailure ("Expected JSON object, got: " <> show other)
+              doesFileExist (targetDir </> "app/Application.hs") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "app/Http/Controllers/Welcome.hs") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "resources/js/pages/Welcome.vue") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "resources/js/layouts/AppLayout.vue") >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/migrations/0001_create_baseline.sql")
+                >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/migrations/sqlite/0001_create_baseline.sql")
+                >>= (`shouldBe` True)
+              doesFileExist (targetDir </> "database/migrations/0001_create_accounts_and_posts.sql")
+                >>= (`shouldBe` False)
+              doesFileExist (targetDir </> "database/migrations/sqlite/0001_create_accounts_and_posts.sql")
+                >>= (`shouldBe` False)
+              doesFileExist (targetDir </> "resources/js/pages/Posts/Index.vue") >>= (`shouldBe` False)
+              doesFileExist (targetDir </> "resources/js/pages/Posts/Edit.vue") >>= (`shouldBe` False)
+              appHs <- TIO.readFile (targetDir </> "app/Application.hs")
+              appHs `shouldSatisfy` T.isInfixOf "withSecurityHeaders"
+              appHs `shouldSatisfy` T.isInfixOf "withBrowserCsrfAndBodyLimits"
+              appHs `shouldSatisfy` T.isInfixOf "withRateLimitMiddleware"
+              appHs `shouldSatisfy` T.isInfixOf "readyzWaiApp"
+              appHs `shouldSatisfy` T.isInfixOf "assertAllRoutesDeclareAccess"
+              appHs `shouldSatisfy` T.isInfixOf "appPrincipalLoader"
+              welcomeHs <- TIO.readFile (targetDir </> "app/Http/Controllers/Welcome.hs")
+              welcomeHs `shouldSatisfy` T.isInfixOf "Page \"Welcome\""
+              baselineSql <-
+                TIO.readFile (targetDir </> "database/migrations/sqlite/0001_create_baseline.sql")
+              baselineSql `shouldSatisfy` T.isInfixOf "CREATE TABLE account_record"
+              baselineSql `shouldSatisfy` T.isInfixOf "CREATE TABLE auth_session"
+              baselineSql `shouldSatisfy` T.isInfixOf "CREATE TABLE auth_token"
+              baselineSql `shouldSatisfy` (not . T.isInfixOf "CREATE TABLE post")
+              baselineSql `shouldSatisfy` (not . T.isInfixOf "CREATE TABLE attachment")
+              cabalFile <- TIO.readFile (targetDir </> "mini-app.cabal")
+              cabalFile `shouldSatisfy` T.isInfixOf "database/migrations/sqlite/*.sql"
+              cabalFile `shouldSatisfy` T.isInfixOf "Http.Controllers.Welcome"
+              cabalFile `shouldSatisfy` (not . T.isInfixOf "Views.Posts")
+
+    it "combines --minimal with --db postgres and --frontend react" $ do
+      mExe <- findExecutable "haskavel"
+      case mExe of
+        Nothing -> expectationFailure "Expected haskavel executable on PATH"
+        Just cliBin ->
+          withSystemTempDirectory "lh-new-minimal-react" $ \tmpDir -> do
+            let targetDir = tmpDir </> "mini-react"
+            (rc, outStr, errStr) <-
+              readProcessWithExitCode
+                cliBin
+                ["new", targetDir, "--minimal", "--db", "postgres", "--frontend", "react", "--json"]
+                ""
+            rc `shouldBe` ExitSuccess
+            errStr `shouldBe` ""
+            case eitherDecode @Value (BL8.pack outStr) of
+              Left err ->
+                expectationFailure ("Invalid minimal React JSON output: " <> err <> "\n" <> outStr)
+              Right (Object obj) -> do
+                KM.lookup "schemaVersion" obj `shouldBe` Just (Number 1)
+                KM.lookup "packageName" obj `shouldBe` Just (String "mini-react")
+                KM.lookup "database" obj `shouldBe` Just (String "postgres")
+                KM.lookup "frontend" obj `shouldBe` Just (String "react")
+                KM.lookup "profile" obj `shouldBe` Just (String "minimal")
+              Right other -> expectationFailure ("Expected JSON object, got: " <> show other)
+            doesFileExist (targetDir </> "resources/js/app.tsx") >>= (`shouldBe` True)
+            doesFileExist (targetDir </> "resources/js/app.ts") >>= (`shouldBe` False)
+            doesFileExist (targetDir </> "resources/js/pages/Welcome.tsx") >>= (`shouldBe` True)
+            doesFileExist (targetDir </> "resources/js/pages/Posts/Index.tsx") >>= (`shouldBe` False)
+            doesFileExist (targetDir </> "resources/js/pages/Posts/Edit.tsx") >>= (`shouldBe` False)
+            pgBaseline <- TIO.readFile (targetDir </> "database/migrations/0001_create_baseline.sql")
+            pgBaseline `shouldSatisfy` T.isInfixOf "CREATE TABLE auth_session"
+            pgBaseline `shouldSatisfy` (not . T.isInfixOf "CREATE TABLE post")
+            doesFileExist (targetDir </> "database/migrations/sqlite/0001_create_baseline.sql")
+              >>= (`shouldBe` True)
+            pkgJson <- TIO.readFile (targetDir </> "package.json")
+            pkgJson `shouldSatisfy` T.isInfixOf "\"@inertiajs/react\""
+            pkgJson `shouldSatisfy` (not . T.isInfixOf "@inertiajs/vue3")
+            dotEnv <- TIO.readFile (targetDir </> ".env")
+            dotEnv `shouldSatisfy` T.isInfixOf "DB_CONNECTION=postgres"
+            reactCabal <- TIO.readFile (targetDir </> "mini-react.cabal")
+            reactCabal `shouldSatisfy` T.isInfixOf "Inertia v3 + React 19"
+
+minimalVueFileList :: [FilePath]
+minimalVueFileList =
+  [ ".agents/skills/appm-and-txm/SKILL.md"
+  , ".agents/skills/contracts-and-ts/SKILL.md"
+  , ".agents/skills/migrations-and-schema/SKILL.md"
+  , ".agents/skills/models-and-queries/SKILL.md"
+  , ".agents/skills/routes-and-pages/SKILL.md"
+  , ".agents/skills/testing-and-cli/SKILL.md"
+  , ".env"
+  , ".env.example"
+  , ".gitignore"
+  , "LICENSE"
+  , "app/Application.hs"
+  , "app/Config.hs"
+  , "app/Dev.hs"
+  , "app/Http/Contracts.hs"
+  , "app/Http/Controllers/Welcome.hs"
+  , "app/Jobs/.gitkeep"
+  , "app/Models/Accounts.hs"
+  , "app/Routes/Api.hs"
+  , "app/Routes/Web.hs"
+  , "app/Views/InertiaRoot.hs"
+  , "app/Views/Routes.hs"
+  , "cabal.project"
+  , "cmd/CliMain.hs"
+  , "cmd/Main.hs"
+  , "database/.gitkeep"
+  , "database/migrations/0001_create_baseline.sql"
+  , "database/migrations/sqlite/0001_create_baseline.sql"
+  , "fourmolu.yaml"
+  , "hie.yaml"
+  , "mini-app.cabal"
+  , "package.json"
+  , "resources/css/app.css"
+  , "resources/js/app.ts"
+  , "resources/js/components/FlashBanner.vue"
+  , "resources/js/generated/manifest.json"
+  , "resources/js/generated/patch.ts"
+  , "resources/js/generated/routes.ts"
+  , "resources/js/generated/scalars.ts"
+  , "resources/js/generated/types.ts"
+  , "resources/js/layouts/AppLayout.vue"
+  , "resources/js/pages/Errors/Status.vue"
+  , "resources/js/pages/Welcome.vue"
+  , "resources/js/vite-env.d.ts"
+  , "resources/views/layouts/inertia-root.hamlet"
+  , "test/Feature/SmokeSpec.hs"
+  , "test/Main.hs"
+  , "tsconfig.json"
+  , "vite.config.ts"
+  ]
