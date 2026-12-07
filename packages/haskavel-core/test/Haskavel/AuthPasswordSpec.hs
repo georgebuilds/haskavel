@@ -1,16 +1,21 @@
 module Haskavel.AuthPasswordSpec (spec) where
 
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (mapConcurrently)
 import Data.Either (isLeft, isRight)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.Text qualified as T
 import Database.Persist (PersistValue (..), fromPersistValue, toPersistValue)
 import Haskavel.Auth.Password (
   Argon2Params (..),
+  LegacyPasswordVerifier (..),
   PasswordHasher (..),
   emptyPasswordHash,
   hashPasswordWithParams,
+  mkLegacyPasswordHash,
   needsRehash,
   newPasswordHasher,
+  newPasswordHasherWithLegacy,
   parsePhc,
   productionArgon2Params,
   testArgon2Params,
@@ -87,3 +92,65 @@ spec = describe "Haskavel.Auth.Password (AU-01, S2.1-02, S2.1-04)" $ do
         hasher.checkNeedsRehash h1 `shouldBe` False
         needsRehash productionArgon2Params h1 `shouldBe` True
       _ -> expectationFailure "Expected non-empty hash results"
+
+  it
+    "verifies legacy hashes via LegacyPasswordVerifier inside BoundedRunner and transparently upgrades on rehash"
+    $ do
+      -- mkLegacyPasswordHash rejects empty and Argon2id PHC strings
+      mkLegacyPasswordHash "" `shouldSatisfy` isLeft
+      mkLegacyPasswordHash "$argon2id$v=19$m=1024,t=1,p=1$c2FsdHNhbHQ$ZGlnZXN0" `shouldSatisfy` isLeft
+      legacyHash <- either (fail . show) pure (mkLegacyPasswordHash "$2y$10$legacy-marker:my-old-pass")
+      show legacyHash `shouldBe` "<REDACTED:PasswordHash>"
+
+      -- Without a legacy hook, legacy hashes fail cleanly while still flagging needsRehash
+      plainHasher <- newPasswordHasher 2 testArgon2Params
+      plainHasher.verifyPassword "my-old-pass" legacyHash >>= (`shouldBe` False)
+      plainHasher.verifyPasswordOrDummy "my-old-pass" (Just legacyHash) >>= (`shouldBe` False)
+      plainHasher.checkNeedsRehash legacyHash `shouldBe` True
+
+      -- Track invocation count and peak concurrency inside BoundedRunner (limit = 1)
+      callCountRef <- newIORef (0 :: Int)
+      activeRef <- newIORef (0 :: Int)
+      maxActiveRef <- newIORef (0 :: Int)
+      let legacyHook =
+            LegacyPasswordVerifier
+              { verifyLegacyPassword = \plain storedRaw -> do
+                  _ <- atomicModifyIORef' callCountRef (\n -> (n + 1, ()))
+                  cur <- atomicModifyIORef' activeRef (\n -> (n + 1, n + 1))
+                  _ <- atomicModifyIORef' maxActiveRef (\m -> (max m cur, ()))
+                  threadDelay 5000
+                  _ <- atomicModifyIORef' activeRef (\n -> (n - 1, ()))
+                  pure (storedRaw == "$2y$10$legacy-marker:" <> plain)
+              }
+
+      hasher <- newPasswordHasherWithLegacy 1 testArgon2Params (Just legacyHook)
+
+      -- Empty hash and Nothing never invoke the legacy verifier
+      hasher.verifyPassword "my-old-pass" emptyPasswordHash >>= (`shouldBe` False)
+      hasher.verifyPasswordOrDummy "my-old-pass" (Just emptyPasswordHash) >>= (`shouldBe` False)
+      hasher.verifyPasswordOrDummy "my-old-pass" Nothing >>= (`shouldBe` False)
+      readIORef callCountRef >>= (`shouldBe` 0)
+
+      -- Matching and non-matching legacy verifications work through both entry points
+      hasher.verifyPassword "my-old-pass" legacyHash >>= (`shouldBe` True)
+      hasher.verifyPassword "wrong-pass" legacyHash >>= (`shouldBe` False)
+      hasher.verifyPasswordOrDummy "my-old-pass" (Just legacyHash) >>= (`shouldBe` True)
+      hasher.verifyPasswordOrDummy "wrong-pass" (Just legacyHash) >>= (`shouldBe` False)
+      readIORef callCountRef >>= (`shouldBe` 4)
+
+      -- Concurrent legacy verifications are serialized by BoundedRunner (maxConcurrency = 1)
+      concurrentRes <-
+        mapConcurrently
+          (\_ -> hasher.verifyPasswordOrDummy "my-old-pass" (Just legacyHash))
+          [1 :: Int .. 4]
+      concurrentRes `shouldBe` [True, True, True, True]
+      readIORef maxActiveRef >>= (`shouldBe` 1)
+
+      -- Transparent login rehash workflow: checkNeedsRehash -> hashPassword -> Argon2id without legacy hook
+      hasher.checkNeedsRehash legacyHash `shouldBe` True
+      upgradedHash <- either (fail . show) pure =<< hasher.hashPassword "my-old-pass"
+      hasher.checkNeedsRehash upgradedHash `shouldBe` False
+      callsBeforeArgon2 <- readIORef callCountRef
+      hasher.verifyPasswordOrDummy "my-old-pass" (Just upgradedHash) >>= (`shouldBe` True)
+      hasher.verifyPasswordOrDummy "wrong-pass" (Just upgradedHash) >>= (`shouldBe` False)
+      readIORef callCountRef >>= (`shouldBe` callsBeforeArgon2)

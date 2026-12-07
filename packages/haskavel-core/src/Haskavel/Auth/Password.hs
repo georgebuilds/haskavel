@@ -3,13 +3,16 @@
 module Haskavel.Auth.Password (
   PasswordHash,
   emptyPasswordHash,
+  mkLegacyPasswordHash,
   Argon2Params (..),
   productionArgon2Params,
   testArgon2Params,
   validateProductionArgon2Params,
   PasswordError (..),
+  LegacyPasswordVerifier (..),
   PasswordHasher (..),
   newPasswordHasher,
+  newPasswordHasherWithLegacy,
   hashPasswordWithParams,
   verifyPasswordPure,
   needsRehash,
@@ -80,6 +83,20 @@ instance PersistFieldSql PasswordHash where
 emptyPasswordHash :: PasswordHash
 emptyPasswordHash = PasswordHash ""
 
+{- | Wrap a non-empty legacy password hash string (for example a migrated bcrypt
+or PBKDF2 hash) as a 'PasswordHash' without exposing the raw constructor.
+Rejects empty strings and Argon2id PHC strings.
+-}
+mkLegacyPasswordHash :: Text -> Either PasswordError PasswordHash
+mkLegacyPasswordHash raw
+  | T.null raw = Left (PasswordArgon2Failure "Legacy password hash cannot be empty")
+  | "$argon2id$" `T.isPrefixOf` raw =
+      Left
+        ( PasswordArgon2Failure
+            "Use Argon2id hashing rather than mkLegacyPasswordHash for $argon2id$ hashes"
+        )
+  | otherwise = Right (PasswordHash raw)
+
 data Argon2Params = Argon2Params
   { memoryKiB :: !Word32
   , iterations :: !Word32
@@ -126,6 +143,17 @@ data PasswordError
   = PasswordArgon2Failure !Text
   deriving stock (Eq, Show)
 
+{- | Optional verifier hook for non-Argon2id legacy password hashes (for example
+bcrypt, scrypt, or PBKDF2 digests migrated from another system).
+
+Invoked inside the 'PasswordHasher' 'BoundedRunner' only when a stored
+'PasswordHash' is non-empty and does not parse as an Argon2id v19 PHC string.
+Valid Argon2id PHC hashes always verify via Argon2id and never invoke this hook.
+-}
+newtype LegacyPasswordVerifier = LegacyPasswordVerifier
+  { verifyLegacyPassword :: Text -> Text -> IO Bool
+  }
+
 {- | Runtime capability guarding concurrent Argon2id calls via BoundedRunner
 and holding a pre-computed dummy hash for constant-time unknown-email defense.
 -}
@@ -138,7 +166,24 @@ data PasswordHasher = PasswordHasher
   }
 
 newPasswordHasher :: Int -> Argon2Params -> IO PasswordHasher
-newPasswordHasher maxConcurrency params = do
+newPasswordHasher maxConcurrency params =
+  newPasswordHasherWithLegacy maxConcurrency params Nothing
+
+{- | Build a 'PasswordHasher' with an optional 'LegacyPasswordVerifier' hook.
+All Argon2id and legacy verifications run inside the shared 'BoundedRunner'.
+
+In 'verifyPasswordOrDummy', unknown accounts, empty hashes, and failed legacy
+verifications always execute the pre-computed dummy Argon2id check so response
+timing remains equalized across failed login paths. When a legacy hash verifies
+successfully, 'checkNeedsRehash' returns 'True' so login handlers rehash the
+password transparently with Argon2id.
+-}
+newPasswordHasherWithLegacy ::
+  Int ->
+  Argon2Params ->
+  Maybe LegacyPasswordVerifier ->
+  IO PasswordHasher
+newPasswordHasherWithLegacy maxConcurrency params mLegacy = do
   runner <- newBoundedRunner (max 1 maxConcurrency)
   dummyRes <- hashPasswordWithParams params "haskavel-dummy-verification-password"
   dummyHash <- case dummyRes of
@@ -149,20 +194,41 @@ newPasswordHasher maxConcurrency params = do
       { hasherParams = params
       , hashPassword = \plain ->
           withBoundedPermit runner (hashPasswordWithParams params plain)
-      , verifyPassword = \plain stored ->
-          withBoundedPermit runner (pure $! verifyPasswordPure plain stored)
+      , verifyPassword = \plain stored@(PasswordHash rawStored) ->
+          withBoundedPermit runner $
+            case parsePhc stored of
+              Just _ -> pure $! verifyPasswordPure plain stored
+              Nothing ->
+                if T.null rawStored
+                  then pure False
+                  else case mLegacy of
+                    Nothing -> pure False
+                    Just legacy -> legacy.verifyLegacyPassword plain rawStored
       , verifyPasswordOrDummy = \plain mStored ->
           withBoundedPermit runner $
             case mStored of
               Nothing ->
                 let !_ = verifyPasswordPure plain dummyHash
                  in pure False
-              Just stored ->
+              Just stored@(PasswordHash rawStored) ->
                 case parsePhc stored of
-                  Nothing ->
-                    let !_ = verifyPasswordPure plain dummyHash
-                     in pure False
                   Just _ -> pure $! verifyPasswordPure plain stored
+                  Nothing ->
+                    if T.null rawStored
+                      then
+                        let !_ = verifyPasswordPure plain dummyHash
+                         in pure False
+                      else case mLegacy of
+                        Nothing ->
+                          let !_ = verifyPasswordPure plain dummyHash
+                           in pure False
+                        Just legacy -> do
+                          matched <- legacy.verifyLegacyPassword plain rawStored
+                          if matched
+                            then pure True
+                            else
+                              let !_ = verifyPasswordPure plain dummyHash
+                               in pure False
       , checkNeedsRehash = needsRehash params
       }
 

@@ -49,6 +49,7 @@ library
     Haskavel.Auth.Policy
     Haskavel.Auth.Throttle
     Haskavel.Auth.Tokens
+    Haskavel.Auth.Totp
     Haskavel.Broadcast
     Haskavel.Cache
     Haskavel.Config
@@ -58,6 +59,7 @@ library
     Haskavel.Core.Dev
     Haskavel.Core.Dev.BootStore
     Haskavel.Core.Lifecycle
+    Haskavel.Crypto.FieldAead
     Haskavel.Data
     Haskavel.Data.Migrations
     Haskavel.Data.SchemaCheck
@@ -147,12 +149,14 @@ test-suite haskavel-core-test
     Haskavel.AuthPasswordSpec
     Haskavel.AuthThrottleSpec
     Haskavel.AuthTokensSpec
+    Haskavel.AuthTotpSpec
     Haskavel.BroadcastSpec
     Haskavel.CacheSpec
     Haskavel.ConfigSpec
     Haskavel.Core.DevSpec
     Haskavel.DataHelpersSpec
     Haskavel.ExtensionSpec
+    Haskavel.FieldAeadSpec
     Haskavel.JobsSpec
     Haskavel.LifecycleSpec
     Haskavel.MailSpec

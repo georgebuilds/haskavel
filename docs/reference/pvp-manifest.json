@@ -273,9 +273,9 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 43,
-      "trackedWildcardTypes": 236,
-      "surfaceSha256": "9b8c3ca8f44727764e6cbc22a1d1daf97154a4b46bb4772ece39279764247570",
+      "exposedModuleCount": 45,
+      "trackedWildcardTypes": 244,
+      "surfaceSha256": "55bbfc741b8950b4b9dd637d45be08fa81ab427378fb7cf690f87e3c60d87f1e",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -285,14 +285,17 @@
         ],
         "Haskavel.Auth.Password": [
           "Argon2Params (..)",
+          "LegacyPasswordVerifier (..)",
           "PasswordError (..)",
           "PasswordHash",
           "PasswordHasher (..)",
           "emptyPasswordHash",
           "encodePhc",
           "hashPasswordWithParams",
+          "mkLegacyPasswordHash",
           "needsRehash",
           "newPasswordHasher",
+          "newPasswordHasherWithLegacy",
           "parsePhc",
           "productionArgon2Params",
           "testArgon2Params",
@@ -334,6 +337,39 @@
           "hashTokenSha256",
           "mkOpaqueToken",
           "verifyTokenHash"
+        ],
+        "Haskavel.Auth.Totp": [
+          "RecoveryCode",
+          "TotpAlgorithm (..)",
+          "TotpConfig (..)",
+          "TotpError (..)",
+          "TotpSecret",
+          "TotpTimeStep (..)",
+          "buildOtpAuthUri",
+          "consumeRecoveryCode",
+          "decodeBase32",
+          "defaultRecoveryCodeCount",
+          "defaultTotpConfig",
+          "defaultTotpSecretBytes",
+          "encodeBase32NoPad",
+          "exposeRecoveryCode",
+          "exposeTotpSecretBytes",
+          "generateHotp",
+          "generateRecoveryCodes",
+          "generateTotpAt",
+          "generateTotpSecret",
+          "generateTotpSecretBytes",
+          "hashRecoveryCode",
+          "minimumTotpSecretBytes",
+          "mkRecoveryCode",
+          "mkTotpSecret",
+          "normalizeRecoveryCode",
+          "renderTotpError",
+          "totpSecretFromBase32",
+          "totpSecretToBase32",
+          "totpTimeStepAt",
+          "validateTotpConfig",
+          "verifyTotpAt"
         ],
         "Haskavel.Broadcast": [
           "BroadcastBroker (..)",
@@ -603,6 +639,37 @@
           "withRequestTimeout",
           "withRequestTimeoutExcept",
           "withResourceScope"
+        ],
+        "Haskavel.Crypto.FieldAead": [
+          "EncryptedField",
+          "FieldAeadAad (..)",
+          "FieldAeadError (..)",
+          "FieldAeadKeyEntry (..)",
+          "FieldAeadKeyId",
+          "FieldAeadKeyring",
+          "FieldAeadPurpose",
+          "activeFieldAeadKeyId",
+          "decryptFieldBytes",
+          "decryptFieldText",
+          "encryptFieldBytes",
+          "encryptFieldText",
+          "encryptedFieldEnvelope",
+          "encryptedFieldKeyId",
+          "fieldAadFromText",
+          "keyringKeyIds",
+          "minimumMasterKeyBytes",
+          "mkFieldAeadKeyId",
+          "mkFieldAeadKeyring",
+          "mkFieldAeadPurpose",
+          "needsReencrypt",
+          "noFieldAad",
+          "parseEncryptedField",
+          "reencryptField",
+          "reencryptFieldIfNeeded",
+          "renderFieldAeadError",
+          "singleKeyFieldAeadKeyring",
+          "unFieldAeadKeyId",
+          "unFieldAeadPurpose"
         ],
         "Haskavel.Data": [
           "CursorError (..)",
@@ -1365,6 +1432,14 @@
               ]
             }
           ],
+          "LegacyPasswordVerifier": [
+            {
+              "constructor": "LegacyPasswordVerifier",
+              "fields": [
+                "verifyLegacyPassword"
+              ]
+            }
+          ],
           "PasswordError": [
             {
               "constructor": "PasswordArgon2Failure",
@@ -1488,6 +1563,75 @@
               "constructor": "TokenHash",
               "fields": [
                 "unTokenHash"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Auth.Totp": {
+          "TotpAlgorithm": [
+            {
+              "constructor": "TotpSha1",
+              "arity": 0
+            },
+            {
+              "constructor": "TotpSha256",
+              "arity": 0
+            },
+            {
+              "constructor": "TotpSha512",
+              "arity": 0
+            }
+          ],
+          "TotpConfig": [
+            {
+              "constructor": "TotpConfig",
+              "fields": [
+                "algorithm",
+                "digits",
+                "periodSeconds",
+                "skewSteps"
+              ]
+            }
+          ],
+          "TotpError": [
+            {
+              "constructor": "TotpInvalidConfig",
+              "arity": 1
+            },
+            {
+              "constructor": "TotpSecretTooShort",
+              "arity": 1
+            },
+            {
+              "constructor": "TotpInvalidBase32",
+              "arity": 1
+            },
+            {
+              "constructor": "TotpInvalidTimestamp",
+              "arity": 1
+            },
+            {
+              "constructor": "TotpInvalidUriField",
+              "arity": 1
+            },
+            {
+              "constructor": "TotpInvalidCode",
+              "arity": 0
+            },
+            {
+              "constructor": "TotpCodeReplayed",
+              "arity": 1
+            },
+            {
+              "constructor": "TotpInvalidRecoveryCode",
+              "arity": 1
+            }
+          ],
+          "TotpTimeStep": [
+            {
+              "constructor": "TotpTimeStep",
+              "fields": [
+                "unTotpTimeStep"
               ]
             }
           ]
@@ -2323,6 +2467,67 @@
             {
               "constructor": "DrainTimedOut",
               "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Crypto.FieldAead": {
+          "FieldAeadAad": [
+            {
+              "constructor": "FieldAeadAad",
+              "fields": [
+                "unFieldAeadAad"
+              ]
+            }
+          ],
+          "FieldAeadError": [
+            {
+              "constructor": "FieldAeadInvalidKeyId",
+              "arity": 1
+            },
+            {
+              "constructor": "FieldAeadInvalidPurpose",
+              "arity": 1
+            },
+            {
+              "constructor": "FieldAeadWeakKeyMaterial",
+              "arity": 1
+            },
+            {
+              "constructor": "FieldAeadDuplicateKeyId",
+              "arity": 1
+            },
+            {
+              "constructor": "FieldAeadMalformedEnvelope",
+              "arity": 1
+            },
+            {
+              "constructor": "FieldAeadUnsupportedVersion",
+              "arity": 1
+            },
+            {
+              "constructor": "FieldAeadUnknownKeyId",
+              "arity": 1
+            },
+            {
+              "constructor": "FieldAeadAuthenticationFailed",
+              "arity": 0
+            },
+            {
+              "constructor": "FieldAeadInvalidUtf8",
+              "arity": 0
+            },
+            {
+              "constructor": "FieldAeadCryptoFailure",
+              "arity": 1
+            }
+          ],
+          "FieldAeadKeyEntry": [
+            {
+              "constructor": "FieldAeadKeyEntry",
+              "fields": [
+                "keyId",
+                "keyMaterial"
+              ]
             }
           ]
         },

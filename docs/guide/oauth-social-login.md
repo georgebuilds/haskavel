@@ -11,7 +11,7 @@ Haskavel isolates social login inside the optional MIT package **`packages/haska
 Migration `0011_create_oauth_identities.sql` (with its SQLite 3 companion) creates two framework-owned tables verified by `migrate:check-drift`:
 
 - `oauth_identity`: stores `(provider, provider_subject)` uniquely per account alongside `provider_email` and `provider_email_verified`. Provider access and refresh tokens are never persisted.
-- `oauth_login_attempt`: stores single-use PKCE/state/nonce attempts bound to the materialized session hash (`session_hash`), with an AES-256-GCM encrypted 32-byte CSPRNG PKCE `code_verifier` (`code_verifier_ciphertext`) and a 10-minute default TTL (`OAUTH_ATTEMPT_TTL_SECONDS`).
+- `oauth_login_attempt`: stores single-use PKCE/state/nonce attempts bound to the materialized session hash (`session_hash`), with a 32-byte CSPRNG PKCE `code_verifier` encrypted via `Haskavel.Crypto.FieldAead` (`code_verifier_ciphertext`, with fallback decryption for legacy 4-segment envelopes) and a 10-minute default TTL (`OAUTH_ATTEMPT_TTL_SECONDS`).
 
 Using a dedicated table rather than `FlashBag` avoids breaking parallel tabs or prefetch requests, and `consumeOAuthAttemptTx` consumes each `state_hash` atomically exactly once (`WHERE state_hash = ? AND session_hash = ? AND provider = ? AND consumed_at IS NULL AND expires_at > ?`), blocking replay and cross-session callback attacks.
 

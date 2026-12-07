@@ -3,12 +3,14 @@ module Main (main) where
 import Haskavel.AuthPasswordSpec qualified as AuthPasswordSpec
 import Haskavel.AuthThrottleSpec qualified as AuthThrottleSpec
 import Haskavel.AuthTokensSpec qualified as AuthTokensSpec
+import Haskavel.AuthTotpSpec qualified as AuthTotpSpec
 import Haskavel.BroadcastSpec qualified as BroadcastSpec
 import Haskavel.CacheSpec qualified as CacheSpec
 import Haskavel.ConfigSpec qualified as ConfigSpec
 import Haskavel.Core.DevSpec qualified as DevSpec
 import Haskavel.DataHelpersSpec qualified as DataHelpersSpec
 import Haskavel.ExtensionSpec qualified as ExtensionSpec
+import Haskavel.FieldAeadSpec qualified as FieldAeadSpec
 import Haskavel.JobsSpec qualified as JobsSpec
 import Haskavel.LifecycleSpec qualified as LifecycleSpec
 import Haskavel.MailSpec qualified as MailSpec
@@ -32,6 +34,7 @@ main :: IO ()
 main = hspec $ do
   AuthPasswordSpec.spec
   AuthTokensSpec.spec
+  AuthTotpSpec.spec
   AuthThrottleSpec.spec
   BroadcastSpec.spec
   CacheSpec.spec
@@ -39,6 +42,7 @@ main = hspec $ do
   DevSpec.spec
   DataHelpersSpec.spec
   ExtensionSpec.spec
+  FieldAeadSpec.spec
   JobsSpec.spec
   LifecycleSpec.spec
   MailSpec.spec

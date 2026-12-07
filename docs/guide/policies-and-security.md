@@ -128,9 +128,9 @@ Domain mutations (`Actions.Posts.createPostAction`, `updatePostAction`, `publish
 Haskavel blocks credential leakage at both compile time and runtime:
 
 - **Compile-time `TypeError` guards**:
-  - `ToJSON (Secret a)`, `ToJSON DatabaseUrl`, and `ToJSON PasswordHash` fail compilation.
-  - `HasContract (Secret a)`, `HasContract DatabaseUrl`, and `HasContract PasswordHash` fail compilation so secret types cannot enter shared Haskell/TypeScript contracts or Inertia page props.
-- **Redacted `Show` instances**: `Secret a`, `DatabaseUrl`, `PasswordHash`, and `Principal` redact secret material, database passwords, hashes, and session IDs.
+  - `ToJSON (Secret a)`, `ToJSON DatabaseUrl`, `ToJSON PasswordHash`, `ToJSON OpaqueToken`, `ToJSON EncryptedField`, `ToJSON FieldAeadKeyEntry`, `ToJSON FieldAeadKeyring`, `ToJSON TotpSecret`, and `ToJSON RecoveryCode` fail compilation.
+  - `HasContract (Secret a)`, `HasContract DatabaseUrl`, `HasContract PasswordHash`, `HasContract EncryptedField`, `HasContract FieldAeadKeyEntry`, `HasContract FieldAeadKeyring`, `HasContract TotpSecret`, and `HasContract RecoveryCode` fail compilation so secret types cannot enter shared Haskell/TypeScript contracts or Inertia page props.
+- **Redacted `Show` instances**: `Secret a`, `DatabaseUrl`, `PasswordHash`, `OpaqueToken`, `EncryptedField`, `FieldAeadKeyEntry`, `FieldAeadKeyring`, `TotpSecret`, `RecoveryCode`, and `Principal` redact secret material, database passwords, hashes, ciphertexts, and session IDs.
 - **Flash `oldInput` scrubbing**: `stripSecretInputKeys` removes sensitive keys (`password`, `password_confirmation`, `reset_token`, `verification_token`, `session_id`, `_token`, `csrf`, `secret`, `cvv`, `cvc`, `card_number`, `credit_card`, `api_key`, `authorization`, `private_key`, and related patterns) before storing flash input.
 - **Runtime prop audit (`assertNoSecretLeak`)**: In `Development` and `Test` environments, `InertiaRuntime` scans outgoing Inertia envelopes for forbidden secret keys and canary secret values (`SESSION_SECRET`, `DATABASE_URL`). If a leak occurs, the server returns HTTP `500` and logs `http.security.secret_leak_blocked` with the offending JSON paths only, without echoing any secret values.
 
