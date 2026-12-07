@@ -56,7 +56,7 @@ jobs:
         run: |
           cabal build --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers \
             lib:haskavel-core lib:haskavel-inertia lib:haskavel-test lib:haskavel-cli \
-            lib:haskavel-driver-s3 lib:haskavel-driver-smtp lib:haskavel-driver-redis
+            lib:haskavel-driver-s3 lib:haskavel-driver-smtp lib:haskavel-driver-redis lib:haskavel-oauth
 
       - name: Verify compiled Haskell and Vue/TypeScript documentation snippets
         run: python3 scripts/verify-doc-snippets.py --json

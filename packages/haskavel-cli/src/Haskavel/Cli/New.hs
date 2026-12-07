@@ -128,6 +128,7 @@ reservedPackageNames =
     , "haskavel-driver-s3"
     , "haskavel-driver-smtp"
     , "haskavel-driver-redis"
+    , "haskavel-oauth"
     ]
 
 -- | Validates Cabal package names against ^[a-z][a-z0-9-]{1,62}$ plus hyphen and reserved checks.

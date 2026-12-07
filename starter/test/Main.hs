@@ -6,6 +6,7 @@ import AppMonadSpec qualified
 import Application (
   mkStarterWaiApp,
   starterRegistry,
+  withOAuthDriverEnabled,
   withRedisDriverEnabled,
   withS3DriverEnabled,
   withSmtpDriverEnabled,
@@ -81,8 +82,15 @@ expectedRedisEnabled = True
 expectedRedisEnabled = False
 #endif
 
+expectedOAuthEnabled :: Bool
+#ifdef WITH_OAUTH_DRIVER
+expectedOAuthEnabled = True
+#else
+expectedOAuthEnabled = False
+#endif
+
 expectedExtensionNames :: [Text]
-expectedExtensionNames = s3Names <> smtpNames <> redisNames
+expectedExtensionNames = s3Names <> smtpNames <> redisNames <> oauthNames
   where
 #ifdef WITH_S3_DRIVER
     s3Names = ["driver-s3"]
@@ -98,6 +106,11 @@ expectedExtensionNames = s3Names <> smtpNames <> redisNames
     redisNames = ["driver-redis"]
 #else
     redisNames = []
+#endif
+#ifdef WITH_OAUTH_DRIVER
+    oauthNames = ["oauth"]
+#else
+    oauthNames = []
 #endif
 
 main :: IO ()
@@ -171,6 +184,7 @@ main = hspec $ do
           withS3DriverEnabled `shouldBe` expectedS3Enabled
           withSmtpDriverEnabled `shouldBe` expectedSmtpEnabled
           withRedisDriverEnabled `shouldBe` expectedRedisEnabled
+          withOAuthDriverEnabled `shouldBe` expectedOAuthEnabled
           names `shouldBe` expectedExtensionNames
 
   with (mkTestAppEnv >>= mkStarterWaiApp . fst) $ describe "Starter HTTP smoke" $ do

@@ -13,6 +13,7 @@ const apiPackages = new Set([
   'haskavel-driver-s3',
   'haskavel-driver-smtp',
   'haskavel-driver-redis',
+  'haskavel-oauth',
 ])
 
 const isApiPackage = (name: string) => apiPackages.has(name)
@@ -201,6 +202,18 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Driver.Redis.PubSub` | Dedicated `RedisPubSubConn` outside the command pool with prefixed `PSUBSCRIBE <prefix>bc:*` and automatic reconnect backoff | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
 | `Haskavel.Driver.Redis.Extension` | `redisExtension`, bounded `checkRedisReadiness` probe for `readyzWaiAppWithProbes`, and `redis:status` / `redis:check` CLI commands | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
 
+### `haskavel-oauth` (drivers overlay only)
+
+| Module | Responsibility | Learn more |
+| --- | --- | --- |
+| `Haskavel.OAuth` | Umbrella re-export module for OAuth2/OIDC configuration, PKCE, attempts, providers, routes, and extension | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.Config` | Redacted `OAuthConfig` and `OAuthProviderConfig`, `form_post` startup rejection, `APP_BASE_URL` `buildOAuthRedirectUri` | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.Pkce` | CSPRNG PKCE S256 verifier/challenge pairs, state/nonce minting, SHA-256 constant-time hashing, and AES-256-GCM verifier encryption | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.AttemptStore` | Single-use DB-backed `oauth_login_attempt` insert, atomic consume, and expiry pruning across PG16 and SQLite 3 | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.Provider` | Back-channel TLS code exchange, GitHub `/user/emails` primary/verified check, and OIDC Core Section 3.1.3.7 claim validation | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.Routes` | `oauthWaiApp` / `oauthWaiMount` (`mountSubApp`), pre-hijack defence, session/CSRF rotation, and CSRF-protected link/unlink flows | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.Extension` | `oauthExtension` config validation and redacted `oauth:status` CLI probe | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+
 ## Dependency directions
 
 ```text
@@ -220,7 +233,7 @@ haskavel-driver-s3   haskavel-driver-smtp   haskavel-driver-redis
                          mime-mail
 ```
 
-No framework package depends on `application`, and no package in the default plan depends on `haskavel-driver-s3`, `haskavel-driver-smtp`, or `haskavel-driver-redis`.
+No framework package depends on `application`, and no package in the default plan depends on `haskavel-driver-s3`, `haskavel-driver-smtp`, `haskavel-driver-redis`, or `haskavel-oauth`.
 
 ## License and plan audit policy
 

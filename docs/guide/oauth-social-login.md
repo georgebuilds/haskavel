@@ -1,0 +1,69 @@
+---
+description: Configure Haskavel's optional MIT PKCE OAuth2 and OIDC social login package (haskavel-oauth) isolated in cabal.project.drivers (+with-oauth), covering single-use DB attempts, pre-hijack defence, GitHub email checks, OIDC Core Section 3.1.3.7 trust, and CSRF-protected link/unlink.
+---
+
+# OAuth2 and OIDC social login
+
+Haskavel isolates social login inside the optional MIT package **`packages/haskavel-oauth`** under `cabal.project.drivers` (`+with-oauth`), keeping HTTP/TLS client libraries out of the default build plan. Applications built with the default `-with-oauth` flag fail fast at startup with exit code `2` if `OAUTH_ENABLED=true` or any `OAUTH_*_CLIENT_ID` variable is configured.
+
+## Schema and single-use login attempts
+
+Migration `0011_create_oauth_identities.sql` (with its SQLite 3 companion) creates two framework-owned tables verified by `migrate:check-drift`:
+
+- `oauth_identity`: stores `(provider, provider_subject)` uniquely per account alongside `provider_email` and `provider_email_verified`. Provider access and refresh tokens are never persisted.
+- `oauth_login_attempt`: stores single-use PKCE/state/nonce attempts bound to the materialized session hash (`session_hash`), with an AES-256-GCM encrypted 32-byte CSPRNG PKCE `code_verifier` (`code_verifier_ciphertext`) and a 10-minute default TTL (`OAUTH_ATTEMPT_TTL_SECONDS`).
+
+Using a dedicated table rather than `FlashBag` avoids breaking parallel tabs or prefetch requests, and `consumeOAuthAttemptTx` consumes each `state_hash` atomically exactly once (`WHERE state_hash = ? AND session_hash = ? AND provider = ? AND consumed_at IS NULL AND expires_at > ?`), blocking replay and cross-session callback attacks.
+
+## Enabling `haskavel-oauth`
+
+Build with the optional drivers overlay:
+
+```sh
+cabal build --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers all
+```
+
+Configure `APP_BASE_URL` and one or more providers (GitHub, Google, or generic OIDC):
+
+```ini
+APP_BASE_URL=https://app.example.com
+OAUTH_ENABLED=true
+OAUTH_LINKING_POLICY=manual_only
+
+OAUTH_GITHUB_CLIENT_ID=your-github-client-id
+OAUTH_GITHUB_CLIENT_SECRET=your-github-client-secret
+
+OAUTH_GOOGLE_CLIENT_ID=your-google-client-id
+OAUTH_GOOGLE_CLIENT_SECRET=your-google-client-secret
+```
+
+Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuthRedirectUri` (never from incoming `Host` or `X-Forwarded-*` headers), and `return_to` query parameters pass through `sanitizeSafeRelativeUrl`.
+
+## Startup guards and `response_mode=query`
+
+`parseOAuthConfigForMode` enforces strict startup invariants before the HTTP server accepts traffic:
+
+- `response_mode=form_post` is rejected at startup (exit code `2`) to prevent `SameSite=Lax` session cookie omission and CSRF failures; only `response_mode=query` is permitted.
+- Production requires `https://` for `APP_BASE_URL` and all provider authorization/token/API endpoints.
+- Client secrets are wrapped in `Secret ByteString` and redacted from `Show`, config errors, and `starter-cli oauth:status --json`.
+
+## Pre-registration account-hijack defence
+
+`oauthWaiApp` enforces strict account-linking rules on callback:
+
+1. **Unverified local accounts are never auto-linked.** If an existing `account_record` matches the provider email and has `email_verified_at IS NULL`, OAuth sign-in returns HTTP `409 Conflict` (`unverified_local_account_conflict`) even when the provider marks the email as verified. This prevents pre-registration takeover.
+2. **Default manual linking (`OAUTH_LINKING_POLICY=manual_only`).** Verified local accounts with an existing password require the user to sign in locally and explicitly call `POST /auth/oauth/:provider/link`.
+3. **Opt-in verified-email linking.** Setting `OAUTH_LINKING_POLICY=verified_email_clear_password` links only when both the local account (`email_verified_at IS NOT NULL`) and the provider email are verified, clears `password_hash`, revokes prior sessions via `revokeAccountSessions`, and emits `OAuthPasswordClearedOnVerifiedLink`.
+4. **Immediate session rotation.** Every successful OAuth sign-in calls `rotateHandleSession`, rotating both the session ID and CSRF token immediately.
+
+## Provider verification and OIDC Core Section 3.1.3.7 trust
+
+- **GitHub (OAuth2):** Exchanges the authorization code + PKCE `code_verifier`, fetches `/user`, and calls `GET /user/emails`. An email is marked `provider_email_verified = True` only when an entry has `primary == true && verified == true`.
+- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `validateOidcIdTokenClaims` enforces exact `iss`, `aud` / `azp`, `exp`, bounded `iat` skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
+
+## Link, unlink, and `routes.ts` parity
+
+`oauthWaiMount` mounts `/auth/oauth/:provider/{redirect,callback,link,unlink}` through `mountSubApp` (excluded from `routes.ts`), keeping `starter-cli contract:generate --check` byte-identical across default (`-with-oauth`) and drivers (`+with-oauth`) builds.
+
+- `POST /auth/oauth/:provider/link` requires an authenticated session and valid CSRF token (`419` otherwise), binds `intent = 'link'` and `account_id` in `oauth_login_attempt`, and rejects callbacks if the active session account no longer matches.
+- `POST /auth/oauth/:provider/unlink` requires an authenticated session, valid CSRF token (`419` otherwise), and recent re-authentication (`OAUTH_RECENT_AUTH_WINDOW_SECONDS`), and refuses with HTTP `409` (`cannot_unlink_last_method`) when `password_hash` is empty and no other linked OAuth provider remains.

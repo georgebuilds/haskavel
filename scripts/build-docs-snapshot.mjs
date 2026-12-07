@@ -20,6 +20,7 @@ const FRAMEWORK_CABAL_FILES = [
   'packages/haskavel-driver-s3/haskavel-driver-s3.cabal',
   'packages/haskavel-driver-smtp/haskavel-driver-smtp.cabal',
   'packages/haskavel-driver-redis/haskavel-driver-redis.cabal',
+  'packages/haskavel-oauth/haskavel-oauth.cabal',
 ]
 
 function countHtmlFiles(dir, excludedSubdirs = new Set()) {

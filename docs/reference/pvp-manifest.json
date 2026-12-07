@@ -5722,6 +5722,390 @@
           ]
         }
       }
+    },
+    "haskavel-oauth": {
+      "version": "0.2.0.0",
+      "majorSeries": "0.2",
+      "license": "MIT",
+      "plan": "drivers",
+      "exposedModuleCount": 7,
+      "trackedWildcardTypes": 20,
+      "surfaceSha256": "1043fc2042736ec9b59f8d760951221d05d78d3151ae6deefeb9b17ec4e3ab89",
+      "modules": {
+        "Haskavel.OAuth": [
+          "module Haskavel.OAuth.AttemptStore",
+          "module Haskavel.OAuth.Config",
+          "module Haskavel.OAuth.Extension",
+          "module Haskavel.OAuth.Pkce",
+          "module Haskavel.OAuth.Provider",
+          "module Haskavel.OAuth.Routes"
+        ],
+        "Haskavel.OAuth.AttemptStore": [
+          "OAuthAttemptRecord (..)",
+          "OAuthIntent (..)",
+          "consumeOAuthAttemptTx",
+          "insertOAuthAttemptTx",
+          "intentFromText",
+          "intentToText",
+          "pruneExpiredOAuthAttemptsTx"
+        ],
+        "Haskavel.OAuth.Config": [
+          "OAuthAccountLinkingPolicy (..)",
+          "OAuthConfig (..)",
+          "OAuthProviderConfig (..)",
+          "OAuthProviderKind (..)",
+          "OAuthResponseMode (..)",
+          "buildOAuthRedirectUri",
+          "defaultOAuthConfig",
+          "isOAuthRequested",
+          "lookupOAuthProvider",
+          "oauthDriverVersion",
+          "parseOAuthConfig",
+          "parseOAuthConfigForMode",
+          "renderRedactedOAuthSummary"
+        ],
+        "Haskavel.OAuth.Extension": [
+          "oauthExtension",
+          "oauthExtensionWithConfig"
+        ],
+        "Haskavel.OAuth.Pkce": [
+          "OAuthNonce (..)",
+          "OAuthState (..)",
+          "PkceChallenge (..)",
+          "PkceVerifier (..)",
+          "computePkceChallenge",
+          "decryptCodeVerifier",
+          "encryptCodeVerifier",
+          "generateOAuthNonce",
+          "generateOAuthState",
+          "generatePkcePair",
+          "hashOAuthSecretText",
+          "verifyOAuthHashConstantTime"
+        ],
+        "Haskavel.OAuth.Provider": [
+          "OAuthProviderError (..)",
+          "OAuthUserIdentity (..)",
+          "OidcIdTokenClaims (..)",
+          "buildAuthorizationUrl",
+          "exchangeAuthorizationCode",
+          "validateOidcIdTokenClaims"
+        ],
+        "Haskavel.OAuth.Routes": [
+          "OAuthAccountStore (..)",
+          "OAuthFlowError (..)",
+          "OAuthIdentityRecord (..)",
+          "OAuthLocalAccount (..)",
+          "OAuthRuntime (..)",
+          "OAuthSecurityEvent (..)",
+          "defaultOAuthRuntime",
+          "defaultSqlOAuthAccountStore",
+          "oauthWaiApp",
+          "oauthWaiMount"
+        ]
+      },
+      "typeShapes": {
+        "Haskavel.OAuth.AttemptStore": {
+          "OAuthAttemptRecord": [
+            {
+              "constructor": "OAuthAttemptRecord",
+              "fields": [
+                "attemptStateHash",
+                "attemptSessionHash",
+                "attemptProvider",
+                "attemptCodeVerifierCiphertext",
+                "attemptNonceHash",
+                "attemptIntent",
+                "attemptAccountId",
+                "attemptReturnTo",
+                "attemptExpiresAt",
+                "attemptConsumedAt",
+                "attemptCreatedAt"
+              ]
+            }
+          ],
+          "OAuthIntent": [
+            {
+              "constructor": "OAuthIntentLogin",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthIntentLink",
+              "arity": 0
+            }
+          ]
+        },
+        "Haskavel.OAuth.Config": {
+          "OAuthAccountLinkingPolicy": [
+            {
+              "constructor": "OAuthManualLinkOnly",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthVerifiedEmailClearPassword",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthVerifiedEmailRequireReauth",
+              "arity": 0
+            }
+          ],
+          "OAuthConfig": [
+            {
+              "constructor": "OAuthConfig",
+              "fields": [
+                "oauthEnabled",
+                "oauthAppBaseUrl",
+                "oauthProviders",
+                "oauthLinkingPolicy",
+                "oauthAttemptTtlSeconds",
+                "oauthRecentAuthWindowSeconds",
+                "oauthClockSkewSeconds",
+                "oauthMountPath",
+                "oauthPostLoginRedirect",
+                "oauthPostLinkRedirect",
+                "oauthPostUnlinkRedirect",
+                "oauthErrorRedirect"
+              ]
+            }
+          ],
+          "OAuthProviderConfig": [
+            {
+              "constructor": "OAuthProviderConfig",
+              "fields": [
+                "providerName",
+                "providerKind",
+                "clientId",
+                "clientSecret",
+                "authorizationEndpoint",
+                "tokenEndpoint",
+                "userInfoEndpoint",
+                "emailsEndpoint",
+                "expectedIssuer",
+                "scopes",
+                "responseMode",
+                "allowInsecureHttpForLocalTest"
+              ]
+            }
+          ],
+          "OAuthProviderKind": [
+            {
+              "constructor": "OAuthProviderGitHub",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthProviderGoogle",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthProviderOidc",
+              "arity": 0
+            }
+          ],
+          "OAuthResponseMode": [
+            {
+              "constructor": "OAuthResponseModeQuery",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthResponseModeFormPost",
+              "arity": 0
+            }
+          ]
+        },
+        "Haskavel.OAuth.Pkce": {
+          "OAuthNonce": [
+            {
+              "constructor": "OAuthNonce",
+              "fields": [
+                "unOAuthNonce"
+              ]
+            }
+          ],
+          "OAuthState": [
+            {
+              "constructor": "OAuthState",
+              "fields": [
+                "unOAuthState"
+              ]
+            }
+          ],
+          "PkceChallenge": [
+            {
+              "constructor": "PkceChallenge",
+              "fields": [
+                "unPkceChallenge"
+              ]
+            }
+          ],
+          "PkceVerifier": [
+            {
+              "constructor": "PkceVerifier",
+              "fields": [
+                "unPkceVerifier"
+              ]
+            }
+          ]
+        },
+        "Haskavel.OAuth.Provider": {
+          "OAuthProviderError": [
+            {
+              "constructor": "OAuthFrontChannelIdTokenRejected",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthInsecureEndpointRejected",
+              "arity": 1
+            },
+            {
+              "constructor": "OAuthHttpExchangeFailed",
+              "arity": 1
+            },
+            {
+              "constructor": "OAuthInvalidTokenResponse",
+              "arity": 1
+            },
+            {
+              "constructor": "OAuthInvalidIdTokenClaims",
+              "arity": 1
+            },
+            {
+              "constructor": "OAuthGitHubProfileError",
+              "arity": 1
+            }
+          ],
+          "OAuthUserIdentity": [
+            {
+              "constructor": "OAuthUserIdentity",
+              "fields": [
+                "oiProvider",
+                "oiSubject",
+                "oiEmail",
+                "oiEmailVerified",
+                "oiDisplayName"
+              ]
+            }
+          ],
+          "OidcIdTokenClaims": [
+            {
+              "constructor": "OidcIdTokenClaims",
+              "fields": [
+                "oidcIssuer",
+                "oidcSubject",
+                "oidcAudience",
+                "oidcAzp",
+                "oidcExp",
+                "oidcIat",
+                "oidcNonce",
+                "oidcEmail",
+                "oidcEmailVerified",
+                "oidcName"
+              ]
+            }
+          ]
+        },
+        "Haskavel.OAuth.Routes": {
+          "OAuthAccountStore": [
+            {
+              "constructor": "OAuthAccountStore",
+              "fields": [
+                "findIdentityByProviderSubjectTx",
+                "listIdentitiesForAccountTx",
+                "insertIdentityTx",
+                "deleteIdentityTx",
+                "findAccountByEmailTx",
+                "findAccountByIdTx",
+                "createOAuthAccountTx",
+                "clearAccountPasswordHashTx"
+              ]
+            }
+          ],
+          "OAuthFlowError": [
+            {
+              "constructor": "OAuthUnverifiedLocalAccountConflict",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthManualLinkingRequired",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthReauthRequiredForLink",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthMissingProviderEmail",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthIdentityAlreadyBoundToOtherAccount",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthCannotUnlinkLastLoginMethod",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthRecentReauthRequired",
+              "arity": 0
+            },
+            {
+              "constructor": "OAuthIdentityNotFound",
+              "arity": 0
+            }
+          ],
+          "OAuthIdentityRecord": [
+            {
+              "constructor": "OAuthIdentityRecord",
+              "fields": [
+                "identityId",
+                "identityAccountId",
+                "identityProvider",
+                "identityProviderSubject",
+                "identityProviderEmail",
+                "identityProviderEmailVerified"
+              ]
+            }
+          ],
+          "OAuthLocalAccount": [
+            {
+              "constructor": "OAuthLocalAccount",
+              "fields": [
+                "localAccountId",
+                "localAccountEmail",
+                "localAccountPasswordHash",
+                "localAccountEmailVerifiedAt"
+              ]
+            }
+          ],
+          "OAuthRuntime": [
+            {
+              "constructor": "OAuthRuntime",
+              "fields": [
+                "oauthRuntimeConfig",
+                "oauthRuntimeAppEnv",
+                "oauthRuntimeHttpManager",
+                "oauthRuntimeAccountStore",
+                "oauthRuntimeOnSecurityEvent",
+                "oauthRuntimeCheckRecentReauth"
+              ]
+            }
+          ],
+          "OAuthSecurityEvent": [
+            {
+              "constructor": "OAuthPasswordClearedOnVerifiedLink",
+              "arity": 2
+            },
+            {
+              "constructor": "OAuthIdentityLinked",
+              "arity": 2
+            },
+            {
+              "constructor": "OAuthIdentityUnlinked",
+              "arity": 2
+            }
+          ]
+        }
+      }
     }
   }
 }

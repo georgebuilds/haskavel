@@ -72,6 +72,8 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
                    , "app_cache_entry"
                    , "rate_limit_bucket"
                    , "notification_record"
+                   , "oauth_identity"
+                   , "oauth_login_attempt"
                    ]
       unignored <- checkSchemaDriftWith cfg allStarterEntityDefs []
       map (\f -> (f.kind, f.tableName)) unignored
@@ -81,6 +83,8 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
                    , ("UnmappedDatabaseTable", "job_queue")
                    , ("UnmappedDatabaseTable", "login_attempt")
                    , ("UnmappedDatabaseTable", "notification_record")
+                   , ("UnmappedDatabaseTable", "oauth_identity")
+                   , ("UnmappedDatabaseTable", "oauth_login_attempt")
                    , ("UnmappedDatabaseTable", "rate_limit_bucket")
                    , ("UnmappedDatabaseTable", "scheduled_task_run")
                    , ("UnmappedDatabaseTable", "schema_migrations")

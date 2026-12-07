@@ -4,10 +4,11 @@ packages:
   packages/haskavel-driver-s3
   packages/haskavel-driver-smtp
   packages/haskavel-driver-redis
+  packages/haskavel-oauth
   vendor/smtp-mail-0.3.0.0
 
 package application
-  flags: +with-s3 +with-smtp +with-redis
+  flags: +with-s3 +with-smtp +with-redis +with-oauth
 
 package haskavel-driver-s3
   optimization: False
@@ -16,6 +17,9 @@ package haskavel-driver-smtp
   optimization: False
 
 package haskavel-driver-redis
+  optimization: False
+
+package haskavel-oauth
   optimization: False
 
 package smtp-mail

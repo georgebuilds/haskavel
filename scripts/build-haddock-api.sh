@@ -19,10 +19,10 @@ done
 
 VERSION="$(awk '/^version:[[:space:]]*/ {print $2; exit}' packages/haskavel-core/haskavel-core.cabal)"
 
-# Ensure the 7 MIT framework libraries are registered in BUILDDIR/packagedb without rebuilding store deps for Haddock.
+# Ensure the 8 MIT framework libraries are registered in BUILDDIR/packagedb without rebuilding store deps for Haddock.
 cabal build --project-file="$PROJECT_FILE" --builddir="$BUILDDIR" \
   lib:haskavel-core lib:haskavel-inertia lib:haskavel-test lib:haskavel-cli \
-  lib:haskavel-driver-s3 lib:haskavel-driver-smtp lib:haskavel-driver-redis >/dev/null
+  lib:haskavel-driver-s3 lib:haskavel-driver-smtp lib:haskavel-driver-redis lib:haskavel-oauth >/dev/null
 
 python3 - "$REPO_ROOT" "$BUILDDIR" "$OUT_DIR" "$VERSION" <<'PY'
 import json
@@ -58,6 +58,7 @@ FRAMEWORK_WAVES = [
         ("haskavel-driver-s3", "packages/haskavel-driver-s3"),
         ("haskavel-driver-smtp", "packages/haskavel-driver-smtp"),
         ("haskavel-driver-redis", "packages/haskavel-driver-redis"),
+        ("haskavel-oauth", "packages/haskavel-oauth"),
     ],
     [
         ("haskavel-test", "packages/haskavel-test"),
@@ -265,9 +266,9 @@ with tempfile.TemporaryDirectory(prefix="haskavel-haddock-") as tmp_str:
     prologue = tmp_dir / "prologue.txt"
     prologue.write_text(
         f"Unified Haskell API reference for Haskavel {version} (MIT License).\n\n"
-        "Covers all seven distributable framework packages: @haskavel-core@, @haskavel-inertia@,\n"
-        "@haskavel-test@, @haskavel-cli@, and the optional drivers @haskavel-driver-s3@,\n"
-        "@haskavel-driver-smtp@, and @haskavel-driver-redis@. Return to the main guide portal at\n"
+        "Covers all eight distributable framework packages: @haskavel-core@, @haskavel-inertia@,\n"
+        "@haskavel-test@, @haskavel-cli@, and the optional packages @haskavel-driver-s3@,\n"
+        "@haskavel-driver-smtp@, @haskavel-driver-redis@, and @haskavel-oauth@. Return to the main guide portal at\n"
         "<https://georgebuilds.github.io/haskavel/>.\n",
         encoding="utf-8",
     )

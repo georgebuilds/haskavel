@@ -107,7 +107,7 @@ write_cabal_local() {
             printf '  ghc-options: %s\n' "$rts_opts"
         done
         if [ "$include_drivers" = "yes" ]; then
-            for pkg in haskavel-driver-s3 haskavel-driver-smtp haskavel-driver-redis; do
+            for pkg in haskavel-driver-s3 haskavel-driver-smtp haskavel-driver-redis haskavel-oauth; do
                 printf 'package %s\n' "$pkg"
                 printf '  ghc-options: %s\n' "$rts_opts"
             done

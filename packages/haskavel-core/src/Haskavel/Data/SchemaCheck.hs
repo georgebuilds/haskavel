@@ -183,6 +183,8 @@ frameworkOwnedTables =
   , "app_cache_entry"
   , "rate_limit_bucket"
   , "notification_record"
+  , "oauth_identity"
+  , "oauth_login_attempt"
   ]
 
 tableOf :: EntityDef -> Text

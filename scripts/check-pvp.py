@@ -29,6 +29,7 @@ FRAMEWORK_PACKAGES: tuple[dict[str, Any], ...] = (
         "vendoredDependencies": ["vendor/smtp-mail-0.3.0.0"],
     },
     {"name": "haskavel-driver-redis", "dir": "packages/haskavel-driver-redis", "plan": "drivers"},
+    {"name": "haskavel-oauth", "dir": "packages/haskavel-oauth", "plan": "drivers"},
 )
 
 ALL_CHECK_DIRS: tuple[str, ...] = (
@@ -39,6 +40,7 @@ ALL_CHECK_DIRS: tuple[str, ...] = (
     "packages/haskavel-driver-s3",
     "packages/haskavel-driver-smtp",
     "packages/haskavel-driver-redis",
+    "packages/haskavel-oauth",
     "starter",
 )
 
