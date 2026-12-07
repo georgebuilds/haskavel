@@ -146,6 +146,7 @@ frameworkExposedModules =
     , "Haskavel.Extension"
     , "Haskavel.Inertia"
     , "Haskavel.Inertia.Protocol"
+    , "Haskavel.Inertia.Ssr"
     , "Haskavel.Jobs"
     , "Haskavel.Jobs.Store"
     , "Haskavel.Jobs.Types"

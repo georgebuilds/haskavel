@@ -21,6 +21,7 @@ module Haskavel.Web.Session (
   SessionHandle (..),
   sessionCookieName,
   xsrfCookieName,
+  clearHistoryCookieName,
   signSessionToken,
   verifySessionToken,
   sanitizeSafeRelativeUrl,
@@ -42,6 +43,9 @@ module Haskavel.Web.Session (
   putFlashNotice,
   putFlashError,
   putFlashOldInput,
+  putFlashClearHistory,
+  markEncryptHistoryHandle,
+  readEncryptHistoryHandle,
   putIntendedUrl,
   popIntendedUrl,
   stripSecretInputKeys,
@@ -156,6 +160,7 @@ data FlashBag = FlashBag
   , pendingErrors :: !Object
   , oldInput :: !(Map Text Text)
   , intendedUrl :: !(Maybe Text)
+  , pendingClearHistory :: !Bool
   }
   deriving stock (Eq, Show)
 
@@ -168,6 +173,7 @@ emptyFlashBag =
     , pendingErrors = KM.empty
     , oldInput = Map.empty
     , intendedUrl = Nothing
+    , pendingClearHistory = False
     }
 
 instance ToJSON FlashBag where
@@ -179,6 +185,7 @@ instance ToJSON FlashBag where
       , "pendingErrors" .= bag.pendingErrors
       , "oldInput" .= bag.oldInput
       , "intendedUrl" .= bag.intendedUrl
+      , "pendingClearHistory" .= bag.pendingClearHistory
       ]
 
 instance FromJSON FlashBag where
@@ -190,6 +197,7 @@ instance FromJSON FlashBag where
       <*> o .:? "pendingErrors" .!= KM.empty
       <*> o .:? "oldInput" .!= Map.empty
       <*> o .:? "intendedUrl"
+      <*> o .:? "pendingClearHistory" .!= False
 
 encodeFlashBagText :: FlashBag -> Text
 encodeFlashBagText = TE.decodeUtf8Lenient . LBS.toStrict . encode
@@ -330,11 +338,16 @@ data SessionHandle = SessionHandle
   , requestUserAgent :: !(Maybe Text)
   , sessionConfig :: !SessionConfig
   , requestCache :: !(Maybe RequestSessionCache)
+  , encryptHistoryRef :: !(IORef Bool)
+  , pendingClearHistoryCookieRef :: !(IORef Bool)
+  , incomingClearHistoryCookie :: !Bool
+  , consumeClearHistoryCookieRef :: !(IORef Bool)
   }
 
-sessionCookieName, xsrfCookieName :: ByteString
+sessionCookieName, xsrfCookieName, clearHistoryCookieName :: ByteString
 sessionCookieName = "haskavel_session"
 xsrfCookieName = "XSRF-TOKEN"
+clearHistoryCookieName = "haskavel_clear_history"
 
 randomTokenText :: IO Text
 randomTokenText = do
@@ -974,6 +987,11 @@ resolveOrInitSession store secretKey cfg mClientIp req = do
         , activeRevoked = False
         , activeMaterialized = True
         }
+  let cookies = maybe [] parseCookies (lookup hCookie hdrs)
+      hasClearCookie = lookup clearHistoryCookieName cookies == Just "1"
+  encRef <- newIORef False
+  pendClearCookieRef <- newIORef False
+  consumeClearCookieRef <- newIORef False
   let handle =
         SessionHandle
           { activeStateRef = stateRef
@@ -984,6 +1002,10 @@ resolveOrInitSession store secretKey cfg mClientIp req = do
           , requestUserAgent = mUa
           , sessionConfig = cfg
           , requestCache = mCache
+          , encryptHistoryRef = encRef
+          , pendingClearHistoryCookieRef = pendClearCookieRef
+          , incomingClearHistoryCookie = hasClearCookie
+          , consumeClearHistoryCookieRef = consumeClearCookieRef
           }
   pure (handle, rec.csrfToken)
 
@@ -1026,6 +1048,11 @@ resolveSessionLazy store secretKey cfg mClientIp req = do
     Just cache -> writeIORef cache.cachedPostAuthState (Just (maybe False (const True) initState.activeAccountId))
     Nothing -> pure ()
   stateRef <- newIORef initState
+  let cookies = maybe [] parseCookies (lookup hCookie hdrs)
+      hasClearCookie = lookup clearHistoryCookieName cookies == Just "1"
+  encRef <- newIORef False
+  pendClearCookieRef <- newIORef False
+  consumeClearCookieRef <- newIORef False
   let handle =
         SessionHandle
           { activeStateRef = stateRef
@@ -1036,6 +1063,10 @@ resolveSessionLazy store secretKey cfg mClientIp req = do
           , requestUserAgent = mUa
           , sessionConfig = cfg
           , requestCache = mCache
+          , encryptHistoryRef = encRef
+          , pendingClearHistoryCookieRef = pendClearCookieRef
+          , incomingClearHistoryCookie = hasClearCookie
+          , consumeClearHistoryCookieRef = consumeClearCookieRef
           }
   pure (handle, initState.activeCsrfToken)
 
@@ -1195,6 +1226,27 @@ putFlashOldInput sh inputMap =
   let sanitized = stripSecretInputKeys inputMap
    in modifyFlashBag sh (\bag -> bag {oldInput = sanitized})
 
+{- | Schedules Inertia v3 @clearHistory: true@ for the current or next redirected
+GET response. On live sessions this persists inside 'FlashBag'; on revoked
+sessions (such as @POST /logout@ after 'revokeHandleSession') it emits a
+one-shot @HttpOnly@ cookie so the post-logout @303 -> GET@ receives
+@clearHistory: true@ while still expiring @haskavel_session@ with @Max-Age=0@.
+-}
+putFlashClearHistory :: SessionHandle -> IO ()
+putFlashClearHistory sh = do
+  st <- readIORef sh.activeStateRef
+  if st.activeRevoked
+    then writeIORef sh.pendingClearHistoryCookieRef True
+    else modifyFlashBag sh (\bag -> bag {pendingClearHistory = True})
+
+-- | Enables Inertia v3 @encryptHistory: true@ for the current response.
+markEncryptHistoryHandle :: SessionHandle -> IO ()
+markEncryptHistoryHandle sh = writeIORef sh.encryptHistoryRef True
+
+-- | Reads whether 'markEncryptHistoryHandle' was enabled on this request.
+readEncryptHistoryHandle :: SessionHandle -> IO Bool
+readEncryptHistoryHandle sh = readIORef sh.encryptHistoryRef
+
 putIntendedUrl :: SessionHandle -> Text -> IO ()
 putIntendedUrl sh rawUrl =
   case sanitizeSafeRelativeUrl rawUrl of
@@ -1218,22 +1270,30 @@ requests so prefetchers and probes do not clear one-shot flashes).
 peekFlashBag :: SessionHandle -> IO (FlashBag, Text)
 peekFlashBag sh = do
   st <- readIORef sh.activeStateRef
+  let withIncomingClear b =
+        if sh.incomingClearHistoryCookie
+          then b {pendingClearHistory = True}
+          else b
   if not st.activeMaterialized || st.activeRevoked
-    then pure (emptyFlashBag, st.activeCsrfToken)
+    then pure (withIncomingClear emptyFlashBag, st.activeCsrfToken)
     else do
       mRec <- sh.store.loadSession st.activeSessionId
       case mRec of
-        Nothing -> pure (emptyFlashBag, st.activeCsrfToken)
+        Nothing -> pure (withIncomingClear emptyFlashBag, st.activeCsrfToken)
         Just rec ->
           let effectiveCsrf = if T.null rec.csrfToken then st.activeCsrfToken else rec.csrfToken
-           in pure (rec.flashBag, effectiveCsrf)
+           in pure (withIncomingClear rec.flashBag, effectiveCsrf)
 
 popFlashBag :: SessionHandle -> IO (FlashBag, Text)
 popFlashBag sh = do
   st <- ensureSessionMaterialized sh
   (bag, csrf) <- sh.store.popFlash st.activeSessionId
   let effectiveCsrf = if T.null csrf then st.activeCsrfToken else csrf
-  pure (bag, effectiveCsrf)
+  if sh.incomingClearHistoryCookie
+    then do
+      writeIORef sh.consumeClearHistoryCookieRef True
+      pure (bag {pendingClearHistory = True}, effectiveCsrf)
+    else pure (bag, effectiveCsrf)
 
 popFlashAndErrors :: SessionHandle -> IO (Value, Value, Text)
 popFlashAndErrors sh = do
@@ -1289,12 +1349,35 @@ clearedSessionCookieHeaders isSecure =
           , setCookieSecure = isSecure
           }
 
+clearHistorySetCookieHeaders :: Bool -> SessionHandle -> IO [Header]
+clearHistorySetCookieHeaders effectiveSecure sh = do
+  shouldEmit <- readIORef sh.pendingClearHistoryCookieRef
+  shouldClear <- readIORef sh.consumeClearHistoryCookieRef
+  let mkCookie val maxAge =
+        ( "Set-Cookie"
+        , LBS.toStrict . Builder.toLazyByteString . renderSetCookie $
+            defaultSetCookie
+              { setCookieName = clearHistoryCookieName
+              , setCookieValue = val
+              , setCookiePath = Just "/"
+              , setCookieMaxAge = Just maxAge
+              , setCookieHttpOnly = True
+              , setCookieSameSite = Just sameSiteLax
+              , setCookieSecure = effectiveSecure
+              }
+        )
+  pure $
+    if shouldEmit
+      then [mkCookie "1" 60]
+      else if shouldClear then [mkCookie "" 0] else []
+
 sessionSetCookieHeadersFromHandle :: Bool -> SessionHandle -> IO [Header]
 sessionSetCookieHeadersFromHandle isSecure sh = do
   st0 <- readIORef sh.activeStateRef
   let effectiveSecure = isSecure || sh.sessionConfig.secureCookies
+  clearHdrs <- clearHistorySetCookieHeaders effectiveSecure sh
   if st0.activeRevoked
-    then pure (clearedSessionCookieHeaders effectiveSecure)
+    then pure (clearedSessionCookieHeaders effectiveSecure <> clearHdrs)
     else do
       st <- ensureSessionMaterialized sh
       pure
@@ -1304,14 +1387,16 @@ sessionSetCookieHeadersFromHandle isSecure sh = do
             sh.secret
             st.activeSessionId
             st.activeCsrfToken
+            <> clearHdrs
         )
 
 sessionSetCookieHeadersIfMaterialized :: Bool -> SessionHandle -> IO [Header]
 sessionSetCookieHeadersIfMaterialized isSecure sh = do
   st <- readIORef sh.activeStateRef
   let effectiveSecure = isSecure || sh.sessionConfig.secureCookies
+  clearHdrs <- clearHistorySetCookieHeaders effectiveSecure sh
   if st.activeRevoked
-    then pure (clearedSessionCookieHeaders effectiveSecure)
+    then pure (clearedSessionCookieHeaders effectiveSecure <> clearHdrs)
     else
       if st.activeMaterialized
         then
@@ -1322,5 +1407,6 @@ sessionSetCookieHeadersIfMaterialized isSecure sh = do
                 sh.secret
                 st.activeSessionId
                 st.activeCsrfToken
+                <> clearHdrs
             )
-        else pure []
+        else pure clearHdrs

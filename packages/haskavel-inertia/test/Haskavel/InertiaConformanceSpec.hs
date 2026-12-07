@@ -13,7 +13,7 @@ import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.CaseInsensitive qualified as CI
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf, isSuffixOf, sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -25,26 +25,54 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import GHC.Generics (Generic)
 import Haskavel.Auth (Principal (..))
+import Haskavel.Broadcast (Channel (..), ChannelType (..))
 import Haskavel.Config (AppEnvMode (..))
 import Haskavel.Config.Secret (mkSecret)
-import Haskavel.Contract (HasContract (..), objectContract, reqField, textContract)
+import Haskavel.Contract (
+  Deferred (..),
+  HasContract (..),
+  Merge (..),
+  Once (..),
+  deferredField,
+  listContract,
+  mergeField,
+  objectContract,
+  onceField,
+  reqField,
+  textContract,
+ )
 import Haskavel.Inertia (
   BrowserDelete,
   BrowserPatch,
   BrowserPost,
   BrowserPut,
   InertiaGet,
+  InertiaGetLazy,
   InertiaRuntime (..),
+  LiveListenerSpec (..),
+  livePropWithThrottle,
   page,
+  pageWith,
   redirectSeeOther,
   renderInertiaDocument,
   renderInertiaError,
+  withDeepMergeProp,
+  withDeferredProp,
+  withDeferredPropDefault,
+  withEncryptHistory,
+  withLiveProp,
+  withMatchPropsOn,
+  withMergeProp,
+  withOnceProp,
+  withOncePropAs,
+  withPrependProp,
  )
 import Haskavel.Services (noopLogger, systemClock)
 import Haskavel.Web.Security (SecretAuditConfig (..))
 import Haskavel.Web.Session (
   defaultSessionConfig,
   newInMemorySessionStore,
+  putFlashClearHistory,
   putFlashErrors,
   putFlashSuccess,
   resolveOrInitSession,
@@ -126,6 +154,74 @@ instance HasContract DemoForm where
     objectContract "DemoForm" $
       DemoForm <$> reqField "title" (.formTitle) textContract
 
+data DeferredDemoProps = DeferredDemoProps
+  { title :: !Text
+  , metrics :: !(Deferred Text)
+  , recommendations :: !(Deferred [Text])
+  }
+  deriving stock (Eq, Show)
+
+instance HasContract DeferredDemoProps where
+  contract =
+    objectContract "DeferredDemoProps" $
+      DeferredDemoProps
+        <$> reqField "title" (.title) textContract
+        <*> deferredField "metrics" (.metrics) textContract
+        <*> deferredField "recommendations" (.recommendations) (listContract textContract)
+
+data MergeDemoProps = MergeDemoProps
+  { feed :: !(Merge [Text])
+  , alerts :: !(Merge [Text])
+  , filters :: !(Merge Text)
+  }
+  deriving stock (Eq, Show)
+
+instance HasContract MergeDemoProps where
+  contract =
+    objectContract "MergeDemoProps" $
+      MergeDemoProps
+        <$> mergeField "feed" (.feed) (listContract textContract)
+        <*> mergeField "alerts" (.alerts) (listContract textContract)
+        <*> mergeField "filters" (.filters) textContract
+
+data OnceDemoProps = OnceDemoProps
+  { title :: !Text
+  , plans :: !(Once [Text])
+  , tier :: !(Once Text)
+  }
+  deriving stock (Eq, Show)
+
+instance HasContract OnceDemoProps where
+  contract =
+    objectContract "OnceDemoProps" $
+      OnceDemoProps
+        <$> reqField "title" (.title) textContract
+        <*> onceField "plans" (.plans) (listContract textContract)
+        <*> onceField "tier" (.tier) textContract
+
+newtype LiveDemoProps = LiveDemoProps {notifications :: [Text]}
+  deriving stock (Eq, Show)
+
+instance HasContract LiveDemoProps where
+  contract =
+    objectContract "LiveDemoProps" $
+      LiveDemoProps <$> reqField "notifications" (.notifications) (listContract textContract)
+
+data LazyCounters = LazyCounters
+  { metricsExecCount :: !(IORef Int)
+  , recsExecCount :: !(IORef Int)
+  , plansExecCount :: !(IORef Int)
+  , tierExecCount :: !(IORef Int)
+  }
+
+newLazyCounters :: IO LazyCounters
+newLazyCounters =
+  LazyCounters
+    <$> newIORef 0
+    <*> newIORef 0
+    <*> newIORef 0
+    <*> newIORef 0
+
 data ConformanceRoutes mode = ConformanceRoutes
   { showDemo :: mode :- "demo" :> InertiaGet "Demo/Show" DemoProps
   , postDemo :: mode :- "demo" :> BrowserPost DemoForm
@@ -138,6 +234,12 @@ data ConformanceRoutes mode = ConformanceRoutes
   , missingDemo :: mode :- "missing" :> InertiaGet "Demo/Show" DemoProps
   , conflictDemo :: mode :- "conflict" :> InertiaGet "Demo/Show" DemoProps
   , evilPathDemo :: mode :- "evil.example" :> "path" :> InertiaGet "Demo/Show" DemoProps
+  , lazyDeferredDemo :: mode :- "lazy-deferred" :> InertiaGetLazy "Demo/Deferred" DeferredDemoProps
+  , lazyMergeDemo :: mode :- "lazy-merge" :> InertiaGetLazy "Demo/Merge" MergeDemoProps
+  , lazyOnceDemo :: mode :- "lazy-once" :> InertiaGetLazy "Demo/Once" OnceDemoProps
+  , encryptedDemo :: mode :- "encrypted-page" :> InertiaGetLazy "Demo/Encrypted" DemoProps
+  , triggerClearHistoryDemo :: mode :- "trigger-clear-history" :> BrowserPost DemoForm
+  , lazyLiveDemo :: mode :- "lazy-live" :> InertiaGetLazy "Demo/Live" LiveDemoProps
   }
   deriving stock (Generic)
 
@@ -274,6 +376,12 @@ envModeFromText modeTxt =
 
 mkConformanceApp :: AppEnvMode -> Bool -> IORef (Maybe Principal) -> IO Wai.Application
 mkConformanceApp envMode enableAudit principalRef = do
+  counters <- newLazyCounters
+  mkConformanceAppWithCounters envMode enableAudit principalRef counters
+
+mkConformanceAppWithCounters ::
+  AppEnvMode -> Bool -> IORef (Maybe Principal) -> LazyCounters -> IO Wai.Application
+mkConformanceAppWithCounters envMode enableAudit principalRef counters = do
   store <- newInMemorySessionStore systemClock defaultSessionConfig
   let secretKey = mkSecret "inertia-conformance-spec-secret-key-at-least-32-bytes"
       auditCfg =
@@ -299,6 +407,7 @@ mkConformanceApp envMode enableAudit principalRef = do
             , secretAudit = mSecretAudit
             , htmlCompanionShell = const (pure Nothing)
             , renderRootShell = renderInertiaDocument
+            , ssrRender = Nothing
             }
         server :: ConformanceRoutes (AsServerT Handler)
         server =
@@ -360,6 +469,95 @@ mkConformanceApp envMode enableAudit principalRef = do
                       , summary = "Path"
                       , secondary = "Fallback"
                       }
+            , lazyDeferredDemo =
+                withDeferredPropDefault
+                  "recommendations"
+                  ( do
+                      liftIO (modifyIORef' counters.recsExecCount (+ 1))
+                      pure (["rec-1", "rec-2"] :: [Text])
+                  )
+                  $ withDeferredProp
+                    "metrics"
+                    "analytics"
+                    ( do
+                        liftIO (modifyIORef' counters.metricsExecCount (+ 1))
+                        pure ("computed-metrics-v1" :: Text)
+                    )
+                  $ pageWith
+                    ( pure
+                        DeferredDemoProps
+                          { title = "Dashboard"
+                          , metrics = Deferred Nothing
+                          , recommendations = Deferred Nothing
+                          }
+                    )
+            , lazyMergeDemo =
+                withMatchPropsOn "feed.id"
+                  . withDeepMergeProp "filters"
+                  . withPrependProp "alerts"
+                  . withMergeProp "feed"
+                  $ pageWith
+                    ( pure
+                        MergeDemoProps
+                          { feed = Merge ["post-1", "post-2"]
+                          , alerts = Merge ["alert-1"]
+                          , filters = Merge "active"
+                          }
+                    )
+            , lazyOnceDemo =
+                withOncePropAs
+                  "billingTier"
+                  "tier"
+                  (Just 1900000000000)
+                  ( do
+                      liftIO (modifyIORef' counters.tierExecCount (+ 1))
+                      pure ("pro" :: Text)
+                  )
+                  $ withOnceProp
+                    "plans"
+                    Nothing
+                    ( do
+                        liftIO (modifyIORef' counters.plansExecCount (+ 1))
+                        pure (["free", "pro"] :: [Text])
+                    )
+                  $ pageWith
+                    ( pure
+                        OnceDemoProps
+                          { title = "Billing"
+                          , plans = Once Nothing
+                          , tier = Once Nothing
+                          }
+                    )
+            , encryptedDemo =
+                withEncryptHistory $
+                  pageWith
+                    ( pure
+                        DemoProps
+                          { title = "Private"
+                          , summary = "Encrypted"
+                          , secondary = "History"
+                          }
+                    )
+            , triggerClearHistoryDemo = \_ -> do
+                liftIO (putFlashClearHistory sh)
+                redirectSeeOther "/demo"
+            , lazyLiveDemo =
+                withLiveProp
+                  "notifications"
+                  ( livePropWithThrottle
+                      250
+                      [ LiveListenerSpec
+                          { liveChannel = Channel {channelType = PrivateChannel, channelName = "accounts.user-7"}
+                          , liveEvents = ["NotificationCreated"]
+                          }
+                      ]
+                  )
+                  $ pageWith
+                    ( pure
+                        LiveDemoProps
+                          { notifications = ["welcome"]
+                          }
+                    )
             }
         ctx = rt :. EmptyContext
     if Wai.rawPathInfo req == "/server-error"
@@ -601,9 +799,9 @@ loadAllFixtures = do
   dir <- resolveFixturesDir
   entries <-
     sort . filter (\f -> "ic-" `isPrefixOf` f && ".json" `isSuffixOf` f) <$> listDirectory dir
-  when (length entries < 16) $
+  when (length entries < 21) $
     fail
-      ( "Expected at least 16 Inertia conformance fixtures in "
+      ( "Expected at least 21 Inertia conformance fixtures in "
           <> dir
           <> ", found "
           <> show (length entries)
@@ -618,14 +816,14 @@ loadAllFixtures = do
         Right fixture -> pure (fname, fixture)
 
 spec :: Spec
-spec = describe "Haskavel.InertiaConformanceSpec (IC-01..IC-16)" $ do
+spec = describe "Haskavel.InertiaConformanceSpec (IC-01..IC-21)" $ do
   loadedFixtures <- runIO loadAllFixtures
 
-  it "discovers all 16 schemaVersion 1 conformance fixtures sequentially (IC-01..IC-16)" $ do
-    length loadedFixtures `shouldBe` 16
+  it "discovers all 21 schemaVersion 1 conformance fixtures sequentially (IC-01..IC-21)" $ do
+    length loadedFixtures `shouldBe` 21
     let expectedIds =
           [ T.pack ("IC-" <> (if n < 10 then "0" else "") <> show n)
-          | n <- [1 :: Int .. 16]
+          | n <- [1 :: Int .. 21]
           ]
     map (\(_, f) -> f.fixtureId) loadedFixtures `shouldBe` expectedIds
     all (\(_, f) -> f.schemaVersion == 1) loadedFixtures `shouldBe` True
@@ -633,3 +831,48 @@ spec = describe "Haskavel.InertiaConformanceSpec (IC-01..IC-16)" $ do
   forM_ loadedFixtures $ \(fname, fixture) ->
     it (T.unpack fixture.fixtureId <> " (" <> fname <> "): " <> T.unpack fixture.title) $
       runFixture fixture
+
+  it "IC-17/IC-19 thunk non-execution: deferred and excluded-once thunks never run when omitted" $ do
+    counters <- newLazyCounters
+    principalRef <- newIORef (Just authenticatedTestPrincipal)
+    app <- mkConformanceAppWithCounters Development False principalRef counters
+    let baseHdrs =
+          [ (CI.mk "X-Inertia", "true")
+          , (CI.mk "X-Inertia-Version", TE.encodeUtf8 conformanceAssetVersion)
+          ]
+
+    -- Initial load of /lazy-deferred executes zero deferred thunks
+    _ <- sendRawWai app "GET" "/lazy-deferred" baseHdrs ""
+    readIORef counters.metricsExecCount >>= (`shouldBe` 0)
+    readIORef counters.recsExecCount >>= (`shouldBe` 0)
+
+    -- Partial reload for metrics executes ONLY metrics thunk
+    _ <-
+      sendRawWai
+        app
+        "GET"
+        "/lazy-deferred"
+        ( baseHdrs
+            <> [ (CI.mk "X-Inertia-Partial-Component", "Demo/Deferred")
+               , (CI.mk "X-Inertia-Partial-Data", "metrics")
+               ]
+        )
+        ""
+    readIORef counters.metricsExecCount >>= (`shouldBe` 1)
+    readIORef counters.recsExecCount >>= (`shouldBe` 0)
+
+    -- Excluded once props via X-Inertia-Except-Once-Props execute zero times
+    _ <-
+      sendRawWai
+        app
+        "GET"
+        "/lazy-once"
+        (baseHdrs <> [(CI.mk "X-Inertia-Except-Once-Props", "plans,billingTier")])
+        ""
+    readIORef counters.plansExecCount >>= (`shouldBe` 0)
+    readIORef counters.tierExecCount >>= (`shouldBe` 0)
+
+    -- Initial visit without exclusion executes each once thunk once
+    _ <- sendRawWai app "GET" "/lazy-once" baseHdrs ""
+    readIORef counters.plansExecCount >>= (`shouldBe` 1)
+    readIORef counters.tierExecCount >>= (`shouldBe` 1)

@@ -16,8 +16,8 @@
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 40,
-      "trackedWildcardTypes": 231,
-      "surfaceSha256": "2c65c3cba4622adb2c407d329d5c8a18ea8f2ab434f94cde61374f27b3075387",
+      "trackedWildcardTypes": 234,
+      "surfaceSha256": "104ac173c643d3ad60b6fd507461d81f7b83ee85dd95a18fe388aca7556bfcb2",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -220,10 +220,13 @@
         ],
         "Haskavel.Contract": [
           "AssertPageMatch",
+          "Deferred (..)",
           "FieldSpec (..)",
           "HasContract (..)",
           "ManualContractMeta (..)",
+          "Merge (..)",
           "ObjectContract",
+          "Once (..)",
           "Patch (..)",
           "RequireHasContract",
           "SomeManualContract (..)",
@@ -239,6 +242,7 @@
           "contractParseValue",
           "contractToValue",
           "decodeContract",
+          "deferredField",
           "emptyVariant",
           "encodeContract",
           "encodePrettySortedJson",
@@ -249,8 +253,10 @@
           "listContract",
           "manualOverrideContract",
           "mapTextContract",
+          "mergeField",
           "nullableField",
           "objectContract",
+          "onceField",
           "optField",
           "patchField",
           "reqField",
@@ -298,7 +304,9 @@
           "authorizePolicy",
           "authorizePolicyWeb",
           "cacheRemember",
+          "clearHistoryWeb",
           "currentPrincipal",
+          "encryptHistoryWeb",
           "flashError",
           "flashErrors",
           "flashFieldErrors",
@@ -969,24 +977,28 @@
           "bindHandleAccount",
           "checkRequestCsrf",
           "checkRequestOrFormCsrf",
+          "clearHistoryCookieName",
           "currentSessionState",
           "defaultSessionConfig",
           "emptyFlashBag",
           "isSessionMaterialized",
           "loadRequestSessionMemoized",
           "lookupRequestPostAuthState",
+          "markEncryptHistoryHandle",
           "newInMemorySessionStore",
           "peekFlashBag",
           "popFlashAndErrors",
           "popFlashBag",
           "popIntendedUrl",
           "postgresSessionStore",
+          "putFlashClearHistory",
           "putFlashError",
           "putFlashErrors",
           "putFlashNotice",
           "putFlashOldInput",
           "putFlashSuccess",
           "putIntendedUrl",
+          "readEncryptHistoryHandle",
           "resolveOrInitSession",
           "resolveSessionLazy",
           "revokeAccountSessionsFromHandle",
@@ -1683,6 +1695,14 @@
           ]
         },
         "Haskavel.Contract": {
+          "Deferred": [
+            {
+              "constructor": "Deferred",
+              "fields": [
+                "unDeferred"
+              ]
+            }
+          ],
           "FieldSpec": [
             {
               "constructor": "FieldSpec",
@@ -1703,6 +1723,22 @@
                 "decodeManual",
                 "fixtureRelPath",
                 "goldenSamples"
+              ]
+            }
+          ],
+          "Merge": [
+            {
+              "constructor": "Merge",
+              "fields": [
+                "unMerge"
+              ]
+            }
+          ],
+          "Once": [
+            {
+              "constructor": "Once",
+              "fields": [
+                "unOnce"
               ]
             }
           ],
@@ -4121,7 +4157,8 @@
                 "flashError",
                 "pendingErrors",
                 "oldInput",
-                "intendedUrl"
+                "intendedUrl",
+                "pendingClearHistory"
               ]
             }
           ],
@@ -4147,7 +4184,11 @@
                 "requestIp",
                 "requestUserAgent",
                 "sessionConfig",
-                "requestCache"
+                "requestCache",
+                "encryptHistoryRef",
+                "pendingClearHistoryCookieRef",
+                "incomingClearHistoryCookie",
+                "consumeClearHistoryCookieRef"
               ]
             }
           ],
@@ -4207,9 +4248,9 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 2,
-      "trackedWildcardTypes": 12,
-      "surfaceSha256": "afa155dc26136c354f98c9b8378471c90fb054a7b4d2752689a326905d5ea132",
+      "exposedModuleCount": 3,
+      "trackedWildcardTypes": 20,
+      "surfaceSha256": "6598d16aa3751bf8d542f9228424dea947e0bbc1c51d5a6179501fae0c81bd9f",
       "modules": {
         "Haskavel.Inertia": [
           "BrowserAction (..)",
@@ -4221,43 +4262,69 @@
           "BrowserPost",
           "BrowserPut",
           "CollectPages (..)",
+          "DeferredPropEntry (..)",
           "GCollectPages (..)",
           "InertiaGet",
+          "InertiaGetLazy",
           "InertiaRuntime (..)",
+          "OncePropEntry (..)",
           "Page (..)",
           "PageEntry (..)",
           "PageRegistry (..)",
           "PageRegistryError (..)",
+          "PageWith (..)",
           "emptyPageRegistry",
+          "hoistPageWith",
           "lookupPageContract",
           "module Haskavel.Inertia.Protocol",
+          "module Haskavel.Inertia.Ssr",
           "page",
           "pageRegistryComponentNames",
           "pageRegistryDecls",
           "pageRegistryFromApi",
           "pageRegistryPropsNames",
+          "pageWith",
           "redirectSeeOther",
           "registerPage",
-          "renderInertiaError"
+          "renderInertiaError",
+          "withClearHistory",
+          "withDeepMergeProp",
+          "withDeferredProp",
+          "withDeferredPropDefault",
+          "withEncryptHistory",
+          "withLiveProp",
+          "withMatchPropsOn",
+          "withMergeProp",
+          "withOnceProp",
+          "withOncePropAs",
+          "withPrependProp"
         ],
         "Haskavel.Inertia.Protocol": [
           "LiveListenerSpec (..)",
           "LivePropSpec (..)",
+          "OncePropMeta (..)",
+          "PageMetadata (..)",
           "SharedAuth (..)",
           "SharedFlash (..)",
           "SharedProps (..)",
           "SharedUser (..)",
           "buildPageEnvelope",
+          "buildPageEnvelopeWith",
           "checkAssetVersionConflict",
+          "deepMergeProp",
+          "deferredPropGroup",
+          "emptyPageMetadata",
           "escapeJsonForScriptTag",
           "filterPartialProps",
           "hVary",
           "hXInertia",
           "hXInertiaErrorBag",
+          "hXInertiaExceptOnceProps",
           "hXInertiaLocation",
           "hXInertiaPartialComponent",
           "hXInertiaPartialData",
           "hXInertiaPartialExcept",
+          "hXInertiaReset",
           "hXInertiaVersion",
           "inertiaErrorBagHeader",
           "inertiaHeader",
@@ -4268,14 +4335,36 @@
           "inertiaVersionHeader",
           "isAssetVersionMismatch",
           "isInertiaRequest",
+          "isMatchingPartialReload",
           "liveProp",
           "livePropWithThrottle",
+          "livePropsMeta",
+          "matchPropsOn",
+          "mergeProp",
           "mergeSharedProps",
+          "oncePropMeta",
+          "parseCsvHeaderKeys",
+          "prependProp",
           "renderInertiaDocument",
+          "renderInertiaDocumentWithSsr",
           "sharedAuthFromPrincipal",
           "sharedPropsToObject",
           "varyInertiaAcceptValue",
           "withLivePropsEnvelope"
+        ],
+        "Haskavel.Inertia.Ssr": [
+          "SsrCircuitBreaker",
+          "SsrCircuitBreakerConfig (..)",
+          "SsrError (..)",
+          "SsrPage (..)",
+          "SsrRenderer",
+          "defaultSsrCircuitBreakerConfig",
+          "injectSsrIntoHtml",
+          "isLoopbackSsrEndpoint",
+          "maxSsrResponseBytes",
+          "newSsrCircuitBreaker",
+          "parseSsrPageBytes",
+          "withSsrCircuitBreaker"
         ]
       },
       "typeShapes": {
@@ -4285,6 +4374,16 @@
               "constructor": "RedirectSeeOther",
               "fields": [
                 "redirectLocation"
+              ]
+            }
+          ],
+          "DeferredPropEntry": [
+            {
+              "constructor": "DeferredPropEntry",
+              "fields": [
+                "deferredKey",
+                "deferredGroup",
+                "deferredEval"
               ]
             }
           ],
@@ -4301,7 +4400,19 @@
                 "secureCookies",
                 "secretAudit",
                 "htmlCompanionShell",
-                "renderRootShell"
+                "renderRootShell",
+                "ssrRender"
+              ]
+            }
+          ],
+          "OncePropEntry": [
+            {
+              "constructor": "OncePropEntry",
+              "fields": [
+                "onceKey",
+                "oncePropKey",
+                "onceExpiresAt",
+                "onceEval"
               ]
             }
           ],
@@ -4340,6 +4451,17 @@
               "constructor": "DuplicatePageComponent",
               "arity": 3
             }
+          ],
+          "PageWith": [
+            {
+              "constructor": "PageWith",
+              "fields": [
+                "pageBaseAction",
+                "pageDeferred",
+                "pageOnce",
+                "pageMeta"
+              ]
+            }
           ]
         },
         "Haskavel.Inertia.Protocol": {
@@ -4358,6 +4480,31 @@
               "fields": [
                 "liveListeners",
                 "liveThrottleMs"
+              ]
+            }
+          ],
+          "OncePropMeta": [
+            {
+              "constructor": "OncePropMeta",
+              "fields": [
+                "onceProp",
+                "onceExpiresAt"
+              ]
+            }
+          ],
+          "PageMetadata": [
+            {
+              "constructor": "PageMetadata",
+              "fields": [
+                "metaDeferredProps",
+                "metaMergeProps",
+                "metaPrependProps",
+                "metaDeepMergeProps",
+                "metaMatchPropsOn",
+                "metaOnceProps",
+                "metaLiveProps",
+                "metaEncryptHistory",
+                "metaClearHistory"
               ]
             }
           ],
@@ -4401,6 +4548,56 @@
                 "displayName",
                 "roles",
                 "emailVerified"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Inertia.Ssr": {
+          "SsrCircuitBreakerConfig": [
+            {
+              "constructor": "SsrCircuitBreakerConfig",
+              "fields": [
+                "ssrFailureThreshold",
+                "ssrCooldownMs"
+              ]
+            }
+          ],
+          "SsrError": [
+            {
+              "constructor": "SsrDisabled",
+              "arity": 0
+            },
+            {
+              "constructor": "SsrCircuitOpen",
+              "arity": 0
+            },
+            {
+              "constructor": "SsrTimeout",
+              "arity": 1
+            },
+            {
+              "constructor": "SsrRemoteRejected",
+              "arity": 1
+            },
+            {
+              "constructor": "SsrPayloadTooLarge",
+              "arity": 2
+            },
+            {
+              "constructor": "SsrInvalidResponse",
+              "arity": 1
+            },
+            {
+              "constructor": "SsrTransportError",
+              "arity": 1
+            }
+          ],
+          "SsrPage": [
+            {
+              "constructor": "SsrPage",
+              "fields": [
+                "ssrHead",
+                "ssrBody"
               ]
             }
           ]

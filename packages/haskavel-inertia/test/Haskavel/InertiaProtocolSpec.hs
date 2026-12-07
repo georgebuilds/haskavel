@@ -7,18 +7,36 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (Value (..), eitherDecode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
+import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Proxy (Proxy (..))
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Word (Word64)
 import GHC.Generics (Generic)
 import Haskavel.Auth (Principal (..), anonymousPrincipal)
 import Haskavel.Config (AppEnvMode (..))
 import Haskavel.Config.Secret (mkSecret)
-import Haskavel.Contract (HasContract (..), objectContract, reqField, textContract)
+import Haskavel.Contract (
+  Deferred (..),
+  HasContract (..),
+  Merge (..),
+  Once (..),
+  contractDeclsOf,
+  contractToValue,
+  deferredField,
+  mergeField,
+  objectContract,
+  onceField,
+  reqField,
+  textContract,
+ )
+import Haskavel.Contract.TypeScript (renderTypeScriptModule)
 import Haskavel.Inertia (
   BrowserPost,
   InertiaGet,
@@ -27,6 +45,9 @@ import Haskavel.Inertia (
   SharedFlash (..),
   SharedProps (..),
   SharedUser (..),
+  SsrCircuitBreakerConfig (..),
+  SsrError (..),
+  SsrPage (..),
   checkAssetVersionConflict,
   escapeJsonForScriptTag,
   filterPartialProps,
@@ -38,15 +59,22 @@ import Haskavel.Inertia (
   hXInertiaPartialData,
   hXInertiaPartialExcept,
   hXInertiaVersion,
+  injectSsrIntoHtml,
+  isLoopbackSsrEndpoint,
+  maxSsrResponseBytes,
   mergeSharedProps,
+  newSsrCircuitBreaker,
   page,
+  parseSsrPageBytes,
   redirectSeeOther,
   renderInertiaDocument,
   renderInertiaError,
   sharedAuthFromPrincipal,
   varyInertiaAcceptValue,
+  withSsrCircuitBreaker,
  )
-import Haskavel.Services (systemClock)
+import Haskavel.Services (Clock (..), noopLogger, systemClock)
+import Haskavel.Web.Security (SecretAuditConfig (..))
 import Haskavel.Web.Session (
   defaultSessionConfig,
   newInMemorySessionStore,
@@ -68,6 +96,7 @@ import Network.HTTP.Types (
   status404,
   status409,
   status422,
+  status500,
  )
 import Network.Wai qualified as Wai
 import Network.Wai.Test (
@@ -161,6 +190,7 @@ mkDemoAppWithMode envMode = do
             , secretAudit = Nothing
             , htmlCompanionShell = const (pure Nothing)
             , renderRootShell = renderInertiaDocument
+            , ssrRender = Nothing
             }
         server :: DemoRoutes (AsServerT Handler)
         server =
@@ -447,6 +477,7 @@ spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
             , secretAudit = Nothing
             , htmlCompanionShell = const (pure Nothing)
             , renderRootShell = renderInertiaDocument
+            , ssrRender = Nothing
             }
     directResp <- renderInertiaError rt defaultRequest status404 "Custom missing"
     Wai.responseStatus directResp `shouldBe` status404
@@ -603,3 +634,155 @@ spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
         Just resp -> do
           Wai.responseStatus resp `shouldBe` status409
           lookup hXInertiaLocation (Wai.responseHeaders resp) `shouldBe` Just "/evil.example/path?next=1"
+
+  it "emits optional TypeScript fields for Deferred and Once and required fields for Merge" $ do
+    let decls = contractDeclsOf (Proxy @AdvancedPropContract)
+        tsText = renderTypeScriptModule Set.empty decls
+    tsText `shouldSatisfy` T.isInfixOf "metrics?: string;"
+    tsText `shouldSatisfy` T.isInfixOf "plans?: string;"
+    tsText `shouldSatisfy` T.isInfixOf "feed: string;"
+    let omittedVal =
+          contractToValue
+            AdvancedPropContract
+              { advMetrics = Deferred Nothing
+              , advPlans = Once Nothing
+              , advFeed = Merge "feed-v1"
+              }
+    case omittedVal of
+      Object obj -> do
+        KM.member "metrics" obj `shouldBe` False
+        KM.member "plans" obj `shouldBe` False
+        KM.lookup "feed" obj `shouldBe` Just (String "feed-v1")
+      other -> expectationFailure ("Expected JSON object, got " <> show other)
+
+  it "enforces SSR 2 MiB ceiling, loopback URL validation, and circuit breaker open isolation" $ do
+    let validJson = "{\"head\":[\"<title>SSR</title>\"],\"body\":\"<div id=\\\"app\\\">SSR body</div>\"}"
+    parseSsrPageBytes validJson
+      `shouldBe` Right (SsrPage ["<title>SSR</title>"] "<div id=\"app\">SSR body</div>")
+    let oversized = BS.replicate (maxSsrResponseBytes + 1) 0x20
+    parseSsrPageBytes oversized
+      `shouldBe` Left (SsrPayloadTooLarge (maxSsrResponseBytes + 1) maxSsrResponseBytes)
+    case parseSsrPageBytes "<html>not json</html>" of
+      Left (SsrInvalidResponse _) -> pure ()
+      other -> expectationFailure ("Expected SsrInvalidResponse, got " <> show other)
+
+    isLoopbackSsrEndpoint "http://127.0.0.1:13714/render" `shouldBe` True
+    isLoopbackSsrEndpoint "http://localhost:13714/render" `shouldBe` True
+    isLoopbackSsrEndpoint "http://[::1]:13714/render" `shouldBe` True
+    isLoopbackSsrEndpoint "unix:///tmp/inertia.sock" `shouldBe` True
+    isLoopbackSsrEndpoint "http://127.0.0.1.evil.test:13714/render" `shouldBe` False
+    isLoopbackSsrEndpoint "http://ssr.internal:13714/render" `shouldBe` False
+    isLoopbackSsrEndpoint "https://127.0.0.1:13714/render" `shouldBe` False
+
+    let injected =
+          injectSsrIntoHtml
+            (SsrPage ["<meta name=\"ssr\" content=\"1\">"] "<div id=\"app\"><h1>Hi</h1></div>")
+            "<!DOCTYPE html><html><head><title>App</title></head><body><div id=\"app\"></div></body></html>"
+    TE.decodeUtf8Lenient (LBS.toStrict injected)
+      `shouldBe` "<!DOCTYPE html><html><head><title>App</title><meta name=\"ssr\" content=\"1\"></head><body><div id=\"app\"><h1>Hi</h1></div></body></html>"
+
+    nowNsRef <- newIORef (1_000_000_000 :: Word64)
+    callCountRef <- newIORef (0 :: Int)
+    let fakeClk =
+          systemClock
+            { monotonicNsec = readIORef nowNsRef
+            }
+    breaker <-
+      newSsrCircuitBreaker fakeClk SsrCircuitBreakerConfig {ssrFailureThreshold = 2, ssrCooldownMs = 1000}
+    let failingRenderer = withSsrCircuitBreaker breaker $ \_ -> do
+          modifyIORef' callCountRef (+ 1)
+          pure (Left (SsrTransportError "down"))
+    _ <- failingRenderer (object [])
+    _ <- failingRenderer (object [])
+    readIORef callCountRef >>= (`shouldBe` 2)
+
+    -- While open, zero calls reach the underlying renderer
+    resOpen <- failingRenderer (object [])
+    resOpen `shouldBe` Left SsrCircuitOpen
+    readIORef callCountRef >>= (`shouldBe` 2)
+
+    -- After cooldown elapses, probe runs again and resets breaker on success
+    writeIORef nowNsRef (3_000_000_000 :: Word64)
+    let okRenderer = withSsrCircuitBreaker breaker $ \_ -> do
+          modifyIORef' callCountRef (+ 1)
+          pure (Right (SsrPage [] "<div id=\"app\">ok</div>"))
+    resOk <- okRenderer (object [])
+    resOk `shouldBe` Right (SsrPage [] "<div id=\"app\">ok</div>")
+    readIORef callCountRef >>= (`shouldBe` 3)
+
+  it "runs secretAudit before ssrRender and skips ssrRender on HEAD and X-Inertia JSON requests" $ do
+    ssrCallsRef <- newIORef (0 :: Int)
+    store <- newInMemorySessionStore systemClock defaultSessionConfig
+    let secretKey = mkSecret "0123456789abcdef0123456789abcdef01234567"
+        auditCfg =
+          SecretAuditConfig
+            { forbiddenKeySubstrings = Set.fromList ["secret_key"]
+            , allowedExactKeys = Set.fromList ["csrftoken"]
+            , canarySecretValues = ["canary-ssr-leak-12345"]
+            }
+        mkSsrApp titleVal = \req respond -> do
+          (sh, csrf) <- resolveOrInitSession store secretKey defaultSessionConfig Nothing req
+          let rt =
+                InertiaRuntime
+                  { appEnvMode = Development
+                  , assetVersion = "v1"
+                  , sessionHandle = sh
+                  , csrfToken = csrf
+                  , principal = Nothing
+                  , extraSharedProps = const (pure KM.empty)
+                  , secureCookies = False
+                  , secretAudit = Just (auditCfg, noopLogger)
+                  , htmlCompanionShell = const (pure Nothing)
+                  , renderRootShell = renderInertiaDocument
+                  , ssrRender =
+                      Just $ \_ -> do
+                        modifyIORef' ssrCallsRef (+ 1)
+                        pure (Right (SsrPage ["<meta name=\"x\" content=\"1\">"] "<div id=\"app\">SSR</div>"))
+                  }
+              srv :: DemoRoutes (AsServerT Handler)
+              srv =
+                DemoRoutes
+                  { showDemo = pure (page DemoProps {title = titleVal, summary = "s", secondary = "2"})
+                  , saveDemo = \_ -> redirectSeeOther "/demo"
+                  , missingDemo = throwError err404
+                  , conflictDemo = throwError err409
+                  }
+          serveWithContext (Proxy @(NamedRoutes DemoRoutes)) (rt :. EmptyContext) srv req respond
+
+    -- Secret canary triggers 500 BEFORE ssrRender is ever invoked
+    leakResp <- sendWai (mkSsrApp "canary-ssr-leak-12345") methodGet "/demo" [] ""
+    simpleStatus leakResp `shouldBe` status500
+    readIORef ssrCallsRef >>= (`shouldBe` 0)
+
+    -- HEAD and X-Inertia JSON visits never invoke ssrRender
+    let cleanApp = mkSsrApp "Safe title"
+    headResp <- sendWai cleanApp methodHead "/demo" [] ""
+    simpleStatus headResp `shouldBe` status200
+    readIORef ssrCallsRef >>= (`shouldBe` 0)
+
+    jsonResp <- sendWai cleanApp methodGet "/demo" [(hXInertia, "true")] ""
+    simpleStatus jsonResp `shouldBe` status200
+    readIORef ssrCallsRef >>= (`shouldBe` 0)
+
+    -- Initial HTML GET invokes ssrRender once and injects head + body
+    htmlResp <- sendWai cleanApp methodGet "/demo" [] ""
+    simpleStatus htmlResp `shouldBe` status200
+    readIORef ssrCallsRef >>= (`shouldBe` 1)
+    let htmlTxt = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody htmlResp))
+    htmlTxt `shouldSatisfy` T.isInfixOf "<meta name=\"x\" content=\"1\"></head>"
+    htmlTxt `shouldSatisfy` T.isInfixOf "<div id=\"app\">SSR</div>"
+
+data AdvancedPropContract = AdvancedPropContract
+  { advMetrics :: !(Deferred Text)
+  , advPlans :: !(Once Text)
+  , advFeed :: !(Merge Text)
+  }
+  deriving stock (Eq, Show)
+
+instance HasContract AdvancedPropContract where
+  contract =
+    objectContract "AdvancedPropContract" $
+      AdvancedPropContract
+        <$> deferredField "metrics" (.advMetrics) textContract
+        <*> onceField "plans" (.advPlans) textContract
+        <*> mergeField "feed" (.advFeed) textContract

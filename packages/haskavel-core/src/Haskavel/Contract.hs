@@ -6,6 +6,9 @@
 
 module Haskavel.Contract (
   Patch (..),
+  Deferred (..),
+  Once (..),
+  Merge (..),
   TsType (..),
   FieldSpec (..),
   VariantTs (..),
@@ -24,6 +27,9 @@ module Haskavel.Contract (
   nullableField,
   optField,
   patchField,
+  deferredField,
+  onceField,
+  mergeField,
   taggedSumContract,
   variant,
   emptyVariant,
@@ -95,6 +101,51 @@ instance ToJSON a => ToJSON (Patch a) where
   toJSON Keep = Null
   toJSON Clear = Null
   toJSON (Set x) = toJSON x
+
+{- | Typed Inertia v3 deferred prop wrapper.
+Omitted from initial JSON responses ('Deferred Nothing') and emitted as an
+optional TypeScript field (@field?: T@) under @exactOptionalPropertyTypes@.
+-}
+newtype Deferred a = Deferred {unDeferred :: Maybe a}
+  deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+instance FromJSON a => FromJSON (Deferred a) where
+  omittedField = Just (Deferred Nothing)
+  parseJSON v = Deferred . Just <$> parseJSON v
+
+instance ToJSON a => ToJSON (Deferred a) where
+  omitField (Deferred Nothing) = True
+  omitField (Deferred (Just _)) = False
+  toJSON (Deferred Nothing) = Null
+  toJSON (Deferred (Just x)) = toJSON x
+
+{- | Typed Inertia v3 once-prop wrapper.
+May be omitted on subsequent visits when excluded via
+@X-Inertia-Except-Once-Props@ and emitted as an optional TypeScript field
+(@field?: T@).
+-}
+newtype Once a = Once {unOnce :: Maybe a}
+  deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+instance FromJSON a => FromJSON (Once a) where
+  omittedField = Just (Once Nothing)
+  parseJSON v = Once . Just <$> parseJSON v
+
+instance ToJSON a => ToJSON (Once a) where
+  omitField (Once Nothing) = True
+  omitField (Once (Just _)) = False
+  toJSON (Once Nothing) = Null
+  toJSON (Once (Just x)) = toJSON x
+
+-- | Typed Inertia v3 merge/prepend/deep-merge prop wrapper (always present as @T@).
+newtype Merge a = Merge {unMerge :: a}
+  deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+instance FromJSON a => FromJSON (Merge a) where
+  parseJSON v = Merge <$> parseJSON v
+
+instance ToJSON a => ToJSON (Merge a) where
+  toJSON (Merge x) = toJSON x
 
 data TsType
   = TsString
@@ -311,6 +362,54 @@ patchField name getter vc =
               Just Null -> pure Clear
               Just v -> (Set <$> vc.vcDecode v) <?> Key key
         , ocFields = [FieldSpec name (TsNullable vc.vcTsType) True]
+        , ocDecls = vc.vcDecls
+        }
+
+-- | Optional TypeScript contract field (@field?: T@) for Inertia v3 'Deferred' props.
+deferredField :: Text -> (r -> Deferred a) -> ValueContract a -> ObjectContract r (Deferred a)
+deferredField name getter vc =
+  let key = Key.fromText name
+   in ObjectContract
+        { ocEncode = \r ->
+            case getter r of
+              Deferred Nothing -> []
+              Deferred (Just v) -> [(key, vc.vcEncode v)]
+        , ocDecode = \o ->
+            case KM.lookup key o of
+              Nothing -> pure (Deferred Nothing)
+              Just v -> (Deferred . Just <$> vc.vcDecode v) <?> Key key
+        , ocFields = [FieldSpec name vc.vcTsType True]
+        , ocDecls = vc.vcDecls
+        }
+
+-- | Optional TypeScript contract field (@field?: T@) for Inertia v3 'Once' props.
+onceField :: Text -> (r -> Once a) -> ValueContract a -> ObjectContract r (Once a)
+onceField name getter vc =
+  let key = Key.fromText name
+   in ObjectContract
+        { ocEncode = \r ->
+            case getter r of
+              Once Nothing -> []
+              Once (Just v) -> [(key, vc.vcEncode v)]
+        , ocDecode = \o ->
+            case KM.lookup key o of
+              Nothing -> pure (Once Nothing)
+              Just v -> (Once . Just <$> vc.vcDecode v) <?> Key key
+        , ocFields = [FieldSpec name vc.vcTsType True]
+        , ocDecls = vc.vcDecls
+        }
+
+-- | Required TypeScript contract field (@field: T@) for Inertia v3 'Merge' props.
+mergeField :: Text -> (r -> Merge a) -> ValueContract a -> ObjectContract r (Merge a)
+mergeField name getter vc =
+  let key = Key.fromText name
+   in ObjectContract
+        { ocEncode = \r -> [(key, vc.vcEncode (getter r).unMerge)]
+        , ocDecode = \o ->
+            case KM.lookup key o of
+              Nothing -> fail ("Missing required merge key: " <> T.unpack name) <?> Key key
+              Just v -> (Merge <$> vc.vcDecode v) <?> Key key
+        , ocFields = [FieldSpec name vc.vcTsType False]
         , ocDecls = vc.vcDecls
         }
 

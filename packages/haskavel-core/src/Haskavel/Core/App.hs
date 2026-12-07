@@ -45,6 +45,8 @@ module Haskavel.Core.App (
   flashNotice,
   flashError,
   flashOldInput,
+  encryptHistoryWeb,
+  clearHistoryWeb,
   mkRequestContext,
   mkLazyRequestContext,
   acquireCoreResources,
@@ -166,8 +168,10 @@ import Haskavel.Web.Session (
   SessionStore (..),
   SessionStoreUnavailable (..),
   currentSessionState,
+  markEncryptHistoryHandle,
   newInMemorySessionStore,
   postgresSessionStore,
+  putFlashClearHistory,
   putFlashError,
   putFlashErrors,
   putFlashNotice,
@@ -462,6 +466,20 @@ flashOldInput :: Map Text Text -> WebM ()
 flashOldInput inputMap = do
   sh <- askSessionHandle
   liftIO (putFlashOldInput sh inputMap)
+
+-- | Enables Inertia v3 @encryptHistory: true@ for the current page response.
+encryptHistoryWeb :: WebM ()
+encryptHistoryWeb = do
+  sh <- askSessionHandle
+  liftIO (markEncryptHistoryHandle sh)
+
+{- | Schedules Inertia v3 @clearHistory: true@ across the current or redirected
+response (surviving logout @POST -> 303 -> GET@).
+-}
+clearHistoryWeb :: WebM ()
+clearHistoryWeb = do
+  sh <- askSessionHandle
+  liftIO (putFlashClearHistory sh)
 
 mkRequestContext :: AppEnv -> Wai.Request -> IO RequestContext
 mkRequestContext = mkRequestContextWith resolveOrInitSession

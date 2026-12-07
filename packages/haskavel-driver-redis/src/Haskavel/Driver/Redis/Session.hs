@@ -90,6 +90,7 @@ encodeOneShotFlash bag =
         , "flashError" .= bag.flashError
         , "pendingErrors" .= bag.pendingErrors
         , "oldInput" .= bag.oldInput
+        , "pendingClearHistory" .= bag.pendingClearHistory
         ]
 
 decodeFlashParts :: ByteString -> ByteString -> FlashBag

@@ -32,9 +32,11 @@ module Application (
   buildWaiApplicationWithViews,
   buildWaiApplicationWithSharedProps,
   buildWaiApplicationWithReadinessProbes,
+  buildWaiApplicationWithSsr,
   defaultStarterChannelRegistry,
   mkStarterWaiApp,
   mkStarterWaiAppWithViews,
+  mkStarterWaiAppWithSsr,
   mkStarterWaiAppFromConfig,
   mkStarterWaiAppFromConfigWithProbes,
   starterDevHooks,
@@ -147,7 +149,13 @@ import Haskavel.Extension (
   MountedWai (..),
   composeExtensions,
  )
-import Haskavel.Inertia (InertiaRuntime (..), hXInertia, isInertiaRequest, renderInertiaError)
+import Haskavel.Inertia (
+  InertiaRuntime (..),
+  SsrRenderer,
+  hXInertia,
+  isInertiaRequest,
+  renderInertiaError,
+ )
 import Haskavel.Jobs (JobRegistry, emptyJobRegistry, registerJob, registerMailSendJob)
 import Haskavel.Mail (devMailPreviewMount, mailerFromConfig)
 import Haskavel.Observability (
@@ -214,6 +222,11 @@ import Http.Controllers.Attachments qualified as AttachmentsController
 import Http.Controllers.Auth qualified as AuthController
 import Http.Controllers.Posts (StarterViewRuntime (..), defaultStarterViewRuntime)
 import Http.Controllers.Posts qualified as PostsController
+import InertiaSsrClient (
+  InertiaSsrConfig (..),
+  newHttpSsrRenderer,
+  parseInertiaSsrConfigForMode,
+ )
 import Jobs.NotifyPostPublished (notifyPostPublishedJob)
 import Models.Accounts qualified as Accounts
 import Models.Attachments qualified as Attachments
@@ -1014,7 +1027,19 @@ buildWaiApplicationWithReadinessProbes ::
   [Extension] ->
   [MountedWai] ->
   IO Wai.Application
-buildWaiApplicationWithReadinessProbes rawEnv viewRt extraPropsFn extraProbes extensions appMounts = do
+buildWaiApplicationWithReadinessProbes rawEnv viewRt extraPropsFn extraProbes extensions appMounts =
+  buildWaiApplicationWithSsr rawEnv viewRt extraPropsFn extraProbes Nothing extensions appMounts
+
+buildWaiApplicationWithSsr ::
+  AppEnv ->
+  StarterViewRuntime ->
+  (Wai.Request -> IO Object) ->
+  [(Text, IO (Either Text Double))] ->
+  Maybe SsrRenderer ->
+  [Extension] ->
+  [MountedWai] ->
+  IO Wai.Application
+buildWaiApplicationWithSsr rawEnv viewRt extraPropsFn extraProbes mSsrRender extensions appMounts = do
   let env = combinePrincipalLoader rawEnv
       extMounts = concatMap (.extRoutes) extensions
       hasBuildMount = any (\m -> m.mountPrefix == ["build"]) (extMounts <> appMounts)
@@ -1096,6 +1121,7 @@ buildWaiApplicationWithReadinessProbes rawEnv viewRt extraPropsFn extraProbes ex
               , secretAudit = mSecretAudit
               , htmlCompanionShell = const (pure Nothing)
               , renderRootShell = renderShell
+              , ssrRender = mSsrRender
               }
       inertiaCsrfErrorHook :: Wai.Request -> IO (Maybe Wai.Response)
       inertiaCsrfErrorHook req =
@@ -1288,6 +1314,18 @@ mkStarterWaiAppWithViews env viewRt =
   let nonBuildMounts = filter (\m -> m.mountPrefix /= ["build"]) (starterAppMountsForEnv env)
    in buildWaiApplicationWithViews env viewRt starterExtensionList nonBuildMounts
 
+mkStarterWaiAppWithSsr :: AppEnv -> StarterViewRuntime -> Maybe SsrRenderer -> IO Wai.Application
+mkStarterWaiAppWithSsr env viewRt mSsrRender =
+  let nonBuildMounts = filter (\m -> m.mountPrefix /= ["build"]) (starterAppMountsForEnv env)
+   in buildWaiApplicationWithSsr
+        env
+        viewRt
+        (const (pure KM.empty))
+        []
+        mSsrRender
+        starterExtensionList
+        nonBuildMounts
+
 mkStarterWaiAppFromConfig :: AppEnv -> StarterConfig -> IO Wai.Application
 mkStarterWaiAppFromConfig env cfg = mkStarterWaiAppFromConfigWithProbes env cfg []
 
@@ -1300,6 +1338,18 @@ mkStarterWaiAppFromConfigWithProbes env cfg extraProbes = do
     case viteRes of
       Left err -> ioError (userError ("Failed to load Vite manifest: " <> show err))
       Right m -> pure m
+  eSrc <- loadConfigSource Nothing
+  mSsrRender <-
+    case eSrc of
+      Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+      Right src ->
+        let reqTimeoutSec :: Int
+            reqTimeoutSec = max 1 (floor (realToFrac env.config.server.requestTimeout :: Double))
+         in case parseInertiaSsrConfigForMode env.config.appEnv reqTimeoutSec src of
+              Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
+              Right ssrCfg
+                | ssrCfg.ssrEnabled -> Just <$> newHttpSsrRenderer env.clock ssrCfg
+                | otherwise -> pure Nothing
   let viewRt =
         StarterViewRuntime
           { viteConfig = viteCfg
@@ -1311,11 +1361,12 @@ mkStarterWaiAppFromConfigWithProbes env cfg extraProbes = do
           }
       nonBuildMounts = filter (\m -> m.mountPrefix /= ["build"]) (starterAppMountsForEnv env)
   oauthMounts <- buildStarterOAuthMounts env
-  buildWaiApplicationWithReadinessProbes
+  buildWaiApplicationWithSsr
     env
     viewRt
     (const (pure KM.empty))
     extraProbes
+    mSsrRender
     starterExtensionList
     (nonBuildMounts <> oauthMounts)
 
