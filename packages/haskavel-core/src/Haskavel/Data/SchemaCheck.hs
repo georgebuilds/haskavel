@@ -185,6 +185,10 @@ frameworkOwnedTables =
   , "notification_record"
   , "oauth_identity"
   , "oauth_login_attempt"
+  , "workflow_execution"
+  , "workflow_step_log"
+  , "workflow_patch_marker"
+  , "workflow_signal"
   ]
 
 tableOf :: EntityDef -> Text

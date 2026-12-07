@@ -55,6 +55,7 @@ library
     Haskavel.Cli.Schedule
     Haskavel.Cli.Skills
     Haskavel.Cli.Tinker
+    Haskavel.Cli.Workflow
   other-modules:
     Haskavel.Cli.New.ReactTemplates
     Haskavel.Cli.New.Templates
@@ -114,6 +115,7 @@ test-suite haskavel-cli-test
     Haskavel.Cli.ScheduleSpec
     Haskavel.Cli.SkillsSpec
     Haskavel.Cli.TinkerSpec
+    Haskavel.Cli.WorkflowSpec
   build-tool-depends: haskavel-cli:haskavel
   ghc-options:        -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:

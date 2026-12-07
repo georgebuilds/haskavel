@@ -198,6 +198,7 @@ test-suite application-test
     Feature.SqliteParitySpec
     Feature.TransactionSpec
     Feature.ValidationAndPatchSpec
+    Feature.WorkflowSpec
     Policies.PostSpec
     Properties.ContractPropertySpec
     StarterBootSpec

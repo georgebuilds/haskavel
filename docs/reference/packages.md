@@ -122,6 +122,10 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Views.Vite` | Vite 6 dev-server tags, production manifest loading, and safe `/build` static asset mounting | [Frontend, Inertia, and views](/guide/frontend-and-views) |
 | `Haskavel.Web.Security` | CIDR trusted-proxy resolution, CSRF/Origin middleware, default security headers, route body limits, and secret audits | [Policies and browser security defaults](/guide/policies-and-security) |
 | `Haskavel.Web.Session` | Server-backed SQL and in-memory sessions, signed cookies, rotation, revocation, CSRF verification, and flash bags | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Workflow` | Umbrella re-export for durable replayable workflows (`WorkflowM`, `stepTx`, `activity`, `patched`, timers, signals, compensations) | [Durable workflows](/guide/durable-workflows) |
+| `Haskavel.Workflow.Types` | Non-`MonadIO` `WorkflowM` GADT, typed IDs, statuses, `WorkflowDefinition`, `WorkflowRegistry`, and dialect guards | [Durable workflows](/guide/durable-workflows) |
+| `Haskavel.Workflow.Store` | Dual-dialect PostgreSQL 16 and SQLite 3 persistence for migration `0012`, row-level `FOR UPDATE SKIP LOCKED` fencing, and advisory-lock `1819436655` reaper | [Durable workflows](/guide/durable-workflows) |
+| `Haskavel.Workflow.Engine` | Deterministic replay engine, bounded `workflow.resume` continuation passes, LIFO compensation runner, and `JobRegistry` adapter | [Durable workflows](/guide/durable-workflows) |
 
 ### `haskavel-inertia`
 
@@ -145,6 +149,7 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Test.Mail` | Scoped mail fake assertions (`withScopedMailFake`, `assertMailSentTo`, `assertNoMailSent`) |
 | `Haskavel.Test.Observability` | Recording `Tracer`, `MetricsSink`, and correlated structured log assertions |
 | `Haskavel.Test.Security` | CSRF token extraction, session cookie helpers, and security header assertions |
+| `Haskavel.Test.Workflow` | Deterministic `FakeClock` workflow test drivers (`runWorkflowToIdle`, `advanceWorkflowClock`, `deliverWorkflowSignal`, `expireWorkflowLease`) and step/status assertions |
 | `Haskavel.Test.Fakes` (internal, re-exported) | `FakeClock`, `CapturingLogger`, `CapturingMailer`, `InMemoryStorage`, `mkTestAppEnv`, `mkTestRequestContext` |
 
 ### `haskavel-cli`
@@ -162,6 +167,7 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Cli.Schedule` | `ScheduleCliConfig` and `scheduleCommands` (`schedule:list`, `schedule:run`, `schedule:work`, `cache:prune`) |
 | `Haskavel.Cli.Skills` | Starter `.agents/skills/` validation (`skills:check`) and canonical skill templates |
 | `Haskavel.Cli.Tinker` | The `haskavel tinker` REPL wrapper |
+| `Haskavel.Cli.Workflow` | `WorkflowCliConfig` and `workflowCommands` (`workflow:list`, `workflow:inspect`, `workflow:signal`, `workflow:cancel`, `workflow:replay`) |
 
 ### `application` (the starter)
 

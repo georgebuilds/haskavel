@@ -264,7 +264,7 @@ def run_od_01(repo_root: Path, starter_cli: Path, pg_admin_url: str) -> dict[str
         rolled_back_count = expected_baseline - 6
         pg_exec_sql(
             pg_url,
-            "DROP TABLE IF EXISTS oauth_login_attempt, oauth_identity, notification_record, scheduled_task_run, app_cache_entry, rate_limit_bucket, post_attachment CASCADE; "
+            "DROP TABLE IF EXISTS workflow_signal, workflow_patch_marker, workflow_step_log, workflow_execution, oauth_login_attempt, oauth_identity, notification_record, scheduled_task_run, app_cache_entry, rate_limit_bucket, post_attachment CASCADE; "
             "DROP INDEX IF EXISTS idx_job_queue_expired_leases; "
             "ALTER TABLE job_queue DROP COLUMN IF EXISTS correlation_id, DROP COLUMN IF EXISTS timeout_seconds; "
             "DELETE FROM schema_migrations WHERE version >= '0007';",

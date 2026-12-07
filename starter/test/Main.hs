@@ -50,6 +50,7 @@ import Feature.SecurityMiddlewareSpec qualified
 import Feature.SqliteParitySpec qualified
 import Feature.TransactionSpec qualified
 import Feature.ValidationAndPatchSpec qualified
+import Feature.WorkflowSpec qualified
 import Haskavel.Auth (Principal (..), anonymousPrincipal)
 import Haskavel.Auth.Policy (PolicyError (..))
 import Haskavel.Extension (Extension (..), registryExtensions)
@@ -224,4 +225,5 @@ main = hspec $ do
   Feature.DriverWiringSpec.spec
   Feature.ObservabilitySpec.spec
   Feature.OperationalChaosSpec.spec
+  Feature.WorkflowSpec.spec
   Properties.ContractPropertySpec.spec

@@ -215,3 +215,12 @@ spec = parallel $ describe "Feature.CompileFailSpec (S1.3-09, S1.3-10, S1.3-11)"
         , ghcExtraArgs = starterGhcPkgArgs
         , ghcExpectedSubstrings = ["MonadIO", "TxM"]
         }
+
+  it "S5.4-05: rejects WorkflowMonadIOFail.hs because WorkflowM intentionally omits MonadIO" $ do
+    dir <- resolveStarterDir
+    assertGhcCompileFails
+      GhcFixtureSpec
+        { ghcFixturePath = dir </> "test" </> "Fixtures" </> "CompileFail" </> "WorkflowMonadIOFail.hs"
+        , ghcExtraArgs = starterGhcPkgArgs <> ["-package", "time"]
+        , ghcExpectedSubstrings = ["MonadIO", "WorkflowM"]
+        }

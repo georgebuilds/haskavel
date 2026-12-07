@@ -74,6 +74,10 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
                    , "notification_record"
                    , "oauth_identity"
                    , "oauth_login_attempt"
+                   , "workflow_execution"
+                   , "workflow_step_log"
+                   , "workflow_patch_marker"
+                   , "workflow_signal"
                    ]
       unignored <- checkSchemaDriftWith cfg allStarterEntityDefs []
       map (\f -> (f.kind, f.tableName)) unignored
@@ -88,6 +92,10 @@ spec = describe "Postgres Feature.SchemaDriftSpec (D-01..D-05)" $ do
                    , ("UnmappedDatabaseTable", "rate_limit_bucket")
                    , ("UnmappedDatabaseTable", "scheduled_task_run")
                    , ("UnmappedDatabaseTable", "schema_migrations")
+                   , ("UnmappedDatabaseTable", "workflow_execution")
+                   , ("UnmappedDatabaseTable", "workflow_patch_marker")
+                   , ("UnmappedDatabaseTable", "workflow_signal")
+                   , ("UnmappedDatabaseTable", "workflow_step_log")
                    ]
 
   it "D-02: flags an unmapped column and an unmapped table with exit 4" $

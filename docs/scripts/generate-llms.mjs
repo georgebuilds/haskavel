@@ -224,6 +224,12 @@ const SECTIONS = [
           'Typed versioned JobDefinition contracts, atomic TxM enqueueJobTx with idempotency deduplication, PostgreSQL 16 SKIP LOCKED workers with heartbeat leases and SIGTERM drain, queue:work/queue:failed/queue:retry CLI, and Haskavel.Test.Jobs.',
       },
       {
+        rel: 'guide/durable-workflows.md',
+        title: 'Durable workflows',
+        description:
+          'Deterministic replayable WorkflowM (without MonadIO) over migration 0012, stepTx vs. activity semantics, row-level FOR UPDATE SKIP LOCKED lease fencing and advisory-lock 1819436655 reaper, non-seq patched/deprecatePatch evolution, bounded workflow.resume passes, sleepUntil timers, FIFO signals, LIFO compensations, workflow:* CLI commands, and Haskavel.Test.Workflow.',
+      },
+      {
         rel: 'guide/scheduling-cache-and-rate-limits.md',
         title: 'Scheduling, cache, and rate limits',
         description:

@@ -69,6 +69,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Uploads and local storage', link: '/guide/uploads-and-storage' },
     { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
     { text: 'Queues and background jobs', link: '/guide/queues-and-jobs' },
+    { text: 'Durable workflows', link: '/guide/durable-workflows' },
     { text: 'Scheduling, cache, and rate limits', link: '/guide/scheduling-cache-and-rate-limits' },
     { text: 'Production drivers (S3 & SMTP)', link: '/guide/production-drivers' },
     { text: 'Redis and Valkey 8 drivers', link: '/guide/redis-valkey-drivers' },
