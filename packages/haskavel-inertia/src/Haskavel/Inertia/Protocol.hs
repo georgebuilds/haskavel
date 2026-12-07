@@ -46,6 +46,34 @@ module Haskavel.Inertia.Protocol (
   oncePropMeta,
   livePropsMeta,
 
+  -- * Typed HTML root-shell metadata and safe rendering
+  HeadNode (..),
+  headTitle,
+  headMeta,
+  headMetaProperty,
+  headMetaHttpEquiv,
+  headDescription,
+  headCanonical,
+  headLink,
+  headLinkWithAttrs,
+  headAlternateLang,
+  headJsonLd,
+  RootShellContext (..),
+  defaultRootShellContext,
+  RootShellOverrides (..),
+  emptyRootShellOverrides,
+  mergeRootShellOverrides,
+  resolveRootShellContext,
+  escapeHtmlText,
+  normalizeHtmlLang,
+  normalizeBodyClass,
+  deduplicateHeadNodes,
+  extractHeadTitle,
+  renderHeadNodeText,
+  renderHeadNodesText,
+  renderHeadNode,
+  renderHeadNodes,
+
   -- * Protocol helpers
   isInertiaRequest,
   isMatchingPartialReload,
@@ -59,8 +87,11 @@ module Haskavel.Inertia.Protocol (
   escapeJsonForScriptTag,
   renderInertiaDocument,
   renderInertiaDocumentWithSsr,
+  renderInertiaDocumentWithContext,
+  renderInertiaDocumentWithContextAndSsr,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as Key
@@ -68,6 +99,8 @@ import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy (LazyByteString)
+import Data.ByteString.Lazy qualified as LBS
+import Data.Char (isAsciiLower, isControl, isDigit, isSpace)
 import Data.Int (Int64)
 import Data.List (nub)
 import Data.Map.Strict (Map)
@@ -469,21 +502,317 @@ withLivePropsEnvelope liveMap envelope
            in Object (KM.insert "liveProps" (Object liveObj) obj)
         other -> other
 
+{- | Typed, XSS-safe @\<head\>@ entry rendered into the initial Inertia HTML
+root shell. Raw unescaped HTML is intentionally not representable; every
+attribute name, attribute value, text node, and JSON-LD payload is validated
+or escaped before emission.
+-}
+data HeadNode
+  = -- | Document @\<title data-inertia\>...@ element.
+    HeadTitle !Text
+  | -- | @\<meta name="..." content="..."\>@ element.
+    HeadMeta !Text !Text
+  | -- | @\<meta property="..." content="..."\>@ element (OpenGraph, social cards, etc.).
+    HeadMetaProperty !Text !Text
+  | -- | @\<meta http-equiv="..." content="..."\>@ element.
+    HeadMetaHttpEquiv !Text !Text
+  | {- | @\<link rel="..." href="..."\>@ element with optional safe extra attributes
+    (for example @hreflang@, @type@, @sizes@, @media@, @as@, or @crossorigin@).
+    -}
+    HeadLink !Text !Text ![(Text, Text)]
+  | {- | @\<script type="application/ld+json"\>...@ structured data element escaped
+    with 'escapeJsonForScriptTag'.
+    -}
+    HeadJsonLd !Value
+  deriving stock (Eq, Show)
+
+headTitle :: Text -> HeadNode
+headTitle = HeadTitle
+
+headMeta :: Text -> Text -> HeadNode
+headMeta = HeadMeta
+
+headMetaProperty :: Text -> Text -> HeadNode
+headMetaProperty = HeadMetaProperty
+
+headMetaHttpEquiv :: Text -> Text -> HeadNode
+headMetaHttpEquiv = HeadMetaHttpEquiv
+
+headDescription :: Text -> HeadNode
+headDescription = HeadMeta "description"
+
+headCanonical :: Text -> HeadNode
+headCanonical url = HeadLink "canonical" url []
+
+headLink :: Text -> Text -> HeadNode
+headLink rel href = HeadLink rel href []
+
+headLinkWithAttrs :: Text -> Text -> [(Text, Text)] -> HeadNode
+headLinkWithAttrs = HeadLink
+
+headAlternateLang :: Text -> Text -> HeadNode
+headAlternateLang lang href = HeadLink "alternate" href [("hreflang", lang)]
+
+headJsonLd :: ToJSON a => a -> HeadNode
+headJsonLd = HeadJsonLd . toJSON
+
+{- | Resolved per-request HTML root-shell metadata passed to context-aware root
+shell renderers. Affects only initial HTML document responses and does not
+mutate Inertia XHR JSON envelopes.
+-}
+data RootShellContext = RootShellContext
+  { shellLang :: !Text
+  , shellHead :: ![HeadNode]
+  , shellBodyClass :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show)
+
+-- | Clean default root shell context (@lang="en"@, empty head list, no body class).
+defaultRootShellContext :: RootShellContext
+defaultRootShellContext =
+  RootShellContext
+    { shellLang = "en"
+    , shellHead = []
+    , shellBodyClass = Nothing
+    }
+
+-- | Per-request overrides applied on top of runtime defaults when resolving 'RootShellContext'.
+data RootShellOverrides = RootShellOverrides
+  { overrideLang :: !(Maybe Text)
+  , overrideHead :: ![HeadNode]
+  , overrideBodyClass :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show)
+
+emptyRootShellOverrides :: RootShellOverrides
+emptyRootShellOverrides =
+  RootShellOverrides
+    { overrideLang = Nothing
+    , overrideHead = []
+    , overrideBodyClass = Nothing
+    }
+
+-- | Combines two 'RootShellOverrides' values with right-biased precedence.
+mergeRootShellOverrides :: RootShellOverrides -> RootShellOverrides -> RootShellOverrides
+mergeRootShellOverrides left right =
+  RootShellOverrides
+    { overrideLang = right.overrideLang <|> left.overrideLang
+    , overrideHead = left.overrideHead <> right.overrideHead
+    , overrideBodyClass = right.overrideBodyClass <|> left.overrideBodyClass
+    }
+
+instance Semigroup RootShellOverrides where
+  (<>) = mergeRootShellOverrides
+
+instance Monoid RootShellOverrides where
+  mempty = emptyRootShellOverrides
+
+{- | Resolves runtime defaults plus per-request 'RootShellOverrides' into a
+normalized, deduplicated 'RootShellContext'.
+-}
+resolveRootShellContext ::
+  Text ->
+  [HeadNode] ->
+  Maybe Text ->
+  RootShellOverrides ->
+  RootShellContext
+resolveRootShellContext defLang defHead defBodyClass overrides =
+  let rawLang = maybe defLang id overrides.overrideLang
+      rawBodyClass =
+        case overrides.overrideBodyClass of
+          Just cls -> Just cls
+          Nothing -> defBodyClass
+   in RootShellContext
+        { shellLang = normalizeHtmlLang rawLang
+        , shellHead = deduplicateHeadNodes (defHead <> overrides.overrideHead)
+        , shellBodyClass = normalizeBodyClass rawBodyClass
+        }
+
+-- | Escapes HTML text and attribute special characters (@&@, @<@, @>@, @"@, @'@).
+escapeHtmlText :: Text -> Text
+escapeHtmlText = T.concatMap escapeChar
+  where
+    escapeChar '&' = "&amp;"
+    escapeChar '<' = "&lt;"
+    escapeChar '>' = "&gt;"
+    escapeChar '"' = "&quot;"
+    escapeChar '\'' = "&#39;"
+    escapeChar c = T.singleton c
+
+{- | Strips control characters and surrounding whitespace from an HTML @lang@
+value, falling back to @"en"@ when empty.
+-}
+normalizeHtmlLang :: Text -> Text
+normalizeHtmlLang raw =
+  let cleaned = T.strip (T.filter (not . isControl) raw)
+   in if T.null cleaned then "en" else cleaned
+
+{- | Normalizes an optional HTML @body@ class attribute, converting control
+characters into spaces and dropping empty or whitespace-only values.
+-}
+normalizeBodyClass :: Maybe Text -> Maybe Text
+normalizeBodyClass Nothing = Nothing
+normalizeBodyClass (Just raw) =
+  let cleaned =
+        T.unwords
+          . T.words
+          . T.map (\c -> if isControl c then ' ' else c)
+          $ raw
+   in if T.null cleaned then Nothing else Just cleaned
+
+headNodeDedupKey :: HeadNode -> Maybe (Text, Text)
+headNodeDedupKey (HeadTitle _) = Just ("title", "")
+headNodeDedupKey (HeadMeta name _) = Just ("meta:name", T.toLower (T.strip name))
+headNodeDedupKey (HeadMetaProperty prop _) = Just ("meta:property", T.toLower (T.strip prop))
+headNodeDedupKey (HeadMetaHttpEquiv eq _) = Just ("meta:http-equiv", T.toLower (T.strip eq))
+headNodeDedupKey (HeadLink rel _ _)
+  | T.toLower (T.strip rel) == "canonical" = Just ("link:canonical", "")
+  | otherwise = Nothing
+headNodeDedupKey (HeadJsonLd _) = Nothing
+
+{- | Deduplicates keyed 'HeadNode' entries (@HeadTitle@, @HeadMeta@ by
+case-insensitive name, @HeadMetaProperty@ by property, @HeadMetaHttpEquiv@ by
+http-equiv, and canonical @HeadLink@) so later overrides replace earlier
+defaults while preserving non-keyed links and JSON-LD blocks in order.
+-}
+deduplicateHeadNodes :: [HeadNode] -> [HeadNode]
+deduplicateHeadNodes nodes =
+  go Set.empty [] (reverse nodes)
+  where
+    go _ acc [] = acc
+    go seen acc (n : rest) =
+      case headNodeDedupKey n of
+        Nothing -> go seen (n : acc) rest
+        Just k
+          | Set.member k seen -> go seen acc rest
+          | otherwise -> go (Set.insert k seen) (n : acc) rest
+
+{- | Extracts the effective (last) 'HeadTitle' from a list of 'HeadNode' entries
+along with all remaining non-title head nodes in order.
+-}
+extractHeadTitle :: [HeadNode] -> (Maybe Text, [HeadNode])
+extractHeadTitle = fmap reverse . foldl step (Nothing, [])
+  where
+    step (_, acc) (HeadTitle t) = (Just t, acc)
+    step (mTitle, acc) other = (mTitle, other : acc)
+
+isSafeExtraLinkAttrName :: Text -> Bool
+isSafeExtraLinkAttrName raw =
+  let k = T.toLower (T.strip raw)
+   in case T.uncons k of
+        Nothing -> False
+        Just (firstChar, _) ->
+          isAsciiLower firstChar
+            && T.all (\c -> isAsciiLower c || isDigit c || c == '-') k
+            && not ("on" `T.isPrefixOf` k)
+            && k /= "rel"
+            && k /= "href"
+
+isUnsafeHref :: Text -> Bool
+isUnsafeHref raw =
+  let normalized = T.toLower (T.filter (\c -> not (isControl c || isSpace c)) raw)
+   in "javascript:" `T.isPrefixOf` normalized || "vbscript:" `T.isPrefixOf` normalized
+
+-- | Renders a single typed 'HeadNode' as escaped HTML5 'Text'.
+renderHeadNodeText :: HeadNode -> Text
+renderHeadNodeText (HeadTitle t) =
+  "<title data-inertia>" <> escapeHtmlText t <> "</title>"
+renderHeadNodeText (HeadMeta name content) =
+  "<meta name=\"" <> escapeHtmlText name <> "\" content=\"" <> escapeHtmlText content <> "\">"
+renderHeadNodeText (HeadMetaProperty prop content) =
+  "<meta property=\"" <> escapeHtmlText prop <> "\" content=\"" <> escapeHtmlText content <> "\">"
+renderHeadNodeText (HeadMetaHttpEquiv equiv content) =
+  "<meta http-equiv=\"" <> escapeHtmlText equiv <> "\" content=\"" <> escapeHtmlText content <> "\">"
+renderHeadNodeText (HeadLink rel href extraAttrs)
+  | isUnsafeHref href = ""
+  | otherwise =
+      let safeExtra =
+            T.concat
+              [ " " <> T.toLower (T.strip k) <> "=\"" <> escapeHtmlText v <> "\""
+              | (k, v) <- extraAttrs
+              , isSafeExtraLinkAttrName k
+              ]
+       in "<link rel=\""
+            <> escapeHtmlText rel
+            <> "\" href=\""
+            <> escapeHtmlText href
+            <> "\""
+            <> safeExtra
+            <> ">"
+renderHeadNodeText (HeadJsonLd val) =
+  "<script type=\"application/ld+json\">"
+    <> TE.decodeUtf8Lenient (LBS.toStrict (escapeJsonForScriptTag (Aeson.encode val)))
+    <> "</script>"
+
+-- | Renders a deduplicated sequence of typed 'HeadNode' entries as escaped HTML5 'Text'.
+renderHeadNodesText :: [HeadNode] -> Text
+renderHeadNodesText = T.concat . map renderHeadNodeText . deduplicateHeadNodes
+
+-- | Renders a single typed 'HeadNode' as UTF-8 escaped HTML5 'LazyByteString'.
+renderHeadNode :: HeadNode -> LazyByteString
+renderHeadNode = LBS.fromStrict . TE.encodeUtf8 . renderHeadNodeText
+
+-- | Renders a deduplicated sequence of typed 'HeadNode' entries as UTF-8 escaped HTML5 'LazyByteString'.
+renderHeadNodes :: [HeadNode] -> LazyByteString
+renderHeadNodes = LBS.fromStrict . TE.encodeUtf8 . renderHeadNodesText
+
 {- | Minimal framework-agnostic HTML5 root document rendered directly with bytestring
 without any template engine or frontend framework dependency.
 -}
 renderInertiaDocument :: Value -> Maybe LazyByteString -> LazyByteString
-renderInertiaDocument pageObj mCompanion =
-  let escapedJson = escapeJsonForScriptTag (Aeson.encode pageObj)
-      companionBlock = maybe "" id mCompanion
-   in "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Haskavel</title></head><body><div id=\"app\"></div>"
-        <> companionBlock
-        <> "<script type=\"application/json\" data-page=\"app\">"
-        <> escapedJson
-        <> "</script></body></html>"
+renderInertiaDocument = renderInertiaDocumentWithContext defaultRootShellContext
 
 -- | Renders the minimal HTML5 root document and injects validated SSR markup when present.
 renderInertiaDocumentWithSsr :: Value -> Maybe LazyByteString -> Maybe SsrPage -> LazyByteString
 renderInertiaDocumentWithSsr pageObj mCompanion mSsr =
   let baseHtml = renderInertiaDocument pageObj mCompanion
+   in maybe baseHtml (`injectSsrIntoHtml` baseHtml) mSsr
+
+{- | Minimal framework-agnostic HTML5 root document rendered with dynamic
+'RootShellContext' (@lang@, escaped 'HeadNode' entries, and optional @body@
+class) without any template engine or frontend framework dependency.
+-}
+renderInertiaDocumentWithContext ::
+  RootShellContext ->
+  Value ->
+  Maybe LazyByteString ->
+  LazyByteString
+renderInertiaDocumentWithContext shellCtx pageObj mCompanion =
+  let escapedJson = escapeJsonForScriptTag (Aeson.encode pageObj)
+      companionBlock = maybe "" id mCompanion
+      safeLang = escapeHtmlText (normalizeHtmlLang shellCtx.shellLang)
+      (mTitle, otherHeadNodes) = extractHeadTitle (deduplicateHeadNodes shellCtx.shellHead)
+      titleTxt = maybe "Haskavel" id mTitle
+      titleHtml = "<title data-inertia>" <> escapeHtmlText titleTxt <> "</title>"
+      extraHeadHtml = renderHeadNodesText otherHeadNodes
+      bodyOpenTag =
+        case normalizeBodyClass shellCtx.shellBodyClass of
+          Nothing -> "<body>"
+          Just cls -> "<body class=\"" <> escapeHtmlText cls <> "\">"
+   in LBS.fromStrict
+        ( TE.encodeUtf8
+            ( "<!DOCTYPE html><html lang=\""
+                <> safeLang
+                <> "\"><head><meta charset=\"utf-8\">"
+                <> titleHtml
+                <> extraHeadHtml
+                <> "</head>"
+                <> bodyOpenTag
+                <> "<div id=\"app\"></div>"
+            )
+        )
+        <> companionBlock
+        <> "<script type=\"application/json\" data-page=\"app\">"
+        <> escapedJson
+        <> "</script></body></html>"
+
+-- | Renders the context-aware HTML5 root document and injects validated SSR markup when present.
+renderInertiaDocumentWithContextAndSsr ::
+  RootShellContext ->
+  Value ->
+  Maybe LazyByteString ->
+  Maybe SsrPage ->
+  LazyByteString
+renderInertiaDocumentWithContextAndSsr shellCtx pageObj mCompanion mSsr =
+  let baseHtml = renderInertiaDocumentWithContext shellCtx pageObj mCompanion
    in maybe baseHtml (`injectSsrIntoHtml` baseHtml) mSsr

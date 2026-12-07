@@ -23,6 +23,7 @@ module Haskavel.Inertia (
   page,
   DeferredPropEntry (..),
   OncePropEntry (..),
+  ShellOverrideEntry (..),
   PageWith (..),
   pageWith,
   withDeferredProp,
@@ -36,6 +37,20 @@ module Haskavel.Inertia (
   withLiveProp,
   withEncryptHistory,
   withClearHistory,
+  withHead,
+  withHeadFromProps,
+  withHeadM,
+  withTitle,
+  withTitleFromProps,
+  withLang,
+  withLangFromProps,
+  withLangM,
+  withBodyClass,
+  withBodyClassFromProps,
+  withBodyClassM,
+  withRootShell,
+  withRootShellFromProps,
+  withRootShellM,
   hoistPageWith,
   InertiaGet,
   InertiaGetLazy,
@@ -49,7 +64,11 @@ module Haskavel.Inertia (
   BrowserAction (..),
   redirectSeeOther,
   InertiaRuntime (..),
+  InertiaShellRuntime (..),
+  defaultInertiaShellRuntime,
+  HasOptionalContextEntry (..),
   renderInertiaError,
+  renderInertiaErrorWithShell,
   PageEntry (..),
   PageRegistry (..),
   PageRegistryError (..),
@@ -67,6 +86,7 @@ module Haskavel.Inertia (
 ) where
 
 import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
+import Control.Monad (foldM)
 import Control.Monad.Except (catchError, throwError)
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
@@ -80,9 +100,10 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.ByteString.Lazy.Char8 qualified as LBS8
 import Data.Char (isSpace)
 import Data.Int (Int64)
+import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Proxy (Proxy (..))
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -161,6 +182,7 @@ import Servant.API (
  )
 import Servant.API.Generic (AsApi)
 import Servant.Server (
+  Context (..),
   Handler,
   HasContextEntry,
   HasServer (..),
@@ -194,14 +216,21 @@ data OncePropEntry m = OncePropEntry
   , onceEval :: !(m Value)
   }
 
-{- | Inertia v3 page builder with lazy deferred/once prop thunks and Stage 5
-merge, liveProps, and history metadata.
+-- | Per-request HTML root-shell override entry evaluated only on initial HTML GET responses.
+data ShellOverrideEntry props m
+  = ShellOverridePure !(props -> RootShellOverrides)
+  | ShellOverrideAction !(props -> m RootShellOverrides)
+
+{- | Inertia v3 page builder with lazy deferred/once prop thunks, Stage 5
+merge, liveProps, history metadata, and optional per-request root-shell
+overrides (@<head>@, @<html lang>@, and @<body class>@).
 -}
 data PageWith (pageId :: Symbol) props m = PageWith
   { pageBaseAction :: !(m props)
   , pageDeferred :: ![DeferredPropEntry m]
   , pageOnce :: ![OncePropEntry m]
   , pageMeta :: !PageMetadata
+  , pageShell :: ![ShellOverrideEntry props m]
   }
 
 -- | Wraps a base page prop action into a 'PageWith' builder.
@@ -212,6 +241,7 @@ pageWith baseAct =
     , pageDeferred = []
     , pageOnce = []
     , pageMeta = emptyPageMetadata
+    , pageShell = []
     }
 
 -- | Registers a deferred prop thunk under an explicit deferred group name.
@@ -296,7 +326,77 @@ withEncryptHistory pw = pw {pageMeta = pw.pageMeta {metaEncryptHistory = True}}
 withClearHistory :: PageWith pageId props m -> PageWith pageId props m
 withClearHistory pw = pw {pageMeta = pw.pageMeta {metaClearHistory = True}}
 
--- | Hoists all base, deferred, and once thunks inside a 'PageWith' via a natural transformation.
+-- | Appends typed 'HeadNode' entries for the initial HTML root shell of this page.
+withHead :: [HeadNode] -> PageWith pageId props m -> PageWith pageId props m
+withHead nodes =
+  withRootShell emptyRootShellOverrides {overrideHead = nodes}
+
+-- | Derives typed 'HeadNode' entries from the resolved page props on initial HTML GET responses.
+withHeadFromProps :: (props -> [HeadNode]) -> PageWith pageId props m -> PageWith pageId props m
+withHeadFromProps f =
+  withRootShellFromProps (\p -> emptyRootShellOverrides {overrideHead = f p})
+
+-- | Computes typed 'HeadNode' entries effectfully on initial HTML GET responses.
+withHeadM :: Functor m => m [HeadNode] -> PageWith pageId props m -> PageWith pageId props m
+withHeadM act =
+  withRootShellM (\_ -> (\nodes -> emptyRootShellOverrides {overrideHead = nodes}) <$> act)
+
+-- | Sets the document @\<title data-inertia\>@ for the initial HTML root shell of this page.
+withTitle :: Text -> PageWith pageId props m -> PageWith pageId props m
+withTitle titleTxt = withHead [HeadTitle titleTxt]
+
+-- | Derives the document @\<title data-inertia\>@ from the resolved page props on initial HTML GET responses.
+withTitleFromProps :: (props -> Text) -> PageWith pageId props m -> PageWith pageId props m
+withTitleFromProps f = withHeadFromProps (\p -> [HeadTitle (f p)])
+
+-- | Overrides the @\<html lang="..."\>@ attribute on initial HTML GET responses.
+withLang :: Text -> PageWith pageId props m -> PageWith pageId props m
+withLang langTxt =
+  withRootShell emptyRootShellOverrides {overrideLang = Just langTxt}
+
+-- | Derives the @\<html lang="..."\>@ attribute from the resolved page props on initial HTML GET responses.
+withLangFromProps :: (props -> Text) -> PageWith pageId props m -> PageWith pageId props m
+withLangFromProps f =
+  withRootShellFromProps (\p -> emptyRootShellOverrides {overrideLang = Just (f p)})
+
+-- | Computes the @\<html lang="..."\>@ attribute effectfully on initial HTML GET responses.
+withLangM :: Functor m => m Text -> PageWith pageId props m -> PageWith pageId props m
+withLangM act =
+  withRootShellM (\_ -> (\langTxt -> emptyRootShellOverrides {overrideLang = Just langTxt}) <$> act)
+
+-- | Sets the @\<body class="..."\>@ attribute on initial HTML GET responses (empty clears any default).
+withBodyClass :: Text -> PageWith pageId props m -> PageWith pageId props m
+withBodyClass cls =
+  withRootShell emptyRootShellOverrides {overrideBodyClass = Just cls}
+
+-- | Derives an optional @\<body class="..."\>@ override from the resolved page props.
+withBodyClassFromProps ::
+  (props -> Maybe Text) -> PageWith pageId props m -> PageWith pageId props m
+withBodyClassFromProps f =
+  withRootShellFromProps (\p -> emptyRootShellOverrides {overrideBodyClass = f p})
+
+-- | Computes an optional @\<body class="..."\>@ override effectfully on initial HTML GET responses.
+withBodyClassM :: Functor m => m (Maybe Text) -> PageWith pageId props m -> PageWith pageId props m
+withBodyClassM act =
+  withRootShellM (\_ -> (\mCls -> emptyRootShellOverrides {overrideBodyClass = mCls}) <$> act)
+
+-- | Applies a full pure 'RootShellOverrides' record on initial HTML GET responses.
+withRootShell :: RootShellOverrides -> PageWith pageId props m -> PageWith pageId props m
+withRootShell ov = withRootShellFromProps (const ov)
+
+-- | Derives 'RootShellOverrides' from the resolved page props on initial HTML GET responses.
+withRootShellFromProps ::
+  (props -> RootShellOverrides) -> PageWith pageId props m -> PageWith pageId props m
+withRootShellFromProps f pw =
+  pw {pageShell = pw.pageShell <> [ShellOverridePure f]}
+
+-- | Computes 'RootShellOverrides' effectfully from the resolved page props on initial HTML GET responses.
+withRootShellM ::
+  (props -> m RootShellOverrides) -> PageWith pageId props m -> PageWith pageId props m
+withRootShellM act pw =
+  pw {pageShell = pw.pageShell <> [ShellOverrideAction act]}
+
+-- | Hoists all base, deferred, once, and root-shell thunks inside a 'PageWith' via a natural transformation.
 hoistPageWith ::
   (forall x. m x -> n x) ->
   PageWith pageId props m ->
@@ -313,6 +413,12 @@ hoistPageWith nt pw =
         | o <- pw.pageOnce
         ]
     , pageMeta = pw.pageMeta
+    , pageShell =
+        [ case s of
+            ShellOverridePure f -> ShellOverridePure f
+            ShellOverrideAction act -> ShellOverrideAction (nt . act)
+        | s <- pw.pageShell
+        ]
     }
 
 data InertiaGet (pageId :: Symbol) props
@@ -345,6 +451,53 @@ data InertiaRuntime = InertiaRuntime
   , renderRootShell :: !(Value -> Maybe LazyByteString -> LazyByteString)
   , ssrRender :: !(Maybe SsrRenderer)
   }
+
+{- | Optional Servant 'Context' entry supplying per-request HTML root-shell
+defaults (@defaultHead@, @defaultLang@, @defaultBodyClass@) and a context-aware
+root shell renderer.
+
+Omitting 'InertiaShellRuntime' from Servant's 'Context' preserves exact
+backward compatibility: routes fall back to 'InertiaRuntime'\'s
+@renderRootShell@ with clean defaults (@lang="en"@, empty head, no body class).
+-}
+data InertiaShellRuntime = InertiaShellRuntime
+  { defaultHead :: !(Wai.Request -> IO [HeadNode])
+  , defaultLang :: !(Wai.Request -> IO Text)
+  , defaultBodyClass :: !(Wai.Request -> IO (Maybe Text))
+  , renderRootShellWithContext :: !(RootShellContext -> Value -> Maybe LazyByteString -> LazyByteString)
+  }
+
+{- | Clean default 'InertiaShellRuntime' (@lang="en"@, empty head, no body
+class, and 'renderInertiaDocumentWithContext').
+-}
+defaultInertiaShellRuntime :: InertiaShellRuntime
+defaultInertiaShellRuntime =
+  InertiaShellRuntime
+    { defaultHead = const (pure [])
+    , defaultLang = const (pure "en")
+    , defaultBodyClass = const (pure Nothing)
+    , renderRootShellWithContext = renderInertiaDocumentWithContext
+    }
+
+{- | Optional Servant 'Context' lookup allowing Inertia route combinators to
+pick up 'InertiaShellRuntime' when present without breaking contexts that only
+supply 'InertiaRuntime'.
+-}
+class HasOptionalContextEntry (ctx :: [Type]) a where
+  getOptionalContextEntry :: Context ctx -> Maybe a
+
+instance HasOptionalContextEntry '[] a where
+  getOptionalContextEntry _ = Nothing
+
+instance {-# OVERLAPPING #-} HasOptionalContextEntry (a ': rest) a where
+  getOptionalContextEntry (x :. _) = Just x
+
+instance
+  {-# OVERLAPPABLE #-}
+  HasOptionalContextEntry rest a =>
+  HasOptionalContextEntry (b ': rest) a
+  where
+  getOptionalContextEntry (_ :. rest) = getOptionalContextEntry rest
 
 -- | Non-orphan HasLink instances live alongside InertiaGet, InertiaGetLazy, BrowserForm, and BrowserDelete.
 instance HasLink (InertiaGet pageId props) where
@@ -520,7 +673,19 @@ renderInertiaError ::
   Status ->
   Text ->
   IO Wai.Response
-renderInertiaError rt req st headline = do
+renderInertiaError rt = renderInertiaErrorWithShell rt Nothing
+
+{- | Variant of 'renderInertiaError' that resolves default root-shell metadata
+and renders error HTML through an optional 'InertiaShellRuntime'.
+-}
+renderInertiaErrorWithShell ::
+  InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
+  Wai.Request ->
+  Status ->
+  Text ->
+  IO Wai.Response
+renderInertiaErrorWithShell rt mShellRt req st headline = do
   extraObj <- rt.extraSharedProps req
   activeState <- currentSessionState rt.sessionHandle
   cookieHdrs <- sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
@@ -561,7 +726,18 @@ renderInertiaError rt req st headline = do
                 <> cookieHdrs
             )
             (if isHead then LBS.empty else Aeson.encode pageEnvelope)
-      else
+      else do
+        htmlBody <-
+          if isHead
+            then pure LBS.empty
+            else case mShellRt of
+              Nothing -> pure (rt.renderRootShell pageEnvelope Nothing)
+              Just shellRt -> do
+                defLang <- shellRt.defaultLang req
+                defHead <- shellRt.defaultHead req
+                defBodyClass <- shellRt.defaultBodyClass req
+                let shellCtx = resolveRootShellContext defLang defHead defBodyClass emptyRootShellOverrides
+                pure (shellRt.renderRootShellWithContext shellCtx pageEnvelope Nothing)
         pure $
           Wai.responseLBS
             st
@@ -570,7 +746,7 @@ renderInertiaError rt req st headline = do
               ]
                 <> cookieHdrs
             )
-            (if isHead then LBS.empty else rt.renderRootShell pageEnvelope Nothing)
+            htmlBody
 
 extractServerErrorMessage :: ServerError -> Text
 extractServerErrorMessage se =
@@ -581,10 +757,11 @@ extractServerErrorMessage se =
 
 catchInertiaServerError ::
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   Handler Wai.Response ->
   Handler Wai.Response
-catchInertiaServerError rt req action =
+catchInertiaServerError rt mShellRt req action =
   action `catchError` \se ->
     if se.errHTTPCode == 303
       then case lookup hLocation se.errHeaders of
@@ -599,22 +776,27 @@ catchInertiaServerError rt req action =
                 msg = extractServerErrorMessage se
                 retryHdrs = [(k, v) | (k, v) <- se.errHeaders, k == "Retry-After"]
              in liftIO $ do
-                  resp <- renderInertiaError rt req st msg
+                  resp <- renderInertiaErrorWithShell rt mShellRt req st msg
                   pure (Wai.mapResponseHeaders (retryHdrs <>) resp)
           else throwError se
 
 -- | Non-orphan HasServer instances for InertiaGet, BrowserForm, and BrowserDelete.
 instance
-  (KnownSymbol pageId, HasContract props, HasContextEntry ctx InertiaRuntime) =>
+  ( KnownSymbol pageId
+  , HasContract props
+  , HasContextEntry ctx InertiaRuntime
+  , HasOptionalContextEntry ctx InertiaShellRuntime
+  ) =>
   HasServer (InertiaGet pageId props) ctx
   where
   type ServerT (InertiaGet pageId props) m = m (Page pageId props)
   hoistServerWithContext _ _ nt action = nt action
   route Proxy ctx delayed = leafRouter $ \env req respond ->
     let rt = getContextEntry ctx
+        mShellRt = getOptionalContextEntry ctx
         checked = addMethodCheck delayed (methodGate [methodGet, methodHead] req)
      in runAction
-          (fmap (serveInertiaGet (T.pack (symbolVal (Proxy @pageId))) rt req) checked)
+          (fmap (serveInertiaGet (T.pack (symbolVal (Proxy @pageId))) rt mShellRt req) checked)
           env
           req
           respond
@@ -643,15 +825,25 @@ logSsrFallback rt reasonTag =
 
 renderHtmlWithOptionalSsr ::
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
+  RootShellOverrides ->
   Wai.Request ->
   Bool ->
   Value ->
   IO LazyByteString
-renderHtmlWithOptionalSsr rt req isHead pageEnvelope
+renderHtmlWithOptionalSsr rt mShellRt overrides req isHead pageEnvelope
   | isHead = pure LBS.empty
   | otherwise = do
       mCompanion <- rt.htmlCompanionShell req
-      let baseHtml = rt.renderRootShell pageEnvelope mCompanion
+      baseHtml <-
+        case mShellRt of
+          Nothing -> pure (rt.renderRootShell pageEnvelope mCompanion)
+          Just shellRt -> do
+            defLang <- shellRt.defaultLang req
+            defHead <- shellRt.defaultHead req
+            defBodyClass <- shellRt.defaultBodyClass req
+            let shellCtx = resolveRootShellContext defLang defHead defBodyClass overrides
+            pure (shellRt.renderRootShellWithContext shellCtx pageEnvelope mCompanion)
       case rt.ssrRender of
         Nothing -> pure baseHtml
         Just runSsr -> do
@@ -668,14 +860,29 @@ renderHtmlWithOptionalSsr rt req isHead pageEnvelope
             Right (Right ssrPage) ->
               pure (injectSsrIntoHtml ssrPage baseHtml)
 
+evaluateShellOverrides ::
+  Monad m =>
+  props ->
+  [ShellOverrideEntry props m] ->
+  m RootShellOverrides
+evaluateShellOverrides propsVal =
+  foldM
+    ( \acc entry ->
+        case entry of
+          ShellOverridePure f -> pure (mergeRootShellOverrides acc (f propsVal))
+          ShellOverrideAction act -> mergeRootShellOverrides acc <$> act propsVal
+    )
+    emptyRootShellOverrides
+
 serveInertiaGet ::
   HasContract props =>
   Text ->
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   Handler (Page pageId props) ->
   Handler Wai.Response
-serveInertiaGet compName rt req handlerAction = do
+serveInertiaGet compName rt mShellRt req handlerAction = do
   let hdrs = Wai.requestHeaders req
       isInertia = isInertiaRequest hdrs
       isHead = Wai.requestMethod req == methodHead
@@ -687,7 +894,7 @@ serveInertiaGet compName rt req handlerAction = do
       case checkAssetVersionConflict rt.assetVersion req conflictCookies of
         Just conflictResp -> pure conflictResp
         Nothing -> pure (Wai.responseLBS status409 conflictCookies LBS.empty)
-    else catchInertiaServerError rt req $ do
+    else catchInertiaServerError rt mShellRt req $ do
       Page propsVal <- handlerAction
       (bag, csrf) <-
         liftIO $
@@ -748,7 +955,7 @@ serveInertiaGet compName rt req handlerAction = do
                 )
                 (if isHead then LBS.empty else Aeson.encode pageEnvelope)
           else do
-            htmlBody <- renderHtmlWithOptionalSsr rt req isHead pageEnvelope
+            htmlBody <- renderHtmlWithOptionalSsr rt mShellRt emptyRootShellOverrides req isHead pageEnvelope
             pure $
               Wai.responseLBS
                 status200
@@ -760,16 +967,21 @@ serveInertiaGet compName rt req handlerAction = do
                 htmlBody
 
 instance
-  (KnownSymbol pageId, HasContract props, HasContextEntry ctx InertiaRuntime) =>
+  ( KnownSymbol pageId
+  , HasContract props
+  , HasContextEntry ctx InertiaRuntime
+  , HasOptionalContextEntry ctx InertiaShellRuntime
+  ) =>
   HasServer (InertiaGetLazy pageId props) ctx
   where
   type ServerT (InertiaGetLazy pageId props) m = PageWith pageId props m
   hoistServerWithContext _ _ nt pw = hoistPageWith nt pw
   route Proxy ctx delayed = leafRouter $ \env req respond ->
     let rt = getContextEntry ctx
+        mShellRt = getOptionalContextEntry ctx
         checked = addMethodCheck delayed (methodGate [methodGet, methodHead] req)
      in runAction
-          (fmap (serveInertiaGetLazy (T.pack (symbolVal (Proxy @pageId))) rt req) checked)
+          (fmap (serveInertiaGetLazy (T.pack (symbolVal (Proxy @pageId))) rt mShellRt req) checked)
           env
           req
           respond
@@ -779,10 +991,11 @@ serveInertiaGetLazy ::
   HasContract props =>
   Text ->
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   PageWith pageId props Handler ->
   Handler Wai.Response
-serveInertiaGetLazy compName rt req pw = do
+serveInertiaGetLazy compName rt mShellRt req pw = do
   let hdrs = Wai.requestHeaders req
       isInertia = isInertiaRequest hdrs
       isHead = Wai.requestMethod req == methodHead
@@ -794,7 +1007,7 @@ serveInertiaGetLazy compName rt req pw = do
       case checkAssetVersionConflict rt.assetVersion req conflictCookies of
         Just conflictResp -> pure conflictResp
         Nothing -> pure (Wai.responseLBS status409 conflictCookies LBS.empty)
-    else catchInertiaServerError rt req $ do
+    else catchInertiaServerError rt mShellRt req $ do
       propsVal <- pw.pageBaseAction
       let matchingPartial = isMatchingPartialReload isInertia compName hdrs
           hasOnly = matchingPartial && isJust (lookup hXInertiaPartialData hdrs)
@@ -931,6 +1144,10 @@ serveInertiaGetLazy compName rt req pw = do
               rt.assetVersion
               hdrs
               finalMeta
+      shellOverrides <-
+        if isInertia || isHead || isNothing mShellRt
+          then pure emptyRootShellOverrides
+          else evaluateShellOverrides propsVal pw.pageShell
       liftIO . auditEnvelopeOrRespond rt isInertia pageEnvelope $
         if isInertia
           then
@@ -945,7 +1162,7 @@ serveInertiaGetLazy compName rt req pw = do
                 )
                 (if isHead then LBS.empty else Aeson.encode pageEnvelope)
           else do
-            htmlBody <- renderHtmlWithOptionalSsr rt req isHead pageEnvelope
+            htmlBody <- renderHtmlWithOptionalSsr rt mShellRt shellOverrides req isHead pageEnvelope
             pure $
               Wai.responseLBS
                 status200
@@ -957,26 +1174,32 @@ serveInertiaGetLazy compName rt req pw = do
                 htmlBody
 
 instance
-  (ReflectMethod method, HasContract req, HasContextEntry ctx InertiaRuntime) =>
+  ( ReflectMethod method
+  , HasContract req
+  , HasContextEntry ctx InertiaRuntime
+  , HasOptionalContextEntry ctx InertiaShellRuntime
+  ) =>
   HasServer (BrowserForm method req) ctx
   where
   type ServerT (BrowserForm method req) m = req -> m BrowserAction
   hoistServerWithContext _ _ nt f = nt . f
   route Proxy ctx delayed = leafRouter $ \env req respond ->
     let rt = getContextEntry ctx
+        mShellRt = getOptionalContextEntry ctx
         checked = addMethodCheck delayed (methodGate [reflectMethod (Proxy @method)] req)
-     in runAction (fmap (serveBrowserForm @req rt req) checked) env req respond Route
+     in runAction (fmap (serveBrowserForm @req rt mShellRt req) checked) env req respond Route
 
 serveBrowserForm ::
   forall req.
   HasContract req =>
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   (req -> Handler BrowserAction) ->
   Handler Wai.Response
-serveBrowserForm rt req handlerFn =
-  serveBrowserMutationWithReplay rt req $ \replayReq ->
-    catchInertiaServerError rt replayReq $ do
+serveBrowserForm rt mShellRt req handlerFn =
+  serveBrowserMutationWithReplay rt mShellRt req $ \replayReq ->
+    catchInertiaServerError rt mShellRt replayReq $ do
       rawBody <- liftIO (Wai.strictRequestBody replayReq)
       let effectiveBody =
             if LBS8.null (LBS8.dropWhile isSpace rawBody)
@@ -989,7 +1212,7 @@ serveBrowserForm rt req handlerFn =
                   then "Invalid request payload."
                   else T.pack err
            in if isInertiaRequest (Wai.requestHeaders replayReq)
-                then liftIO (renderInertiaError rt replayReq status422 errMsg)
+                then liftIO (renderInertiaErrorWithShell rt mShellRt replayReq status422 errMsg)
                 else
                   pure $
                     Wai.responseLBS
@@ -1001,96 +1224,115 @@ serveBrowserForm rt req handlerFn =
           cookieHdrs <- liftIO (rtCookiesIO rt)
           pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
 
-instance HasContextEntry ctx InertiaRuntime => HasServer BrowserMultipartPost ctx where
+instance
+  (HasContextEntry ctx InertiaRuntime, HasOptionalContextEntry ctx InertiaShellRuntime) =>
+  HasServer BrowserMultipartPost ctx
+  where
   type ServerT BrowserMultipartPost m = m BrowserAction
   hoistServerWithContext _ _ nt action = nt action
   route Proxy ctx delayed = leafRouter $ \env req respond ->
     let rt = getContextEntry ctx
+        mShellRt = getOptionalContextEntry ctx
         checked = addMethodCheck delayed (methodGate [methodPost] req)
-     in runAction (fmap (serveBrowserMultipartPost rt req) checked) env req respond Route
+     in runAction (fmap (serveBrowserMultipartPost rt mShellRt req) checked) env req respond Route
 
 serveBrowserMultipartPost ::
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   Handler BrowserAction ->
   Handler Wai.Response
-serveBrowserMultipartPost rt req handlerAction =
-  serveBrowserMutation rt req $
-    catchInertiaServerError rt req $ do
+serveBrowserMultipartPost rt mShellRt req handlerAction =
+  serveBrowserMutation rt mShellRt req $
+    catchInertiaServerError rt mShellRt req $ do
       RedirectSeeOther loc <- handlerAction
       cookieHdrs <- liftIO (rtCookiesIO rt)
       pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
 
-instance HasContextEntry ctx InertiaRuntime => HasServer BrowserDelete ctx where
+instance
+  (HasContextEntry ctx InertiaRuntime, HasOptionalContextEntry ctx InertiaShellRuntime) =>
+  HasServer BrowserDelete ctx
+  where
   type ServerT BrowserDelete m = m BrowserAction
   hoistServerWithContext _ _ nt action = nt action
   route Proxy ctx delayed = leafRouter $ \env req respond ->
     let rt = getContextEntry ctx
+        mShellRt = getOptionalContextEntry ctx
         checked = addMethodCheck delayed (methodGate [methodDelete] req)
-     in runAction (fmap (serveBrowserDelete rt req) checked) env req respond Route
+     in runAction (fmap (serveBrowserDelete rt mShellRt req) checked) env req respond Route
 
 serveBrowserDelete ::
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   Handler BrowserAction ->
   Handler Wai.Response
-serveBrowserDelete rt req handlerAction =
-  serveBrowserMutationWithReplay rt req $ \replayReq ->
-    catchInertiaServerError rt replayReq $ do
+serveBrowserDelete rt mShellRt req handlerAction =
+  serveBrowserMutationWithReplay rt mShellRt req $ \replayReq ->
+    catchInertiaServerError rt mShellRt replayReq $ do
       RedirectSeeOther loc <- handlerAction
       cookieHdrs <- liftIO (rtCookiesIO rt)
       pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
 
-instance HasContextEntry ctx InertiaRuntime => HasServer BrowserGetRedirect ctx where
+instance
+  (HasContextEntry ctx InertiaRuntime, HasOptionalContextEntry ctx InertiaShellRuntime) =>
+  HasServer BrowserGetRedirect ctx
+  where
   type ServerT BrowserGetRedirect m = m BrowserAction
   hoistServerWithContext _ _ nt action = nt action
   route Proxy ctx delayed = leafRouter $ \env req respond ->
     let rt = getContextEntry ctx
+        mShellRt = getOptionalContextEntry ctx
         checked = addMethodCheck delayed (methodGate [methodGet] req)
-     in runAction (fmap (serveBrowserGetRedirect rt req) checked) env req respond Route
+     in runAction (fmap (serveBrowserGetRedirect rt mShellRt req) checked) env req respond Route
 
 serveBrowserGetRedirect ::
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   Handler BrowserAction ->
   Handler Wai.Response
-serveBrowserGetRedirect rt req handlerAction =
-  catchInertiaServerError rt req $ do
+serveBrowserGetRedirect rt mShellRt req handlerAction =
+  catchInertiaServerError rt mShellRt req $ do
     RedirectSeeOther loc <- handlerAction
     cookieHdrs <- liftIO (rtCookiesIO rt)
     pure $ Wai.responseLBS status303 ((hLocation, TE.encodeUtf8 loc) : cookieHdrs) ""
 
 serveBrowserMutation ::
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   Handler Wai.Response ->
   Handler Wai.Response
-serveBrowserMutation rt req onVerified = do
+serveBrowserMutation rt mShellRt req onVerified = do
   csrfOk <- liftIO (checkRequestCsrf rt.sessionHandle req)
   if csrfOk
     then onVerified
     else
       liftIO $
-        renderInertiaError
+        renderInertiaErrorWithShell
           rt
+          mShellRt
           req
           (mkStatus 419 "Page Expired")
           "CSRF token mismatch (419 Page Expired)."
 
 serveBrowserMutationWithReplay ::
   InertiaRuntime ->
+  Maybe InertiaShellRuntime ->
   Wai.Request ->
   (Wai.Request -> Handler Wai.Response) ->
   Handler Wai.Response
-serveBrowserMutationWithReplay rt req onVerified = do
+serveBrowserMutationWithReplay rt mShellRt req onVerified = do
   (mProvided, replayReq) <- liftIO (extractRequestCsrfTokenWithReplay req)
   csrfOk <- liftIO (checkRequestOrFormCsrf rt.sessionHandle replayReq mProvided)
   if csrfOk
     then onVerified replayReq
     else
       liftIO $
-        renderInertiaError
+        renderInertiaErrorWithShell
           rt
+          mShellRt
           replayReq
           (mkStatus 419 "Page Expired")
           "CSRF token mismatch (419 Page Expired)."

@@ -37,6 +37,43 @@ Haskavel ships the Inertia v3 protocol in `Haskavel.Inertia`, `Haskavel.Inertia.
 | Deferred, merge, once, `liveProps`, and history encryption/clearing | Shipped | `InertiaGetLazy` / `PageWith` plus `Deferred`, `Once`, and `Merge` contract wrappers support lazy deferred groups (`IC-17`), merge/prepend/deep-merge + `X-Inertia-Reset` (`IC-18`), `onceProps` + `X-Inertia-Except-Once-Props` (`IC-19`), `encryptHistory` / one-shot `clearHistory` (`IC-20`), and `@inertiajs/core 3.11.0` `liveProps` (`IC-21`). |
 | Opt-in transport-free SSR hook | Experimental | `Haskavel.Inertia.Ssr` provides a zero-dependency `SsrRenderer` callback invoked after `secretAudit` only on non-`HEAD` HTML document requests, with a 2 MiB response ceiling, loopback validation, and fail-open circuit breaker (`starter/app/InertiaSsrClient.hs` implements the opt-in loopback HTTP/Unix client). |
 
+## Typed per-request root shell metadata
+
+`InertiaShellRuntime` is an optional Servant `Context` entry for dynamic `<head>` entries, `<html lang>`, and `<body class>` on initial HTML document responses. The existing eleven fields on `InertiaRuntime` are unchanged. Applications that omit `InertiaShellRuntime` keep using `InertiaRuntime.renderRootShell` exactly as before; `defaultInertiaShellRuntime` provides clean opt-in defaults (`lang="en"`, an empty head list, and no body class).
+
+```haskell
+shellRuntime :: InertiaShellRuntime
+shellRuntime =
+  defaultInertiaShellRuntime
+    { defaultHead = \_request ->
+        pure
+          [ HeadTitle "Haskavel"
+          , HeadMeta "description" "A Haskell application"
+          , headCanonical "https://example.test/"
+          ]
+    , defaultLang = \_request -> pure "en"
+    , defaultBodyClass = \_request -> pure Nothing
+    , renderRootShellWithContext = renderInertiaDocumentWithContext
+    }
+
+-- Add shellRuntime beside the existing InertiaRuntime in the Servant Context.
+-- A custom starter renderer receives RootShellContext and can keep its Vite tags.
+```
+
+The reusable package stays template-engine-agnostic. `HeadTitle`, `HeadMeta`, `HeadMetaProperty`, `HeadMetaHttpEquiv`, `HeadLink`, and `HeadJsonLd` represent supported head elements without a raw-HTML constructor. Text and attribute values are HTML-escaped, JSON-LD uses the same script-tag-safe JSON escaping as the page envelope, event-like extra link attributes are rejected, and `javascript:` or `vbscript:` link targets are omitted. Helpers such as `headDescription`, `headCanonical`, `headAlternateLang`, and `headJsonLd` cover common cases. Titles, named meta entries, and canonical links are deduplicated with the later page value replacing the runtime default; other links and JSON-LD blocks retain their order.
+
+Use `PageWith` on an `InertiaGetLazy` route for page-specific values. Pure, prop-derived, and effectful variants are available:
+
+```haskell
+withTitleFromProps (.title)
+  $ withHeadFromProps (\props -> [HeadMeta "description" props.summary])
+  $ withLangFromProps (.locale)
+  $ withBodyClass "posts-page"
+  $ pageWith loadPostProps
+```
+
+Runtime defaults and page overrides are evaluated only for non-`HEAD`, non-Inertia HTML responses. Inertia XHR JSON envelopes are unchanged, and `HEAD` responses do not run shell resolvers or override actions. `withBodyClass ""` explicitly clears a runtime body-class default. The starter wires `InertiaShellRuntime` into its Servant context with the configured app name as its default `HeadTitle`, renders the typed nodes through `starter/app/Views/InertiaRoot.hs` and `inertia-root.hamlet`, and uses `renderInertiaErrorWithShell` so browser error documents receive the same defaults.
+
 ## Vue 3 starter and typed contracts
 
 The starter frontend lives under `starter/resources/js/` and consumes only the generated contract files in `starter/resources/js/generated/` (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json`):

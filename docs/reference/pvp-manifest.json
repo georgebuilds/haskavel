@@ -4943,8 +4943,8 @@
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 3,
-      "trackedWildcardTypes": 20,
-      "surfaceSha256": "6598d16aa3751bf8d542f9228424dea947e0bbc1c51d5a6179501fae0c81bd9f",
+      "trackedWildcardTypes": 25,
+      "surfaceSha256": "804e1a30e35b0244fd5016b3a97b5d3b2ca8f127fc053982e89fbadc87c3dcd6",
       "modules": {
         "Haskavel.Inertia": [
           "BrowserAction (..)",
@@ -4958,15 +4958,19 @@
           "CollectPages (..)",
           "DeferredPropEntry (..)",
           "GCollectPages (..)",
+          "HasOptionalContextEntry (..)",
           "InertiaGet",
           "InertiaGetLazy",
           "InertiaRuntime (..)",
+          "InertiaShellRuntime (..)",
           "OncePropEntry (..)",
           "Page (..)",
           "PageEntry (..)",
           "PageRegistry (..)",
           "PageRegistryError (..)",
           "PageWith (..)",
+          "ShellOverrideEntry (..)",
+          "defaultInertiaShellRuntime",
           "emptyPageRegistry",
           "hoistPageWith",
           "lookupPageContract",
@@ -4981,23 +4985,41 @@
           "redirectSeeOther",
           "registerPage",
           "renderInertiaError",
+          "renderInertiaErrorWithShell",
+          "withBodyClass",
+          "withBodyClassFromProps",
+          "withBodyClassM",
           "withClearHistory",
           "withDeepMergeProp",
           "withDeferredProp",
           "withDeferredPropDefault",
           "withEncryptHistory",
+          "withHead",
+          "withHeadFromProps",
+          "withHeadM",
+          "withLang",
+          "withLangFromProps",
+          "withLangM",
           "withLiveProp",
           "withMatchPropsOn",
           "withMergeProp",
           "withOnceProp",
           "withOncePropAs",
-          "withPrependProp"
+          "withPrependProp",
+          "withRootShell",
+          "withRootShellFromProps",
+          "withRootShellM",
+          "withTitle",
+          "withTitleFromProps"
         ],
         "Haskavel.Inertia.Protocol": [
+          "HeadNode (..)",
           "LiveListenerSpec (..)",
           "LivePropSpec (..)",
           "OncePropMeta (..)",
           "PageMetadata (..)",
+          "RootShellContext (..)",
+          "RootShellOverrides (..)",
           "SharedAuth (..)",
           "SharedFlash (..)",
           "SharedProps (..)",
@@ -5005,10 +5027,15 @@
           "buildPageEnvelope",
           "buildPageEnvelopeWith",
           "checkAssetVersionConflict",
+          "deduplicateHeadNodes",
           "deepMergeProp",
+          "defaultRootShellContext",
           "deferredPropGroup",
           "emptyPageMetadata",
+          "emptyRootShellOverrides",
+          "escapeHtmlText",
           "escapeJsonForScriptTag",
+          "extractHeadTitle",
           "filterPartialProps",
           "hVary",
           "hXInertia",
@@ -5020,6 +5047,16 @@
           "hXInertiaPartialExcept",
           "hXInertiaReset",
           "hXInertiaVersion",
+          "headAlternateLang",
+          "headCanonical",
+          "headDescription",
+          "headJsonLd",
+          "headLink",
+          "headLinkWithAttrs",
+          "headMeta",
+          "headMetaHttpEquiv",
+          "headMetaProperty",
+          "headTitle",
           "inertiaErrorBagHeader",
           "inertiaHeader",
           "inertiaLocationHeader",
@@ -5035,12 +5072,22 @@
           "livePropsMeta",
           "matchPropsOn",
           "mergeProp",
+          "mergeRootShellOverrides",
           "mergeSharedProps",
+          "normalizeBodyClass",
+          "normalizeHtmlLang",
           "oncePropMeta",
           "parseCsvHeaderKeys",
           "prependProp",
+          "renderHeadNode",
+          "renderHeadNodeText",
+          "renderHeadNodes",
+          "renderHeadNodesText",
           "renderInertiaDocument",
+          "renderInertiaDocumentWithContext",
+          "renderInertiaDocumentWithContextAndSsr",
           "renderInertiaDocumentWithSsr",
+          "resolveRootShellContext",
           "sharedAuthFromPrincipal",
           "sharedPropsToObject",
           "varyInertiaAcceptValue",
@@ -5099,6 +5146,17 @@
               ]
             }
           ],
+          "InertiaShellRuntime": [
+            {
+              "constructor": "InertiaShellRuntime",
+              "fields": [
+                "defaultHead",
+                "defaultLang",
+                "defaultBodyClass",
+                "renderRootShellWithContext"
+              ]
+            }
+          ],
           "OncePropEntry": [
             {
               "constructor": "OncePropEntry",
@@ -5153,12 +5211,49 @@
                 "pageBaseAction",
                 "pageDeferred",
                 "pageOnce",
-                "pageMeta"
+                "pageMeta",
+                "pageShell"
               ]
+            }
+          ],
+          "ShellOverrideEntry": [
+            {
+              "constructor": "ShellOverridePure",
+              "arity": 1
+            },
+            {
+              "constructor": "ShellOverrideAction",
+              "arity": 1
             }
           ]
         },
         "Haskavel.Inertia.Protocol": {
+          "HeadNode": [
+            {
+              "constructor": "HeadTitle",
+              "arity": 1
+            },
+            {
+              "constructor": "HeadMeta",
+              "arity": 2
+            },
+            {
+              "constructor": "HeadMetaProperty",
+              "arity": 2
+            },
+            {
+              "constructor": "HeadMetaHttpEquiv",
+              "arity": 2
+            },
+            {
+              "constructor": "HeadLink",
+              "arity": 3
+            },
+            {
+              "constructor": "HeadJsonLd",
+              "arity": 1
+            }
+          ],
           "LiveListenerSpec": [
             {
               "constructor": "LiveListenerSpec",
@@ -5199,6 +5294,26 @@
                 "metaLiveProps",
                 "metaEncryptHistory",
                 "metaClearHistory"
+              ]
+            }
+          ],
+          "RootShellContext": [
+            {
+              "constructor": "RootShellContext",
+              "fields": [
+                "shellLang",
+                "shellHead",
+                "shellBodyClass"
+              ]
+            }
+          ],
+          "RootShellOverrides": [
+            {
+              "constructor": "RootShellOverrides",
+              "fields": [
+                "overrideLang",
+                "overrideHead",
+                "overrideBodyClass"
               ]
             }
           ],
