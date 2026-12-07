@@ -210,12 +210,22 @@ validEmail fieldName raw =
                 then failField fieldName "Enter a valid email address."
                 else case T.splitOn "@" normalized of
                   [localPart, domainPart]
-                    | not (T.null localPart)
-                    , T.length localPart <= 64
+                    | validLocalPart localPart
                     , validDomain domainPart ->
                         VSuccess normalized
                   _ -> failField fieldName "Enter a valid email address."
   where
+    validLocalPart lp =
+      not (T.null lp)
+        && T.length lp <= 64
+        && not (T.isPrefixOf "." lp)
+        && not (T.isSuffixOf "." lp)
+        && not (".." `T.isInfixOf` lp)
+        && T.all validLocalChar lp
+    validLocalChar c =
+      isAsciiLower c
+        || isDigit c
+        || c `elem` ("!#$%&'*+-/=?^_`{|}~." :: String)
     validDomain d =
       let labels = T.splitOn "." d
        in length labels >= 2

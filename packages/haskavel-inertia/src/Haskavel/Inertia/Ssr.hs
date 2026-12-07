@@ -23,14 +23,23 @@ module Haskavel.Inertia.Ssr (
   withSsrCircuitBreaker,
 ) where
 
-import Control.Exception (Exception, SomeAsyncException, SomeException, fromException, throwIO, try)
+import Control.Exception (
+  Exception,
+  SomeAsyncException,
+  SomeException,
+  fromException,
+  mask,
+  onException,
+  throwIO,
+  try,
+ )
 import Data.Aeson (FromJSON (..), Value (..), eitherDecodeStrict', withObject, (.:))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Char (isControl, isDigit)
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -164,6 +173,7 @@ defaultSsrCircuitBreakerConfig =
 data BreakerState = BreakerState
   { consecutiveFailures :: !Int
   , openUntilNsec :: !(Maybe Word64)
+  , probeInFlight :: !Bool
   }
 
 data SsrCircuitBreaker = SsrCircuitBreaker
@@ -174,7 +184,7 @@ data SsrCircuitBreaker = SsrCircuitBreaker
 
 newSsrCircuitBreaker :: Clock -> SsrCircuitBreakerConfig -> IO SsrCircuitBreaker
 newSsrCircuitBreaker clock cfg = do
-  ref <- newIORef (BreakerState 0 Nothing)
+  ref <- newIORef (BreakerState 0 Nothing False)
   pure
     SsrCircuitBreaker
       { breakerClock = clock
@@ -188,39 +198,55 @@ newSsrCircuitBreaker clock cfg = do
 
 {- | Wraps an 'SsrRenderer' with a fail-open circuit breaker. While open, makes
 zero calls to the underlying renderer and returns @Left SsrCircuitOpen@
-immediately until the cooldown window elapses.
+immediately until the cooldown window elapses, after which a single half-open
+probe is admitted until it settles.
 -}
 withSsrCircuitBreaker :: SsrCircuitBreaker -> SsrRenderer -> SsrRenderer
 withSsrCircuitBreaker breaker inner envelope = do
   nowNs <- breaker.breakerClock.monotonicNsec
-  st <- readIORef breaker.breakerStateRef
-  case st.openUntilNsec of
-    Just untilNs | nowNs < untilNs -> pure (Left SsrCircuitOpen)
-    _ -> do
-      outcome <- try @SomeException (inner envelope)
-      case outcome of
-        Left ex
-          | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-          | otherwise -> do
-              recordFailure
-              pure (Left (SsrTransportError "SSR renderer raised an unexpected error"))
-        Right (Left err) -> do
-          recordFailure
-          pure (Left err)
-        Right (Right ssrPage) -> do
-          atomicModifyIORef' breaker.breakerStateRef (\_ -> (BreakerState 0 Nothing, ()))
-          pure (Right ssrPage)
+  mask $ \restore -> do
+    admission <-
+      atomicModifyIORef' breaker.breakerStateRef $ \st ->
+        case st.openUntilNsec of
+          Nothing -> (st, Right False)
+          Just untilNs
+            | nowNs < untilNs -> (st, Left SsrCircuitOpen)
+            | st.probeInFlight -> (st, Left SsrCircuitOpen)
+            | otherwise -> (st {probeInFlight = True}, Right True)
+    case admission of
+      Left openErr -> pure (Left openErr)
+      Right isProbe -> do
+        let releaseProbeIfAsync =
+              if isProbe
+                then atomicModifyIORef' breaker.breakerStateRef (\cur -> (cur {probeInFlight = False}, ()))
+                else pure ()
+        outcome <- restore (try @SomeException (inner envelope)) `onException` releaseProbeIfAsync
+        case outcome of
+          Left ex
+            | Just (_ :: SomeAsyncException) <- fromException ex -> do
+                releaseProbeIfAsync
+                throwIO ex
+            | otherwise -> do
+                recordFailure isProbe
+                pure (Left (SsrTransportError "SSR renderer raised an unexpected error"))
+          Right (Left err) -> do
+            recordFailure isProbe
+            pure (Left err)
+          Right (Right ssrPage) -> do
+            atomicModifyIORef' breaker.breakerStateRef (\_ -> (BreakerState 0 Nothing False, ()))
+            pure (Right ssrPage)
   where
     cooldownNs :: Word64
     cooldownNs = fromIntegral breaker.breakerConfig.ssrCooldownMs * 1_000_000
 
-    recordFailure :: IO ()
-    recordFailure = do
+    recordFailure :: Bool -> IO ()
+    recordFailure isProbe = do
       failNs <- breaker.breakerClock.monotonicNsec
       atomicModifyIORef' breaker.breakerStateRef $ \cur ->
         let nextFails = cur.consecutiveFailures + 1
             nextOpen =
-              if nextFails >= breaker.breakerConfig.ssrFailureThreshold
+              if isProbe || nextFails >= breaker.breakerConfig.ssrFailureThreshold
                 then Just (failNs + cooldownNs)
                 else cur.openUntilNsec
-         in (BreakerState nextFails nextOpen, ())
+            nextProbe = if isProbe then False else cur.probeInFlight
+         in (BreakerState nextFails nextOpen nextProbe, ())

@@ -1402,11 +1402,12 @@ buildStarterOAuthMounts :: AppEnv -> IO [MountedWai]
 buildStarterOAuthMounts env = do
   eSrc <- loadConfigSource Nothing
   case eSrc >>= parseOAuthConfigForMode env.config.appEnv of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
     Right oauthCfg
       | oauthCfg.oauthEnabled -> do
           oauthRt <- defaultOAuthRuntime oauthCfg env
           pure [oauthWaiMount oauthRt]
-    _ -> pure []
+      | otherwise -> pure []
 #else
 buildStarterOAuthMounts _ = pure []
 #endif
@@ -1433,7 +1434,8 @@ starterDevHooks =
             (ioError . userError . T.unpack . renderConfigErrors)
             pure
             (decodeStarterConfig starterExtensions src)
-        scope <- newResourceScope
+        mScope <- CoreDev.currentDevResourceScope
+        scope <- maybe newResourceScope pure mScope
         buildStarterAppEnvWithSource scope src starterCfg.storage resources
     , devBuildWaiApp = \env -> do
         res <- loadStarterConfig starterExtensions

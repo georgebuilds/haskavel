@@ -433,6 +433,38 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       emptyCfg <- either (fail . show) pure (parseOAuthConfigForMode Production emptyClientIdSrc)
       emptyCfg.oauthEnabled `shouldBe` False
 
+      -- Explicit OAUTH_ENABLED=false acts as a kill switch even when provider credentials exist
+      let disabledSrc =
+            mkConfigSource
+              [ ("APP_BASE_URL", "https://app.example.test")
+              , ("OAUTH_ENABLED", "false")
+              , ("OAUTH_GITHUB_CLIENT_ID", "cid")
+              , ("OAUTH_GITHUB_CLIENT_SECRET", "top-secret-value")
+              ]
+      disabledCfg <- either (fail . show) pure (parseOAuthConfigForMode Production disabledSrc)
+      disabledCfg.oauthEnabled `shouldBe` False
+
+      -- Invalid OAUTH_ENABLED values fail config parsing cleanly
+      let invalidFlagSrc =
+            mkConfigSource
+              [ ("APP_BASE_URL", "https://app.example.test")
+              , ("OAUTH_ENABLED", "maybe")
+              ]
+      parseOAuthConfigForMode Development invalidFlagSrc
+        `shouldSatisfy` either (const True) (const False)
+
+      -- APP_URL fallback resolves callback redirect_uri when APP_BASE_URL is unset
+      let appUrlFallbackSrc =
+            mkConfigSource
+              [ ("APP_URL", "https://alias.example.test/")
+              , ("OAUTH_ENABLED", "true")
+              , ("OAUTH_GITHUB_CLIENT_ID", "cid")
+              , ("OAUTH_GITHUB_CLIENT_SECRET", "top-secret-value")
+              ]
+      aliasCfg <- either (fail . show) pure (parseOAuthConfigForMode Production appUrlFallbackSrc)
+      buildOAuthRedirectUri aliasCfg "github"
+        `shouldBe` "https://alias.example.test/auth/oauth/github/callback"
+
       -- PKCE S256 & AES-256-GCM round-trip and tamper rejection
       (v, ch) <- generatePkcePair
       T.length v.unPkceVerifier `shouldBe` 43

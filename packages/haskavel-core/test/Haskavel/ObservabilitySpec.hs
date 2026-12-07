@@ -66,6 +66,7 @@ import Haskavel.Observability (
   sanitizeRequestId,
   scrubSecretsText,
   structuredLogTracer,
+  structuredLogTracerWithAudit,
   unMetricName,
   withRequestObservabilityMiddleware,
  )
@@ -520,3 +521,34 @@ spec = describe "Haskavel.Observability (OB-01..OB-04, OB-06, OB-10, OB-13)" $ d
       -- Legacy trackInFlightMiddleware still blocks /healthz after shutdown (Stage 1 backward compat)
       legacyHz <- runSession (request (setPath defaultRequest "/healthz")) legacyApp
       simpleStatus legacyHz `shouldBe` status503
+
+  it "scrubs configured secrets from SpanError messages in structuredLogTracerWithAudit" $ do
+    capturedVar <- newTVarIO ([] :: [LogEntry])
+    let clk = Clock {nowUtc = pure fixedTime, monotonicNsec = pure 42}
+        logger =
+          Logger
+            { minLogLevel = LogDebug
+            , writeLog = \entry -> atomically (modifyTVar' capturedVar (<> [entry]))
+            }
+        secret :: Text
+        secret = "ProdSecretPass99"
+    cfg <-
+      either (fail . show) pure (runEnvReader (configSourceFromList validProdBase) decodeCoreConfig)
+    let tracer = structuredLogTracerWithAudit clk logger True (defaultSecretAuditConfig cfg)
+    res <-
+      try @ErrorCall $
+        runWithSpan tracer SpanInternal "db.connect" Nothing Map.empty $
+          \_ ->
+            throwIO
+              (ErrorCall ("connect failed for postgresql://app:" <> T.unpack secret <> "@db.internal:5432/app"))
+    case res of
+      Left _ -> pure ()
+      Right () -> expectationFailure "Expected ErrorCall to propagate from runWithSpan"
+    entries <- readTVarIO capturedVar
+    length entries `shouldBe` 1
+    case entries of
+      [entry] -> do
+        let rendered = T.pack (show entry.logFields)
+        rendered `shouldSatisfy` (not . T.isInfixOf secret)
+        rendered `shouldSatisfy` T.isInfixOf "<REDACTED>"
+      other -> expectationFailure ("Expected one span log entry, got: " <> show other)

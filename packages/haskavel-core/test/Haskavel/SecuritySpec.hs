@@ -10,7 +10,7 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Haskavel.Config (AppEnvMode (..), CoreConfig (..), ServerConfig (..), defaultCoreConfig)
-import Haskavel.Config.Secret (mkDatabaseUrl, mkSecret)
+import Haskavel.Config.Secret (isMemorySqliteTarget, mkDatabaseUrl, mkSecret)
 import Haskavel.Services (LogEntry (..), LogLevel (..), Logger (..), systemClock)
 import Haskavel.Web.Security (
   BodyLimitOverride (..),
@@ -47,6 +47,7 @@ import Haskavel.Web.Session (
   newInMemorySessionStore,
   resolveSessionLazy,
   rotateHandleSession,
+  sanitizeSafeRelativeUrl,
   sessionCookieName,
   sessionSetCookieHeaders,
   signSessionToken,
@@ -774,3 +775,127 @@ spec = describe "Haskavel.Web.Security (S-02..S-08, R-01)" $ do
           (srequest SRequest {simpleRequest = setPath defaultRequest "/login", simpleRequestBody = ""})
           loginStack
       lookup "Cache-Control" (simpleHeaders loginResp) `shouldBe` Just "no-store, private"
+
+  it
+    "hardens relative redirects, duplicate forwarded headers, guest Set-Cookie caching, SQLite URI memory detection, CSRF body overrides, and DB password canaries"
+    $ do
+      -- Relative redirect sanitization rejects tabs, C0/DEL control chars, and backslashes
+      sanitizeSafeRelativeUrl "/\t/evil.test" `shouldBe` Nothing
+      sanitizeSafeRelativeUrl "/\t\\evil.test" `shouldBe` Nothing
+      sanitizeSafeRelativeUrl "/foo\\bar" `shouldBe` Nothing
+      sanitizeSafeRelativeUrl "/ok\x7f/path" `shouldBe` Nothing
+      sanitizeSafeRelativeUrl "/posts?page=2" `shouldBe` Just "/posts?page=2"
+
+      -- Duplicate X-Forwarded-For / X-Forwarded-Proto combine headers and fail closed on unparseable hops
+      cidrs <- either (fail . show) pure (parseTrustedProxyCidrs ["10.0.0.0/8"])
+      let dupReq =
+            defaultRequest
+              { Wai.remoteHost = mkIpv4 (10, 0, 0, 5)
+              , Wai.requestHeaders =
+                  [ ("X-Forwarded-For", "198.51.100.99")
+                  , ("X-Forwarded-For", "203.0.113.7")
+                  , ("X-Forwarded-Proto", "https")
+                  , ("X-Forwarded-Proto", "http")
+                  ]
+              }
+          dupRes = resolveProxyContext True cidrs dupReq
+      dupRes.resolvedClientIp `shouldBe` "203.0.113.7"
+      dupRes.resolvedIsHttps `shouldBe` False
+
+      let badHopReq =
+            defaultRequest
+              { Wai.remoteHost = mkIpv4 (10, 0, 0, 5)
+              , Wai.requestHeaders = [("X-Forwarded-For", "198.51.100.99, unknown")]
+              }
+      (resolveProxyContext True cidrs badHopReq).resolvedClientIp `shouldBe` "10.0.0.5"
+
+      -- Guest responses setting a session cookie always receive Cache-Control: no-store, private
+      let guestCookieApp _ respond =
+            respond
+              ( Wai.responseLBS
+                  status200
+                  [ (hContentType, "text/html; charset=utf-8")
+                  , ("Set-Cookie", sessionCookieName <> "=guest-tok; Path=/; HttpOnly")
+                  ]
+                  "<form></form>"
+              )
+      guestResp <-
+        runSession
+          (srequest SRequest {simpleRequest = setPath defaultRequest "/login", simpleRequestBody = ""})
+          (withSecurityHeaders defaultSecurityHeadersConfig (const (pure False)) guestCookieApp)
+      lookup "Cache-Control" (simpleHeaders guestResp) `shouldBe` Just "no-store, private"
+
+      -- SQLite URI in-memory forms are detected consistently
+      isMemorySqliteTarget "file::memory:?cache=shared" `shouldBe` True
+      isMemorySqliteTarget "file::memory:" `shouldBe` True
+      isMemorySqliteTarget ":memory:?cache=shared" `shouldBe` True
+      isMemorySqliteTarget "database/dev.sqlite" `shouldBe` False
+
+      -- Database password canary extraction handles @ in URI passwords, URI query passwords, and quoted libpq passwords
+      let atCfg = defaultCoreConfig {databaseUrl = mkDatabaseUrl "postgresql://app:p@ssw0rd@db.internal:5432/app"}
+          qCfg =
+            defaultCoreConfig
+              { databaseUrl = mkDatabaseUrl "postgresql://app@db.internal:5432/app?password=query-secret-pw"
+              }
+          libpqCfg =
+            defaultCoreConfig
+              { databaseUrl = mkDatabaseUrl "host=db.internal password = 'my spaced\\'pw' dbname=app"
+              }
+      assertNoSecretLeak (defaultSecretAuditConfig atCfg) (object ["msg" .= ("leaked p@ssw0rd" :: Text)])
+        `shouldSatisfy` either (const True) (const False)
+      assertNoSecretLeak
+        (defaultSecretAuditConfig qCfg)
+        (object ["msg" .= ("leaked query-secret-pw" :: Text)])
+        `shouldSatisfy` either (const True) (const False)
+      assertNoSecretLeak
+        (defaultSecretAuditConfig libpqCfg)
+        (object ["msg" .= ("leaked my spaced'pw" :: Text)])
+        `shouldSatisfy` either (const True) (const False)
+
+      -- verifyBrowserCsrfMiddleware honors bodyLimitOverrides for URL-encoded form CSRF replay
+      store <- newInMemorySessionStore systemClock defaultSessionConfig
+      let secKey = mkSecret "0123456789abcdef0123456789abcdef"
+          baseCfg =
+            defaultCoreConfig
+              { sessionSecret = secKey
+              , server = defaultCoreConfig.server {maxRequestBodyBytes = 64}
+              }
+          override =
+            BodyLimitOverride
+              { bloMethod = methodPost
+              , bloPathMatcher = (== ["big-form"])
+              , bloMaxBytes = 4096
+              , bloLabel = "big-form"
+              }
+          csrfCfg =
+            ( defaultBrowserSecurityConfig
+                baseCfg
+                []
+                store
+                (Logger LogInfo (const (pure ())))
+                (const (pure False))
+            )
+              { bodyLimitOverrides = [override]
+              }
+      (sid, rec) <- store.createSession Nothing Nothing Nothing
+      let signedCookie = sessionCookieName <> "=" <> signSessionToken secKey sid
+          bigBody = "_token=" <> TE.encodeUtf8 rec.csrfToken <> "&payload=" <> BS.replicate 200 97
+          okApp _ respond = respond (Wai.responseLBS status200 [] "ok")
+      rOverride <-
+        runSession
+          ( srequest
+              SRequest
+                { simpleRequest =
+                    (setPath defaultRequest "/big-form")
+                      { Wai.requestMethod = methodPost
+                      , Wai.requestHeaders =
+                          [ (hCookie, signedCookie)
+                          , (hOrigin, "http://127.0.0.1:3000")
+                          , (hContentType, "application/x-www-form-urlencoded")
+                          ]
+                      }
+                , simpleRequestBody = LBS.fromStrict bigBody
+                }
+          )
+          (verifyBrowserCsrfMiddleware csrfCfg okApp)
+      simpleStatus rOverride `shouldBe` status200

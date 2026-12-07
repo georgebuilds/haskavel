@@ -13,7 +13,7 @@ export type UserId = string & { readonly __brand: "UserId" };
 export type PostStatus =
   | { readonly tag: "Draft" }
   | { readonly tag: "Scheduled"; readonly scheduledFor: Rfc3339Utc }
-  | { readonly tag: "Published"; readonly publishedAt: Rfc3339Utc; readonly reviewerId: UserId }
+  | { readonly tag: "Published"; readonly publishedAt: Rfc3339Utc; readonly reviewerId: UserId | null }
 
 export interface AttachmentDto {
   readonly id: AttachmentId;

@@ -382,7 +382,18 @@ runMakeModel ctx opts =
                       Just existingPath
                         | not opts.mmForce ->
                             pure (Left (normalise (makeRelative ctx.projRoot existingPath)))
-                      _ -> do
+                        | otherwise -> do
+                            let relMig = normalise (makeRelative ctx.projRoot existingPath)
+                                sqliteMigDir = migrationsDir </> "sqlite"
+                            hasSqliteDir <- doesDirectoryExist sqliteMigDir
+                            let mSqlitePair =
+                                  if hasSqliteDir
+                                    then
+                                      let sqPath = sqliteMigDir </> takeFileName existingPath
+                                       in Just (normalise (makeRelative ctx.projRoot sqPath), sqPath)
+                                    else Nothing
+                            pure (Right (Just ((relMig, existingPath), mSqlitePair)))
+                      Nothing -> do
                         nextPath <- nextMigrationFilename migrationsDir migSlug opts.mmTimestamp
                         let relMig = normalise (makeRelative ctx.projRoot nextPath)
                             sqliteMigDir = migrationsDir </> "sqlite"

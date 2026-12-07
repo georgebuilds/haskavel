@@ -282,17 +282,26 @@ postRecordToDomain key rec = do
       Nothing -> Right Nothing
       Just rawSub -> Just <$> first formatSubtitleError (mkPostSubtitle rawSub)
   validBudget <- first formatWordBudgetError (mkWordBudget (postRecordWordBudget rec))
-  let domStatus =
-        case ( postRecordStatusTag rec
-             , postRecordScheduledFor rec
-             , postRecordPublishedAt rec
-             , postRecordReviewerId rec
-             ) of
-          ("Published", _, Just pubAt, Just revId) -> Published pubAt (toDomainUserId revId)
-          ("published", _, Just pubAt, Just revId) -> Published pubAt (toDomainUserId revId)
-          ("Scheduled", Just schedAt, _, _) -> Scheduled schedAt
-          ("scheduled", Just schedAt, _, _) -> Scheduled schedAt
-          _ -> Draft
+  domStatus <-
+    case ( postRecordStatusTag rec
+         , postRecordScheduledFor rec
+         , postRecordPublishedAt rec
+         , postRecordReviewerId rec
+         ) of
+      ("Published", _, Just pubAt, mRevId) ->
+        Right (Published pubAt (fmap toDomainUserId mRevId))
+      ("published", _, Just pubAt, mRevId) ->
+        Right (Published pubAt (fmap toDomainUserId mRevId))
+      ("Scheduled", Just schedAt, _, _) ->
+        Right (Scheduled schedAt)
+      ("scheduled", Just schedAt, _, _) ->
+        Right (Scheduled schedAt)
+      ("Draft", _, _, _) ->
+        Right Draft
+      ("draft", _, _, _) ->
+        Right Draft
+      (tag, _, _, _) ->
+        Left ("Invalid post status row for post " <> T.pack (show (fromSqlKey key)) <> ": " <> tag)
   pure
     DomainPost
       { postId = PostId (fromSqlKey key)
@@ -316,31 +325,40 @@ loadDomainPost pid = do
     Nothing -> Nothing
     Just rec -> either (const Nothing) Just (postRecordToDomain key rec)
 
-persistPublishedState :: MonadIO m => DomainPost -> SqlPersistT m ()
+persistPublishedState :: MonadIO m => DomainPost -> SqlPersistT m Bool
 persistPublishedState post = do
   let key = toSqlKey post.postId.unPostId
   case post.status of
-    Published pubAt revId ->
-      update
-        key
-        [ PostRecordStatusTag =. "Published"
-        , PostRecordPublishedAt =. Just pubAt
-        , PostRecordReviewerId =. Just (toSqlKey revId.unUserId)
-        , PostRecordUpdatedAt =. pubAt
-        ]
-    Scheduled schedAt ->
+    Published pubAt mRevId -> do
+      let mRevKey :: Maybe AccountRecordId
+          mRevKey = fmap (toSqlKey . (.unUserId)) mRevId
+      affected <-
+        rawExecuteCount
+          "UPDATE post_record \
+          \SET status_tag = 'Published', published_at = ?, reviewer_id = ?, updated_at = ?, version = version + 1 \
+          \WHERE id = ? AND version = ? AND status_tag <> 'Published'"
+          [ toPersistValue pubAt
+          , toPersistValue mRevKey
+          , toPersistValue pubAt
+          , toPersistValue post.postId.unPostId
+          , toPersistValue post.version
+          ]
+      pure (affected == 1)
+    Scheduled schedAt -> do
       update
         key
         [ PostRecordStatusTag =. "Scheduled"
         , PostRecordScheduledFor =. Just schedAt
         ]
-    Draft ->
+      pure True
+    Draft -> do
       update
         key
         [ PostRecordStatusTag =. "Draft"
         , PostRecordPublishedAt =. Nothing
         , PostRecordReviewerId =. Nothing
         ]
+      pure True
 
 {- | Atomically updates post_record when version matches expectedVersion, incrementing
 version = version + 1 in the same statement on both PostgreSQL 16 and SQLite 3.

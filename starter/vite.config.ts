@@ -4,7 +4,8 @@ import vue from "@vitejs/plugin-vue";
 const appOrigin = process.env.APP_BASE_URL ?? "http://127.0.0.1:3000";
 const devUrl = new URL(process.env.VITE_DEV_SERVER_URL ?? "http://127.0.0.1:5173");
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  base: command === "build" ? "/build/" : "/",
   plugins: [vue()],
   publicDir: false,
   build: {
@@ -24,4 +25,4 @@ export default defineConfig({
       origin: appOrigin,
     },
   },
-});
+}));

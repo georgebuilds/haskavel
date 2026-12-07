@@ -129,6 +129,12 @@ spec = describe "Haskavel.Cli.Make" $ do
           migTxt `shouldSatisfy` T.isInfixOf "-- DRAFT: review before running haskavel migrate"
           migTxt `shouldSatisfy` T.isInfixOf "CREATE TABLE comments"
 
+          -- 3c. Re-running make:model --migration --force reuses existing 0005 migration without creating 0006
+          rcForce <- runMakeModel ctx (MakeModelOptions "Comment" (Just "Publishing") True False True False)
+          rcForce `shouldBe` ExitSuccess
+          doesFileExist (tmpDir </> "database/migrations/0005_create_comments.sql") >>= (`shouldBe` True)
+          doesFileExist (tmpDir </> "database/migrations/0006_create_comments.sql") >>= (`shouldBe` False)
+
           -- 4. Job with versioned ID payload and runnable JobDefinition
           rcJob <- runMakeJob ctx (MakeJobOptions "SendCommentDigest" False False)
           rcJob `shouldBe` ExitSuccess

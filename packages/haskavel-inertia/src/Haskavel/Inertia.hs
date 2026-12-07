@@ -138,6 +138,7 @@ import Network.HTTP.Types (
   mkStatus,
   status200,
   status303,
+  status409,
   status422,
   status500,
   statusCode,
@@ -678,86 +679,85 @@ serveInertiaGet compName rt req handlerAction = do
   let hdrs = Wai.requestHeaders req
       isInertia = isInertiaRequest hdrs
       isHead = Wai.requestMethod req == methodHead
+      isReadMethod = Wai.requestMethod req == methodGet || isHead
       rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
-  initialCookies <-
-    liftIO $
-      if isHead
-        then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
-        else rtCookiesIO rt
-  case checkAssetVersionConflict rt.assetVersion req initialCookies of
-    Just conflictResp -> pure conflictResp
-    Nothing ->
-      catchInertiaServerError rt req $ do
-        Page propsVal <- handlerAction
-        (bag, csrf) <-
-          liftIO $
-            if isHead
-              then peekFlashBag rt.sessionHandle
-              else popFlashBag rt.sessionHandle
-        sessionEncrypt <- liftIO (readEncryptHistoryHandle rt.sessionHandle)
-        extraObj <- liftIO (rt.extraSharedProps req)
-        cookieHdrs <-
-          liftIO $
-            if isHead
-              then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
-              else rtCookiesIO rt
-        let baseObj =
-              case contractToValue propsVal of
-                Object o -> o
-                other -> KM.singleton "data" other
-            filteredObj = filterPartialProps isInertia compName hdrs baseObj
-            shared =
-              SharedProps
-                { auth = sharedAuthFromPrincipal rt.principal
-                , flash =
-                    SharedFlash
-                      { success = bag.flashSuccess
-                      , notice = bag.flashNotice
-                      , error = bag.flashError
-                      , oldInput = bag.oldInput
-                      }
-                , errors = bag.pendingErrors
-                , csrfToken = csrf
-                , extra = extraObj
-                }
-            mergedProps = mergeSharedProps filteredObj shared
-            meta =
-              emptyPageMetadata
-                { metaEncryptHistory = sessionEncrypt
-                , metaClearHistory = bag.pendingClearHistory
-                }
-            pageEnvelope =
-              buildPageEnvelopeWith
-                compName
-                mergedProps
-                (TE.decodeUtf8Lenient rawUrlBytes)
-                rt.assetVersion
-                hdrs
-                meta
-        liftIO . auditEnvelopeOrRespond rt isInertia pageEnvelope $
-          if isInertia
-            then
-              pure $
-                Wai.responseLBS
-                  status200
-                  ( [ (hContentType, "application/json; charset=utf-8")
-                    , (hXInertia, "true")
-                    , (hVary, varyInertiaAcceptValue)
-                    ]
-                      <> cookieHdrs
-                  )
-                  (if isHead then LBS.empty else Aeson.encode pageEnvelope)
-            else do
-              htmlBody <- renderHtmlWithOptionalSsr rt req isHead pageEnvelope
-              pure $
-                Wai.responseLBS
-                  status200
-                  ( [ (hContentType, "text/html; charset=utf-8")
-                    , (hVary, varyInertiaAcceptValue)
-                    ]
-                      <> cookieHdrs
-                  )
-                  htmlBody
+  if isReadMethod && isInertia && isAssetVersionMismatch rt.assetVersion hdrs
+    then do
+      conflictCookies <- liftIO (sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle)
+      case checkAssetVersionConflict rt.assetVersion req conflictCookies of
+        Just conflictResp -> pure conflictResp
+        Nothing -> pure (Wai.responseLBS status409 conflictCookies LBS.empty)
+    else catchInertiaServerError rt req $ do
+      Page propsVal <- handlerAction
+      (bag, csrf) <-
+        liftIO $
+          if isHead
+            then peekFlashBag rt.sessionHandle
+            else popFlashBag rt.sessionHandle
+      sessionEncrypt <- liftIO (readEncryptHistoryHandle rt.sessionHandle)
+      extraObj <- liftIO (rt.extraSharedProps req)
+      cookieHdrs <-
+        liftIO $
+          if isHead
+            then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
+            else rtCookiesIO rt
+      let baseObj =
+            case contractToValue propsVal of
+              Object o -> o
+              other -> KM.singleton "data" other
+          filteredObj = filterPartialProps isInertia compName hdrs (KM.union baseObj extraObj)
+          shared =
+            SharedProps
+              { auth = sharedAuthFromPrincipal rt.principal
+              , flash =
+                  SharedFlash
+                    { success = bag.flashSuccess
+                    , notice = bag.flashNotice
+                    , error = bag.flashError
+                    , oldInput = bag.oldInput
+                    }
+              , errors = bag.pendingErrors
+              , csrfToken = csrf
+              , extra = KM.empty
+              }
+          mergedProps = mergeSharedProps filteredObj shared
+          meta =
+            emptyPageMetadata
+              { metaEncryptHistory = sessionEncrypt
+              , metaClearHistory = bag.pendingClearHistory
+              }
+          pageEnvelope =
+            buildPageEnvelopeWith
+              compName
+              mergedProps
+              (TE.decodeUtf8Lenient rawUrlBytes)
+              rt.assetVersion
+              hdrs
+              meta
+      liftIO . auditEnvelopeOrRespond rt isInertia pageEnvelope $
+        if isInertia
+          then
+            pure $
+              Wai.responseLBS
+                status200
+                ( [ (hContentType, "application/json; charset=utf-8")
+                  , (hXInertia, "true")
+                  , (hVary, varyInertiaAcceptValue)
+                  ]
+                    <> cookieHdrs
+                )
+                (if isHead then LBS.empty else Aeson.encode pageEnvelope)
+          else do
+            htmlBody <- renderHtmlWithOptionalSsr rt req isHead pageEnvelope
+            pure $
+              Wai.responseLBS
+                status200
+                ( [ (hContentType, "text/html; charset=utf-8")
+                  , (hVary, varyInertiaAcceptValue)
+                  ]
+                    <> cookieHdrs
+                )
+                htmlBody
 
 instance
   (KnownSymbol pageId, HasContract props, HasContextEntry ctx InertiaRuntime) =>
@@ -786,176 +786,175 @@ serveInertiaGetLazy compName rt req pw = do
   let hdrs = Wai.requestHeaders req
       isInertia = isInertiaRequest hdrs
       isHead = Wai.requestMethod req == methodHead
+      isReadMethod = Wai.requestMethod req == methodGet || isHead
       rawUrlBytes = Wai.rawPathInfo req <> Wai.rawQueryString req
-  initialCookies <-
-    liftIO $
-      if isHead
-        then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
-        else rtCookiesIO rt
-  case checkAssetVersionConflict rt.assetVersion req initialCookies of
-    Just conflictResp -> pure conflictResp
-    Nothing ->
-      catchInertiaServerError rt req $ do
-        propsVal <- pw.pageBaseAction
-        let matchingPartial = isMatchingPartialReload isInertia compName hdrs
-            hasOnly = matchingPartial && isJust (lookup hXInertiaPartialData hdrs)
-            onlyKeys = if hasOnly then parseCsvHeaderKeys hXInertiaPartialData hdrs else Set.empty
-            exceptKeys = if matchingPartial then parseCsvHeaderKeys hXInertiaPartialExcept hdrs else Set.empty
-            exceptOnceKeys = parseCsvHeaderKeys hXInertiaExceptOnceProps hdrs
-            shouldEvalDeferred key =
-              matchingPartial
-                && hasOnly
-                && Set.member key onlyKeys
-                && not (Set.member key exceptKeys)
-        evaluatedDeferred <-
-          fmap concat $
-            mapM
-              ( \entry ->
-                  if shouldEvalDeferred entry.deferredKey
-                    then do
-                      val <- entry.deferredEval
-                      pure [(Key.fromText entry.deferredKey, val)]
-                    else pure []
-              )
-              pw.pageDeferred
-        onceResults <-
+  if isReadMethod && isInertia && isAssetVersionMismatch rt.assetVersion hdrs
+    then do
+      conflictCookies <- liftIO (sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle)
+      case checkAssetVersionConflict rt.assetVersion req conflictCookies of
+        Just conflictResp -> pure conflictResp
+        Nothing -> pure (Wai.responseLBS status409 conflictCookies LBS.empty)
+    else catchInertiaServerError rt req $ do
+      propsVal <- pw.pageBaseAction
+      let matchingPartial = isMatchingPartialReload isInertia compName hdrs
+          hasOnly = matchingPartial && isJust (lookup hXInertiaPartialData hdrs)
+          onlyKeys = if hasOnly then parseCsvHeaderKeys hXInertiaPartialData hdrs else Set.empty
+          exceptKeys = if matchingPartial then parseCsvHeaderKeys hXInertiaPartialExcept hdrs else Set.empty
+          exceptOnceKeys = parseCsvHeaderKeys hXInertiaExceptOnceProps hdrs
+          shouldEvalDeferred key =
+            matchingPartial
+              && hasOnly
+              && Set.member key onlyKeys
+              && not (Set.member key exceptKeys)
+      evaluatedDeferred <-
+        fmap concat $
           mapM
             ( \entry ->
-                let explicitlyRequested =
-                      matchingPartial
-                        && hasOnly
-                        && Set.member entry.oncePropKey onlyKeys
-                        && not (Set.member entry.oncePropKey exceptKeys)
-                    excludedByPartial =
-                      matchingPartial
-                        && ( (hasOnly && not (Set.member entry.oncePropKey onlyKeys))
-                               || Set.member entry.oncePropKey exceptKeys
-                           )
-                    excludedByOnceHeader =
-                      Set.member entry.onceKey exceptOnceKeys && not explicitlyRequested
-                    metaEntry = (entry.onceKey, OncePropMeta entry.oncePropKey entry.onceExpiresAt)
-                 in if excludedByPartial
-                      then pure (Nothing, Nothing)
-                      else
-                        if excludedByOnceHeader
-                          then pure (Nothing, Just metaEntry)
-                          else do
-                            val <- entry.onceEval
-                            pure (Just (Key.fromText entry.oncePropKey, val), Just metaEntry)
+                if shouldEvalDeferred entry.deferredKey
+                  then do
+                    val <- entry.deferredEval
+                    pure [(Key.fromText entry.deferredKey, val)]
+                  else pure []
             )
-            pw.pageOnce
-        let evaluatedOnce = [kv | (Just kv, _) <- onceResults]
-            emittedOnceMeta = Map.fromList [me | (_, Just me) <- onceResults]
-            skippedLazyKeys =
-              Set.fromList $
-                [ entry.deferredKey
-                | entry <- pw.pageDeferred
-                , not (shouldEvalDeferred entry.deferredKey)
-                ]
-                  <> [ entry.oncePropKey
-                     | (entry, (mVal, _)) <- zip pw.pageOnce onceResults
-                     , case mVal of
-                         Nothing -> True
-                         Just _ -> False
-                     ]
-        (bag, csrf) <-
-          liftIO $
-            if isHead
-              then peekFlashBag rt.sessionHandle
-              else popFlashBag rt.sessionHandle
-        sessionEncrypt <- liftIO (readEncryptHistoryHandle rt.sessionHandle)
-        extraObj <- liftIO (rt.extraSharedProps req)
-        cookieHdrs <-
-          liftIO $
-            if isHead
-              then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
-              else rtCookiesIO rt
-        let baseObj =
-              case contractToValue propsVal of
-                Object o -> o
-                other -> KM.singleton "data" other
-            filteredBaseObj =
-              KM.filterWithKey
-                (\k _ -> not (Set.member (Key.toText k) skippedLazyKeys))
-                (filterPartialProps isInertia compName hdrs baseObj)
-            lazyObj = KM.fromList (evaluatedDeferred <> evaluatedOnce)
-            combinedObj = KM.union lazyObj filteredBaseObj
-            shared =
-              SharedProps
-                { auth = sharedAuthFromPrincipal rt.principal
-                , flash =
-                    SharedFlash
-                      { success = bag.flashSuccess
-                      , notice = bag.flashNotice
-                      , error = bag.flashError
-                      , oldInput = bag.oldInput
-                      }
-                , errors = bag.pendingErrors
-                , csrfToken = csrf
-                , extra = extraObj
-                }
-            mergedProps = mergeSharedProps combinedObj shared
-            deferredMeta =
-              if matchingPartial
-                then Map.empty
-                else
-                  Map.unionWith
-                    (<>)
-                    ( ( foldl
-                          (\acc entry -> deferredPropGroup entry.deferredGroup entry.deferredKey acc)
-                          emptyPageMetadata
-                          pw.pageDeferred
-                      ).metaDeferredProps
-                    )
-                    pw.pageMeta.metaDeferredProps
-            propRootPresent k =
-              let rootKey = fst (T.breakOn "." k)
-               in KM.member (Key.fromText rootKey) combinedObj
-            filterMergeKeys ks =
-              if matchingPartial then filter propRootPresent ks else ks
-            finalMeta =
-              pw.pageMeta
-                { metaDeferredProps = deferredMeta
-                , metaMergeProps = filterMergeKeys pw.pageMeta.metaMergeProps
-                , metaPrependProps = filterMergeKeys pw.pageMeta.metaPrependProps
-                , metaDeepMergeProps = filterMergeKeys pw.pageMeta.metaDeepMergeProps
-                , metaMatchPropsOn = filterMergeKeys pw.pageMeta.metaMatchPropsOn
-                , metaOnceProps = Map.union emittedOnceMeta pw.pageMeta.metaOnceProps
-                , metaEncryptHistory = pw.pageMeta.metaEncryptHistory || sessionEncrypt
-                , metaClearHistory = pw.pageMeta.metaClearHistory || bag.pendingClearHistory
-                }
-            pageEnvelope =
-              buildPageEnvelopeWith
-                compName
-                mergedProps
-                (TE.decodeUtf8Lenient rawUrlBytes)
-                rt.assetVersion
-                hdrs
-                finalMeta
-        liftIO . auditEnvelopeOrRespond rt isInertia pageEnvelope $
-          if isInertia
-            then
-              pure $
-                Wai.responseLBS
-                  status200
-                  ( [ (hContentType, "application/json; charset=utf-8")
-                    , (hXInertia, "true")
-                    , (hVary, varyInertiaAcceptValue)
-                    ]
-                      <> cookieHdrs
+            pw.pageDeferred
+      onceResults <-
+        mapM
+          ( \entry ->
+              let explicitlyRequested =
+                    matchingPartial
+                      && hasOnly
+                      && Set.member entry.oncePropKey onlyKeys
+                      && not (Set.member entry.oncePropKey exceptKeys)
+                  excludedByPartial =
+                    matchingPartial
+                      && ( (hasOnly && not (Set.member entry.oncePropKey onlyKeys))
+                             || Set.member entry.oncePropKey exceptKeys
+                         )
+                  excludedByOnceHeader =
+                    Set.member entry.onceKey exceptOnceKeys && not explicitlyRequested
+                  metaEntry = (entry.onceKey, OncePropMeta entry.oncePropKey entry.onceExpiresAt)
+               in if excludedByPartial
+                    then pure (Nothing, Nothing)
+                    else
+                      if excludedByOnceHeader
+                        then pure (Nothing, Just metaEntry)
+                        else do
+                          val <- entry.onceEval
+                          pure (Just (Key.fromText entry.oncePropKey, val), Just metaEntry)
+          )
+          pw.pageOnce
+      let evaluatedOnce = [kv | (Just kv, _) <- onceResults]
+          emittedOnceMeta = Map.fromList [me | (_, Just me) <- onceResults]
+          skippedLazyKeys =
+            Set.fromList $
+              [ entry.deferredKey
+              | entry <- pw.pageDeferred
+              , not (shouldEvalDeferred entry.deferredKey)
+              ]
+                <> [ entry.oncePropKey
+                   | (entry, (mVal, _)) <- zip pw.pageOnce onceResults
+                   , case mVal of
+                       Nothing -> True
+                       Just _ -> False
+                   ]
+      (bag, csrf) <-
+        liftIO $
+          if isHead
+            then peekFlashBag rt.sessionHandle
+            else popFlashBag rt.sessionHandle
+      sessionEncrypt <- liftIO (readEncryptHistoryHandle rt.sessionHandle)
+      extraObj <- liftIO (rt.extraSharedProps req)
+      cookieHdrs <-
+        liftIO $
+          if isHead
+            then sessionSetCookieHeadersIfMaterialized rt.secureCookies rt.sessionHandle
+            else rtCookiesIO rt
+      let baseObj =
+            case contractToValue propsVal of
+              Object o -> o
+              other -> KM.singleton "data" other
+          filteredBaseObj =
+            KM.filterWithKey
+              (\k _ -> not (Set.member (Key.toText k) skippedLazyKeys))
+              (filterPartialProps isInertia compName hdrs (KM.union baseObj extraObj))
+          lazyObj = KM.fromList (evaluatedDeferred <> evaluatedOnce)
+          combinedObj = KM.union lazyObj filteredBaseObj
+          shared =
+            SharedProps
+              { auth = sharedAuthFromPrincipal rt.principal
+              , flash =
+                  SharedFlash
+                    { success = bag.flashSuccess
+                    , notice = bag.flashNotice
+                    , error = bag.flashError
+                    , oldInput = bag.oldInput
+                    }
+              , errors = bag.pendingErrors
+              , csrfToken = csrf
+              , extra = KM.empty
+              }
+          mergedProps = mergeSharedProps combinedObj shared
+          deferredMeta =
+            if matchingPartial
+              then Map.empty
+              else
+                Map.unionWith
+                  (<>)
+                  ( ( foldl
+                        (\acc entry -> deferredPropGroup entry.deferredGroup entry.deferredKey acc)
+                        emptyPageMetadata
+                        pw.pageDeferred
+                    ).metaDeferredProps
                   )
-                  (if isHead then LBS.empty else Aeson.encode pageEnvelope)
-            else do
-              htmlBody <- renderHtmlWithOptionalSsr rt req isHead pageEnvelope
-              pure $
-                Wai.responseLBS
-                  status200
-                  ( [ (hContentType, "text/html; charset=utf-8")
-                    , (hVary, varyInertiaAcceptValue)
-                    ]
-                      <> cookieHdrs
-                  )
-                  htmlBody
+                  pw.pageMeta.metaDeferredProps
+          propRootPresent k =
+            let rootKey = fst (T.breakOn "." k)
+             in KM.member (Key.fromText rootKey) combinedObj
+          filterMergeKeys ks =
+            if matchingPartial then filter propRootPresent ks else ks
+          finalMeta =
+            pw.pageMeta
+              { metaDeferredProps = deferredMeta
+              , metaMergeProps = filterMergeKeys pw.pageMeta.metaMergeProps
+              , metaPrependProps = filterMergeKeys pw.pageMeta.metaPrependProps
+              , metaDeepMergeProps = filterMergeKeys pw.pageMeta.metaDeepMergeProps
+              , metaMatchPropsOn = filterMergeKeys pw.pageMeta.metaMatchPropsOn
+              , metaOnceProps = Map.union emittedOnceMeta pw.pageMeta.metaOnceProps
+              , metaEncryptHistory = pw.pageMeta.metaEncryptHistory || sessionEncrypt
+              , metaClearHistory = pw.pageMeta.metaClearHistory || bag.pendingClearHistory
+              }
+          pageEnvelope =
+            buildPageEnvelopeWith
+              compName
+              mergedProps
+              (TE.decodeUtf8Lenient rawUrlBytes)
+              rt.assetVersion
+              hdrs
+              finalMeta
+      liftIO . auditEnvelopeOrRespond rt isInertia pageEnvelope $
+        if isInertia
+          then
+            pure $
+              Wai.responseLBS
+                status200
+                ( [ (hContentType, "application/json; charset=utf-8")
+                  , (hXInertia, "true")
+                  , (hVary, varyInertiaAcceptValue)
+                  ]
+                    <> cookieHdrs
+                )
+                (if isHead then LBS.empty else Aeson.encode pageEnvelope)
+          else do
+            htmlBody <- renderHtmlWithOptionalSsr rt req isHead pageEnvelope
+            pure $
+              Wai.responseLBS
+                status200
+                ( [ (hContentType, "text/html; charset=utf-8")
+                  , (hVary, varyInertiaAcceptValue)
+                  ]
+                    <> cookieHdrs
+                )
+                htmlBody
 
 instance
   (ReflectMethod method, HasContract req, HasContextEntry ctx InertiaRuntime) =>
@@ -1047,7 +1046,7 @@ instance HasContextEntry ctx InertiaRuntime => HasServer BrowserGetRedirect ctx 
   hoistServerWithContext _ _ nt action = nt action
   route Proxy ctx delayed = leafRouter $ \env req respond ->
     let rt = getContextEntry ctx
-        checked = addMethodCheck delayed (methodGate [methodGet, methodHead] req)
+        checked = addMethodCheck delayed (methodGate [methodGet] req)
      in runAction (fmap (serveBrowserGetRedirect rt req) checked) env req respond Route
 
 serveBrowserGetRedirect ::

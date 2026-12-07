@@ -168,6 +168,13 @@ connectSMTPWithHostNameAndTlsSettingsSTARTTLS hostname port getMailHostName tlsS
 tryOnce :: SMTPConnection -> Command -> ReplyCode -> IO ByteString
 tryOnce = tryCommand 1
 
+formatCommandForError :: Command -> String
+formatCommandForError cmd =
+  case cmd of
+    DATA dat -> "DATA <redacted " ++ show (B8.length dat) ++ " bytes>"
+    AUTH at _ _ -> "AUTH " ++ show at ++ " <redacted>"
+    other -> show other
+
 -- | Repeatedly attempt to send a 'Command' to the SMTP server
 tryCommand :: Int -> SMTPConnection -> Command -> ReplyCode
            -> IO ByteString
@@ -176,8 +183,8 @@ tryCommand tries st cmd expectedReply = do
     if code == expectedReply
       then return msg
       else do
-        closeSMTP st
-        fail $ "Unexpected reply to: " ++ show cmd ++
+        closeSMTPConnectionOnly st
+        fail $ "Unexpected reply to: " ++ formatCommandForError cmd ++
           ", Expected reply code: " ++ show expectedReply ++
           ", Got this instead: " ++ show code ++ " " ++ show msg
 

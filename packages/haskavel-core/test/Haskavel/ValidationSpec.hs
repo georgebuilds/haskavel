@@ -155,6 +155,10 @@ spec = describe "Haskavel.Validation" $ do
       validEmail "email" "missing-at.example.test" `shouldSatisfy` isFailure
       validEmail "email" "user@localhost" `shouldSatisfy` isFailure
       validEmail "email" "user@-bad.test" `shouldSatisfy` isFailure
+      validEmail "email" "a<b@example.test" `shouldSatisfy` isFailure
+      validEmail "email" "a>b@example.test" `shouldSatisfy` isFailure
+      validEmail "email" ".leading@example.test" `shouldSatisfy` isFailure
+      validEmail "email" "double..dot@example.test" `shouldSatisfy` isFailure
       validEmail "email" ("a@" <> T.replicate 255 "b" <> ".test") `shouldSatisfy` isFailure
 
   describe "PostgreSQL and SQLite DbConstraintError translation" $ do

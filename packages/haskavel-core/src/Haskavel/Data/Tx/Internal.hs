@@ -206,7 +206,9 @@ runRollbackTxOnBackend backend action = mask $ \restore -> do
   hooksRef <- newIORef []
   let env = TxEnv backend handle spRef hooksRef
   outcome <- try (restore (runReaderT action.unTxM env >>= evaluate))
-  uninterruptibleMask_ $ do
-    _ <- try (rollbackTxHandle backend handle) :: IO (Either SomeException ())
-    pure ()
-  either (throwIO @SomeException) pure outcome
+  rbRes <-
+    uninterruptibleMask_ (try (rollbackTxHandle backend handle) :: IO (Either SomeException ()))
+  case (outcome, rbRes) of
+    (Left ex, _) -> throwIO @SomeException ex
+    (Right _, Left rbEx) -> throwIO @SomeException rbEx
+    (Right val, Right ()) -> pure val

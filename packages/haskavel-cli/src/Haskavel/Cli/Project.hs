@@ -9,6 +9,7 @@ module Haskavel.Cli.Project (
   execProjectBinary,
 ) where
 
+import Control.Concurrent.Async (concurrently)
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as BL
 import Data.Char (isSpace)
@@ -323,20 +324,21 @@ runProjectCliCaptureJsonWith cabalBin ctx args = do
               , std_err = CreatePipe
               }
       (_, mOut, mErr, ph) <- createProcess runProc
-      outBytes <-
-        case mOut of
-          Nothing -> pure BL.empty
-          Just h -> do
-            bs <- BL.hGetContents h
-            BL.length bs `seq` hClose h
-            pure bs
-      errStr <-
-        case mErr of
-          Nothing -> pure ""
-          Just h -> do
-            txt <- hGetContents h
-            length txt `seq` hClose h
-            pure txt
+      let drainOut =
+            case mOut of
+              Nothing -> pure BL.empty
+              Just h -> do
+                bs <- BL.hGetContents h
+                BL.length bs `seq` hClose h
+                pure bs
+          drainErr =
+            case mErr of
+              Nothing -> pure ""
+              Just h -> do
+                txt <- hGetContents h
+                length txt `seq` hClose h
+                pure txt
+      (outBytes, errStr) <- concurrently drainOut drainErr
       rc <- waitForProcess ph
       case rc of
         ExitSuccess -> pure (Right outBytes)

@@ -38,6 +38,7 @@ import Haskavel.Core.Lifecycle (
   releaseResourceScope,
   requestShutdown,
   runServerWithGracefulShutdown,
+  spawnScopedTask,
   trackInFlightMiddleware,
   withBoundedPermit,
   withMaxRequestBody,
@@ -569,3 +570,23 @@ spec = describe "Haskavel.Core.Lifecycle (L-01..L-08)" $ do
           wait serverAsync
         )
         `finally` restoreSignals
+
+  it
+    "spawnScopedTask completes cleanly for short-lived tasks and cancels new tasks once shutting down"
+    $ do
+      handle <- newShutdownHandle
+      doneRef <- newIORef (0 :: Int)
+      let spawnShort = do
+            a <- spawnScopedTask handle (atomicModifyIORef' doneRef (\n -> (n + 1, ())))
+            wait a
+      mapM_ (const spawnShort) ([1 .. 50] :: [Int])
+      readIORef doneRef >>= (`shouldBe` 50)
+      requestShutdown handle
+      lateTask <- spawnScopedTask handle (threadDelay 10_000_000)
+      outcome <- waitCatch lateTask
+      case outcome of
+        Left ex ->
+          case fromException @AsyncCancelled ex of
+            Just _ -> pure ()
+            Nothing -> expectationFailure ("Expected AsyncCancelled, got: " <> show ex)
+        Right () -> expectationFailure "Expected lateTask to be cancelled when spawned after requestShutdown"

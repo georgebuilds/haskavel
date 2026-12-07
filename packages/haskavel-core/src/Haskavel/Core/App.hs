@@ -137,7 +137,7 @@ import Haskavel.Observability (
   noopTracer,
   parseTraceparent,
   sanitizeOrMintRequestId,
-  structuredLogTracer,
+  structuredLogTracerWithAudit,
  )
 import Haskavel.RateLimit (
   RateLimiter (..),
@@ -156,6 +156,7 @@ import Haskavel.Services (
 import Haskavel.Validation (FieldErrors, allFieldErrors, firstFieldErrors)
 import Haskavel.Web.Security (
   ProxyResolution (..),
+  defaultSecretAuditConfig,
   effectiveSecureCookies,
   parseTrustedProxyCidrs,
   resolveProxyContext,
@@ -180,6 +181,7 @@ import Haskavel.Web.Session (
   putIntendedUrl,
   resolveOrInitSession,
   resolveSessionLazy,
+  sessionSetCookieHeadersIfMaterialized,
  )
 import Network.HTTP.Types (hContentType, hLocation, methodGet, methodHead)
 import Network.Wai qualified as Wai
@@ -659,7 +661,7 @@ acquireCoreResources scope cfg = do
       requestShutdown
   let tracer =
         if cfg.observability.obsTracingEnabled
-          then structuredLogTracer systemClock logger True
+          then structuredLogTracerWithAudit systemClock logger True (defaultSecretAuditConfig cfg)
           else noopTracer
       metrics = noopMetrics
   pure
@@ -689,8 +691,23 @@ hoistAppMToHandler env action = do
 
 hoistWebMToHandler :: AppEnv -> RequestContext -> WebM a -> Handler a
 hoistWebMToHandler env reqCtx action = do
+  preState <- liftIO (currentSessionState reqCtx.sessionHandle)
   res <- liftIO (try @AppHttpError (runWebM env reqCtx action))
-  either (throwError . appHttpErrorToServerError) pure res
+  case res of
+    Right val -> pure val
+    Left appErr -> do
+      postState <- liftIO (currentSessionState reqCtx.sessionHandle)
+      cookieHdrs <-
+        if postState /= preState
+          then
+            liftIO
+              ( sessionSetCookieHeadersIfMaterialized
+                  (effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest)
+                  reqCtx.sessionHandle
+              )
+          else pure []
+      let baseErr = appHttpErrorToServerError appErr
+      throwError baseErr {errHeaders = errHeaders baseErr <> cookieHdrs}
 
 appHttpErrorToServerError :: AppHttpError -> ServerError
 appHttpErrorToServerError err =

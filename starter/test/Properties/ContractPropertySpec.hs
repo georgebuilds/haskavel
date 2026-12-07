@@ -6,7 +6,7 @@ import Data.Aeson.Types (parseEither)
 import Data.Int (Int64)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Time (Day, UTCTime (..), fromGregorian, secondsToDiffTime)
+import Data.Time (Day, UTCTime (..), fromGregorian, picosecondsToDiffTime, secondsToDiffTime)
 import Domain.Posts (PostId (..), PostStatus (..), UserId (..))
 import Haskavel.Contract (
   Patch (..),
@@ -87,7 +87,7 @@ genPostStatus =
   oneof
     [ pure Draft
     , Scheduled <$> genUtcTime
-    , Published <$> genUtcTime <*> (UserId <$> genInt64WithBoundaries)
+    , Published <$> genUtcTime <*> oneof [pure Nothing, Just . UserId <$> genInt64WithBoundaries]
     ]
 
 genPostDto :: Gen PostDto
@@ -149,6 +149,11 @@ spec = describe "Properties.ContractPropertySpec (S1.3-12)" $ do
     property $
       forAll genUtcTime $ \ts ->
         parseEither rfc3339UtcContract.vcDecode (rfc3339UtcContract.vcEncode ts) `shouldBe` Right ts
+
+  it "preserves sub-second precision in rfc3339UtcContract" $ do
+    let subSecTs = UTCTime (fromGregorian 2026 12 4) (picosecondsToDiffTime 123_456_789_000_000)
+        encoded = rfc3339UtcContract.vcEncode subSecTs
+    parseEither rfc3339UtcContract.vcDecode encoded `shouldBe` Right subSecTs
 
   it "encodes Int64 at +/-9007199254740993 as decimal strings" $
     property $

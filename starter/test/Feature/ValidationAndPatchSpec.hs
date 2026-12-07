@@ -314,6 +314,10 @@ spec = do
       mkEmailAddress "bad\n@example.test" `shouldBe` Left EmailInvalidFormat
       mkEmailAddress "user@localhost" `shouldBe` Left EmailInvalidFormat
       mkEmailAddress "user@-bad.test" `shouldBe` Left EmailInvalidFormat
+      mkEmailAddress "a<b@example.test" `shouldBe` Left EmailInvalidFormat
+      mkEmailAddress "a>b@example.test" `shouldBe` Left EmailInvalidFormat
+      mkEmailAddress ".leading@example.test" `shouldBe` Left EmailInvalidFormat
+      mkEmailAddress "double..dot@example.test" `shouldBe` Left EmailInvalidFormat
       mkEmailAddress (T.replicate 65 "a" <> "@example.test") `shouldBe` Left EmailInvalidFormat
       mkEmailAddress (T.replicate 250 "a" <> "@example.test")
         `shouldSatisfy` either (const True) (const False)

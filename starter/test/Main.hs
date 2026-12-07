@@ -137,7 +137,7 @@ main = hspec $ do
                   , version = 1
                   , updatedAt = pubAt
                   }
-          fmap (.status) (publishPost reviewer pubAt draft) `shouldBe` Right (Published pubAt reviewer)
+          fmap (.status) (publishPost reviewer pubAt draft) `shouldBe` Right (Published pubAt (Just reviewer))
         other -> expectationFailure ("Unexpected domain constructor error: " <> show other)
 
     it "enforces editor or admin role in Policies.Post" $ do
@@ -170,12 +170,19 @@ main = hspec $ do
         samplePost
         `shouldBe` Right ()
 
-    it "integrates with haskavel-test fake clock" $ do
+    it "integrates with haskavel-test fake clock and clamps negative monotonic advances" $ do
       let t0 = UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 0)
       fc <- newFakeClock t0
       advanceFakeClock fc 60
       t1 <- (fakeClockCapability fc).nowUtc
+      m1 <- (fakeClockCapability fc).monotonicNsec
       t1 `shouldBe` UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 60)
+      m1 `shouldBe` 60_000_000_000
+      advanceFakeClock fc (-5)
+      t2 <- (fakeClockCapability fc).nowUtc
+      m2 <- (fakeClockCapability fc).monotonicNsec
+      t2 `shouldBe` UTCTime (fromGregorian 2026 12 4) (secondsToDiffTime 55)
+      m2 `shouldBe` m1
 
   describe "Starter extension wiring" $ do
     it "composes starterExtensions cleanly for the active build flag" $ do

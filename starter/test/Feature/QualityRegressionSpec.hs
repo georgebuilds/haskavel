@@ -56,6 +56,7 @@ import Network.HTTP.Types (
   status303,
   status400,
   status401,
+  status403,
   status404,
   status422,
   statusCode,
@@ -412,6 +413,35 @@ spec = describe "Feature.QualityRegressionSpec (SQLite)" $ do
         let editErrHtml = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rEditErr))
         editErrHtml `shouldSatisfy` T.isInfixOf "hx-target=\"#post-edit-wrapper\""
         editErrHtml `shouldSatisfy` T.isInfixOf "notes.txt"
+
+        -- Unauthorized non-owner sending invalid HTMX edit receives 403 without leaking post or attachment data
+        (_, outsiderPrincipal) <-
+          seedAccount tenv "outsider-reg@example.test" "Outsider" "author"
+        (outsiderEnv, outsiderCookie, outsiderCsrf) <- actingAsPrincipal outsiderPrincipal tenv.appEnv
+        outsiderApp <- mkStarterWaiApp outsiderEnv
+        rUnauthEdit <-
+          sendReq
+            outsiderApp
+            methodPost
+            ("/html/posts/" <> pidBs)
+            [ (hCookie, outsiderCookie)
+            , (hHxRequest, "true")
+            , (hContentType, "application/x-www-form-urlencoded")
+            ]
+            ( encodeUrlEncodedPairs
+                [ ("_token", outsiderCsrf)
+                , ("_method", "PUT")
+                , ("expected_version", "1")
+                , ("slug", "bad")
+                , ("title", "   ")
+                , ("wordBudget", "1200")
+                , ("body", "")
+                ]
+            )
+        simpleStatus rUnauthEdit `shouldBe` status403
+        let unauthHtml = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody rUnauthEdit))
+        unauthHtml `shouldSatisfy` (not . T.isInfixOf "notes.txt")
+        unauthHtml `shouldSatisfy` (not . T.isInfixOf p1.slug)
 
         -- Deleting the post cleans up its uploaded attachment object from storage
         delRes <- runAppM authedEnv (deletePostAction editorPrincipal p1.id)

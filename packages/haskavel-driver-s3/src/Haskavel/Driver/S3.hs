@@ -58,7 +58,12 @@ import Haskavel.Config (
   renderConfigErrors,
  )
 import Haskavel.Config.Secret (Secret, eqSecretText, exposeSecret, mkSecret)
-import Haskavel.Core.Lifecycle (ResourceScope, raceWithDeadline, registerCleanup)
+import Haskavel.Core.Lifecycle (
+  BodyTooLargeException,
+  ResourceScope,
+  raceWithDeadline,
+  registerCleanup,
+ )
 import Haskavel.Extension (CliCommand (..), Extension (..), emptyExtension)
 import Haskavel.Services (
   ObjectKey,
@@ -636,6 +641,7 @@ s3PutStreamImpl conn cfg key maxBytes nextChunk
       case firstRes of
         Left ex
           | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+          | Just (_ :: BodyTooLargeException) <- fromException ex -> throwIO ex
           | otherwise -> pure (Left (StorageBackendError (redactS3SecretsFromText cfg (T.pack (show ex)))))
         Right firstChunk
           | BS.null firstChunk -> do
@@ -693,6 +699,9 @@ s3PutStreamImpl conn cfg key maxBytes nextChunk
               case uploadRes of
                 Left ex
                   | Just (_ :: SomeAsyncException) <- fromException ex -> do
+                      void $ try @SomeException (runMinioWith conn (removeIncompleteUpload cfg.s3Bucket s3Key))
+                      throwIO ex
+                  | Just (_ :: BodyTooLargeException) <- fromException ex -> do
                       void $ try @SomeException (runMinioWith conn (removeIncompleteUpload cfg.s3Bucket s3Key))
                       throwIO ex
                   | Just (S3LimitAbortException lim) <- fromException ex -> do

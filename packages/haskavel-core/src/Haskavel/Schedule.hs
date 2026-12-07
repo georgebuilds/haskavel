@@ -34,15 +34,15 @@ module Haskavel.Schedule (
   expireStaleTaskLeasesPg,
 ) where
 
-import Control.Concurrent.Async (Async, async, cancel, poll, wait)
+import Control.Concurrent.Async (Async, async, cancel, poll, waitCatch)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO)
 import Control.Exception (
   Exception,
   SomeAsyncException,
   SomeException,
-  finally,
   fromException,
   mask,
+  onException,
   throwIO,
   try,
   uninterruptibleMask_,
@@ -1089,24 +1089,22 @@ runSchedulerLoop env tickSeconds reg = do
               )
               workers
         atomically $ modifyTVar' bgTasksVar (\cur -> stillRunning <> filter (`notElem` workers) cur)
+      drainBgTasks :: IO Bool
       drainBgTasks = do
         workers <- readTVarIO bgTasksVar
-        drainRes <- raceWithDeadline 30 (traverse_ (try @SomeException . wait) workers)
+        drainRes <-
+          raceWithDeadline 30 (traverse_ (void . waitCatch) workers)
+            `onException` traverse_ cancel workers
         case drainRes of
-          Just () -> pure ()
-          Nothing -> traverse_ cancel workers
+          Just () -> pure True
+          Nothing -> do
+            traverse_ cancel workers
+            pure False
       go !ticks !executed = do
         pruneCompletedBg
         shutting <- isShuttingDown env.shutdown
         if shutting
-          then
-            pure
-              SchedulerLoopSummary
-                { loopMode = ScheduleDistributedPostgres
-                , loopTicksCompleted = ticks
-                , loopTasksExecuted = executed
-                , loopDrainedCleanly = True
-                }
+          then pure (ticks, executed)
           else do
             tickRes <-
               try @SomeException (runDueTasksOnceInternal env ScheduleDistributedPostgres reg (Just bgTasksVar))
@@ -1129,16 +1127,17 @@ runSchedulerLoop env tickSeconds reg = do
                    in pure (ticks + 1, executed + ranNow)
             stopped <- waitForShutdownOrDelay env.shutdown tickMicros
             if stopped
-              then
-                pure
-                  SchedulerLoopSummary
-                    { loopMode = ScheduleDistributedPostgres
-                    , loopTicksCompleted = nextTicks
-                    , loopTasksExecuted = nextExecuted
-                    , loopDrainedCleanly = True
-                    }
+              then pure (nextTicks, nextExecuted)
               else go nextTicks nextExecuted
-  go 0 0 `finally` drainBgTasks
+  (finalTicks, finalExecuted) <- go 0 0 `onException` void drainBgTasks
+  drained <- drainBgTasks
+  pure
+    SchedulerLoopSummary
+      { loopMode = ScheduleDistributedPostgres
+      , loopTicksCompleted = finalTicks
+      , loopTasksExecuted = finalExecuted
+      , loopDrainedCleanly = drained
+      }
   where
     didExecute outcome =
       case outcome.outcomeStatus of

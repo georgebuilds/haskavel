@@ -123,7 +123,7 @@ advanceFakeClock fc delta =
   atomically $ do
     modifyTVar' fc.fakeUtcVar (addUTCTime delta)
     let deltaNsec :: Word64
-        deltaNsec = max 0 (round (delta * 1_000_000_000))
+        deltaNsec = fromInteger (max 0 (round (delta * 1_000_000_000) :: Integer))
     modifyTVar' fc.fakeMonoVar (+ deltaNsec)
 
 setFakeClockTime :: FakeClock -> UTCTime -> IO ()

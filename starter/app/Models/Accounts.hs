@@ -25,6 +25,7 @@ module Models.Accounts (
   RegisterAccountError (..),
   insertAccountTx,
   issueAuthTokenTx,
+  hasActiveAuthTokenTx,
   consumeAuthTokenTx,
   markEmailVerifiedTx,
   updatePasswordHashTx,
@@ -162,6 +163,25 @@ issueAuthTokenTx acctId purpose tokHash expiresAt now =
       , toPersistValue expiresAt
       , toPersistValue now
       ]
+
+hasActiveAuthTokenTx ::
+  AuthTokenPurpose ->
+  TokenHash ->
+  UTCTime ->
+  TxM Bool
+hasActiveAuthTokenTx purpose tokHash now =
+  runSql $ do
+    rows <-
+      rawSql
+        "SELECT 1 FROM auth_token \
+        \WHERE token_hash = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > ? \
+        \LIMIT 1"
+        [ toPersistValue tokHash.unTokenHash
+        , toPersistValue (authTokenPurposeText purpose)
+        , toPersistValue now
+        ] ::
+        SqlPersistT IO [Single Int]
+    pure (not (null rows))
 
 {- | Atomically consumes a matching unconsumed, unexpired token via
 UPDATE auth_token SET consumed_at = ? WHERE token_hash = ? AND purpose = ?

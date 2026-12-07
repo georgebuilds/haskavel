@@ -13,7 +13,7 @@ module Haskavel.Cli.Queue (
   queueCommands,
 ) where
 
-import Control.Exception (SomeException, fromException, throwIO, try)
+import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Char (isAsciiLower, isDigit)
 import Data.Foldable (for_)
@@ -493,6 +493,7 @@ guardedQueueCli asJson action = do
   case res of
     Right rc -> pure rc
     Left ex
+      | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
       | Just (rc :: ExitCode) <- fromException ex -> throwIO rc
       | Just (PostgresOnlyOperationInSqlite msg) <- fromException ex ->
           reportFailure asJson "PostgresOnlyOperationInSqlite" msg (ExitFailure 1)

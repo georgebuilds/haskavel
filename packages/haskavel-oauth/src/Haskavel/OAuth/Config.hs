@@ -147,14 +147,35 @@ stripTrailingSlash t =
     Just (prefix, '/') -> stripTrailingSlash prefix
     _ -> t
 
--- | Returns True when any OAuth configuration environment variable is enabled or populated.
+parseOAuthEnabledFlag :: ConfigSource -> Either [ConfigError] (Maybe Bool)
+parseOAuthEnabledFlag src =
+  case src.lookupConfigKey "OAUTH_ENABLED" of
+    Nothing -> Right Nothing
+    Just (source, raw) ->
+      case T.toLower (T.strip raw) of
+        "" -> Right Nothing
+        "true" -> Right (Just True)
+        "1" -> Right (Just True)
+        "yes" -> Right (Just True)
+        "false" -> Right (Just False)
+        "0" -> Right (Just False)
+        "no" -> Right (Just False)
+        bad ->
+          Left
+            [ ConfigError
+                { errKind = InvalidEnvValue
+                , errKey = "OAUTH_ENABLED"
+                , errSource = source
+                , errExpected = "true, 1, yes, false, 0, or no"
+                , errMessage = "Invalid OAUTH_ENABLED value '" <> bad <> "'"
+                , errRedacted = False
+                }
+            ]
+
+-- | Returns True when OAuth is enabled or provider credentials are populated without OAUTH_ENABLED=false.
 isOAuthRequested :: ConfigSource -> Bool
 isOAuthRequested src =
-  let enabledFlag =
-        case src.lookupConfigKey "OAUTH_ENABLED" of
-          Just (_, raw) -> T.toLower (T.strip raw) `elem` ["true", "1", "yes"]
-          Nothing -> False
-      hasAnyProviderKey =
+  let hasAnyProviderKey =
         any
           ( \k ->
               case src.lookupConfigKey k of
@@ -165,7 +186,11 @@ isOAuthRequested src =
           , "OAUTH_GOOGLE_CLIENT_ID"
           , "OAUTH_OIDC_CLIENT_ID"
           ]
-   in enabledFlag || hasAnyProviderKey
+   in case parseOAuthEnabledFlag src of
+        Right (Just False) -> False
+        Right (Just True) -> True
+        Right Nothing -> hasAnyProviderKey
+        Left _ -> True
 
 -- | Looks up a configured provider by lowercase slug.
 lookupOAuthProvider :: Text -> OAuthConfig -> Maybe OAuthProviderConfig
@@ -196,81 +221,92 @@ parseOAuthConfig src =
 
 parseOAuthConfigForMode :: AppEnvMode -> ConfigSource -> Either [ConfigError] OAuthConfig
 parseOAuthConfigForMode mode src =
-  let requested = isOAuthRequested src
-      baseUrl =
+  let (baseUrlKey, baseUrlSource, baseUrl) =
         case src.lookupConfigKey "APP_BASE_URL" of
-          Just (_, raw) | not (T.null (T.strip raw)) -> stripTrailingSlash (T.strip raw)
-          _ -> "http://127.0.0.1:3000"
-      baseUrlErrs =
-        if requested && not (isValidBaseUrl mode baseUrl)
-          then
-            [ ConfigError
-                { errKind = InvalidEnvValue
-                , errKey = "APP_BASE_URL"
-                , errSource = maybe SourceDefault fst (src.lookupConfigKey "APP_BASE_URL")
-                , errExpected =
-                    if mode == Production
-                      then "https:// absolute origin"
-                      else "http:// or https:// absolute origin"
-                , errMessage =
-                    "APP_BASE_URL must be an absolute "
-                      <> (if mode == Production then "https://" else "http(s)://")
-                      <> " origin when OAuth is enabled"
-                , errRedacted = False
-                }
-            ]
-          else []
-      eResponseMode = parseResponseMode src "OAUTH_RESPONSE_MODE"
-      eLinkingPolicy = parseLinkingPolicy src
-      eAttemptTtl = parsePositiveSeconds src "OAUTH_ATTEMPT_TTL_SECONDS" 600 60 1800
-      eRecentWindow = parsePositiveSeconds src "OAUTH_RECENT_AUTH_WINDOW_SECONDS" 900 60 86400
-      eGh = parseGitHubProvider mode src
-      eGoogle = parseGoogleProvider mode src
-      eOidc = parseGenericOidcProvider mode src
-   in if not requested
-        then case eResponseMode of
-          Left errs -> Left errs
-          Right _ -> Right (defaultOAuthConfig baseUrl)
-        else
-          let errs =
-                baseUrlErrs
-                  <> either id (const []) eResponseMode
-                  <> either id (const []) eLinkingPolicy
-                  <> either id (const []) eAttemptTtl
-                  <> either id (const []) eRecentWindow
-                  <> either id (const []) eGh
-                  <> either id (const []) eGoogle
-                  <> either id (const []) eOidc
-           in case (errs, eLinkingPolicy, eAttemptTtl, eRecentWindow, eGh, eGoogle, eOidc) of
-                ([], Right policy, Right ttl, Right recentWin, Right mGh, Right mGoogle, Right mOidc) ->
-                  let providers =
-                        Map.fromList
-                          [ (p.providerName, p)
-                          | Just p <- [mGh, mGoogle, mOidc]
-                          ]
-                   in if Map.null providers
-                        then
-                          Left
-                            [ ConfigError
-                                { errKind = MissingEnvVar
-                                , errKey = "OAUTH_ENABLED"
-                                , errSource = maybe SourceProcessEnv fst (src.lookupConfigKey "OAUTH_ENABLED")
-                                , errExpected =
-                                    "at least one configured provider (OAUTH_GITHUB_CLIENT_ID, OAUTH_GOOGLE_CLIENT_ID, or OAUTH_OIDC_CLIENT_ID)"
-                                , errMessage = "OAUTH_ENABLED=true requires at least one configured OAuth provider"
-                                , errRedacted = False
-                                }
-                            ]
-                        else
-                          Right
-                            (defaultOAuthConfig baseUrl)
-                              { oauthEnabled = True
-                              , oauthProviders = providers
-                              , oauthLinkingPolicy = policy
-                              , oauthAttemptTtlSeconds = ttl
-                              , oauthRecentAuthWindowSeconds = recentWin
-                              }
-                _ -> Left errs
+          Just (s, raw) | not (T.null (T.strip raw)) -> ("APP_BASE_URL", s, stripTrailingSlash (T.strip raw))
+          _ ->
+            case src.lookupConfigKey "APP_URL" of
+              Just (s, raw) | not (T.null (T.strip raw)) -> ("APP_URL", s, stripTrailingSlash (T.strip raw))
+              _ -> ("APP_BASE_URL", SourceDefault, "http://127.0.0.1:3000")
+   in case parseOAuthEnabledFlag src of
+        Left flagErrs -> Left flagErrs
+        Right (Just False) -> Right (defaultOAuthConfig baseUrl)
+        Right mExplicitFlag ->
+          let requested =
+                case mExplicitFlag of
+                  Just True -> True
+                  _ -> isOAuthRequested src
+              baseUrlErrs =
+                if requested && not (isValidBaseUrl mode baseUrl)
+                  then
+                    [ ConfigError
+                        { errKind = InvalidEnvValue
+                        , errKey = baseUrlKey
+                        , errSource = baseUrlSource
+                        , errExpected =
+                            if mode == Production
+                              then "https:// absolute origin"
+                              else "http:// or https:// absolute origin"
+                        , errMessage =
+                            baseUrlKey
+                              <> " must be an absolute "
+                              <> (if mode == Production then "https://" else "http(s)://")
+                              <> " origin when OAuth is enabled"
+                        , errRedacted = False
+                        }
+                    ]
+                  else []
+              eResponseMode = parseResponseMode src "OAUTH_RESPONSE_MODE"
+              eLinkingPolicy = parseLinkingPolicy src
+              eAttemptTtl = parsePositiveSeconds src "OAUTH_ATTEMPT_TTL_SECONDS" 600 60 1800
+              eRecentWindow = parsePositiveSeconds src "OAUTH_RECENT_AUTH_WINDOW_SECONDS" 900 60 86400
+              eGh = parseGitHubProvider mode src
+              eGoogle = parseGoogleProvider mode src
+              eOidc = parseGenericOidcProvider mode src
+           in if not requested
+                then case eResponseMode of
+                  Left errs -> Left errs
+                  Right _ -> Right (defaultOAuthConfig baseUrl)
+                else
+                  let errs =
+                        baseUrlErrs
+                          <> either id (const []) eResponseMode
+                          <> either id (const []) eLinkingPolicy
+                          <> either id (const []) eAttemptTtl
+                          <> either id (const []) eRecentWindow
+                          <> either id (const []) eGh
+                          <> either id (const []) eGoogle
+                          <> either id (const []) eOidc
+                   in case (errs, eLinkingPolicy, eAttemptTtl, eRecentWindow, eGh, eGoogle, eOidc) of
+                        ([], Right policy, Right ttl, Right recentWin, Right mGh, Right mGoogle, Right mOidc) ->
+                          let providers =
+                                Map.fromList
+                                  [ (p.providerName, p)
+                                  | Just p <- [mGh, mGoogle, mOidc]
+                                  ]
+                           in if Map.null providers
+                                then
+                                  Left
+                                    [ ConfigError
+                                        { errKind = MissingEnvVar
+                                        , errKey = "OAUTH_ENABLED"
+                                        , errSource = maybe SourceProcessEnv fst (src.lookupConfigKey "OAUTH_ENABLED")
+                                        , errExpected =
+                                            "at least one configured provider (OAUTH_GITHUB_CLIENT_ID, OAUTH_GOOGLE_CLIENT_ID, or OAUTH_OIDC_CLIENT_ID)"
+                                        , errMessage = "OAUTH_ENABLED=true requires at least one configured OAuth provider"
+                                        , errRedacted = False
+                                        }
+                                    ]
+                                else
+                                  Right
+                                    (defaultOAuthConfig baseUrl)
+                                      { oauthEnabled = True
+                                      , oauthProviders = providers
+                                      , oauthLinkingPolicy = policy
+                                      , oauthAttemptTtlSeconds = ttl
+                                      , oauthRecentAuthWindowSeconds = recentWin
+                                      }
+                        _ -> Left errs
 
 isValidBaseUrl :: AppEnvMode -> Text -> Bool
 isValidBaseUrl mode u =

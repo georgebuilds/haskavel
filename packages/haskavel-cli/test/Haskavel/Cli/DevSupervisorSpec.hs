@@ -253,6 +253,7 @@ spec = describe "Haskavel.Cli.Dev (Supervisor)" $ do
               [ ("Host", "localhost:3000")
               , ("Transfer-Encoding", "chunked")
               , ("Connection", "keep-alive")
+              , ("Expect", "100-continue")
               , ("X-Inertia", "true")
               ]
               "{\"title\":\"Hello\"}"
@@ -261,6 +262,7 @@ spec = describe "Haskavel.Cli.Dev (Supervisor)" $ do
       wireStr `shouldSatisfy` ("Content-Length: 17\r\n" `isInfixOf`)
       wireStr `shouldSatisfy` ("X-Inertia: true\r\n" `isInfixOf`)
       wireStr `shouldSatisfy` (not . ("Transfer-Encoding" `isInfixOf`))
+      wireStr `shouldSatisfy` (not . ("Expect" `isInfixOf`))
 
     it "falls back to 127.0.0.1:<port> when Host header is absent" $ do
       let wire = buildProxyWireRequest 41234 "GET" "/__inner/stats" [] ""

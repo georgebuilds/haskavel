@@ -51,7 +51,7 @@ import Data.Bits (complement, shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
-import Data.Char (digitToInt, isDigit, isHexDigit)
+import Data.Char (digitToInt, isDigit, isHexDigit, isSpace)
 import Data.Foldable (toList)
 import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Int (Int64)
@@ -74,7 +74,6 @@ import Haskavel.Web.Session (
   SessionStoreUnavailable (..),
   loadRequestSessionMemoized,
   lookupRequestPostAuthState,
-  sessionCookieName,
   verifyCsrfConstantTime,
   withRequestSessionMemoization,
  )
@@ -345,27 +344,29 @@ resolveProxyContext trustProxy cidrs req =
             }
         else
           let hdrs = Wai.requestHeaders req
+              xffVals = [TE.decodeUtf8Lenient v | (k, v) <- hdrs, k == "X-Forwarded-For"]
               clientIpTxt =
-                case lookup "X-Forwarded-For" hdrs of
-                  Nothing -> directIpTxt
-                  Just rawXff ->
-                    let parsedHops =
-                          mapMaybe
-                            (parseIpAddr . T.strip)
-                            (T.splitOn "," (TE.decodeUtf8Lenient rawXff))
-                     in case dropWhile isTrustedIp (reverse parsedHops) of
-                          (untrustedRightmost : _) -> formatIpAddr untrustedRightmost
-                          [] ->
-                            case parsedHops of
-                              (leftmost : _) -> formatIpAddr leftmost
-                              [] -> directIpTxt
+                case xffVals of
+                  [] -> directIpTxt
+                  _ ->
+                    let rawHops = concatMap (T.splitOn ",") xffVals
+                        walkRightToLeft [] lastTrusted = maybe directIpTxt formatIpAddr lastTrusted
+                        walkRightToLeft (h : hs) _lastTrusted =
+                          let trimmed = T.strip h
+                           in if T.null trimmed
+                                then directIpTxt
+                                else case parseIpAddr trimmed of
+                                  Nothing -> directIpTxt
+                                  Just ip
+                                    | isTrustedIp ip -> walkRightToLeft hs (Just ip)
+                                    | otherwise -> formatIpAddr ip
+                     in walkRightToLeft (reverse rawHops) Nothing
+              xfpVals = [TE.decodeUtf8Lenient v | (k, v) <- hdrs, k == "X-Forwarded-Proto"]
+              protoEntries = filter (not . T.null) (map T.strip (concatMap (T.splitOn ",") xfpVals))
               fwdHttps =
-                case lookup "X-Forwarded-Proto" hdrs of
-                  Nothing -> False
-                  Just rawProto ->
-                    case T.splitOn "," (TE.decodeUtf8Lenient rawProto) of
-                      (firstProto : _) -> T.toLower (T.strip firstProto) == "https"
-                      [] -> False
+                case reverse protoEntries of
+                  (rightmostProto : _) -> T.toLower rightmostProto == "https"
+                  [] -> False
            in ProxyResolution
                 { resolvedClientIp = clientIpTxt
                 , resolvedIsHttps = Wai.isSecure req || fwdHttps
@@ -634,8 +635,13 @@ verifyBrowserCsrfMiddleware cfg app req respond
           case mExpected of
             Nothing -> rejectCsrf MissingOrInvalidCsrfToken
             Just expectedToken -> do
+              let reqMaxBytes =
+                    selectRouteBodyLimit
+                      cfg.coreConfig.server.maxRequestBodyBytes
+                      cfg.bodyLimitOverrides
+                      req
               extracted <-
-                extractRequestCsrfTokenWithReplayBounded cfg.coreConfig.server.maxRequestBodyBytes req
+                extractRequestCsrfTokenWithReplayBounded reqMaxBytes req
               case extracted of
                 Left () ->
                   respond
@@ -645,7 +651,7 @@ verifyBrowserCsrfMiddleware cfg app req respond
                         ( encode
                             ( object
                                 [ "error" .= ("Request body exceeds limit" :: Text)
-                                , "maxBytes" .= cfg.coreConfig.server.maxRequestBodyBytes
+                                , "maxBytes" .= reqMaxBytes
                                 ]
                             )
                         )
@@ -773,10 +779,8 @@ withSecurityHeaders secHdrs isAuthed app req respond =
         isHtmlOrInertia hdrs =
           lookup "X-Inertia" hdrs == Just "true"
             || maybe False ("text/html" `BS.isInfixOf`) (lookup hContentType hdrs)
-        setsSessionCookie hdrs =
-          any
-            (\(k, v) -> k == hSetCookie && (sessionCookieName <> "=") `BS.isPrefixOf` v)
-            hdrs
+        setsAnyCookie hdrs =
+          any (\(k, _) -> k == hSetCookie) hdrs
         addDefaultHeader name val hdrs =
           case lookup name hdrs of
             Just _ -> hdrs
@@ -794,13 +798,20 @@ withSecurityHeaders secHdrs isAuthed app req respond =
             . addDefaultHeader hReferrerPolicy secHdrs.referrerPolicy
             $ hdrs
     let respCode = statusCode (Wai.responseStatus resp)
-    authed <-
-      if respCode < 500 && (isHtmlOrInertia respHdrs || setsSessionCookie respHdrs)
-        then either (const True) id <$> try @SessionStoreUnavailable (isAuthed req)
+        setsCookie = setsAnyCookie respHdrs
+    mustNoStore <-
+      if respCode < 500
+        then
+          if setsCookie
+            then pure True
+            else
+              if isHtmlOrInertia respHdrs
+                then either (const True) id <$> try @SessionStoreUnavailable (isAuthed req)
+                else pure False
         else pure False
     let transformHeaders hdrs =
           let withCore = withCoreHeaders hdrs
-           in if authed
+           in if mustNoStore
                 then setHeader hCacheControl secHdrs.authCacheControl withCore
                 else withCore
     respond (Wai.mapResponseHeaders transformHeaders resp)
@@ -814,12 +825,15 @@ data BodyLimitOverride = BodyLimitOverride
   , bloLabel :: !Text
   }
 
+selectRouteBodyLimit :: Int64 -> [BodyLimitOverride] -> Wai.Request -> Int64
+selectRouteBodyLimit defaultMax overrides req =
+  case filter (\o -> o.bloMethod == Wai.requestMethod req && o.bloPathMatcher (Wai.pathInfo req)) overrides of
+    (matched : _) -> matched.bloMaxBytes
+    [] -> defaultMax
+
 withRouteBodyLimits :: Int64 -> [BodyLimitOverride] -> Wai.Middleware
 withRouteBodyLimits defaultMax overrides =
-  withMaxRequestBodyPolicy $ \req ->
-    case filter (\o -> o.bloMethod == Wai.requestMethod req && o.bloPathMatcher (Wai.pathInfo req)) overrides of
-      (matched : _) -> matched.bloMaxBytes
-      [] -> defaultMax
+  withMaxRequestBodyPolicy (selectRouteBodyLimit defaultMax overrides)
 
 -- * Runtime secret-leakage audit
 
@@ -882,21 +896,77 @@ extractDatabasePassword raw =
     (_, afterScheme)
       | not (T.null afterScheme) ->
           let rest = T.drop 3 afterScheme
-              authority = T.takeWhile (\c -> c /= '/' && c /= '?') rest
-           in case T.breakOn "@" authority of
-                (userInfo, afterAt) | not (T.null afterAt) ->
-                  case T.breakOn ":" userInfo of
-                    (_, afterColon)
-                      | T.length afterColon > 1 ->
-                          Just (T.drop 1 afterColon)
-                    _ -> Nothing
-                _ -> Nothing
-    _ ->
-      let toks = T.words raw
-          findPw t = T.stripPrefix "password=" t
-       in case mapMaybe findPw toks of
-            (pw : _) | not (T.null pw) -> Just pw
-            _ -> Nothing
+              (authority, pathAndQuery) = T.break (\c -> c == '/' || c == '?') rest
+              mAuthPw =
+                case T.breakOnEnd "@" authority of
+                  ("", _) -> Nothing
+                  (userInfoWithAt, _) ->
+                    let userInfo = T.dropEnd 1 userInfoWithAt
+                     in case T.breakOn ":" userInfo of
+                          (_, afterColon)
+                            | T.length afterColon > 1 ->
+                                Just (T.drop 1 afterColon)
+                          _ -> Nothing
+              mQueryPw = extractUriQueryPassword pathAndQuery
+           in case mAuthPw of
+                Just pw -> Just pw
+                Nothing -> mQueryPw
+    _ -> extractLibpqPassword (T.dropWhile isSpace raw)
+  where
+    isPwKey :: Text -> Bool
+    isPwKey k =
+      let lower = T.toLower (T.strip k)
+       in lower == "password" || lower == "sslpassword"
+
+    extractUriQueryPassword :: Text -> Maybe Text
+    extractUriQueryPassword pq =
+      case T.breakOn "?" pq of
+        (_, "") -> Nothing
+        (_, qPart) ->
+          let params = T.splitOn "&" (T.drop 1 qPart)
+              findParam p =
+                case T.breakOn "=" p of
+                  (k, eqVal)
+                    | isPwKey k && T.length eqVal > 1 ->
+                        let rawVal = T.drop 1 eqVal
+                            decoded = TE.decodeUtf8Lenient (urlDecode True (TE.encodeUtf8 rawVal))
+                         in if T.null decoded then Nothing else Just decoded
+                  _ -> Nothing
+           in case mapMaybe findParam params of
+                (pw : _) -> Just pw
+                [] -> Nothing
+
+    extractLibpqPassword :: Text -> Maybe Text
+    extractLibpqPassword t
+      | T.null t = Nothing
+      | otherwise =
+          let (key, rest1) = T.break (\c -> isSpace c || c == '=') t
+              restAfterKey = T.dropWhile isSpace rest1
+           in case T.uncons restAfterKey of
+                Just ('=', afterEq) ->
+                  let valStart = T.dropWhile isSpace afterEq
+                      (valTok, remaining) = consumeLibpqValue valStart
+                   in if isPwKey key && not (T.null valTok)
+                        then Just valTok
+                        else extractLibpqPassword (T.dropWhile isSpace remaining)
+                _ -> extractLibpqPassword restAfterKey
+
+    consumeLibpqValue :: Text -> (Text, Text)
+    consumeLibpqValue s =
+      case T.uncons s of
+        Just ('\'', afterQuote) -> consumeSingleQuoted afterQuote ""
+        _ -> T.break isSpace s
+
+    consumeSingleQuoted :: Text -> Text -> (Text, Text)
+    consumeSingleQuoted s acc =
+      case T.uncons s of
+        Nothing -> (acc, "")
+        Just ('\\', rest) ->
+          case T.uncons rest of
+            Nothing -> (acc <> "\\", "")
+            Just (escaped, rest') -> consumeSingleQuoted rest' (acc <> T.singleton escaped)
+        Just ('\'', rest) -> (acc, rest)
+        Just (c, rest) -> consumeSingleQuoted rest (acc <> T.singleton c)
 
 assertNoSecretLeak :: SecretAuditConfig -> Value -> Either [SecretLeakFinding] ()
 assertNoSecretLeak cfg rootVal =

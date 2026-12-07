@@ -16,11 +16,19 @@ export function parseIsoDate(raw: IsoDate): CalendarDateParts {
   if (!match) {
     throw new Error(`Invalid ISO calendar date: ${raw}`);
   }
-  return {
-    year: Number(match[1]),
-    month: Number(match[2]),
-    day: Number(match[3]),
-  };
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(0);
+  check.setUTCFullYear(year, month - 1, day);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    throw new Error(`Invalid ISO calendar date: ${raw}`);
+  }
+  return { year, month, day };
 }
 
 export function parseRfc3339Utc(raw: Rfc3339Utc): Date {
@@ -32,6 +40,9 @@ export function parseRfc3339Utc(raw: Rfc3339Utc): Date {
 }
 
 export function parseDecimalBigInt(raw: DecimalIntString): bigint {
+  if (!/^-?(?:0|[1-9]\d*)$/.test(raw)) {
+    throw new Error(`Invalid decimal integer string: ${raw}`);
+  }
   return BigInt(raw);
 }
 

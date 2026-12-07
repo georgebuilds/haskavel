@@ -9,7 +9,17 @@ module Actions.Attachments (
   deleteAttachment,
 ) where
 
-import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO, try)
+import Control.Exception (
+  SomeAsyncException,
+  SomeException,
+  fromException,
+  mask,
+  onException,
+  throwIO,
+  try,
+  uninterruptibleMask_,
+ )
+import Control.Monad (void)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (asks)
 import Data.Aeson qualified as Aeson
@@ -24,7 +34,7 @@ import Domain.Posts (PostId (..), UserId (..))
 import Haskavel.Auth (Principal (..))
 import Haskavel.Auth.Policy (PolicyError)
 import Haskavel.Core.App (AppEnv (..), AppM, runAppM)
-import Haskavel.Data (runSql, transaction)
+import Haskavel.Data (TxInfrastructureError (..), runSql, transaction)
 import Haskavel.Services (
   Clock (..),
   LogLevel (..),
@@ -137,41 +147,58 @@ attachFileToPost principal uploaderId pid policy mkDownloadUrl verifyMultipartCs
             liftIO (parseStreamingUpload env.storage policy "attachment" (generateAttachmentKey pid) req)
           case parsed of
             Left uploadErr -> pure (Left (AttachmentUploadRejected uploadErr))
-            Right ParsedMultipartUpload {multipartParams, multipartFile = uf} -> do
-              csrfOk <- liftIO (verifyMultipartCsrf multipartParams)
-              if not csrfOk
-                then do
-                  compensatingDelete env uf.uploadedObjectKey "csrf_rejected"
-                  pure (Left AttachmentCsrfInvalid)
-                else do
-                  now <- liftIO env.clock.nowUtc
-                  let rec =
-                        PostAttachmentRecord
-                          { postAttachmentRecordPostId = toSqlKey pid.unPostId
-                          , postAttachmentRecordUploaderId = toSqlKey uploaderId.unUserId
-                          , postAttachmentRecordObjectKey = unObjectKey uf.uploadedObjectKey
-                          , postAttachmentRecordOriginalFilename = uf.uploadedOriginalFilename
-                          , postAttachmentRecordContentType = uf.uploadedContentType
-                          , postAttachmentRecordByteSize = uf.uploadedByteSize
-                          , postAttachmentRecordSha256Hex = uf.uploadedSha256Hex
-                          , postAttachmentRecordCreatedAt = now
-                          }
-                  dbRes <-
-                    liftIO . try @SomeException . runAppM env . transaction $
-                      Right @AttachmentActionError <$> insertPostAttachment rec
-                  case dbRes of
-                    Left ex
-                      | Just (_ :: SomeAsyncException) <- fromException ex -> do
-                          compensatingDelete env uf.uploadedObjectKey "async_cancelled"
-                          liftIO (throwIO ex)
-                      | otherwise -> do
-                          compensatingDelete env uf.uploadedObjectKey "db_insert_failed"
-                          pure (Left (AttachmentPersistenceFailed (T.pack (show ex))))
-                    Right (Left err) -> do
-                      compensatingDelete env uf.uploadedObjectKey "tx_rejected"
-                      pure (Left err)
-                    Right (Right savedEntity) ->
-                      pure (Right (attachmentEntityToDto mkDownloadUrl savedEntity))
+            Right ParsedMultipartUpload {multipartParams, multipartFile = uf} ->
+              liftIO $
+                mask $ \restore -> do
+                  let cleanupOnFail reason =
+                        uninterruptibleMask_ (runAppM env (compensatingDelete env uf.uploadedObjectKey reason))
+                  csrfOk <- restore (verifyMultipartCsrf multipartParams) `onException` cleanupOnFail "csrf_exception"
+                  if not csrfOk
+                    then do
+                      cleanupOnFail "csrf_rejected"
+                      pure (Left AttachmentCsrfInvalid)
+                    else do
+                      now <- restore env.clock.nowUtc `onException` cleanupOnFail "clock_exception"
+                      let rec =
+                            PostAttachmentRecord
+                              { postAttachmentRecordPostId = toSqlKey pid.unPostId
+                              , postAttachmentRecordUploaderId = toSqlKey uploaderId.unUserId
+                              , postAttachmentRecordObjectKey = unObjectKey uf.uploadedObjectKey
+                              , postAttachmentRecordOriginalFilename = uf.uploadedOriginalFilename
+                              , postAttachmentRecordContentType = uf.uploadedContentType
+                              , postAttachmentRecordByteSize = uf.uploadedByteSize
+                              , postAttachmentRecordSha256Hex = uf.uploadedSha256Hex
+                              , postAttachmentRecordCreatedAt = now
+                              }
+                      dbRes <-
+                        try @SomeException . restore . runAppM env . transaction $
+                          Right @AttachmentActionError <$> insertPostAttachment rec
+                      case dbRes of
+                        Left ex
+                          | Just (_ :: SomeAsyncException) <- fromException ex -> do
+                              cleanupOnFail "async_cancelled"
+                              throwIO ex
+                          | Just (TxCommitOutcomeUnknown _) <- fromException @TxInfrastructureError ex -> do
+                              void . try @SomeException $
+                                logWithLevel
+                                  env.logger
+                                  LogWarn
+                                  Nothing
+                                  "storage.upload_commit_outcome_unknown"
+                                  ( Map.fromList
+                                      [ ("objectKey", Aeson.toJSON (unObjectKey uf.uploadedObjectKey))
+                                      , ("error", Aeson.toJSON (T.pack (show ex)))
+                                      ]
+                                  )
+                              pure (Left (AttachmentPersistenceFailed "Attachment commit outcome is unknown."))
+                          | otherwise -> do
+                              cleanupOnFail "db_insert_failed"
+                              pure (Left (AttachmentPersistenceFailed "Failed to persist uploaded attachment."))
+                        Right (Left err) -> do
+                          cleanupOnFail "tx_rejected"
+                          pure (Left err)
+                        Right (Right savedEntity) ->
+                          pure (Right (attachmentEntityToDto mkDownloadUrl savedEntity))
 
 authorizeAttachmentDownload ::
   Principal ->

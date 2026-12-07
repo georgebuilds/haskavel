@@ -59,10 +59,13 @@ module Haskavel.Web.Session (
   withRequestSessionMemoization,
   loadRequestSessionMemoized,
   lookupRequestPostAuthState,
+  withReadOnlySessionLoad,
+  isReadOnlySessionLoad,
 ) where
 
+import Control.Concurrent (ThreadId, myThreadId)
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, stateTVar)
-import Control.Exception (Exception, SomeException, mask, throwIO, try)
+import Control.Exception (Exception, SomeException, bracket_, mask, throwIO, try)
 import Control.Monad (void, when)
 import Control.Monad.Reader (runReaderT)
 import Crypto.Hash.Algorithms (SHA256)
@@ -89,8 +92,8 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -385,10 +388,33 @@ sanitizeSafeRelativeUrl raw =
   let candidate = T.strip raw
    in if "/" `T.isPrefixOf` candidate
         && not ("//" `T.isPrefixOf` candidate)
-        && not ("/\\" `T.isPrefixOf` candidate)
-        && not (T.any (\c -> c == '\r' || c == '\n' || c == '\0') candidate)
+        && not (T.any (\c -> c == '\\' || ord c < 0x20 || ord c == 0x7f) candidate)
         then Just candidate
         else Nothing
+
+{-# NOINLINE readOnlySessionThreadsRef #-}
+readOnlySessionThreadsRef :: IORef (Map ThreadId Int)
+readOnlySessionThreadsRef = unsafePerformIO (newIORef Map.empty)
+
+{- | Runs an action with session activity-touch writes suppressed on the current
+thread so read-only checks (such as SSE revocation polling) verify revocation,
+absolute expiry, and idle timeout without refreshing @last_activity_at@ or TTLs.
+-}
+withReadOnlySessionLoad :: IO a -> IO a
+withReadOnlySessionLoad action = do
+  tid <- myThreadId
+  bracket_
+    (atomicModifyIORef' readOnlySessionThreadsRef (\m -> (Map.insertWith (+) tid 1 m, ())))
+    ( atomicModifyIORef' readOnlySessionThreadsRef $ \m ->
+        (Map.update (\n -> if n <= 1 then Nothing else Just (n - 1)) tid m, ())
+    )
+    action
+
+-- | Returns True when the current thread is inside 'withReadOnlySessionLoad'.
+isReadOnlySessionLoad :: IO Bool
+isReadOnlySessionLoad = do
+  tid <- myThreadId
+  Map.member tid <$> readIORef readOnlySessionThreadsRef
 
 data InMemoryEntry = InMemoryEntry
   { entryRecord :: !SessionRecord
@@ -411,13 +437,14 @@ newInMemorySessionStore clock cfg = do
     SessionStore
       { loadSession = \sid -> do
           now <- clock.nowUtc
+          readOnly <- isReadOnlySessionLoad
           let key = hashTokenSha256 sid.unSessionId
           atomically $ stateTVar sessionsVar $ \m ->
             case Map.lookup key m of
               Just entry
                 | isEntryActive cfg now entry ->
                     let rec = entry.entryRecord
-                        needsTouch = diffUTCTime now rec.lastActivityAt >= cfg.touchInterval
+                        needsTouch = not readOnly && diffUTCTime now rec.lastActivityAt >= cfg.touchInterval
                         rec' = if needsTouch then rec {lastActivityAt = now} else rec
                         m' = if needsTouch then Map.insert key entry {entryRecord = rec'} m else m
                      in (Just rec', m')
@@ -529,6 +556,7 @@ postgresSessionStore pool clock cfg =
   SessionStore
     { loadSession = \sid -> do
         now <- clock.nowUtc
+        readOnly <- isReadOnlySessionLoad
         let shash = hashTokenSha256 sid.unSessionId
             idleCutoff = addUTCTime (negate cfg.idleTimeout) now
         withBackend $ \backend ->
@@ -545,7 +573,7 @@ postgresSessionStore pool clock cfg =
                   IO [(Text, Maybe Int64, Text, Text, Maybe Text, Maybe Text, UTCTime, UTCTime, UTCTime)]
               case rows of
                 [(h, mAcct, csrf, flashTxt, mIp, mUa, lastAct, expAt, createdAt)] -> do
-                  let needsTouch = diffUTCTime now lastAct >= cfg.touchInterval
+                  let needsTouch = not readOnly && diffUTCTime now lastAct >= cfg.touchInterval
                   when needsTouch $
                     void $
                       PG.execute
@@ -586,7 +614,7 @@ postgresSessionStore pool clock cfg =
                     , (Single mUa, Single lastAct, Single expAt, Single createdAt)
                     )
                   ] -> do
-                    let needsTouch = diffUTCTime now lastAct >= cfg.touchInterval
+                    let needsTouch = not readOnly && diffUTCTime now lastAct >= cfg.touchInterval
                     when needsTouch $
                       runReaderT
                         ( rawExecute

@@ -517,7 +517,7 @@ isoDateContract =
 rfc3339UtcContract :: ValueContract UTCTime
 rfc3339UtcContract =
   ValueContract
-    { vcEncode = String . T.pack . formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%SZ"
+    { vcEncode = String . T.pack . formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%S%QZ"
     , vcDecode = withText "Rfc3339Utc" $ \t ->
         let s = T.unpack t
          in modifyFailure (\_ -> "Expected RFC 3339 UTC timestamp, got: " <> s) $

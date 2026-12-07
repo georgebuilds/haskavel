@@ -49,6 +49,7 @@ import Haskavel.Web.Session (
   SessionStore (..),
   SessionStoreUnavailable (..),
   emptyFlashBag,
+  isReadOnlySessionLoad,
  )
 import Text.Read (readMaybe)
 
@@ -301,23 +302,35 @@ revokeAccountSessionsLua =
     , "return revoked"
     ]
 
-pruneAccountZsetLua :: ByteString
-pruneAccountZsetLua =
+pruneAccountBatchLua :: ByteString
+pruneAccountBatchLua =
   BS8.unlines
-    [ "local removed = redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', tonumber(ARGV[1]))"
-    , "local members = redis.call('ZRANGE', KEYS[1], 0, -1)"
+    [ "local nowMs = tonumber(ARGV[1])"
     , "local sessPrefix = ARGV[2]"
-    , "for _, shash in ipairs(members) do"
-    , "  if redis.call('EXISTS', sessPrefix .. shash) == 0 then"
-    , "    redis.call('ZREM', KEYS[1], shash)"
-    , "    removed = removed + 1"
+    , "local removed = 0"
+    , "for i = 2, #KEYS do"
+    , "  local zsetKey = KEYS[i]"
+    , "  local acctId = ARGV[i + 1]"
+    , "  removed = removed + redis.call('ZREMRANGEBYSCORE', zsetKey, '-inf', nowMs)"
+    , "  local members = redis.call('ZRANGE', zsetKey, 0, -1)"
+    , "  for _, shash in ipairs(members) do"
+    , "    if redis.call('EXISTS', sessPrefix .. shash) == 0 then"
+    , "      redis.call('ZREM', zsetKey, shash)"
+    , "      removed = removed + 1"
+    , "    end"
     , "  end"
-    , "end"
-    , "if redis.call('ZCARD', KEYS[1]) == 0 then"
-    , "  redis.call('SREM', KEYS[2], ARGV[3])"
+    , "  if redis.call('ZCARD', zsetKey) == 0 then"
+    , "    redis.call('SREM', KEYS[1], acctId)"
+    , "  end"
     , "end"
     , "return removed"
     ]
+
+maxPruneScanBatchesPerTick :: Int
+maxPruneScanBatchesPerTick = 50
+
+pruneScanBatchCount :: Integer
+pruneScanBatchCount = 100
 
 maxSaveFlashCasRetries :: Int
 maxSaveFlashCasRetries = 128
@@ -372,7 +385,8 @@ redisSessionStore conn prefix clock cfg =
                                 )
                         pure Nothing
                       else do
-                        let needsTouch = diffUTCTime now lastAct >= cfg.touchInterval
+                        readOnly <- isReadOnlySessionLoad
+                        let needsTouch = not readOnly && diffUTCTime now lastAct >= cfg.touchInterval
                         if needsTouch
                           then do
                             let ttlMs = computeTtlMs cfg now expAt
@@ -639,22 +653,27 @@ redisSessionStore conn prefix clock cfg =
         , pruneExpiredSessions = do
             now <- clock.nowUtc
             let nowMsBs = encodeInt64Bs (utcToEpochMs now)
-            acctMembers <- runSessionRedis conn (R.smembers idxSetKey)
-            counts <-
-              mapM
-                ( \acctBs -> do
-                    let zsetKey = zsetPrefixBs <> acctBs
-                    removed <-
-                      runSessionRedis
-                        conn
-                        ( R.eval
-                            pruneAccountZsetLua
-                            [zsetKey, idxSetKey]
-                            [nowMsBs, sessPrefixBs, acctBs] ::
-                            R.Redis (Either R.Reply Integer)
-                        )
-                    pure (fromIntegral removed :: Int64)
-                )
-                acctMembers
-            pure (sum counts)
+                scanOpts = R.defaultScanOpts {R.scanCount = Just pruneScanBatchCount}
+                go !batchesLeft !cur !acc
+                  | batchesLeft <= 0 = pure acc
+                  | otherwise = do
+                      (nextCur, acctBatch) <- runSessionRedis conn (R.sscanOpts idxSetKey cur scanOpts)
+                      removedBatch <-
+                        if null acctBatch
+                          then pure (0 :: Int64)
+                          else do
+                            let keys = idxSetKey : map (zsetPrefixBs <>) acctBatch
+                                args = nowMsBs : sessPrefixBs : acctBatch
+                            n <-
+                              runSessionRedis
+                                conn
+                                ( R.eval pruneAccountBatchLua keys args ::
+                                    R.Redis (Either R.Reply Integer)
+                                )
+                            pure (fromIntegral n)
+                      let !nextAcc = acc + removedBatch
+                      if nextCur == R.cursor0
+                        then pure nextAcc
+                        else go (batchesLeft - 1) nextCur nextAcc
+            go maxPruneScanBatchesPerTick R.cursor0 0
         }

@@ -132,6 +132,7 @@ import Data.Int (Int64)
 import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Pool (defaultPoolConfig, destroyAllResources, newPool, withResource)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -171,8 +172,10 @@ import Haskavel.Data.Tx.Internal (
   registerTxPostCommitHook,
  )
 import Haskavel.Extension (MountedWai)
+import Haskavel.Observability (scrubSecretsText)
 import Haskavel.Routing (mountWai)
 import Haskavel.Services (LogLevel (..), Logger, logWithLevel, noopLogger)
+import Haskavel.Web.Security (defaultSecretAuditConfig)
 import Haskavel.Web.Session (
   ActiveSessionState (..),
   SessionId (..),
@@ -181,6 +184,7 @@ import Haskavel.Web.Session (
   SessionStoreUnavailable (..),
   currentSessionState,
   resolveSessionLazy,
+  withReadOnlySessionLoad,
  )
 import Network.HTTP.Types (
   HeaderName,
@@ -845,11 +849,16 @@ newPgNotifyBroadcastBroker scope dbUrl logger = do
         (\a -> atomically (writeTVar closedVar True) >> cancel a >> closeCurrentConn)
         `onException` closeCurrentConn
 
-  let publishViaPg :: BroadcastMessage -> IO ()
-      publishViaPg msg = do
-        let payloadBytes = encodeBroadcastEnvelopeBytes msg
-            payloadTxt = TE.decodeUtf8Lenient payloadBytes
-        bracket (PG.connectPostgreSQL rawUrl) (void . trySync . PG.close) $ \pubConn ->
+  pubPool <-
+    acquireInScope
+      scope
+      "broadcast-pgnotify-publisher-pool"
+      (newPool (defaultPoolConfig (PG.connectPostgreSQL rawUrl) (void . trySync . PG.close) 60 4))
+      destroyAllResources
+
+  let publishOnce :: Text -> IO ()
+      publishOnce payloadTxt =
+        withResource pubPool $ \pubConn ->
           void
             ( PG.query
                 pubConn
@@ -857,6 +866,15 @@ newPgNotifyBroadcastBroker scope dbUrl logger = do
                 (pgNotifyChannelName, payloadTxt) ::
                 IO [PG.Only ()]
             )
+
+      publishViaPg :: BroadcastMessage -> IO ()
+      publishViaPg msg = do
+        let payloadBytes = encodeBroadcastEnvelopeBytes msg
+            payloadTxt = TE.decodeUtf8Lenient payloadBytes
+        res <- trySync (publishOnce payloadTxt)
+        case res of
+          Right () -> pure ()
+          Left _ -> publishOnce payloadTxt
 
       transport =
         BroadcastTransport
@@ -881,6 +899,7 @@ newPgNotifyBroadcastBroker scope dbUrl logger = do
         baseBroker.brokerUnsubscribeTransport
         cancel workerAsync
         closeCurrentConn
+        destroyAllResources pubPool
   pure
     baseBroker
       { brokerClose = fullClose
@@ -1202,7 +1221,15 @@ broadcastStreamWaiApp scfg req respond
                     then resolveStreamSessionAndPrincipal scfg.streamAppEnv req
                     else pure (Right Nothing)
                 case sessRes of
-                  Left reason -> respond (jsonErrorResponse req (503, reason))
+                  Left internalReason -> do
+                    let scrubbed = scrubSecretsText (defaultSecretAuditConfig scfg.streamAppEnv.config) internalReason
+                    logWithLevel
+                      scfg.streamAppEnv.logger
+                      LogWarn
+                      Nothing
+                      "broadcast.sse.session_store_unavailable"
+                      (Map.singleton "reason" (toJSON scrubbed))
+                    respond (jsonErrorResponse req (503, "Session store temporarily unavailable."))
                   Right mSessInfo -> do
                     let mPrincipal = mSessInfo >>= (\(_, _, mp) -> mp)
                         mPrivateCheck =
@@ -1363,7 +1390,7 @@ trySend action = do
 
 checkSessionStillValid :: SessionStore -> SessionId -> Int64 -> IO Bool
 checkSessionStillValid store sid expectedAcctId = do
-  outcome <- trySync (store.loadSession sid)
+  outcome <- trySync (withReadOnlySessionLoad (store.loadSession sid))
   case outcome of
     Right (Just rec) -> pure (rec.accountId == Just expectedAcctId)
     Right Nothing -> pure False

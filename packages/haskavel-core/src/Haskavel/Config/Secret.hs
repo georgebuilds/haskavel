@@ -26,6 +26,7 @@ import Data.ByteArray (constEq)
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.Char (isSpace)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -151,7 +152,14 @@ sqliteFilePathFromUrl url =
 isMemorySqliteTarget :: Text -> Bool
 isMemorySqliteTarget path =
   let lower = T.toLower (T.strip path)
-   in lower == ":memory:" || "mode=memory" `T.isInfixOf` lower
+      (basePart, queryPart) = T.breakOn "?" lower
+      normalizedBase = fromMaybe basePart (T.stripPrefix "file:" basePart)
+      queryParams =
+        case T.stripPrefix "?" queryPart of
+          Nothing -> []
+          Just q -> T.splitOn "&" q
+      hasModeMemory = any (\p -> T.strip p == "mode=memory") queryParams
+   in normalizedBase == ":memory:" || hasModeMemory
 
 {- | Masks credentials in URI-style connection strings:
   postgresql://user:pass@host:5432/db?sslmode=require
