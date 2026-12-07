@@ -11,7 +11,6 @@ const theme: Theme = {
   Layout: () =>
     h(DefaultTheme.Layout, null, {
       'layout-top': () => h(AlphaBanner),
-      'nav-bar-title-before': () => h('span', { class: 'lh-mark', 'aria-hidden': 'true' }),
       'nav-bar-content-after': () => h(VersionNav),
       'nav-screen-content-after': () => h(VersionNav, { mobile: true }),
       'doc-before': () => h(VersionBanner),

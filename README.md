@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/public/logo.svg" />
+    <img src="docs/public/logo.svg" alt="Haskavel logo" width="220" />
+  </picture>
+</p>
+
 # Haskavel
 
 [![CI](https://github.com/georgebuilds/haskavel/actions/workflows/ci.yml/badge.svg)](https://github.com/georgebuilds/haskavel/actions/workflows/ci.yml)

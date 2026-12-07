@@ -1,0 +1,30 @@
+{
+  "name": "Haskavel",
+  "short_name": "Haskavel",
+  "description": "An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.",
+  "start_url": "/haskavel/",
+  "scope": "/haskavel/",
+  "display": "standalone",
+  "theme_color": "#5d3d91",
+  "background_color": "#fffcfa",
+  "icons": [
+    {
+      "src": "/haskavel/android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/haskavel/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/haskavel/android-chrome-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
