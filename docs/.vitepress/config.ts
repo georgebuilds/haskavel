@@ -207,27 +207,14 @@ export default defineConfig({
         },
       }),
     ],
-    [
-      'script',
-      {},
-      `(function () {
-  if (location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.protocol === 'file:') return;
-  var _paq = (window._paq = window._paq || []);
-  _paq.push(['trackPageView']);
-  _paq.push(['enableLinkTracking']);
-  var u = 'https://analytics.georgebuilds.com/';
-  _paq.push(['setTrackerUrl', u + 'matomo.php']);
-  _paq.push(['setSiteId', '8']);
-  var d = document, g = d.createElement('script'), s = d.getElementsByTagName('script')[0];
-  g.async = true;
-  g.src = u + 'matomo.js';
-  if (s && s.parentNode) s.parentNode.insertBefore(g, s);
-})();`,
-    ],
+    ['script', { defer: '', src: 'https://analytics.georgebuilds.com/b.js', 'data-site': 'w2ee2v' }],
   ],
   transformHead({ pageData, title, description }) {
     if (pageData.isNotFound) {
-      return [['meta', { name: 'robots', content: 'noindex' }]]
+      return [
+        ['meta', { name: 'robots', content: 'noindex' }],
+        ['meta', { name: 'analytics-status', content: '404' }],
+      ]
     }
 
     const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '.html')

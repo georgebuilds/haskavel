@@ -173,6 +173,9 @@ const REQUIRED_SEARCH_TERMS = [
 ]
 
 const UMBRELLA_BRAND_RE = /\b(?:Caravel|GeorgeBuilds framework family)\b/i
+const PASSERBY_SCRIPT_RE =
+  /<script\b(?=[^>]*\bdefer(?:=["'][^"']*["'])?)(?=[^>]*\bsrc=["']https:\/\/analytics\.georgebuilds\.com\/b\.js["'])(?=[^>]*\bdata-site=["']w2ee2v["'])[^>]*><\/script>/i
+const LEGACY_MATOMO_RE = /(?:_paq|matomo\.js|matomo\.php)/
 
 function walkFiles(dir, predicate, out = []) {
   if (!existsSync(dir)) return out
@@ -476,11 +479,11 @@ for (const file of allHtmlFiles) {
   if (UMBRELLA_BRAND_RE.test(html)) {
     errors.push(`${relFile}: contains forbidden umbrella brand string`)
   }
-  if (
-    !html.includes('analytics.georgebuilds.com/') ||
-    !/setSiteId["'],\s*["']8["']/.test(html)
-  ) {
-    errors.push(`${relFile}: missing Matomo Site ID 8 tracking snippet`)
+  if (!PASSERBY_SCRIPT_RE.test(html)) {
+    errors.push(`${relFile}: missing passerby analytics beacon (site w2ee2v)`)
+  }
+  if (LEGACY_MATOMO_RE.test(html)) {
+    errors.push(`${relFile}: contains legacy Matomo tracking snippet`)
   }
 
   if (kind === 'api') {

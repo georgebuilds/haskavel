@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -56,6 +56,39 @@ function runVitePressBuild(envOverrides, cwd = REPO_ROOT) {
   })
   if (res.status !== 0) {
     process.exit(res.status ?? 1)
+  }
+}
+
+const PASSERBY_HEAD_ENTRY =
+  `['script', { defer: '', src: 'https://analytics.georgebuilds.com/b.js', 'data-site': 'w2ee2v' }]`
+const MATOMO_HEAD_ENTRY_RE =
+  /\[\s*['"]script['"]\s*,\s*\{\s*\}\s*,\s*`[\s\S]*?matomo\.js[\s\S]*?`\s*,?\s*\]/
+const MATOMO_ENHANCE_APP_RE =
+  /\n([ \t]*)enhanceApp\(\{\s*router\s*\}\)\s*\{[\s\S]*?_paq[\s\S]*?\n\1\},?/
+
+function migrateSnapshotAnalytics(wtDir) {
+  const configPath = join(wtDir, 'docs', '.vitepress', 'config.ts')
+  if (existsSync(configPath)) {
+    const configText = readFileSync(configPath, 'utf8')
+    if (/(?:_paq|matomo\.js|matomo\.php)/.test(configText)) {
+      const updated = configText.replace(MATOMO_HEAD_ENTRY_RE, PASSERBY_HEAD_ENTRY)
+      if (updated === configText || /(?:_paq|matomo\.js|matomo\.php)/.test(updated)) {
+        throw new Error(`Failed to replace legacy Matomo snippet in snapshot ${configPath}`)
+      }
+      writeFileSync(configPath, updated, 'utf8')
+    }
+  }
+
+  const themePath = join(wtDir, 'docs', '.vitepress', 'theme', 'index.ts')
+  if (existsSync(themePath)) {
+    const themeText = readFileSync(themePath, 'utf8')
+    if (themeText.includes('_paq')) {
+      const updated = themeText.replace(MATOMO_ENHANCE_APP_RE, '')
+      if (updated === themeText || updated.includes('_paq')) {
+        throw new Error(`Failed to remove legacy Matomo route hook in snapshot ${themePath}`)
+      }
+      writeFileSync(themePath, updated, 'utf8')
+    }
   }
 }
 
@@ -130,6 +163,7 @@ for (const entry of snapshotEntries) {
     )
     try {
       runGit(['worktree', 'add', '--detach', wtDir, entry.gitRef])
+      migrateSnapshotAnalytics(wtDir)
       const mainNodeModules = join(DOCS_DIR, 'node_modules')
       const wtNodeModules = join(wtDir, 'docs', 'node_modules')
       if (existsSync(mainNodeModules) && !existsSync(wtNodeModules)) {
