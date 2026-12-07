@@ -1047,7 +1047,7 @@ instance HasContextEntry ctx InertiaRuntime => HasServer BrowserGetRedirect ctx 
   hoistServerWithContext _ _ nt action = nt action
   route Proxy ctx delayed = leafRouter $ \env req respond ->
     let rt = getContextEntry ctx
-        checked = addMethodCheck delayed (methodGate [methodGet, methodHead] req)
+        checked = addMethodCheck delayed (methodGate [methodGet] req)
      in runAction (fmap (serveBrowserGetRedirect rt req) checked) env req respond Route
 
 serveBrowserGetRedirect ::

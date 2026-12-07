@@ -156,13 +156,14 @@ import Models.Accounts (
   accountRecordToPrincipal,
   consumeAuthTokenTx,
   findAccountByEmail,
+  hasActiveAuthTokenTx,
   insertAccountTx,
   issueAuthTokenTx,
   markEmailVerifiedTx,
   revokeAccountSessionsTx,
   updatePasswordHashTx,
  )
-import Network.HTTP.Types (Header, methodHead, mkStatus, status200, status422)
+import Network.HTTP.Types (Header, methodHead, mkStatus, status200, status405, status422)
 import Network.Wai qualified as Wai
 import Routes.Web (
   AuthWebRoutes (..),
@@ -341,25 +342,31 @@ executeResetPassword :: ValidatedReset -> WebM Bool
 executeResetPassword vr = do
   env <- askAppEnv
   now <- liftIO env.clock.nowUtc
-  hashRes <- liftIO (env.passwordHasher.hashPassword (unPlainPassword vr.validPassword))
-  newHash <- case hashRes of
-    Right h -> pure h
-    Left err -> liftIO (ioError (userError ("Password hashing failed: " <> show err)))
   let tokHash = hashTokenSha256 vr.validToken
-  res <-
-    liftApp . transaction $ do
-      mAcctId <- consumeAuthTokenTx PurposePasswordReset tokHash now
-      case mAcctId of
-        Nothing -> pure (Left ())
-        Just acctId -> do
-          updatePasswordHashTx acctId newHash now
-          _ <- revokeAccountSessionsTx acctId Nothing now
-          pure (Right acctId)
-  case res of
-    Left () -> pure False
-    Right acctId -> do
-      liftIO (void (env.sessionStore.revokeAccountSessions (fromSqlKey acctId) Nothing))
-      pure True
+  tokenActive <-
+    liftApp . transaction_ $
+      hasActiveAuthTokenTx PurposePasswordReset tokHash now
+  if not tokenActive
+    then pure False
+    else do
+      hashRes <- liftIO (env.passwordHasher.hashPassword (unPlainPassword vr.validPassword))
+      newHash <- case hashRes of
+        Right h -> pure h
+        Left err -> liftIO (ioError (userError ("Password hashing failed: " <> show err)))
+      res <-
+        liftApp . transaction $ do
+          mAcctId <- consumeAuthTokenTx PurposePasswordReset tokHash now
+          case mAcctId of
+            Nothing -> pure (Left ())
+            Just acctId -> do
+              updatePasswordHashTx acctId newHash now
+              _ <- revokeAccountSessionsTx acctId Nothing now
+              pure (Right acctId)
+      case res of
+        Left () -> pure False
+        Right acctId -> do
+          liftIO (void (env.sessionStore.revokeAccountSessions (fromSqlKey acctId) Nothing))
+          pure True
 
 executeResendVerification :: Principal -> WebM Bool
 executeResendVerification principal =
@@ -502,35 +509,39 @@ showVerifyEmail = do
 
 consumeVerifyEmail :: Text -> WebM BrowserAction
 consumeVerifyEmail rawToken = do
-  env <- askAppEnv
-  reqCtx <- askRequestContext
-  now <- liftIO env.clock.nowUtc
-  let tokHash = hashTokenSha256 rawToken
-  mAcctId <-
-    liftApp . transaction_ $ do
-      mConsumed <- consumeAuthTokenTx PurposeEmailVerification tokHash now
-      case mConsumed of
-        Nothing -> pure Nothing
+  rawReq <- askWaiRequest
+  if Wai.requestMethod rawReq == methodHead
+    then redirectSeeOther webLinks.auth.loginPage
+    else do
+      env <- askAppEnv
+      reqCtx <- askRequestContext
+      now <- liftIO env.clock.nowUtc
+      let tokHash = hashTokenSha256 rawToken
+      mAcctId <-
+        liftApp . transaction_ $ do
+          mConsumed <- consumeAuthTokenTx PurposeEmailVerification tokHash now
+          case mConsumed of
+            Nothing -> pure Nothing
+            Just acctId -> do
+              markEmailVerifiedTx acctId now
+              pure (Just acctId)
+      case mAcctId of
+        Nothing -> do
+          flashError "Verification link is invalid or has expired."
+          mPrincipal <- currentPrincipal
+          case mPrincipal of
+            Just _ -> redirectSeeOther webLinks.auth.verifyNotice
+            Nothing -> redirectSeeOther webLinks.auth.loginPage
         Just acctId -> do
-          markEmailVerifiedTx acctId now
-          pure (Just acctId)
-  case mAcctId of
-    Nothing -> do
-      flashError "Verification link is invalid or has expired."
-      mPrincipal <- currentPrincipal
-      case mPrincipal of
-        Just _ -> redirectSeeOther webLinks.auth.verifyNotice
-        Nothing -> redirectSeeOther webLinks.auth.loginPage
-    Just acctId -> do
-      let acctInt = fromSqlKey acctId
-      case reqCtx.principal >>= (.principalAccountId) of
-        Just currentAcct | currentAcct == acctInt -> do
-          _ <- liftIO (rotateHandleSession reqCtx.sessionHandle (Just acctInt))
-          flashSuccess "Email address verified."
-          redirectSeeOther (webLinks.posts.index Nothing Nothing)
-        _ -> do
-          flashSuccess "Email address verified. Please sign in."
-          redirectSeeOther webLinks.auth.loginPage
+          let acctInt = fromSqlKey acctId
+          case reqCtx.principal >>= (.principalAccountId) of
+            Just currentAcct | currentAcct == acctInt -> do
+              _ <- liftIO (rotateHandleSession reqCtx.sessionHandle (Just acctInt))
+              flashSuccess "Email address verified."
+              redirectSeeOther (webLinks.posts.index Nothing Nothing)
+            _ -> do
+              flashSuccess "Email address verified. Please sign in."
+              redirectSeeOther webLinks.auth.loginPage
 
 resendVerifyEmail :: EmptyBody -> WebM BrowserAction
 resendVerifyEmail _ = do
@@ -827,38 +838,42 @@ htmlShowVerifyEmail viewRt = do
 
 htmlConsumeVerifyEmail :: Text -> WebM HtmlResponse
 htmlConsumeVerifyEmail rawToken = do
-  env <- askAppEnv
-  reqCtx <- askRequestContext
-  now <- liftIO env.clock.nowUtc
-  let tokHash = hashTokenSha256 rawToken
-  mAcctId <-
-    liftApp . transaction_ $ do
-      mConsumed <- consumeAuthTokenTx PurposeEmailVerification tokHash now
-      case mConsumed of
-        Nothing -> pure Nothing
+  rawReq <- askWaiRequest
+  if Wai.requestMethod rawReq == methodHead
+    then pure (renderHtmlResponse status405 [("Allow", "GET")] mempty)
+    else do
+      env <- askAppEnv
+      reqCtx <- askRequestContext
+      now <- liftIO env.clock.nowUtc
+      let tokHash = hashTokenSha256 rawToken
+      mAcctId <-
+        liftApp . transaction_ $ do
+          mConsumed <- consumeAuthTokenTx PurposeEmailVerification tokHash now
+          case mConsumed of
+            Nothing -> pure Nothing
+            Just acctId -> do
+              markEmailVerifiedTx acctId now
+              pure (Just acctId)
+      case mAcctId of
+        Nothing -> do
+          flashError "Verification link is invalid or has expired."
+          cookies <- currentCookieHeaders
+          mPrincipal <- currentPrincipal
+          let target = maybe webLinks.htmlAuth.loginPage (const webLinks.htmlAuth.verifyNotice) mPrincipal
+          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies target)
         Just acctId -> do
-          markEmailVerifiedTx acctId now
-          pure (Just acctId)
-  case mAcctId of
-    Nothing -> do
-      flashError "Verification link is invalid or has expired."
-      cookies <- currentCookieHeaders
-      mPrincipal <- currentPrincipal
-      let target = maybe webLinks.htmlAuth.loginPage (const webLinks.htmlAuth.verifyNotice) mPrincipal
-      pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies target)
-    Just acctId -> do
-      let acctInt = fromSqlKey acctId
-      case reqCtx.principal >>= (.principalAccountId) of
-        Just currentAcct | currentAcct == acctInt -> do
-          _ <- liftIO (rotateHandleSession reqCtx.sessionHandle (Just acctInt))
-          flashSuccess "Email address verified."
-          cookies <- currentCookieHeaders
-          pure
-            (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies (webLinks.htmlPosts.index Nothing Nothing))
-        _ -> do
-          flashSuccess "Email address verified. Please sign in."
-          cookies <- currentCookieHeaders
-          pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies webLinks.htmlAuth.loginPage)
+          let acctInt = fromSqlKey acctId
+          case reqCtx.principal >>= (.principalAccountId) of
+            Just currentAcct | currentAcct == acctInt -> do
+              _ <- liftIO (rotateHandleSession reqCtx.sessionHandle (Just acctInt))
+              flashSuccess "Email address verified."
+              cookies <- currentCookieHeaders
+              pure
+                (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies (webLinks.htmlPosts.index Nothing Nothing))
+            _ -> do
+              flashSuccess "Email address verified. Please sign in."
+              cookies <- currentCookieHeaders
+              pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies webLinks.htmlAuth.loginPage)
 
 htmlResendVerifyEmail :: WebM HtmlResponse
 htmlResendVerifyEmail = do

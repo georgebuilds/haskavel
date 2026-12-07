@@ -89,7 +89,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
@@ -385,8 +385,7 @@ sanitizeSafeRelativeUrl raw =
   let candidate = T.strip raw
    in if "/" `T.isPrefixOf` candidate
         && not ("//" `T.isPrefixOf` candidate)
-        && not ("/\\" `T.isPrefixOf` candidate)
-        && not (T.any (\c -> c == '\r' || c == '\n' || c == '\0') candidate)
+        && not (T.any (\c -> c == '\\' || ord c < 0x20 || ord c == 0x7f) candidate)
         then Just candidate
         else Nothing
 

@@ -1402,11 +1402,12 @@ buildStarterOAuthMounts :: AppEnv -> IO [MountedWai]
 buildStarterOAuthMounts env = do
   eSrc <- loadConfigSource Nothing
   case eSrc >>= parseOAuthConfigForMode env.config.appEnv of
+    Left errs -> ioError (userError (T.unpack (renderConfigErrors errs)))
     Right oauthCfg
       | oauthCfg.oauthEnabled -> do
           oauthRt <- defaultOAuthRuntime oauthCfg env
           pure [oauthWaiMount oauthRt]
-    _ -> pure []
+      | otherwise -> pure []
 #else
 buildStarterOAuthMounts _ = pure []
 #endif
