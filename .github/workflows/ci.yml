@@ -75,7 +75,17 @@ jobs:
 
       - name: Run default non-Postgres test suites with HPC coverage
         if: matrix.os == 'ubuntu-24.04'
-        run: cabal test all --enable-coverage --builddir=dist-newstyle-coverage --test-show-details=direct --test-option='--skip=Postgres'
+        run: |
+          cabal build all --enable-coverage --builddir=dist-newstyle-coverage
+          cabal test haskavel-contract-test haskavel-inertia-test haskavel-cli-test application-test \
+            --enable-coverage --builddir=dist-newstyle-coverage --test-show-details=direct --test-option='--skip=Postgres'
+          # Run haskavel-core-test with HPCTIXFILE directly to avoid Cabal 3.16's hpc markup
+          # failure on reexported-modules (Haskavel.Contract from haskavel-contract); hpc-to-lcov.py
+          # collects coverage for both packages from the generated .tix and .mix artifacts.
+          CORE_TEST_BIN="$(cabal list-bin -v0 --enable-coverage --builddir=dist-newstyle-coverage test:haskavel-core-test)"
+          CORE_TIX_DIR="$(dirname "$CORE_TEST_BIN")/../../hpc/vanilla/tix"
+          mkdir -p "$CORE_TIX_DIR"
+          (cd packages/haskavel-core && HPCTIXFILE="$CORE_TIX_DIR/haskavel-core-test.tix" "$CORE_TEST_BIN" --skip=Postgres)
 
       - name: Convert HPC coverage to LCOV
         if: matrix.os == 'ubuntu-24.04'
