@@ -295,14 +295,8 @@ with tempfile.TemporaryDirectory(prefix="haskavel-haddock-") as tmp_str:
     for haddock_file in out_dir.rglob("*.haddock"):
         haddock_file.unlink()
 
-MATOMO_SNIPPET = (
-    "<script>(function(){if(location.hostname==='localhost'||location.hostname==='127.0.0.1'"
-    "||location.protocol==='file:')return;var _paq=(window._paq=window._paq||[]);"
-    "_paq.push(['trackPageView']);_paq.push(['enableLinkTracking']);"
-    "var u='https://analytics.georgebuilds.com/';_paq.push(['setTrackerUrl',u+'matomo.php']);"
-    "_paq.push(['setSiteId','8']);var d=document,g=d.createElement('script'),"
-    "s=d.getElementsByTagName('script')[0];g.async=true;g.src=u+'matomo.js';"
-    "if(s&&s.parentNode)s.parentNode.insertBefore(g,s);})();</script>"
+PASSERBY_SNIPPET = (
+    '<script defer src="https://analytics.georgebuilds.com/b.js" data-site="w2ee2v"></script>'
 )
 
 NAV_STYLE = (
@@ -365,8 +359,8 @@ for html_file in html_files:
 
     text = HREF_RE.sub(rewrite_href, text)
     text = re.sub(r'<meta\b[^>]*name=["\']keywords["\'][^>]*>', "", text, flags=re.I)
-    if "analytics.georgebuilds.com/" not in text and "</head>" in text:
-        text = text.replace("</head>", f"{NAV_STYLE}{MATOMO_SNIPPET}</head>", 1)
+    if "analytics.georgebuilds.com/b.js" not in text and "</head>" in text:
+        text = text.replace("</head>", f"{NAV_STYLE}{PASSERBY_SNIPPET}</head>", 1)
     if 'class="lh-api-bar"' not in text:
         text = re.sub(r"(<body\b[^>]*>)", lambda m: m.group(1) + NAV_BAR, text, count=1, flags=re.I)
     html_file.write_text(text, encoding="utf-8")
