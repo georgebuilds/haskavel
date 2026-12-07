@@ -1,5 +1,5 @@
 import "../css/app.css";
-import { createApp, h, type DefineComponent } from "vue";
+import { createApp, createSSRApp, h, type DefineComponent } from "vue";
 import { createInertiaApp } from "@inertiajs/vue3";
 import AppLayout from "./layouts/AppLayout.vue";
 
@@ -20,7 +20,8 @@ if (document.getElementById("app")) {
       return mod.default;
     },
     setup({ el, App, props, plugin }) {
-      createApp({ render: () => h(App, props) })
+      const createVueApp = el.hasAttribute("data-server-rendered") ? createSSRApp : createApp;
+      createVueApp({ render: () => h(App, props) })
         .use(plugin)
         .mount(el);
     },

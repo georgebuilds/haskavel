@@ -42,7 +42,7 @@ import Network.HTTP.Types (
   status405,
  )
 import Network.Wai qualified as Wai
-import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist)
+import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, getFileSize)
 import System.FilePath (addTrailingPathSeparator, takeExtension, (</>))
 import Text.Blaze.Html (Html)
 import Text.Blaze.Html5 qualified as H
@@ -256,10 +256,10 @@ viteStaticAssetsMount buildDir =
                             Right canonTarget
                               | not (isWithinRoot canonRoot canonTarget) -> respond notFoundResp
                               | otherwise -> do
-                                  bytesRes <- try @IOException (BS.readFile canonTarget)
-                                  case bytesRes of
+                                  sizeRes <- try @IOException (getFileSize canonTarget)
+                                  case sizeRes of
                                     Left _ -> respond notFoundResp
-                                    Right bytes -> do
+                                    Right fileSize -> do
                                       let mime = mimeTypeForPath canonTarget
                                           cacheControl =
                                             case segs of
@@ -269,13 +269,11 @@ viteStaticAssetsMount buildDir =
                                             [ (hContentType, mime)
                                             , ("Cache-Control", cacheControl)
                                             , ("X-Content-Type-Options", "nosniff")
-                                            , (hContentLength, BS8.pack (show (BS.length bytes)))
+                                            , (hContentLength, BS8.pack (show fileSize))
                                             ]
-                                          body =
-                                            if method == methodHead
-                                              then LBS.empty
-                                              else LBS.fromStrict bytes
-                                      respond (Wai.responseLBS status200 hdrs body)
+                                      if method == methodHead
+                                        then respond (Wai.responseLBS status200 hdrs LBS.empty)
+                                        else respond (Wai.responseFile status200 hdrs canonTarget Nothing)
 
     notFoundResp :: Wai.Response
     notFoundResp =

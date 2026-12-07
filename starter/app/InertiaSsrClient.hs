@@ -421,7 +421,12 @@ readBoundedBody sock mContentLen initial = go [initial] (BS.length initial)
       | otherwise = do
           chunk <- recv sock 16384
           if BS.null chunk
-            then pure (Right (BS.concat (reverse revChunks)))
+            then case mContentLen of
+              Just expected
+                | total < expected ->
+                    pure (Left (SsrInvalidResponse "Truncated HTTP body from SSR daemon."))
+              _ ->
+                pure (Right (BS.concat (reverse revChunks)))
             else go (chunk : revChunks) (total + BS.length chunk)
 
 readChunkedBody :: Socket -> ByteString -> IO (Either SsrError ByteString)
@@ -479,10 +484,13 @@ readChunkedBody sock initial = loop initial [] 0
                 else takeCrlfLine (buf <> more)
 
     takeExact :: Int -> ByteString -> IO (Either SsrError (ByteString, ByteString))
-    takeExact needed buf
-      | BS.length buf >= needed = pure (Right (BS.splitAt needed buf))
-      | otherwise = do
-          more <- recv sock 16384
-          if BS.null more
-            then pure (Left (SsrInvalidResponse "Truncated chunk body in SSR response."))
-            else takeExact needed (buf <> more)
+    takeExact needed initialBuf = go [initialBuf] (BS.length initialBuf)
+      where
+        go revChunks total
+          | total >= needed =
+              pure (Right (BS.splitAt needed (BS.concat (reverse revChunks))))
+          | otherwise = do
+              more <- recv sock 16384
+              if BS.null more
+                then pure (Left (SsrInvalidResponse "Truncated chunk body in SSR response."))
+                else go (more : revChunks) (total + BS.length more)

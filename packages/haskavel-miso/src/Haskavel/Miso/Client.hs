@@ -15,7 +15,15 @@ module Haskavel.Miso.Client (
   patchContract,
 ) where
 
-import Control.Exception (SomeException, catch, displayException)
+import Control.Exception (
+  SomeAsyncException,
+  SomeException,
+  catch,
+  displayException,
+  fromException,
+  onException,
+  throwIO,
+ )
 import Data.Aeson (Value (..), eitherDecode)
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
@@ -178,7 +186,7 @@ sendBrowserFetch method url mCsrf mJsonBody onDone =
               )
               ( \bodyErr -> do
                   msg <- extractJsErrorMessage bodyErr
-                  onDone (Right (code, msg))
+                  onDone (Left msg)
               )
         )
         ( \fetchErr -> do
@@ -193,14 +201,19 @@ sendBrowserFetch method url mCsrf mJsonBody onDone =
             cbs <- readIORef cbsRef
             writeIORef cbsRef []
             for_ cbs freeFunction
+          guardCallback act =
+            act `catch` \(ex :: SomeException) ->
+              case fromException @SomeAsyncException ex of
+                Just _ -> throwIO ex
+                Nothing -> onDone (Left (T.pack (displayException ex)))
       fulfillCb <- asyncCallback1 $ \val -> do
         releaseBoth
-        onFulfill val
+        guardCallback (onFulfill val)
       rejectCb <- asyncCallback1 $ \err -> do
         releaseBoth
-        onReject err
+        guardCallback (onReject err)
       writeIORef cbsRef [Function fulfillCb, Function rejectCb]
-      _ <- promise # ("then" :: MisoString) $ [fulfillCb, rejectCb]
+      _ <- (promise # ("then" :: MisoString) $ [fulfillCb, rejectCb]) `onException` releaseBoth
       pure ()
 
 decodeSuccessBody :: HasContract res => Text -> Either ApiClientError res

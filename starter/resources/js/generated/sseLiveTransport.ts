@@ -176,6 +176,19 @@ export function createSseLiveTransport(
     })
   }
 
+  let syncScheduled = false
+
+  const scheduleSync = (): void => {
+    if (syncScheduled) {
+      return
+    }
+    syncScheduled = true
+    queueMicrotask(() => {
+      syncScheduled = false
+      syncConnection()
+    })
+  }
+
   return {
     subscribeToChannel(channel: LiveChannel, handler: LiveEventHandler): VoidFunction {
       revoked = false
@@ -186,7 +199,7 @@ export function createSseLiveTransport(
         handlersByChannel.set(key, set)
       }
       set.add(handler)
-      syncConnection()
+      scheduleSync()
 
       return () => {
         const existing = handlersByChannel.get(key)
@@ -196,7 +209,7 @@ export function createSseLiveTransport(
             handlersByChannel.delete(key)
           }
         }
-        syncConnection()
+        scheduleSync()
       }
     },
 

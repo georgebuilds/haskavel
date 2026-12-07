@@ -71,33 +71,52 @@ const stopStatus = transport.onStatusChange((connected) => statuses.push(connect
 
 const receivedA = []
 const receivedB = []
-const unsubA = transport.subscribeToChannel({ type: 'public', name: 'announcements' }, (p) => receivedA.push(p))
-assert.equal(createdSources.length, 1)
-assert.equal(createdSources[0].url, '/broadcasting/stream?channels=public%3Aannouncements')
+const receivedC = []
 
-// Adding a second channel replaces the single multiplexed EventSource instead of opening two parallel ones
+// Synchronous multi-channel subscriptions in the same turn coalesce into ONE EventSource
+const unsubA = transport.subscribeToChannel({ type: 'public', name: 'announcements' }, (p) => receivedA.push(p))
 const unsubB = transport.subscribeToChannel({ type: 'private', name: 'posts.42' }, (p) => receivedB.push(p))
+assert.equal(createdSources.length, 0)
+await Promise.resolve()
+assert.equal(createdSources.length, 1)
+assert.equal(createdSources[0].closed, false)
+assert.equal(createdSources[0].url, '/broadcasting/stream?channels=private%3Aposts.42%2Cpublic%3Aannouncements')
+
+// Adding another channel in a later turn replaces the single multiplexed EventSource
+const unsubC = transport.subscribeToChannel({ type: 'public', name: 'status' }, (p) => receivedC.push(p))
+await Promise.resolve()
 assert.equal(createdSources.length, 2)
 assert.equal(createdSources[0].closed, true)
 assert.equal(createdSources[1].closed, false)
-assert.equal(createdSources[1].url, '/broadcasting/stream?channels=private%3Aposts.42%2Cpublic%3Aannouncements')
+assert.equal(
+  createdSources[1].url,
+  '/broadcasting/stream?channels=private%3Aposts.42%2Cpublic%3Aannouncements%2Cpublic%3Astatus',
+)
+unsubC()
+await Promise.resolve()
+assert.equal(createdSources.length, 3)
+assert.equal(createdSources[1].closed, true)
+assert.equal(createdSources[2].closed, false)
+assert.equal(createdSources[2].url, '/broadcasting/stream?channels=private%3Aposts.42%2Cpublic%3Aannouncements')
 
 // event: connected populates socketId() for Inertia X-Socket-Id header
-createdSources[1].emit('connected', JSON.stringify({ socketId: 'sock_test_123' }))
+createdSources[2].emit('connected', JSON.stringify({ socketId: 'sock_test_123' }))
 assert.equal(transport.socketId(), 'sock_test_123')
 assert.deepEqual(statuses, [true])
 
 // Subscribing a duplicate handler to an already-open channel after socketId is set must NOT reopen EventSource
 const receivedDup = []
 const unsubDup = transport.subscribeToChannel({ type: 'public', name: 'announcements' }, (p) => receivedDup.push(p))
-assert.equal(createdSources.length, 2)
-assert.equal(createdSources[1].closed, false)
+await Promise.resolve()
+assert.equal(createdSources.length, 3)
+assert.equal(createdSources[2].closed, false)
 unsubDup()
-assert.equal(createdSources.length, 2)
-assert.equal(createdSources[1].closed, false)
+await Promise.resolve()
+assert.equal(createdSources.length, 3)
+assert.equal(createdSources[2].closed, false)
 
 // event: inertia.live routes strictly to the matching channel
-createdSources[1].emit(
+createdSources[2].emit(
   'inertia.live',
   JSON.stringify({
     channel: { type: 'private', name: 'posts.42' },
@@ -110,17 +129,18 @@ assert.equal(receivedB[0].__inertia.event, 'post.updated')
 assert.equal(receivedB[0].__inertia.props.title, 'Updated')
 
 // event: resync cycles onStatusChange(false) -> onStatusChange(true) so Inertia refreshes live props
-createdSources[1].emit('resync', JSON.stringify({ reason: 'transport_reconnected' }))
+createdSources[2].emit('resync', JSON.stringify({ reason: 'transport_reconnected' }))
 assert.deepEqual(statuses, [true, false, true])
 
 // event: revoked closes EventSource permanently, clears socketId, and notifies onRevoked
-createdSources[1].emit('revoked', JSON.stringify({ reason: 'session_revoked' }))
-assert.equal(createdSources[1].closed, true)
+createdSources[2].emit('revoked', JSON.stringify({ reason: 'session_revoked' }))
+assert.equal(createdSources[2].closed, true)
 assert.equal(transport.socketId(), null)
 assert.equal(revokedCount, 1)
 assert.deepEqual(statuses, [true, false, true, false])
 
 unsubA()
 unsubB()
+await Promise.resolve()
 stopStatus()
 console.log('sseLiveTransport.ts contract verification: PASS')

@@ -18,6 +18,7 @@ export function usePatchForm<
   initialRequired: RequiredFields,
   initialPatchable: { readonly [K in keyof PatchFields]: PatchFields[K] | null },
 ) {
+  const requiredBaseline = reactive({ ...initialRequired }) as Record<string, unknown>;
   const baseline = reactive({ ...initialPatchable }) as Record<string, unknown>;
   const requiredState = reactive({ ...initialRequired }) as RequiredFields;
   const draftState = reactive({ ...initialPatchable }) as Record<string, unknown>;
@@ -54,6 +55,11 @@ export function usePatchForm<
   }
 
   const isDirty = computed(() => {
+    for (const key of Object.keys(requiredBaseline)) {
+      if ((requiredState as Record<string, unknown>)[key] !== requiredBaseline[key]) {
+        return true;
+      }
+    }
     for (const key of Object.keys(initialPatchable)) {
       if (patchStateOf(key as keyof PatchFields & string).tag !== "keep") {
         return true;
@@ -84,6 +90,7 @@ export function usePatchForm<
     nextRequired: RequiredFields,
     nextPatchable: { readonly [K in keyof PatchFields]: PatchFields[K] | null },
   ): void {
+    Object.assign(requiredBaseline, nextRequired);
     Object.assign(requiredState, nextRequired);
     for (const key of Object.keys(nextPatchable)) {
       const val = nextPatchable[key as keyof PatchFields] ?? null;
