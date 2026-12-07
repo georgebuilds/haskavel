@@ -522,7 +522,7 @@ spec = describe "Haskavel.Mail (MD-01..MD-04, MH-01..MH-04, MXSS-01..MXSS-04, MC
       res <- try @MailError (mailerFromConfig cfgSmtp.mail (mkFixedClock fixedTime) noopLogger)
       fmap (const ()) res `shouldBe` Left (MailExternalDriverNotWired "smtp")
 
-      -- F-007: validateMailMessage returns trimmed recipient and From addresses
+      -- validateMailMessage returns trimmed recipient and From addresses
       let paddedMsg =
             sampleMessage
               { mailTo = ["  alice@example.test  "]

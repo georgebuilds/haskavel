@@ -275,7 +275,7 @@
       "plan": "default",
       "exposedModuleCount": 43,
       "trackedWildcardTypes": 236,
-      "surfaceSha256": "27bca68e0c8cedb02aff1caac0793e71e50215d0b5aaab950956745571f60db7",
+      "surfaceSha256": "9b8c3ca8f44727764e6cbc22a1d1daf97154a4b46bb4772ece39279764247570",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -545,6 +545,7 @@
         ],
         "Haskavel.Core.Dev": [
           "DevHooks (..)",
+          "currentDevResourceScope",
           "devReload",
           "devReloadJson",
           "devShutdown",
@@ -552,7 +553,8 @@
           "module Haskavel.Core.Dev.BootStore",
           "runTinker",
           "runTinkerTx",
-          "withDevApp"
+          "withDevApp",
+          "withDevResourceScope"
         ],
         "Haskavel.Core.Dev.BootStore": [
           "CompileDiagnostic (..)",
@@ -766,14 +768,18 @@
           "ClaimedJob (..)",
           "ReclaimSummary (..)",
           "claimNextJobPg",
+          "completeJobAttemptPg",
           "completeJobPg",
           "enqueueRawJobTx",
           "listFailedJobsPg",
+          "markJobFailedAttemptPg",
           "markJobFailedPg",
           "reclaimExpiredLeasesPg",
+          "renewJobLeaseAttemptPg",
           "renewJobLeasePg",
           "retryAllFailedJobsPg",
           "retryFailedJobPg",
+          "scheduleJobRetryAttemptPg",
           "scheduleJobRetryPg"
         ],
         "Haskavel.Jobs.Types": [
@@ -911,6 +917,7 @@
           "scrubSecretsText",
           "spanKindText",
           "structuredLogTracer",
+          "structuredLogTracerWithAudit",
           "unMetricName",
           "withRequestObservabilityMiddleware"
         ],
@@ -1191,6 +1198,7 @@
           "currentSessionState",
           "defaultSessionConfig",
           "emptyFlashBag",
+          "isReadOnlySessionLoad",
           "isSessionMaterialized",
           "loadRequestSessionMemoized",
           "lookupRequestPostAuthState",
@@ -1224,6 +1232,7 @@
           "stripSecretInputKeys",
           "verifyCsrfConstantTime",
           "verifySessionToken",
+          "withReadOnlySessionLoad",
           "withRequestSessionMemoization",
           "xsrfCookieName"
         ],

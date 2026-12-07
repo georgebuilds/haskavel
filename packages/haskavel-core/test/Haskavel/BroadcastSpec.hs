@@ -553,40 +553,41 @@ spec = describe "Haskavel.Broadcast (S5.3-02..S5.3-06 unit and live SSE)" $ do
       closeBroadcastBroker broker
 
   it
-    "suppresses session activity-touch under withReadOnlySessionLoad and hides raw SessionStoreUnavailable diagnostics in 503 JSON" $ do
-    -- F-001: withReadOnlySessionLoad verifies revocation/expiry/idle-timeout without advancing lastActivityAt
-    let t0 = UTCTime (fromGregorian 2026 12 7) 0
-    nowRef <- newIORef t0
-    let fakeClock = systemClock {nowUtc = readIORef nowRef}
-        sCfg = defaultSessionConfig {idleTimeout = 120, touchInterval = 30}
-    store <- newInMemorySessionStore fakeClock sCfg
-    (sid, initialRec) <- store.createSession (Just 42) Nothing Nothing
-    writeIORef nowRef (addUTCTime 60 t0)
-    mRec <- withReadOnlySessionLoad (store.loadSession sid)
-    fmap (.lastActivityAt) mRec `shouldBe` Just initialRec.lastActivityAt
-    writeIORef nowRef (addUTCTime 125 t0)
-    mExpired <- withReadOnlySessionLoad (store.loadSession sid)
-    mExpired `shouldBe` Nothing
+    "suppresses session activity-touch under withReadOnlySessionLoad and hides raw SessionStoreUnavailable diagnostics in 503 JSON"
+    $ do
+      -- withReadOnlySessionLoad verifies revocation/expiry/idle-timeout without advancing lastActivityAt
+      let t0 = UTCTime (fromGregorian 2026 12 7) 0
+      nowRef <- newIORef t0
+      let fakeClock = systemClock {nowUtc = readIORef nowRef}
+          sCfg = defaultSessionConfig {idleTimeout = 120, touchInterval = 30}
+      store <- newInMemorySessionStore fakeClock sCfg
+      (sid, initialRec) <- store.createSession (Just 42) Nothing Nothing
+      writeIORef nowRef (addUTCTime 60 t0)
+      mRec <- withReadOnlySessionLoad (store.loadSession sid)
+      fmap (.lastActivityAt) mRec `shouldBe` Just initialRec.lastActivityAt
+      writeIORef nowRef (addUTCTime 125 t0)
+      mExpired <- withReadOnlySessionLoad (store.loadSession sid)
+      mExpired `shouldBe` Nothing
 
-    -- F-003: 503 SSE response must not leak raw SessionStoreUnavailable details
-    broker <- newInMemoryBroadcastBroker
-    let failingStore =
-          store
-            { loadSession = const (throwIO (SessionStoreUnavailable "redis://internal-host:6379 ECONNREFUSED"))
-            }
-    env <- mkStubAppEnv failingStore (\_ -> pure Nothing)
-    let registry = registerPrivateChannel (== "posts.1") (\_ _ -> pure (Right ())) emptyChannelRegistry
-        scfg = defaultBroadcastStreamConfig broker registry env (defaultBroadcastConfig Development DbSqlite)
-        waiApp = mountSubApp [broadcastStreamMount scfg] (\_ r -> r (Wai.responseLBS status200 [] "ok"))
-        signedCookie = sessionCookieName <> "=" <> signSessionToken env.config.sessionSecret sid
-    resp <-
-      runSession
-        ( request
-            (setPath defaultRequest "/broadcasting/stream?channels=private:posts.1")
-              { Wai.requestHeaders = [("Cookie", signedCookie)]
+      -- 503 SSE response must not leak raw SessionStoreUnavailable details
+      broker <- newInMemoryBroadcastBroker
+      let failingStore =
+            store
+              { loadSession = const (throwIO (SessionStoreUnavailable "redis://internal-host:6379 ECONNREFUSED"))
               }
-        )
-        waiApp
-    simpleStatus resp `shouldBe` status503
-    simpleBody resp `shouldSatisfy` (not . ("internal-host" `BS.isInfixOf`) . LBS.toStrict)
-    closeBroadcastBroker broker
+      env <- mkStubAppEnv failingStore (\_ -> pure Nothing)
+      let registry = registerPrivateChannel (== "posts.1") (\_ _ -> pure (Right ())) emptyChannelRegistry
+          scfg = defaultBroadcastStreamConfig broker registry env (defaultBroadcastConfig Development DbSqlite)
+          waiApp = mountSubApp [broadcastStreamMount scfg] (\_ r -> r (Wai.responseLBS status200 [] "ok"))
+          signedCookie = sessionCookieName <> "=" <> signSessionToken env.config.sessionSecret sid
+      resp <-
+        runSession
+          ( request
+              (setPath defaultRequest "/broadcasting/stream?channels=private:posts.1")
+                { Wai.requestHeaders = [("Cookie", signedCookie)]
+                }
+          )
+          waiApp
+      simpleStatus resp `shouldBe` status503
+      simpleBody resp `shouldSatisfy` (not . ("internal-host" `BS.isInfixOf`) . LBS.toStrict)
+      closeBroadcastBroker broker
