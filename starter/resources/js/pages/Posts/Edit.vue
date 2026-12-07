@@ -69,7 +69,9 @@ function describeStatus(status: PostStatus): string {
     case "Scheduled":
       return `Scheduled for ${status.scheduledFor}`;
     case "Published":
-      return `Published at ${status.publishedAt} (reviewer ${status.reviewerId})`;
+      return status.reviewerId
+        ? `Published at ${status.publishedAt} (reviewer ${status.reviewerId})`
+        : `Published at ${status.publishedAt}`;
   }
 }
 

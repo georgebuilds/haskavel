@@ -12,12 +12,14 @@ import Data.Text (Text)
 import Database.Persist (get, insert)
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Domain.Posts (
+  DomainPost (..),
   ExpectedVersion,
   PostId (..),
   PostSlug,
   PostStatus (..),
   PostSubtitle,
   PostTitle,
+  PublishError (..),
   ValidatedPostPatch (..),
   WordBudget,
   mkExpectedVersion,
@@ -41,7 +43,7 @@ import Haskavel.Test (
  )
 import Http.Requests.StorePost (PostDto (..), ValidatedCreatePost (..))
 import Models.Accounts (AccountRecord (..), accountRecordToPrincipal)
-import Models.Publishing (PostRecord (..), PostRecordId)
+import Models.Publishing (PostRecord (..), PostRecordId, postRecordToDomain)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
 mustTitle :: Text -> PostTitle
@@ -186,14 +188,46 @@ verifyActionPolicySuite env = do
       dto.version `shouldBe` 2
     other -> expectationFailure ("Expected author update to succeed, got: " <> show other)
 
-  -- 2. Editor publishes draft -> status becomes Published
+  -- 2. Editor publishes draft -> status becomes Published and version increments
   rEditorPublish <- runAppM env (publishPostAction actors.staffEditor pid)
   case rEditorPublish of
-    Right dto ->
+    Right dto -> do
+      dto.version `shouldBe` 3
       case dto.status of
-        Published _ _ -> pure ()
-        otherSt -> expectationFailure ("Expected Published status, got: " <> show otherSt)
+        Published _ (Just _) -> pure ()
+        otherSt -> expectationFailure ("Expected Published status with reviewer, got: " <> show otherSt)
     other -> expectationFailure ("Expected editor publish to succeed, got: " <> show other)
+
+  -- 2b. Pre-publish expectedVersion (2) is rejected as stale after publish incremented version to 3
+  rStaleAfterPub <-
+    runAppM env (updatePostAction actors.ownerAuthor pid (patchTitle "Stale Overwrite" 2))
+  rStaleAfterPub `shouldBe` Left (ActionStaleVersion 3)
+
+  -- 2c. Re-publishing returns AlreadyPublished
+  rRepublish <- runAppM env (publishPostAction actors.staffEditor pid)
+  case rRepublish of
+    Left (ActionDomainError AlreadyPublished {}) -> pure ()
+    other -> expectationFailure ("Expected AlreadyPublished on duplicate publish, got: " <> show other)
+
+  -- 2d. Published post with deleted reviewer (reviewerId = Nothing) remains Published,
+  --     and corrupt Published row missing publishedAt fails decoding instead of downgrading to Draft.
+  mRawPub <- loadRawPost env pid
+  case mRawPub of
+    Nothing -> expectationFailure "Expected published row to exist"
+    Just rawPub -> do
+      let key :: PostRecordId
+          key = toSqlKey pid.unPostId
+      case postRecordToDomain key (rawPub {postRecordReviewerId = Nothing}) of
+        Right dom ->
+          case dom.status of
+            Published _ Nothing -> pure ()
+            otherSt -> expectationFailure ("Expected Published _ Nothing, got: " <> show otherSt)
+        Left err -> expectationFailure ("Expected Published with null reviewer to decode, got: " <> show err)
+      case postRecordToDomain key (rawPub {postRecordPublishedAt = Nothing}) of
+        Left _ -> pure ()
+        Right dom ->
+          expectationFailure
+            ("Expected corrupt Published row without publishedAt to fail, got: " <> show dom.status)
 
   -- 3. Author CANNOT delete a published post (even their own!) -> Forbidden and row persists
   rAuthorDelPublished <- runAppM env (deletePostAction actors.ownerAuthor pid)

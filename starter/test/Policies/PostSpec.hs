@@ -67,7 +67,7 @@ spec = describe "Policies.PostSpec (P-03, P-04)" $ do
       unverifiedOther = testUnverifiedPrincipal {principalAccountId = Just 99, principalId = "99"}
       draftPost = mkPost authorId42 Draft
       scheduledPost = mkPost authorId42 (Scheduled sampleTime)
-      publishedPost = mkPost authorId42 (Published sampleTime (UserId 50))
+      publishedPost = mkPost authorId42 (Published sampleTime (Just (UserId 50)))
       readerPrincipal =
         testAuthorPrincipal
           { principalId = "77"

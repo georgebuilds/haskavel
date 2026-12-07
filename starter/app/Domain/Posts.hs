@@ -67,6 +67,7 @@ import Haskavel.Contract (
   emptyVariant,
   idContract,
   manualOverrideContract,
+  nullableField,
   reqField,
   rfc3339UtcContract,
   taggedSumContract,
@@ -355,7 +356,7 @@ formatVersionError (VersionMustBePositive v) =
 data PostStatus
   = Draft
   | Scheduled !UTCTime
-  | Published !UTCTime !UserId
+  | Published !UTCTime !(Maybe UserId)
   deriving stock (Eq, Show)
   deriving (ToJSON, FromJSON) via (ViaContract PostStatus)
 
@@ -376,7 +377,7 @@ postStatusContract =
         (uncurry Published)
         ( (,)
             <$> reqField "publishedAt" fst rfc3339UtcContract
-            <*> reqField "reviewerId" snd userIdContract
+            <*> nullableField "reviewerId" snd userIdContract
         )
     ]
 
@@ -443,7 +444,7 @@ publishPost reviewerId publishedAt post =
       | T.null (T.strip post.body) ->
           Left EmptyBodyCannotPublish
       | otherwise ->
-          Right post {status = Published publishedAt reviewerId}
+          Right post {status = Published publishedAt (Just reviewerId)}
 
 newtype ExternalPermalink = ExternalPermalink {unExternalPermalink :: Text}
   deriving stock (Eq, Show)

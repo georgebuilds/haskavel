@@ -10,14 +10,14 @@ import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (asks)
 import Data.Text (Text)
 import Data.Time (UTCTime)
-import Database.Persist (Entity (..), getBy, insert, selectFirst, (==.))
+import Database.Persist (Entity (..), getBy, insert)
 import Haskavel.Auth.Password (PasswordHash, PasswordHasher (..), emptyPasswordHash)
 import Haskavel.Core.App (AppEnv (..), AppM)
 import Haskavel.Data (transaction_)
 import Haskavel.Data.Tx (TxM, runSql)
 import Haskavel.Services (Clock (..))
 import Models.Accounts (AccountRecord (..), Unique (UniqueAccountEmail))
-import Models.Publishing (EntityField (..), PostRecord (..))
+import Models.Publishing (PostRecord (..), Unique (UniquePostSlug))
 
 data SeedSummary = SeedSummary
   { accountsInserted :: !Int
@@ -87,9 +87,7 @@ seedStarterDataWithHash pwdHash now = do
           pure (key, True)
 
     upsertPost authorKey mEditorKey slug title statusTag mPubAt = do
-      mExisting <-
-        runSql $
-          selectFirst [PostRecordAuthorId ==. authorKey, PostRecordTitle ==. title] []
+      mExisting <- runSql (getBy (UniquePostSlug slug))
       case mExisting of
         Just _ -> pure False
         Nothing -> do

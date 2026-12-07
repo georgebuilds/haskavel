@@ -87,7 +87,7 @@ genPostStatus =
   oneof
     [ pure Draft
     , Scheduled <$> genUtcTime
-    , Published <$> genUtcTime <*> (UserId <$> genInt64WithBoundaries)
+    , Published <$> genUtcTime <*> oneof [pure Nothing, Just . UserId <$> genInt64WithBoundaries]
     ]
 
 genPostDto :: Gen PostDto

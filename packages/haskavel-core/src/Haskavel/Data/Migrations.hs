@@ -29,12 +29,14 @@ module Haskavel.Data.Migrations (
   withMigrationConnection,
 ) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (MVar, newMVar, putMVar, threadDelay, tryTakeMVar)
 import Control.Exception (
   Exception (..),
   IOException,
   SomeException,
   bracket,
+  finally,
+  mask,
   throwIO,
   try,
  )
@@ -44,8 +46,10 @@ import Data.Aeson (ToJSON (..), object, (.=))
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as BS8
+import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Int (Int64)
-import Data.List (groupBy, sort, sortOn)
+import Data.List (groupBy, maximumBy, sort, sortOn)
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
@@ -81,13 +85,15 @@ import Haskavel.Data.Sqlite (
  )
 import Haskavel.Extension (ExtensionRegistry, MigrationSource (..), registryMigrations)
 import System.Directory (
+  canonicalizePath,
   createDirectoryIfMissing,
   doesDirectoryExist,
   doesFileExist,
   listDirectory,
  )
-import System.FilePath (takeDirectory, takeExtension, (</>))
+import System.FilePath (takeDirectory, takeExtension, takeFileName, (</>))
 import System.IO (SeekMode (AbsoluteSeek))
+import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.IO (
   LockRequest (WriteLock),
   OpenFileFlags (..),
@@ -333,10 +339,16 @@ validateMigrationFilename name =
 discoverMigrations :: [MigrationSource] -> IO [DiscoveredMigration]
 discoverMigrations = discoverMigrationsForDialect DbPostgres
 
+versionSortKey :: Text -> (Int, Text)
+versionSortKey v = (T.length v, v)
+
+compareMigrationVersion :: Text -> Text -> Ordering
+compareMigrationVersion a b = compare (versionSortKey a) (versionSortKey b)
+
 discoverMigrationsForDialect :: DbDialect -> [MigrationSource] -> IO [DiscoveredMigration]
 discoverMigrationsForDialect dialect sources = do
   nested <- traverse (uncurry loadSource) (zip [1 :: Int ..] sources)
-  let sorted = sortOn (\m -> (m.version, m.filename)) (concat nested)
+  let sorted = sortOn (\m -> (versionSortKey m.version, m.filename)) (concat nested)
   case [(a, b) | (a : b : _) <- groupBy (\x y -> x.version == y.version) sorted] of
     ((a, b) : _) ->
       throwIO (DuplicateMigrationVersion a.version a.filename a.origin b.filename b.origin)
@@ -372,7 +384,9 @@ discoverMigrationsForDialect dialect sources = do
       -- Verify no duplicate versions inside sqlite/ itself
       case [ (a, b)
            | (a : b : _) <-
-               groupBy (\x y -> x.version == y.version) (sortOn (\m -> (m.version, m.filename)) sqliteMigrations)
+               groupBy
+                 (\x y -> x.version == y.version)
+                 (sortOn (\m -> (versionSortKey m.version, m.filename)) sqliteMigrations)
            ] of
         ((a, b) : _) ->
           throwIO (DuplicateMigrationVersion a.version a.filename a.origin b.filename b.origin)
@@ -504,7 +518,7 @@ readHistory conn schemaName allowAlter = do
         then
           PG.query_
             conn
-            "SELECT version, filename, origin, checksum_sha256, transactional, state, applied_at, execution_ms FROM schema_migrations ORDER BY version"
+            "SELECT version, filename, origin, checksum_sha256, transactional, state, applied_at, execution_ms FROM schema_migrations ORDER BY length(version), version"
         else do
           when allowAlter $
             void $
@@ -515,11 +529,11 @@ readHistory conn schemaName allowAlter = do
             then
               PG.query_
                 conn
-                "SELECT version, filename, origin, checksum_sha256, transactional, state, applied_at, execution_ms FROM schema_migrations ORDER BY version"
+                "SELECT version, filename, origin, checksum_sha256, transactional, state, applied_at, execution_ms FROM schema_migrations ORDER BY length(version), version"
             else
               PG.query_
                 conn
-                "SELECT version, filename, 'directory:database/migrations'::text, checksum_sha256, transactional, state, applied_at, execution_ms FROM schema_migrations ORDER BY version"
+                "SELECT version, filename, 'directory:database/migrations'::text, checksum_sha256, transactional, state, applied_at, execution_ms FROM schema_migrations ORDER BY length(version), version"
 
 schemaFingerprint :: ByteString -> [(Text, Text, Text)] -> ByteString
 schemaFingerprint modelWitnessBytes rows =
@@ -616,9 +630,13 @@ pendingMigrationsWith onDirty disk history = do
       applied = Map.fromList [(r.version, r) | r <- history]
   mapM_ (checkHistory files) history
   let pending = filter (\d -> Map.notMember d.version applied) disk
-  case (pending, Map.lookupMax applied) of
-    (firstPending : _, Just (lastVersion, _))
-      | firstPending.version < lastVersion ->
+      mMaxApplied =
+        if Map.null applied
+          then Nothing
+          else Just (maximumBy compareMigrationVersion (Map.keys applied))
+  case (pending, mMaxApplied) of
+    (firstPending : _, Just lastVersion)
+      | compareMigrationVersion firstPending.version lastVersion == LT ->
           throwIO (MigrationOutOfOrder firstPending.filename lastVersion)
     _ -> pure pending
   where
@@ -833,7 +851,7 @@ readSqliteHistory conn = do
         querySqliteRows
           conn
           "SELECT version, filename, origin, checksum_sha256, transactional, state, applied_at, execution_ms \
-          \FROM schema_migrations ORDER BY version"
+          \FROM schema_migrations ORDER BY length(version), version"
           []
       pure (map decodeRow rows)
   where
@@ -903,6 +921,18 @@ retrySqliteOnBusy timeoutMs action = do
               go start
           | otherwise -> throwIO sqErr
 
+{-# NOINLINE sqliteSidecarMutexMap #-}
+sqliteSidecarMutexMap :: IORef (Map FilePath (MVar ()))
+sqliteSidecarMutexMap = unsafePerformIO (newIORef Map.empty)
+
+getSqliteSidecarMutex :: FilePath -> IO (MVar ())
+getSqliteSidecarMutex key = do
+  fresh <- newMVar ()
+  atomicModifyIORef' sqliteSidecarMutexMap $ \m ->
+    case Map.lookup key m of
+      Just existing -> (m, existing)
+      Nothing -> (Map.insert key fresh m, fresh)
+
 withSqliteSidecarLock :: Text -> Int -> IO a -> IO (a, Int64)
 withSqliteSidecarLock target timeoutMs action
   | isMemorySqliteTarget target = do
@@ -911,19 +941,38 @@ withSqliteSidecarLock target timeoutMs action
   | otherwise = do
       when (timeoutMs <= 0) $
         throwIO (InvalidMigrationConfig "The lock timeout must be positive.")
-      let lockPath = T.unpack target <> ".migrate.lock"
-          parentDir = takeDirectory lockPath
+      let rawLockPath = T.unpack target <> ".migrate.lock"
+          parentDir = takeDirectory rawLockPath
       unless (null parentDir || parentDir == ".") $
         createDirectoryIfMissing True parentDir
-      bracket
-        (openFd lockPath ReadWrite (defaultFileFlags {creat = Just 0o644}))
-        closeFd
-        $ \fd -> do
-          start <- getMonotonicTimeNSec
-          waited <- waitLock fd start
-          val <- action
-          pure (val, waited)
+      canonDir <- canonicalizePath (if null parentDir then "." else parentDir)
+      let lockPath = canonDir </> takeFileName rawLockPath
+      mutex <- getSqliteSidecarMutex lockPath
+      start <- getMonotonicTimeNSec
+      mask $ \restore -> do
+        waitMutex mutex start
+        ( do
+            bracket
+              (openFd lockPath ReadWrite (defaultFileFlags {creat = Just 0o644}))
+              closeFd
+              $ \fd -> do
+                waited <- waitLock fd start
+                val <- restore action
+                pure (val, waited)
+          )
+          `finally` putMVar mutex ()
   where
+    waitMutex mutex start = do
+      acquired <- tryTakeMVar mutex
+      case acquired of
+        Just () -> pure ()
+        Nothing -> do
+          waited <- elapsedMs start <$> getMonotonicTimeNSec
+          let remaining = timeoutMs - fromIntegral waited
+          when (remaining <= 0) $ throwIO (AdvisoryLockTimeout timeoutMs)
+          threadDelay (min remaining 10 * 1000)
+          waitMutex mutex start
+
     waitLock fd start = do
       res <- try @IOException (setLock fd (WriteLock, AbsoluteSeek, 0, 0))
       waited <- elapsedMs start <$> getMonotonicTimeNSec
@@ -979,47 +1028,50 @@ applySqliteMigrations cfg = try @MigrationError $ do
     throwIO (InvalidMigrationConfig "The lock timeout must be positive.")
   disk <- discoverMigrationsForDialect DbSqlite cfg.migrationSources
   _ <- ensureSqliteDatabaseFile cfg.databaseUrl
-  bracket (Sqlite.open target) Sqlite.close $ \conn -> do
-    -- Short per-statement busy_timeout so our retry loop owns the exact lockTimeoutMs budget.
-    execSqlite conn "PRAGMA busy_timeout = 25;"
-    execSqlite conn "PRAGMA foreign_keys = ON;"
-    execSqlite conn "PRAGMA synchronous = NORMAL;"
-    (_, walWaitMs) <- retrySqliteOnBusy cfg.lockTimeoutMs (execSqlite conn "PRAGMA journal_mode = WAL;")
-    let remAfterWal = max 1 (cfg.lockTimeoutMs - fromIntegral walWaitMs)
-    -- Acquire exclusive write lock upfront via BEGIN IMMEDIATE to inspect history and create schema_migrations.
-    (pending, lockWaitTotal) <- do
-      (_, initWait) <- retrySqliteOnBusy remAfterWal (execSqlite conn "BEGIN IMMEDIATE;")
-      res <- try @SomeException $ do
-        history <- readSqliteHistory conn
-        pend <- pendingMigrationsWith (\v f -> sqliteDirtyError v f Nothing) disk history
-        unless (null pend || not (null history)) $
-          execSqlite conn sqliteHistoryTableDdl
-        pure pend
-      case res of
-        Left ex -> do
-          _ <- try @SomeException (execSqlite conn "ROLLBACK;")
-          throwIO ex
-        Right pend -> do
-          execSqlite conn "COMMIT;"
-          pure (pend, walWaitMs + initWait)
-    forM_ pending $ \file ->
-      applySingleSqliteMigration conn target cfg file
-    pure
-      MigrationRunReport
-        { databaseSchema = cfg.targetSchema
-        , appliedFiles = map (.filename) pending
-        , lockWaitMs = lockWaitTotal
-        }
+  ((pending, innerWaitMs), sidecarWaitMs) <-
+    withSqliteSidecarLock target cfg.lockTimeoutMs $
+      bracket (Sqlite.open target) Sqlite.close $ \conn -> do
+        let remAfterSidecar = max 1 (cfg.lockTimeoutMs - 0)
+        -- Short per-statement busy_timeout so our retry loop owns the exact lockTimeoutMs budget.
+        execSqlite conn "PRAGMA busy_timeout = 25;"
+        execSqlite conn "PRAGMA foreign_keys = ON;"
+        execSqlite conn "PRAGMA synchronous = NORMAL;"
+        (_, walWaitMs) <- retrySqliteOnBusy remAfterSidecar (execSqlite conn "PRAGMA journal_mode = WAL;")
+        let remAfterWal = max 1 (remAfterSidecar - fromIntegral walWaitMs)
+        -- Re-read schema_migrations and create the history table inside the sidecar lock + BEGIN IMMEDIATE.
+        (pend, initWait) <- do
+          (_, waitInit) <- retrySqliteOnBusy remAfterWal (execSqlite conn "BEGIN IMMEDIATE;")
+          res <- try @SomeException $ do
+            history <- readSqliteHistory conn
+            p <- pendingMigrationsWith (\v f -> sqliteDirtyError v f Nothing) disk history
+            unless (null p || not (null history)) $
+              execSqlite conn sqliteHistoryTableDdl
+            pure p
+          case res of
+            Left ex -> do
+              _ <- try @SomeException (execSqlite conn "ROLLBACK;")
+              throwIO ex
+            Right p -> do
+              execSqlite conn "COMMIT;"
+              pure (p, waitInit)
+        forM_ pend $ \file ->
+          applySingleSqliteMigration conn cfg file
+        pure (pend, walWaitMs + initWait)
+  pure
+    MigrationRunReport
+      { databaseSchema = cfg.targetSchema
+      , appliedFiles = map (.filename) pending
+      , lockWaitMs = sidecarWaitMs + innerWaitMs
+      }
   where
     forM_ xs f = void (forM xs f)
 
 applySingleSqliteMigration ::
   Sqlite.Connection ->
-  Text ->
   MigrationConfig ->
   DiscoveredMigration ->
   IO ()
-applySingleSqliteMigration conn target cfg file = do
+applySingleSqliteMigration conn cfg file = do
   start <- getMonotonicTimeNSec
   let duration = elapsedMs start <$> getMonotonicTimeNSec
   if file.transactional
@@ -1047,39 +1099,36 @@ applySingleSqliteMigration conn target cfg file = do
         Right () -> execSqlite conn "COMMIT;"
     else do
       _ <-
-        withSqliteSidecarLock target cfg.lockTimeoutMs $ do
+        retrySqliteOnBusy cfg.lockTimeoutMs $
+          execSqliteParams
+            conn
+            "INSERT INTO schema_migrations (version, filename, origin, checksum_sha256, transactional, state) \
+            \VALUES (?, ?, ?, ?, 0, 'failed_dirty')"
+            [ PersistText file.version
+            , PersistText file.filename
+            , PersistText (renderMigrationOrigin file.origin)
+            , PersistText file.checksum
+            ]
+      let blocks = zip [1 :: Int ..] (splitStatementBlocks file.sql)
+      result <-
+        try @MigrationError $
+          forM blocks $ \(idx, (_, chunk)) ->
+            executeSqliteSqlWithDiagnostics (Just cfg.lockTimeoutMs) conn file.filename idx chunk
+      case result of
+        Left err -> sqliteDirtyError file.version file.filename (Just err) >>= throwIO
+        Right _ -> do
+          ms <- duration
+          now <- getCurrentTime
           _ <-
             retrySqliteOnBusy cfg.lockTimeoutMs $
               execSqliteParams
                 conn
-                "INSERT INTO schema_migrations (version, filename, origin, checksum_sha256, transactional, state) \
-                \VALUES (?, ?, ?, ?, 0, 'failed_dirty')"
-                [ PersistText file.version
-                , PersistText file.filename
-                , PersistText (renderMigrationOrigin file.origin)
-                , PersistText file.checksum
+                "UPDATE schema_migrations SET state = 'applied', applied_at = ?, execution_ms = ? WHERE version = ?"
+                [ PersistText (T.pack (iso8601Show now))
+                , PersistInt64 ms
+                , PersistText file.version
                 ]
-          let blocks = zip [1 :: Int ..] (splitStatementBlocks file.sql)
-          result <-
-            try @MigrationError $
-              forM blocks $ \(idx, (_, chunk)) ->
-                executeSqliteSqlWithDiagnostics (Just cfg.lockTimeoutMs) conn file.filename idx chunk
-          case result of
-            Left err -> sqliteDirtyError file.version file.filename (Just err) >>= throwIO
-            Right _ -> do
-              ms <- duration
-              now <- getCurrentTime
-              _ <-
-                retrySqliteOnBusy cfg.lockTimeoutMs $
-                  execSqliteParams
-                    conn
-                    "UPDATE schema_migrations SET state = 'applied', applied_at = ?, execution_ms = ? WHERE version = ?"
-                    [ PersistText (T.pack (iso8601Show now))
-                    , PersistInt64 ms
-                    , PersistText file.version
-                    ]
-              pure ()
-      pure ()
+          pure ()
 
 -- ---------------------------------------------------------------------------
 -- migrationStatus (dual dialect)

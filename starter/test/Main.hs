@@ -137,7 +137,7 @@ main = hspec $ do
                   , version = 1
                   , updatedAt = pubAt
                   }
-          fmap (.status) (publishPost reviewer pubAt draft) `shouldBe` Right (Published pubAt reviewer)
+          fmap (.status) (publishPost reviewer pubAt draft) `shouldBe` Right (Published pubAt (Just reviewer))
         other -> expectationFailure ("Unexpected domain constructor error: " <> show other)
 
     it "enforces editor or admin role in Policies.Post" $ do

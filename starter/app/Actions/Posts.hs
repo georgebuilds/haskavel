@@ -8,7 +8,7 @@ module Actions.Posts (
   deletePostAction,
 ) where
 
-import Control.Monad (forM_, replicateM, void)
+import Control.Monad (forM_, replicateM, void, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (asks)
 import Data.Aeson (Value (..))
@@ -20,8 +20,8 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
-import Database.Persist (Entity (..), delete, get, insert)
-import Database.Persist.Sql (fromSqlKey, toSqlKey)
+import Database.Persist (Entity (..), delete, get, insert, toPersistValue)
+import Database.Persist.Sql (Single (..), SqlPersistT, fromSqlKey, rawSql, toSqlKey)
 import Domain.Posts (
   DomainPost (..),
   PostId (..),
@@ -37,6 +37,7 @@ import Domain.Posts (
 import Haskavel.Auth (Principal (..))
 import Haskavel.Auth.Policy (PolicyError (..))
 import Haskavel.Auth.Tokens (TokenHash (..), generateOpaqueToken, hashOpaqueToken)
+import Haskavel.Config (CoreConfig (..), DbDialect (..), detectDatabaseDialect)
 import Haskavel.Core.App (
   AppEnv (..),
   AppHttpError (..),
@@ -159,15 +160,28 @@ createPostAction actor validInput =
               , postRecordUpdatedAt = now
               }
           insertWithRetry [] =
-            pure (Left (ActionConflict "Could not allocate a unique post slug. Please try again."))
+            pure (Left (Right (ActionConflict "Could not allocate a unique post slug. Please try again.")))
           insertWithRetry (sfx : rest) = do
             let newRec = mkRec (buildAutoSlug (unPostTitle validInput.validTitle) sfx)
             insRes <- tryConstraint (runSql (insert newRec))
             case insRes of
               Right newKey -> pure (Right (postEntityToDto (Entity newKey newRec)))
               Left UniqueConstraintViolation {} -> insertWithRetry rest
-              Left otherErr -> pure (Left (ActionConflict (T.pack (show otherErr))))
-      transaction (insertWithRetry suffixes)
+              Left otherErr -> pure (Left (Left otherErr))
+      txRes <- transaction (insertWithRetry suffixes)
+      case txRes of
+        Right dto -> pure (Right dto)
+        Left (Right actionErr) -> pure (Left actionErr)
+        Left (Left dbErr) -> do
+          logger <- asks (.logger)
+          liftIO $
+            logWithLevel
+              logger
+              LogWarn
+              Nothing
+              "posts.create.constraint_error"
+              (Map.singleton "error" (Aeson.toJSON (T.pack (show dbErr))))
+          pure (Left (ActionConflict "Post could not be created due to a database constraint."))
 
 updatePostAction :: Principal -> PostId -> ValidatedPostPatch -> AppM (Either ActionError PostDto)
 updatePostAction actor pid validPatch = do
@@ -212,59 +226,86 @@ publishPostActionWithCorrelation actor pid mCorrelationId mTraceparent = do
             case publishPost (UserId acctId) now domPost of
               Left pubErr -> pure (Left (ActionDomainError pubErr))
               Right publishedDom -> do
-                runSql (persistPublishedState publishedDom)
-                let basePayload =
-                      notifyPostPublishedJob.jobEncodePayload
-                        NotifyPostPublishedPayload
-                          { nppPostId = pid
-                          , nppRecipientAccountId = publishedDom.authorId.unUserId
-                          , nppNotifyChannel = "email"
-                          }
-                    jobPayload =
-                      case (basePayload, mTraceparent) of
-                        (Object obj, Just tp) -> Object (KM.insert "traceparent" (String tp) obj)
-                        _ -> basePayload
-                    enqOpts =
-                      defaultEnqueueOptions
-                        { enqCorrelationId = mCorrelationId
-                        , enqIdempotencyKey = Just ("publish-post:" <> T.pack (show pid.unPostId))
-                        }
-                void $
-                  enqueueRawJobTx
-                    notifyPostPublishedJob.jobDefaultQueue
-                    notifyPostPublishedJob.jobTypeName
-                    notifyPostPublishedJob.jobPayloadVersion
-                    jobPayload
-                    enqOpts
-                    notifyPostPublishedJob.jobDefaultMaxAttempts
-                    (max 1 (ceiling notifyPostPublishedJob.jobDefaultTimeout))
-                let key :: PostRecordId
-                    key = toSqlKey pid.unPostId
-                mReloaded <- runSql (get key)
-                case mReloaded of
-                  Just rec -> pure (Right (postEntityToDto (Entity key rec)))
-                  Nothing ->
-                    let dto = toPostDto publishedDom
-                     in pure
-                          ( Right
-                              PostDto
-                                { id = dto.id
-                                , authorId = dto.authorId
-                                , slug = dto.slug
-                                , title = dto.title
-                                , subtitle = dto.subtitle
-                                , embargoDate = dto.embargoDate
-                                , body = dto.body
-                                , status = dto.status
-                                , wordBudget = dto.wordBudget
-                                , version = dto.version
-                                , updatedAt = now
-                                }
-                          )
+                updated <- runSql (persistPublishedState publishedDom)
+                if not updated
+                  then do
+                    mLatest <- runSql (loadDomainPost pid)
+                    case mLatest of
+                      Nothing -> pure (Left (ActionNotFound "Post not found."))
+                      Just latest ->
+                        case latest.status of
+                          Published existingAt _ ->
+                            pure (Left (ActionDomainError (AlreadyPublished existingAt)))
+                          _ ->
+                            pure (Left (ActionStaleVersion latest.version))
+                  else do
+                    let basePayload =
+                          notifyPostPublishedJob.jobEncodePayload
+                            NotifyPostPublishedPayload
+                              { nppPostId = pid
+                              , nppRecipientAccountId = publishedDom.authorId.unUserId
+                              , nppNotifyChannel = "email"
+                              }
+                        jobPayload =
+                          case (basePayload, mTraceparent) of
+                            (Object obj, Just tp) -> Object (KM.insert "traceparent" (String tp) obj)
+                            _ -> basePayload
+                        enqOpts =
+                          defaultEnqueueOptions
+                            { enqCorrelationId = mCorrelationId
+                            , enqIdempotencyKey = Just ("publish-post:" <> T.pack (show pid.unPostId))
+                            }
+                    enqRes <-
+                      enqueueRawJobTx
+                        notifyPostPublishedJob.jobDefaultQueue
+                        notifyPostPublishedJob.jobTypeName
+                        notifyPostPublishedJob.jobPayloadVersion
+                        jobPayload
+                        enqOpts
+                        notifyPostPublishedJob.jobDefaultMaxAttempts
+                        (max 1 (ceiling notifyPostPublishedJob.jobDefaultTimeout))
+                    case enqRes of
+                      Left _jobErr ->
+                        pure (Left (ActionConflict "Failed to enqueue post publication notification job."))
+                      Right _ -> do
+                        let key :: PostRecordId
+                            key = toSqlKey pid.unPostId
+                        mReloaded <- runSql (get key)
+                        case mReloaded of
+                          Just rec -> pure (Right (postEntityToDto (Entity key rec)))
+                          Nothing ->
+                            let dto = toPostDto publishedDom
+                             in pure
+                                  ( Right
+                                      PostDto
+                                        { id = dto.id
+                                        , authorId = dto.authorId
+                                        , slug = dto.slug
+                                        , title = dto.title
+                                        , subtitle = dto.subtitle
+                                        , embargoDate = dto.embargoDate
+                                        , body = dto.body
+                                        , status = dto.status
+                                        , wordBudget = dto.wordBudget
+                                        , version = dto.version + 1
+                                        , updatedAt = now
+                                        }
+                                  )
 
 deletePostAction :: Principal -> PostId -> AppM (Either ActionError ())
 deletePostAction actor pid = do
+  cfg <- asks (.config)
+  let isPg = detectDatabaseDialect cfg.databaseUrl == DbPostgres
   txRes <- transaction $ do
+    when isPg $
+      void
+        ( runSql
+            ( rawSql
+                "SELECT id FROM post_record WHERE id = ? FOR UPDATE"
+                [toPersistValue pid.unPostId] ::
+                SqlPersistT IO [Single Int64]
+            )
+        )
     mDom <- runSql (loadDomainPost pid)
     case mDom of
       Nothing -> pure (Left (ActionNotFound "Post not found."))

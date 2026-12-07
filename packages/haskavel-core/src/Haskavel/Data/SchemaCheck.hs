@@ -736,7 +736,7 @@ renderDraftSqlForDialect dialect targetSchema ignoredTables snap models =
   let modelsByName = Map.fromList [(getEntityHaskellName e, e) | e <- models]
       orderedModels = sortModelsByFk modelsByName models
       findings = diffCatalogAgainstModelsForDialect dialect targetSchema ignoredTables snap models
-      (stmts, comments, warns) = foldMap (renderEntity modelsByName) orderedModels
+      (stmts, comments, warns) = foldMap (renderEntity modelsByName findings) orderedModels
       unmappedTableWarns =
         [ ( "-- REVIEW: unmapped table "
               <> quoteIdent t
@@ -827,8 +827,9 @@ renderDraftSqlForDialect dialect targetSchema ignoredTables snap models =
                     then (e : rdy, blk)
                     else (rdy, e : blk)
 
-    renderEntity :: Map EntityNameHS EntityDef -> EntityDef -> ([Text], [Text], [DraftSqlWarning])
-    renderEntity byName entity
+    renderEntity ::
+      Map EntityNameHS EntityDef -> [DriftFinding] -> EntityDef -> ([Text], [Text], [DraftSqlWarning])
+    renderEntity byName allFindings entity
       | tbl `notElem` snap.snapTables =
           ([renderCreateTable byName entity], [], [])
       | otherwise =
@@ -864,20 +865,20 @@ renderDraftSqlForDialect dialect targetSchema ignoredTables snap models =
               (uniqStmts, uniqWarns) = unzip (map (renderAddUnique tbl) missingUniques)
               liveFks = Map.findWithDefault [] tbl snap.snapForeignKeys
               missingColNames = map columnOf missingCols
-              expectedFks =
-                mapMaybe (fieldKey byName targetSchema entity) fields
-                  <> map (explicitKey targetSchema) (getEntityForeignDefs entity)
+              implicitFks = mapMaybe (fieldKey byName targetSchema entity) fields
+              explicitFks = map (explicitKey targetSchema) (getEntityForeignDefs entity)
               missingFks =
                 [ fk
-                | fk <- expectedFks
+                | fk <- implicitFks
                 , not (all (`elem` missingColNames) fk.fkSourceColumns)
                 , not (any (fkMatches fk) liveFks)
                 ]
+                  <> [ fk
+                     | fk <- explicitFks
+                     , not (any (fkMatches fk) liveFks)
+                     ]
               (fkStmts, fkComments, fkWarns) = renderMissingFks tbl missingFks
-              findingsForTbl =
-                filter
-                  (\f -> f.tableName == tbl)
-                  (diffCatalogAgainstModelsForDialect dialect targetSchema ignoredTables snap [entity])
+              findingsForTbl = filter (\f -> f.tableName == tbl) allFindings
               (reviewComments, reviewWarns) = unzip (mapMaybe renderManualWarning findingsForTbl)
            in ( addColStmts <> uniqStmts <> fkStmts
               , fkComments <> reviewComments
@@ -1152,6 +1153,21 @@ renderDraftSqlForDialect dialect targetSchema ignoredTables snap models =
               f.tableName
               f.columnName
               "Foreign key ON DELETE rule rewrite requires manual review."
+          )
+      "MissingPrimaryKey" ->
+        Just
+          ( "-- REVIEW: primary key mismatch on "
+              <> f.tableName
+              <> " (expected "
+              <> fromMaybe "" f.expected
+              <> ", actual "
+              <> fromMaybe "" f.actual
+              <> ")."
+          , DraftSqlWarning
+              "ManualReviewRequired"
+              f.tableName
+              f.columnName
+              "Primary key alteration requires manual review."
           )
       _ -> Nothing
 
