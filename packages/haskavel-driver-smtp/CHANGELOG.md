@@ -1,5 +1,10 @@
 # Revision history for haskavel-driver-smtp
 
+## 0.2.1.0 -- 2026-12-07
+
+* Scrubbed sensitive query parameters and bounded SMTP diagnostic error text; paired with vendored `smtp-mail` `DATA`/`AUTH` payload redaction and non-blocking close on error.
+* Updated `smtpDriverVersion` to `haskavel-driver-smtp/0.2.1.0` on the `0.2.1.0` lockstep release train.
+
 ## 0.2.0.0 -- 2026-12-06
 
 * Aligned with the `0.2.0.0` lockstep release train and updated `smtpDriverVersion` to `haskavel-driver-smtp/0.2.0.0`.

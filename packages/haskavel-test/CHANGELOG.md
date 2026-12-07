@@ -1,5 +1,10 @@
 # Revision history for haskavel-test
 
+## 0.2.1.0 -- 2026-12-07
+
+* Clamped negative `advanceFakeClock` deltas at `Integer` before `Word64` conversion to prevent monotonic clock underflow.
+* Aligned with the `0.2.1.0` lockstep release train.
+
 ## 0.2.0.0 -- 2026-12-06
 
 * Aligned with the `0.2.0.0` lockstep release train.

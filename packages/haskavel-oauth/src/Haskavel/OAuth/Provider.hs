@@ -398,7 +398,7 @@ exchangeAuthorizationCode mgr cfg prov code verifier mExpectedNonceHash now =
                   , requestHeaders =
                       [ (hContentType, "application/x-www-form-urlencoded")
                       , (hAccept, "application/json")
-                      , (hUserAgent, "haskavel-oauth/0.2.0.0")
+                      , (hUserAgent, "haskavel-oauth/0.2.1.0")
                       ]
                   , requestBody = RequestBodyBS formBody
                   }
@@ -512,7 +512,7 @@ fetchGitHubJson mgr accessTok url = do
               , requestHeaders =
                   [ (hAuthorization, "Bearer " <> TE.encodeUtf8 accessTok)
                   , (hAccept, "application/vnd.github+json")
-                  , (hUserAgent, "haskavel-oauth/0.2.0.0")
+                  , (hUserAgent, "haskavel-oauth/0.2.1.0")
                   ]
               }
       res <- readBoundedResponse mgr req

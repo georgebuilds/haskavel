@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            miso-notes-server
-version:         0.2.0.0
+version:         0.2.1.0
 synopsis:        Native WAI server for the Haskavel Miso Notes example
 description:     Serves XSS-safe hydrated HTML and CSRF-protected JSON API endpoints sharing Domain.Notes with the WebAssembly client.
 license:         MIT

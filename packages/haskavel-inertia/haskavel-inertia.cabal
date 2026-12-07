@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-inertia
-version:         0.2.0.0
+version:         0.2.1.0
 synopsis:        Reusable Inertia v3 Servant and WAI server adapter for Haskavel
 description:     Framework-agnostic Inertia v3 protocol adapter over Servant and WAI without Vue, React, or template engine dependencies.
 homepage:        https://georgebuilds.github.io/haskavel/

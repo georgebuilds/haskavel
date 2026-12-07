@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-driver-redis
-version:         0.2.0.0
+version:         0.2.1.0
 synopsis:        Optional Redis and Valkey 8 driver for Haskavel
 description:     Opt-in MIT-licensed Redis and Valkey 8 driver over hedis isolated outside the default core and starter dependency graph.
 homepage:        https://georgebuilds.github.io/haskavel/

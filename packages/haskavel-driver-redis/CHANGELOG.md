@@ -1,5 +1,10 @@
 # Revision history for haskavel-driver-redis
 
+## 0.2.1.0 -- 2026-12-07
+
+* Honored `isReadOnlySessionLoad` in `redisSessionStore`, included `BROADCAST_DRIVER` in `isRedisDriverRequested`, and replaced unbounded `SMEMBERS` with bounded `SSCAN` and batched Lua account pruning.
+* Updated `redisDriverVersion` to `haskavel-driver-redis/0.2.1.0` on the `0.2.1.0` lockstep release train.
+
 ## 0.2.0.0 -- 2026-12-06
 
 * Initial optional MIT release of `haskavel-driver-redis` (8 exposed modules) isolated in `cabal.project.drivers` (`+with-redis`, over BSD-3-Clause `hedis == 0.16.4`).
