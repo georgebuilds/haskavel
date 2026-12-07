@@ -1016,5 +1016,5 @@ jobs:
         run: |
           cabal test haskavel-cli-test --test-show-details=direct --test-option='--match=WorkflowSpec'
           cabal test application-test --test-show-details=direct --test-option='--match=WorkflowSpec'
-          cabal test application-test --test-show-details=direct --test-option='--match=CompileFailSpec'
+          cabal test application-test --test-show-details=direct --test-option='--match=WorkflowMonadIOFail'
           cabal test application-test --test-show-details=direct --test-option='--match=Starter SQLite Parity'
