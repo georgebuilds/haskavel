@@ -34,8 +34,8 @@ import Haskavel.Cli.Make (
 import Haskavel.Cli.New (
   NewOptions (..),
   newUsageText,
-  parseNewOptions,
-  runNewCommand,
+  parseNewOptionsWithProfile,
+  runNewCommandWithProfile,
  )
 import Haskavel.Cli.Project (
   ProjectContext (..),
@@ -183,14 +183,14 @@ runCli mProjectDir args =
         ["--json"] -> runList mProjectDir True
         _ -> reportInvalidUsage ("Unsupported arguments for list: " <> T.unwords rest) ("--json" `elem` rest)
     ("new" : rest) ->
-      case parseNewOptions rest of
+      case parseNewOptionsWithProfile rest of
         Left errMsg ->
           reportInvalidUsage errMsg ("--json" `elem` rest)
-        Right opts
+        Right (opts, profile)
           | opts.newHelp -> do
               TIO.putStr newUsageText
               pure ExitSuccess
-          | otherwise -> runNewCommand opts
+          | otherwise -> runNewCommandWithProfile profile opts
     ("make:controller" : rest) ->
       withParsedMake mProjectDir rest parseMakeControllerOptions runMakeController
     ("make:request" : rest) ->

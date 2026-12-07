@@ -12,7 +12,7 @@ Run `cabal run -v0 exe:haskavel -- list` (or `haskavel list --json`) from the re
 
 | Command | Scope | Description |
 | --- | --- | --- |
-| `haskavel new <dir> [OPTIONS]` | Workspace | Scaffolds a complete MIT-licensed full-stack project with Haskell, Vue 3 + Vite 6, Hamlet views, SQL migrations, tests, and `.agents/skills/`. |
+| `haskavel new <dir> [OPTIONS]` | Workspace | Scaffolds a complete MIT-licensed full-stack project with Haskell, Vue 3 + Vite 6, Hamlet views, SQL migrations, tests, and `.agents/skills/`, or a clean skeleton with `--minimal`. |
 | `haskavel dev [OPTIONS]` | Workspace | Supervises the GHCi reload server and Vite 6 HMR together behind one persistent outer HTTP gate. |
 | `haskavel tinker [OPTIONS]` | Workspace | Opens an interactive `cabal repl` session over the project library or evaluates a single expression with `--eval`. |
 | `haskavel make:controller <Name> [--resource] [--html]` | Workspace | Generates a typed `WebM`/`AppM` controller under `app/Http/Controllers/`. |
@@ -43,9 +43,14 @@ cabal run -v0 exe:haskavel -- new ./my-blog --json
 
 # Scaffold a local workspace project pinned to this checkout and its freeze constraints
 cabal run -v0 exe:haskavel -- new /tmp/smoke-blog --framework-path "$PWD" --json
+
+# Scaffold a clean skeleton without the demo blog
+cabal run -v0 exe:haskavel -- new ./my-app --minimal
 ```
 
 `haskavel new` validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`, rejecting `--`, trailing hyphens, uppercase characters, underscores, and reserved package names) and refuses to overwrite existing regular files or non-empty directories without `--force`, exiting with code `2` before writing any files.
+
+`--minimal` is orthogonal to `--db` and `--frontend`. The clean skeleton keeps the welcome route, `/api/status`, `/healthz` and `/readyz` probes, auth and session wiring, one baseline migration, the Vite + Inertia shell, and the six `.agents/skills/` guides, while omitting the demo `Posts` and `Attachments` modules, pages, and the twelve demo migrations. The `--json` manifest reports `"profile": "full"` or `"profile": "minimal"` alongside the existing fields.
 
 ## Dual GHCi + Vite 6 supervisor (`haskavel dev`)
 
