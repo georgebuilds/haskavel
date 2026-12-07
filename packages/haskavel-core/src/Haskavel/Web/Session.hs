@@ -98,8 +98,6 @@ import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Pool (Pool, withResource)
-import Data.Set (Set)
-import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -395,8 +393,8 @@ sanitizeSafeRelativeUrl raw =
         else Nothing
 
 {-# NOINLINE readOnlySessionThreadsRef #-}
-readOnlySessionThreadsRef :: IORef (Set ThreadId)
-readOnlySessionThreadsRef = unsafePerformIO (newIORef Set.empty)
+readOnlySessionThreadsRef :: IORef (Map ThreadId Int)
+readOnlySessionThreadsRef = unsafePerformIO (newIORef Map.empty)
 
 {- | Runs an action with session activity-touch writes suppressed on the current
 thread so read-only checks (such as SSE revocation polling) verify revocation,
@@ -406,15 +404,17 @@ withReadOnlySessionLoad :: IO a -> IO a
 withReadOnlySessionLoad action = do
   tid <- myThreadId
   bracket_
-    (atomicModifyIORef' readOnlySessionThreadsRef (\s -> (Set.insert tid s, ())))
-    (atomicModifyIORef' readOnlySessionThreadsRef (\s -> (Set.delete tid s, ())))
+    (atomicModifyIORef' readOnlySessionThreadsRef (\m -> (Map.insertWith (+) tid 1 m, ())))
+    ( atomicModifyIORef' readOnlySessionThreadsRef $ \m ->
+        (Map.update (\n -> if n <= 1 then Nothing else Just (n - 1)) tid m, ())
+    )
     action
 
 -- | Returns True when the current thread is inside 'withReadOnlySessionLoad'.
 isReadOnlySessionLoad :: IO Bool
 isReadOnlySessionLoad = do
   tid <- myThreadId
-  Set.member tid <$> readIORef readOnlySessionThreadsRef
+  Map.member tid <$> readIORef readOnlySessionThreadsRef
 
 data InMemoryEntry = InMemoryEntry
   { entryRecord :: !SessionRecord

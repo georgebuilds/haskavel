@@ -1092,7 +1092,9 @@ runSchedulerLoop env tickSeconds reg = do
       drainBgTasks :: IO Bool
       drainBgTasks = do
         workers <- readTVarIO bgTasksVar
-        drainRes <- raceWithDeadline 30 (traverse_ (void . waitCatch) workers)
+        drainRes <-
+          raceWithDeadline 30 (traverse_ (void . waitCatch) workers)
+            `onException` traverse_ cancel workers
         case drainRes of
           Just () -> pure True
           Nothing -> do

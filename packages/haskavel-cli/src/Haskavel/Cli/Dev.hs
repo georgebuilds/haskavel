@@ -1868,6 +1868,7 @@ waitForSseTeardown stateVar =
     st <- readTVar stateVar
     case st.reloadStatus of
       ShuttingDown -> pure ()
+      Reloading _ -> pure ()
       DrainingAndRebuilding _ -> pure ()
       _ -> check False
 

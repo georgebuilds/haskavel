@@ -248,4 +248,5 @@ withSsrCircuitBreaker breaker inner envelope = do
               if isProbe || nextFails >= breaker.breakerConfig.ssrFailureThreshold
                 then Just (failNs + cooldownNs)
                 else cur.openUntilNsec
-         in (BreakerState nextFails nextOpen False, ())
+            nextProbe = if isProbe then False else cur.probeInFlight
+         in (BreakerState nextFails nextOpen nextProbe, ())

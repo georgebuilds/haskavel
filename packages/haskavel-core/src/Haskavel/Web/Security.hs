@@ -74,7 +74,6 @@ import Haskavel.Web.Session (
   SessionStoreUnavailable (..),
   loadRequestSessionMemoized,
   lookupRequestPostAuthState,
-  sessionCookieName,
   verifyCsrfConstantTime,
   withRequestSessionMemoization,
  )
@@ -780,10 +779,8 @@ withSecurityHeaders secHdrs isAuthed app req respond =
         isHtmlOrInertia hdrs =
           lookup "X-Inertia" hdrs == Just "true"
             || maybe False ("text/html" `BS.isInfixOf`) (lookup hContentType hdrs)
-        setsSessionCookie hdrs =
-          any
-            (\(k, v) -> k == hSetCookie && (sessionCookieName <> "=") `BS.isPrefixOf` v)
-            hdrs
+        setsAnyCookie hdrs =
+          any (\(k, _) -> k == hSetCookie) hdrs
         addDefaultHeader name val hdrs =
           case lookup name hdrs of
             Just _ -> hdrs
@@ -801,7 +798,7 @@ withSecurityHeaders secHdrs isAuthed app req respond =
             . addDefaultHeader hReferrerPolicy secHdrs.referrerPolicy
             $ hdrs
     let respCode = statusCode (Wai.responseStatus resp)
-        setsCookie = setsSessionCookie respHdrs
+        setsCookie = setsAnyCookie respHdrs
     mustNoStore <-
       if respCode < 500
         then

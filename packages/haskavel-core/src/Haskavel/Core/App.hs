@@ -691,16 +691,21 @@ hoistAppMToHandler env action = do
 
 hoistWebMToHandler :: AppEnv -> RequestContext -> WebM a -> Handler a
 hoistWebMToHandler env reqCtx action = do
+  preState <- liftIO (currentSessionState reqCtx.sessionHandle)
   res <- liftIO (try @AppHttpError (runWebM env reqCtx action))
   case res of
     Right val -> pure val
     Left appErr -> do
+      postState <- liftIO (currentSessionState reqCtx.sessionHandle)
       cookieHdrs <-
-        liftIO
-          ( sessionSetCookieHeadersIfMaterialized
-              (effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest)
-              reqCtx.sessionHandle
-          )
+        if postState /= preState
+          then
+            liftIO
+              ( sessionSetCookieHeadersIfMaterialized
+                  (effectiveSecureCookies env.config.appEnv reqCtx.isHttpsRequest)
+                  reqCtx.sessionHandle
+              )
+          else pure []
       let baseErr = appHttpErrorToServerError appErr
       throwError baseErr {errHeaders = errHeaders baseErr <> cookieHdrs}
 

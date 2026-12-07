@@ -626,8 +626,8 @@ htmlShowLogin viewRt = do
       cookies <- currentCookieHeaders
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
-      cookies <- currentCookieHeaders
       (bag, csrf) <- readHtmlFlashBag reqCtx
+      cookies <- currentCookieHeaders
       let vm =
             LoginViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -685,9 +685,9 @@ htmlSubmitLogin viewRt = do
 htmlLoginError :: StarterViewRuntime -> Text -> Map Text Text -> WebM HtmlResponse
 htmlLoginError viewRt emailVal fieldErrs = do
   reqCtx <- askRequestContext
-  cookies <- currentCookieHeaders
   if reqCtx.isHtmxRequest
-    then
+    then do
+      cookies <- currentCookieHeaders
       let vm =
             LoginViewModel
               { emailText = emailVal
@@ -697,10 +697,11 @@ htmlLoginError viewRt emailVal fieldErrs = do
               , viteConfig = viewRt.viteConfig
               , viteManifest = viewRt.viteManifest
               }
-       in pure (renderHtmlResponse status422 cookies (renderLoginFragment vm))
+      pure (renderHtmlResponse status422 cookies (renderLoginFragment vm))
     else do
       flashErrors fieldErrs
       flashOldInput (Map.singleton "email" emailVal)
+      cookies <- currentCookieHeaders
       pure (htmxOrRedirectResponse False cookies webLinks.htmlAuth.loginPage)
 
 htmlShowRegister :: StarterViewRuntime -> WebM HtmlResponse
@@ -712,8 +713,8 @@ htmlShowRegister viewRt = do
       cookies <- currentCookieHeaders
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
-      cookies <- currentCookieHeaders
       (bag, csrf) <- readHtmlFlashBag reqCtx
+      cookies <- currentCookieHeaders
       let vm =
             RegisterViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -769,9 +770,9 @@ htmlSubmitRegister viewRt = do
 htmlRegisterError :: StarterViewRuntime -> RegisterInput -> Map Text Text -> WebM HtmlResponse
 htmlRegisterError viewRt rawInput fieldErrs = do
   reqCtx <- askRequestContext
-  cookies <- currentCookieHeaders
   if reqCtx.isHtmxRequest
-    then
+    then do
+      cookies <- currentCookieHeaders
       let vm =
             RegisterViewModel
               { emailText = rawInput.email
@@ -782,7 +783,7 @@ htmlRegisterError viewRt rawInput fieldErrs = do
               , viteConfig = viewRt.viteConfig
               , viteManifest = viewRt.viteManifest
               }
-       in pure (renderHtmlResponse status422 cookies (renderRegisterFragment vm))
+      pure (renderHtmlResponse status422 cookies (renderRegisterFragment vm))
     else do
       flashErrors fieldErrs
       flashOldInput
@@ -791,6 +792,7 @@ htmlRegisterError viewRt rawInput fieldErrs = do
             , ("displayName", rawInput.displayName)
             ]
         )
+      cookies <- currentCookieHeaders
       pure (htmxOrRedirectResponse False cookies webLinks.htmlAuth.registerPage)
 
 htmlSubmitLogout :: WebM HtmlResponse
@@ -818,8 +820,8 @@ htmlShowVerifyEmail viewRt = do
       cookies <- currentCookieHeaders
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies loginPath)
     Right principal -> do
-      cookies <- currentCookieHeaders
       (bag, csrf) <- readHtmlFlashBag reqCtx
+      cookies <- currentCookieHeaders
       let vm =
             VerifyEmailViewModel
               { emailText = fromMaybe "" principal.principalEmail
@@ -894,13 +896,14 @@ htmlResendVerifyEmail = do
           pure (htmlCsrfFailure cookies)
         else do
           sent <- executeResendVerification principal
-          cookies <- currentCookieHeaders
           if sent
             then do
               flashNotice "A fresh verification link has been sent to your email address."
+              cookies <- currentCookieHeaders
               pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies webLinks.htmlAuth.verifyNotice)
             else do
               flashSuccess "Your email address is already verified."
+              cookies <- currentCookieHeaders
               pure
                 (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies (webLinks.htmlPosts.index Nothing Nothing))
 
@@ -913,8 +916,8 @@ htmlShowForgotPassword viewRt = do
       cookies <- currentCookieHeaders
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
-      cookies <- currentCookieHeaders
       (bag, csrf) <- readHtmlFlashBag reqCtx
+      cookies <- currentCookieHeaders
       let vm =
             ForgotPasswordViewModel
               { emailText = fromMaybe "" (Map.lookup "email" bag.oldInput)
@@ -951,10 +954,10 @@ htmlSubmitForgotPassword viewRt = do
           cookies <- currentCookieHeaders
           pure (htmlCsrfFailure cookies)
         else case validateForgotPasswordInput rawInput of
-          Left fieldErrs -> do
-            cookies <- currentCookieHeaders
+          Left fieldErrs ->
             if reqCtx.isHtmxRequest
-              then
+              then do
+                cookies <- currentCookieHeaders
                 let vm =
                       ForgotPasswordViewModel
                         { emailText = rawInput.email
@@ -964,10 +967,11 @@ htmlSubmitForgotPassword viewRt = do
                         , viteConfig = viewRt.viteConfig
                         , viteManifest = viewRt.viteManifest
                         }
-                 in pure (renderHtmlResponse status422 cookies (renderForgotPasswordFragment vm))
+                pure (renderHtmlResponse status422 cookies (renderForgotPasswordFragment vm))
               else do
                 flashErrors fieldErrs
                 flashOldInput (Map.singleton "email" rawInput.email)
+                cookies <- currentCookieHeaders
                 pure (htmxOrRedirectResponse False cookies webLinks.htmlAuth.forgotPage)
           Right validEmail -> do
             executeForgotPassword (unEmailAddress validEmail)
@@ -984,8 +988,8 @@ htmlShowResetPassword viewRt tokenParam = do
       cookies <- currentCookieHeaders
       pure (htmxOrRedirectResponse reqCtx.isHtmxRequest cookies homePath)
     Right () -> do
-      cookies <- currentCookieHeaders
       (bag, csrf) <- readHtmlFlashBag reqCtx
+      cookies <- currentCookieHeaders
       let vm =
             ResetPasswordViewModel
               { tokenValue = tokenParam
@@ -1022,10 +1026,10 @@ htmlSubmitResetPassword viewRt = do
           cookies <- currentCookieHeaders
           pure (htmlCsrfFailure cookies)
         else case validateResetPasswordInput rawInput of
-          Left fieldErrs -> do
-            cookies <- currentCookieHeaders
+          Left fieldErrs ->
             if reqCtx.isHtmxRequest
-              then
+              then do
+                cookies <- currentCookieHeaders
                 let vm =
                       ResetPasswordViewModel
                         { tokenValue = rawInput.token
@@ -1035,9 +1039,10 @@ htmlSubmitResetPassword viewRt = do
                         , viteConfig = viewRt.viteConfig
                         , viteManifest = viewRt.viteManifest
                         }
-                 in pure (renderHtmlResponse status422 cookies (renderResetPasswordFragment vm))
+                pure (renderHtmlResponse status422 cookies (renderResetPasswordFragment vm))
               else do
                 flashErrors fieldErrs
+                cookies <- currentCookieHeaders
                 pure (htmxOrRedirectResponse False cookies (webLinks.htmlAuth.resetPage rawInput.token))
           Right vr -> do
             ok <- executeResetPassword vr
