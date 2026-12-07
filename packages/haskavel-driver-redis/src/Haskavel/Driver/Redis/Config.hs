@@ -247,7 +247,7 @@ inferAppEnvMode src =
         _ -> Development
     Nothing -> Development
 
--- | Returns True when any of CACHE_DRIVER, SESSION_DRIVER, or RATE_LIMIT_DRIVER selects @"redis"@.
+-- | Returns True when any of CACHE_DRIVER, SESSION_DRIVER, RATE_LIMIT_DRIVER, or BROADCAST_DRIVER selects @"redis"@.
 isRedisDriverRequested :: ConfigSource -> Bool
 isRedisDriverRequested src =
   any
@@ -256,7 +256,7 @@ isRedisDriverRequested src =
           Just (_, raw) -> T.toLower (T.strip raw) == "redis"
           Nothing -> False
     )
-    ["CACHE_DRIVER", "SESSION_DRIVER", "RATE_LIMIT_DRIVER"]
+    ["CACHE_DRIVER", "SESSION_DRIVER", "RATE_LIMIT_DRIVER", "BROADCAST_DRIVER"]
 
 data ParsedRedisUri = ParsedRedisUri
   { uriTls :: !Bool

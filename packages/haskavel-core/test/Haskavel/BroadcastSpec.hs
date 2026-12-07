@@ -2,15 +2,18 @@ module Haskavel.BroadcastSpec (spec) where
 
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (withAsync)
-import Control.Exception (bracket, try)
+import Control.Exception (bracket, throwIO, try)
 import Data.Aeson (Value (..), eitherDecodeStrict', object, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
+import Data.ByteString.Lazy qualified as LBS
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Time (UTCTime (..), addUTCTime, fromGregorian)
 import Haskavel.Auth (Principal (..))
 import Haskavel.Auth.Password (Argon2Params (..), newPasswordHasher, productionArgon2Params)
 import Haskavel.Auth.Policy (PolicyError (..))
@@ -74,6 +77,7 @@ import Haskavel.RateLimit (
  )
 import Haskavel.Routing (mountSubApp)
 import Haskavel.Services (
+  Clock (..),
   Mailer (..),
   localDiskStorage,
   noopLogger,
@@ -81,10 +85,15 @@ import Haskavel.Services (
  )
 import Haskavel.Web.Security (defaultSecretAuditConfig)
 import Haskavel.Web.Session (
+  SessionConfig (..),
+  SessionRecord (..),
   SessionStore (..),
+  SessionStoreUnavailable (..),
+  defaultSessionConfig,
   newInMemorySessionStore,
   sessionCookieName,
   signSessionToken,
+  withReadOnlySessionLoad,
  )
 import Network.HTTP.Types (
   hContentType,
@@ -93,6 +102,7 @@ import Network.HTTP.Types (
   status401,
   status403,
   status404,
+  status503,
   status504,
  )
 import Network.Socket (
@@ -541,3 +551,42 @@ spec = describe "Haskavel.Broadcast (S5.3-02..S5.3-06 unit and live SSE)" $ do
       length durationMetrics `shouldBe` 0
       length unhandledErrors `shouldBe` 0
       closeBroadcastBroker broker
+
+  it
+    "suppresses session activity-touch under withReadOnlySessionLoad and hides raw SessionStoreUnavailable diagnostics in 503 JSON" $ do
+    -- F-001: withReadOnlySessionLoad verifies revocation/expiry/idle-timeout without advancing lastActivityAt
+    let t0 = UTCTime (fromGregorian 2026 12 7) 0
+    nowRef <- newIORef t0
+    let fakeClock = systemClock {nowUtc = readIORef nowRef}
+        sCfg = defaultSessionConfig {idleTimeout = 120, touchInterval = 30}
+    store <- newInMemorySessionStore fakeClock sCfg
+    (sid, initialRec) <- store.createSession (Just 42) Nothing Nothing
+    writeIORef nowRef (addUTCTime 60 t0)
+    mRec <- withReadOnlySessionLoad (store.loadSession sid)
+    fmap (.lastActivityAt) mRec `shouldBe` Just initialRec.lastActivityAt
+    writeIORef nowRef (addUTCTime 125 t0)
+    mExpired <- withReadOnlySessionLoad (store.loadSession sid)
+    mExpired `shouldBe` Nothing
+
+    -- F-003: 503 SSE response must not leak raw SessionStoreUnavailable details
+    broker <- newInMemoryBroadcastBroker
+    let failingStore =
+          store
+            { loadSession = const (throwIO (SessionStoreUnavailable "redis://internal-host:6379 ECONNREFUSED"))
+            }
+    env <- mkStubAppEnv failingStore (\_ -> pure Nothing)
+    let registry = registerPrivateChannel (== "posts.1") (\_ _ -> pure (Right ())) emptyChannelRegistry
+        scfg = defaultBroadcastStreamConfig broker registry env (defaultBroadcastConfig Development DbSqlite)
+        waiApp = mountSubApp [broadcastStreamMount scfg] (\_ r -> r (Wai.responseLBS status200 [] "ok"))
+        signedCookie = sessionCookieName <> "=" <> signSessionToken env.config.sessionSecret sid
+    resp <-
+      runSession
+        ( request
+            (setPath defaultRequest "/broadcasting/stream?channels=private:posts.1")
+              { Wai.requestHeaders = [("Cookie", signedCookie)]
+              }
+        )
+        waiApp
+    simpleStatus resp `shouldBe` status503
+    simpleBody resp `shouldSatisfy` (not . ("internal-host" `BS.isInfixOf`) . LBS.toStrict)
+    closeBroadcastBroker broker

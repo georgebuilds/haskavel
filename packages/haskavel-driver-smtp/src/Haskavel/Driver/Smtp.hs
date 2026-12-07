@@ -63,7 +63,14 @@ import Haskavel.Config.Secret (Secret, eqSecretText, exposeSecret, mkSecret)
 import Haskavel.Core.Lifecycle (ResourceScope, raceWithDeadline, registerCleanup)
 import Haskavel.Extension (CliCommand (..), Extension (..), emptyExtension)
 import Haskavel.Mail (MailError, mkMailAddress, validateMailHeader, validateMailMessage)
-import Haskavel.Services (LogLevel (..), Logger, MailMessage (..), Mailer (..), logWithLevel)
+import Haskavel.Services (
+  LogLevel (..),
+  Logger,
+  MailMessage (..),
+  Mailer (..),
+  logWithLevel,
+  redactSensitiveQueryParams,
+ )
 import Network.Connection (TLSSettings (..))
 import Network.Mail.Mime qualified as Mime
 import Network.Mail.SMTP (
@@ -614,12 +621,13 @@ redactPasswordFromText cfg txt =
 
 mkDeliveryErr :: SmtpErrorKind -> SmtpConfig -> Text -> SmtpDeliveryError
 mkDeliveryErr kind cfg msg =
-  SmtpDeliveryError
-    { smtpErrKind = kind
-    , smtpErrHost = cfg.smtpHost
-    , smtpErrPort = cfg.smtpPort
-    , smtpErrMessage = redactPasswordFromText cfg msg
-    }
+  let cleaned = T.take 512 (redactSensitiveQueryParams (redactPasswordFromText cfg msg))
+   in SmtpDeliveryError
+        { smtpErrKind = kind
+        , smtpErrHost = cfg.smtpHost
+        , smtpErrPort = cfg.smtpPort
+        , smtpErrMessage = cleaned
+        }
 
 classifySmtpException :: SmtpConfig -> SomeException -> SmtpDeliveryError
 classifySmtpException cfg ex =

@@ -521,3 +521,13 @@ spec = describe "Haskavel.Mail (MD-01..MD-04, MH-01..MH-04, MXSS-01..MXSS-04, MC
       -- DRV-U02: mailerFromConfig throws MailExternalDriverNotWired "smtp"
       res <- try @MailError (mailerFromConfig cfgSmtp.mail (mkFixedClock fixedTime) noopLogger)
       fmap (const ()) res `shouldBe` Left (MailExternalDriverNotWired "smtp")
+
+      -- F-007: validateMailMessage returns trimmed recipient and From addresses
+      let paddedMsg =
+            sampleMessage
+              { mailTo = ["  alice@example.test  "]
+              , mailFrom = Just "  Editorial <hello@example.test>  "
+              }
+      validated <- either (fail . show) pure (validateMailMessage paddedMsg)
+      validated.mailTo `shouldBe` ["alice@example.test"]
+      validated.mailFrom `shouldBe` Just "Editorial <hello@example.test>"
