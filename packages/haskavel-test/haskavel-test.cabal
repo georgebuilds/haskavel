@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-test
-version:         0.2.0.0
+version:         0.2.1.0
 synopsis:        Testing harness, controllable fakes, and fixture helpers for Haskavel
 description:     In-process WAI testing helpers, controllable Clock, capturing Logger and Mailer, contract helpers, and compile-failure test harnesses.
 homepage:        https://georgebuilds.github.io/haskavel/

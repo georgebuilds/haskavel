@@ -145,7 +145,7 @@ data SmtpDeliveryError = SmtpDeliveryError
 instance Exception SmtpDeliveryError
 
 smtpDriverVersion :: Text
-smtpDriverVersion = "haskavel-driver-smtp/0.2.0.0"
+smtpDriverVersion = "haskavel-driver-smtp/0.2.1.0"
 
 defaultPlaceholderFrom :: Text
 defaultPlaceholderFrom = "noreply@example.test"

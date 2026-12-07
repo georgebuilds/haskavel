@@ -74,7 +74,7 @@ import System.X509 (getSystemCertificateStore)
 import Text.Read (readMaybe)
 
 redisDriverVersion :: Text
-redisDriverVersion = "haskavel-driver-redis/0.2.0.0"
+redisDriverVersion = "haskavel-driver-redis/0.2.1.0"
 
 {- | Redacted Redis/Valkey connection URL wrapper.
 Its 'Show' instance never exposes credentials or query parameters.

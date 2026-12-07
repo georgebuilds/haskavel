@@ -1,5 +1,11 @@
 # Revision history for haskavel-inertia
 
+## 0.2.1.0 -- 2026-12-07
+
+* Restricted `BrowserGetRedirect` routes to `GET` requests so `HEAD` probes cannot consume one-shot redirect tokens.
+* Checked asset version mismatches before session materialization on Inertia GET/HEAD routes and merged `baseObj` over `extraSharedProps` prior to partial-reload filtering.
+* Added atomic half-open probe gating to `withSsrCircuitBreaker` in `Haskavel.Inertia.Ssr`.
+
 ## 0.2.0.0 -- 2026-12-06
 
 * Reused `escapeJsonForScriptTag` from `haskavel-contract` while preserving its re-export from `Haskavel.Inertia.Protocol`.

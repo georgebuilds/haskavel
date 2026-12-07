@@ -1,5 +1,10 @@
 # Revision history for haskavel-contract
 
+## 0.2.1.0 -- 2026-12-07
+
+* Preserved sub-second precision when encoding `UTCTime` values in `rfc3339UtcContract` (`%Y-%m-%dT%H:%M:%S%QZ`).
+* Tightened `validEmail` to reject `<`, `>`, and invalid RFC 5321 local-part characters so validated emails match `Haskavel.Mail.mkMailAddress`.
+
 ## 0.2.0.0 -- 2026-12-06
 
 * Extracted pure zero-C MIT contract and validation package (`Haskavel.Contract` and `Haskavel.Contract.Validation`) for sharing `ViaContract` DTOs, 3-state `Patch`, `FieldErrors` validation, and `escapeJsonForScriptTag` across native GHC servers and WebAssembly frontends.

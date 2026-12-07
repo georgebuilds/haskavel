@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "releaseVersion": "0.2.0.0",
-  "releaseTag": "v0.2.0.0",
+  "releaseVersion": "0.2.1.0",
+  "releaseTag": "v0.2.1.0",
   "toolchain": {
     "ghc": "9.10.3",
     "cabal": "3.16.1.0",
@@ -11,7 +11,7 @@
   },
   "packages": {
     "haskavel-contract": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
@@ -269,7 +269,7 @@
       }
     },
     "haskavel-core": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
@@ -4733,7 +4733,7 @@
       }
     },
     "haskavel-inertia": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
@@ -5094,7 +5094,7 @@
       }
     },
     "haskavel-test": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
@@ -5444,7 +5444,7 @@
       }
     },
     "haskavel-cli": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
@@ -6180,7 +6180,7 @@
       }
     },
     "haskavel-driver-s3": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "drivers",
@@ -6225,7 +6225,7 @@
       }
     },
     "haskavel-driver-smtp": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "drivers",
@@ -6323,7 +6323,7 @@
       }
     },
     "haskavel-driver-redis": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "drivers",
@@ -6509,7 +6509,7 @@
       }
     },
     "haskavel-oauth": {
-      "version": "0.2.0.0",
+      "version": "0.2.1.0",
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "drivers",

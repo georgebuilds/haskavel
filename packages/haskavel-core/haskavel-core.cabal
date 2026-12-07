@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-core
-version:         0.2.0.0
+version:         0.2.1.0
 synopsis:        Core runtime, typed extensions, and capabilities for Haskavel
 description:     Lightweight MIT-licensed core runtime for Haskavel without cloud SDK or frontend dependencies.
 homepage:        https://georgebuilds.github.io/haskavel/

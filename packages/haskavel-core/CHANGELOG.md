@@ -1,5 +1,10 @@
 # Revision history for haskavel-core
 
+## 0.2.1.0 -- 2026-12-07
+
+* Added nest-safe `withReadOnlySessionLoad` and `isReadOnlySessionLoad` in `Haskavel.Web.Session`, attempt-fenced `*AttemptPg` job lease/completion/retry/failure operations in `Haskavel.Jobs.Store`, `structuredLogTracerWithAudit` in `Haskavel.Observability`, and nest-safe `withDevResourceScope` / `currentDevResourceScope` in `Haskavel.Core.Dev`.
+* Hardened `sanitizeSafeRelativeUrl`, `resolveProxyContext`, `withSecurityHeaders`, `verifyBrowserCsrfMiddleware` body-limit overrides, `extractDatabasePassword`, `isMemorySqliteTarget`, SSE 503 redaction, PG-NOTIFY publisher pooling, mail-relay lease fencing, `devMailPreviewMount`, `Workflow` unleased resume retries, `Schedule` drain cancellation, `Jobs.Worker` slot lifecycle, `Lifecycle.spawnScopedTask` cleanup, `Core.App` error cookie propagation, `Core.Dev` per-generation scope teardown, `Data.Migrations` full-run SQLite sidecar locking and version ordering, `Data.SchemaCheck` draft warnings, `Data.Tx.Internal` rollback error propagation, `Views.Vite` `responseFile` streaming, and generated `scalars.ts` calendar/BigInt validators.
+
 ## 0.2.0.0 -- 2026-12-06
 
 * Aligned with the `0.2.0.0` lockstep release train alongside constructor- and field-aware PVP verification.

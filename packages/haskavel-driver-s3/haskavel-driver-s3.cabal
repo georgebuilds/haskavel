@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-driver-s3
-version:         0.2.0.0
+version:         0.2.1.0
 synopsis:        Optional S3-compatible streaming storage driver for Haskavel
 description:     Opt-in streaming Storage driver over minio-hs isolated outside the default core and starter dependency graph.
 homepage:        https://georgebuilds.github.io/haskavel/

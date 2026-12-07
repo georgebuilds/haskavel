@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-cli
-version:         0.2.0.0
+version:         0.2.1.0
 synopsis:        CLI command registry, project delegation, and binary for Haskavel
 description:     Command dispatcher consuming Extension.extCommands, canonical JSON output, project delegation, and the haskavel CLI executable.
 homepage:        https://georgebuilds.github.io/haskavel/
