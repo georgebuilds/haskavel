@@ -1,5 +1,11 @@
 # Revision history for haskavel-core
 
+## Unreleased
+
+* Added `Haskavel.Crypto.FieldAead` (HKDF-SHA256 purpose-scoped AES-256-GCM, `kid` keyring rotation, `needsReencrypt`, and a `PersistField` `EncryptedField` wrapper with compile-time `ToJSON` / `HasContract` guards).
+* Added `Haskavel.Auth.Totp` (pure-Haskell RFC 6238 TOTP over HMAC-SHA1/256/512, RFC 4648 Base32, `otpauth://` URIs, replay-safe window verification, and single-use hashed recovery codes).
+* Added `LegacyPasswordVerifier`, `newPasswordHasherWithLegacy`, and `mkLegacyPasswordHash` to `Haskavel.Auth.Password` for transparent legacy hash migration inside the existing `BoundedRunner`.
+
 ## 0.2.1.0 -- 2026-12-07
 
 * Added nest-safe `withReadOnlySessionLoad` and `isReadOnlySessionLoad` in `Haskavel.Web.Session`, attempt-fenced `*AttemptPg` job lease/completion/retry/failure operations in `Haskavel.Jobs.Store`, `structuredLogTracerWithAudit` in `Haskavel.Observability`, and nest-safe `withDevResourceScope` / `currentDevResourceScope` in `Haskavel.Core.Dev`.

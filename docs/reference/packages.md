@@ -93,10 +93,11 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | Module | Responsibility | Learn more |
 | --- | --- | --- |
 | `Haskavel.Auth` | `Principal`, `anonymousPrincipal`, `isAuthenticated`, and role inspection helpers | [Authentication and sessions](/guide/authentication-and-sessions) |
-| `Haskavel.Auth.Password` | Argon2id password hashing over `crypton`, `BoundedRunner` concurrency gating, and timing-safe verification | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Auth.Password` | Argon2id password hashing over `crypton`, `BoundedRunner` concurrency gating, optional `LegacyPasswordVerifier` migration hook, and timing-safe verification | [Authentication and sessions](/guide/authentication-and-sessions) |
 | `Haskavel.Auth.Policy` | Type-level `Access` route combinator, `PolicyError`, and `RequireDeclaredAccess` compile-time checks | [Policies and browser security defaults](/guide/policies-and-security) |
 | `Haskavel.Auth.Throttle` | Sliding-window SQL and in-memory login throttling with `Retry-After` enforcement | [Authentication and sessions](/guide/authentication-and-sessions) |
 | `Haskavel.Auth.Tokens` | Redacted `OpaqueToken`, SHA-256 `TokenHash`, and constant-time verification helpers | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Auth.Totp` | Pure-Haskell RFC 6238 TOTP (HMAC-SHA1/256/512), RFC 4648 Base32, `otpauth://` URIs, replay-safe verification, and single-use hashed recovery codes | [Authentication and sessions](/guide/authentication-and-sessions) |
 | `Haskavel.Cache` | Typed JSON cache (`CacheKey`, `LocalProcessOnly` vs. `SharedPostgres`, `cacheRemember`, `rememberCached`, bounded STM eviction) | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
 | `Haskavel.Config` | `EnvReader` validators, `.env` parsing, `CoreConfig`, `ConfigFingerprint`, redacted summaries | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
 | `Haskavel.Config.Secret` | `Secret` and `DatabaseUrl` with hidden constructors, constant-time comparison, URL redaction, and orphan-free `HasContract` guards | [Environment variables](/reference/configuration) |
@@ -106,6 +107,7 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Core.Dev` | `DevHooks`, reload decisions, `withDevApp`, `runTinker`, `runTinkerTx` | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
 | `Haskavel.Core.Dev.BootStore` | The versioned `InnerShell` kept in `Foreign.Store` across GHCi reloads | [Reloads and module boundaries](/concepts/reload-and-module-boundaries) |
 | `Haskavel.Core.Lifecycle` | `ResourceScope`, timeouts, body limits, `BoundedRunner`, graceful shutdown | [Configuration and lifecycle](/guide/configuration-and-lifecycle) |
+| `Haskavel.Crypto.FieldAead` | HKDF-SHA256 purpose-scoped AES-256-GCM field encryption, `kid` keyring rotation, `needsReencrypt`, and `PersistField` `EncryptedField` wrapper | [Authentication and sessions](/guide/authentication-and-sessions) |
 | `Haskavel.Data` | `transaction`, not-found helpers, cursor and offset pagination, `QueryScope`, batch loaders | [Data layer and PostgreSQL testing](/guide/data-and-testing) |
 | `Haskavel.Data.Migrations` | Dual-dialect SQL migration discovery, application, status, and schema fingerprints | [Migrations and schema drift](/guide/migrations) |
 | `Haskavel.Data.SchemaCheck` | Live PostgreSQL and SQLite catalog comparison against Persistent entity definitions | [Migrations and schema drift](/guide/migrations) |

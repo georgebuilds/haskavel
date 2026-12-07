@@ -1,5 +1,5 @@
 ---
-description: Authenticate users with Argon2id password hashing over crypton, SHA-256 single-use tokens, server-backed PostgreSQL sessions, rotation and revocation, sliding-window login throttling, and unified Inertia/Vue 3 and Hamlet/HTMX auth flows.
+description: Authenticate users with Argon2id password hashing over crypton, optional legacy password migration hooks, RFC 6238 TOTP 2FA with single-use recovery codes, purpose-scoped AES-256-GCM field encryption, SHA-256 single-use tokens, server-backed PostgreSQL sessions, rotation and revocation, sliding-window login throttling, and unified Inertia/Vue 3 and Hamlet/HTMX auth flows.
 ---
 
 # Authentication and sessions
@@ -20,7 +20,7 @@ Haskavel ships an MIT-licensed account and session authentication foundation in 
 - **Production baseline**: `m = 19456` KiB (19 MiB), `t = 2` iterations, `p = 1` lane, 16-byte OS CSPRNG salt, 32-byte tag, serialized in standard unpadded PHC format (`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<tag>`).
 - **Concurrency gating**: Every hash and verify operation runs inside a dedicated `BoundedRunner` sized by `AUTH_HASH_CONCURRENCY` (default `2`) so concurrent login bursts do not saturate GHC capabilities or exhaust memory.
 - **Timing defense**: `verifyPasswordOrDummy` executes a pre-computed dummy Argon2id verification whenever an email is absent or an account stores an empty pre-2.1 hash, and returns the exact same neutral message (`"These credentials do not match our records."`) as a wrong password.
-- **Transparent upgrades**: `checkNeedsRehash` detects hashes created with older parameters so successful logins rehash passwords transparently.
+- **Transparent upgrades and legacy migration hook**: `checkNeedsRehash` detects hashes created with older Argon2id parameters or non-PHC legacy formats so successful logins rehash passwords transparently. Use `newPasswordHasherWithLegacy` with a `LegacyPasswordVerifier` (and `mkLegacyPasswordHash` when seeding migrated hashes) to verify legacy formats such as bcrypt or PBKDF2 inside the same `BoundedRunner`. Valid Argon2id PHC hashes always verify via Argon2id without calling the legacy hook, empty hashes never invoke the hook, and failed legacy checks still execute the dummy Argon2id check inside `verifyPasswordOrDummy` to preserve response-time equalization.
 - **Production enforcement**: Setting `AUTH_ARGON2_MEMORY_KIB < 19456` or `AUTH_ARGON2_ITERATIONS < 2` when `APP_ENV=production` fails startup with `UnsafeProductionDefault`.
 
 Verify the compile-time redaction guards locally:
@@ -29,7 +29,29 @@ Verify the compile-time redaction guards locally:
 cabal exec -- ghc -fno-code -package haskavel-core -package aeson -package bytestring packages/haskavel-core/test/CompileFail/PasswordHashToJsonFail.hs
 cabal exec -- ghc -fno-code -package haskavel-core -package bytestring packages/haskavel-core/test/CompileFail/PasswordHashContractFail.hs
 cabal exec -- ghc -fno-code -package haskavel-core -package aeson -package bytestring packages/haskavel-core/test/CompileFail/OpaqueTokenToJsonFail.hs
+cabal exec -- ghc -fno-code -package haskavel-core -package aeson -package bytestring packages/haskavel-core/test/CompileFail/EncryptedFieldToJsonFail.hs
+cabal exec -- ghc -fno-code -package haskavel-core -package bytestring packages/haskavel-core/test/CompileFail/EncryptedFieldContractFail.hs
+cabal exec -- ghc -fno-code -package haskavel-core -package aeson -package bytestring packages/haskavel-core/test/CompileFail/TotpSecretToJsonFail.hs
+cabal exec -- ghc -fno-code -package haskavel-core -package bytestring packages/haskavel-core/test/CompileFail/TotpSecretContractFail.hs
 ```
+
+## RFC 6238 TOTP 2FA and recovery codes (`Haskavel.Auth.Totp`)
+
+`Haskavel.Auth.Totp` provides pure-Haskell time-based one-time passwords (RFC 6238 / RFC 4226) and single-use recovery codes built on frozen `crypton` and `Haskavel.Auth.Tokens` with zero additional Cabal dependencies:
+
+- **Algorithms and parameters**: Supports `TotpSha1`, `TotpSha256`, and `TotpSha512` with 6 to 8 digits, configurable step periods (`defaultTotpConfig` uses HMAC-SHA1, 6 digits, 30-second period, and `skewSteps = 1`), and validated `TotpSecret` keys (minimum 16 bytes, 20-byte CSPRNG default via `generateTotpSecret`).
+- **RFC 4648 Base32 and enrollment URIs**: `totpSecretToBase32` / `totpSecretFromBase32` (backed by `encodeBase32NoPad` and canonical `decodeBase32`) encode shared secrets cleanly for authenticator apps, while `buildOtpAuthUri` builds percent-encoded `otpauth://totp/<issuer>:<account>?...` enrollment URIs while rejecting `:` and control characters in issuer names.
+- **Constant-time verification and replay prevention**: `verifyTotpAt` evaluates every candidate step in `[currentStep - skewSteps .. currentStep + skewSteps]` without short-circuiting using constant-time byte comparison. Passing the account's previously accepted `Maybe TotpTimeStep` rejects exact and backwards clock-skew replays (`TotpCodeReplayed`), and successful calls return the matched `TotpTimeStep` for atomic persistence.
+- **Single-use hashed recovery codes**: `generateRecoveryCodes` mints 80-bit CSPRNG codes formatted as `XXXX-XXXX-XXXX-XXXX` paired with domain-separated SHA-256 `TokenHash` digests. `consumeRecoveryCode` scans all remaining stored hashes in constant time without short-circuiting and returns `Just (matchedHash, remainingHashes)` so callers can remove the consumed code atomically.
+- **Redaction and compile-time guards**: `TotpSecret` and `RecoveryCode` hide their constructors, print `<REDACTED:TotpSecret>` and `<REDACTED:RecoveryCode>` in `Show`, and fail compilation under `ToJSON` and `HasContract`.
+
+## Purpose-scoped field encryption (`Haskavel.Crypto.FieldAead`)
+
+`Haskavel.Crypto.FieldAead` seals sensitive database columns (such as `TotpSecret` seeds or OAuth PKCE code verifiers) using HKDF-SHA256 derived AES-256-GCM keys and zero-downtime keyring rotation:
+
+- **HKDF purpose isolation and canonical AAD**: Each `(FieldAeadKeyId, FieldAeadPurpose)` pair derives a distinct 256-bit AES key via RFC 5869 HKDF-SHA256, and every ciphertext authenticates the envelope version (`v1`), `kid`, purpose, and caller-supplied `FieldAeadAad` (such as table, column, and row ID) with a fresh 12-byte CSPRNG IV and 16-byte GCM tag.
+- **Keyring rotation**: `mkFieldAeadKeyring` holds one active master key (>= 32 bytes) for new writes and zero or more previous keys for historical decryptions. `needsReencrypt` detects rows sealed under a retired key, and `reencryptField` / `reencryptFieldIfNeeded` verify and re-seal them under the active key.
+- **Persistent column wrapper with secret guards**: `EncryptedField` implements `PersistField` and `PersistFieldSql` (`SqlString`), stores the dot-delimited `v1.<kid>.<b64url-iv>.<b64url-ct>.<b64url-tag>` envelope, redacts `Show` (`<REDACTED:EncryptedField>`), and forbids `ToJSON` and `HasContract` at compile time alongside `FieldAeadKeyEntry` and `FieldAeadKeyring`.
 
 ## Server-backed PostgreSQL sessions (`Haskavel.Web.Session`)
 
