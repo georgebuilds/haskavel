@@ -36,22 +36,26 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime)
 import Data.Word (Word64, Word8)
+import Database.PostgreSQL.Simple qualified as PG
+import Database.Sqlite qualified as Sqlite
 import Haskavel.Config (CoreConfig (..))
 import Haskavel.Core.App (AppEnv (..), AppM, runAppM)
 import Haskavel.Data (transaction, transaction_)
+import Haskavel.Data.Tx (TxInfrastructureError)
 import Haskavel.Jobs (JobDefinition (..), JobError (..), JobRegistry, registerJob)
 import Haskavel.Services (Clock (..), LogLevel (..), logWithLevel)
 import Haskavel.Workflow.Store (
   cancelWorkflowTx,
   claimWorkflowExecutionTx,
-  consumeOldestUnreadSignalFencedTx,
-  enqueueWorkflowResumeTx,
+  consumeOrParkWaitingSignalFencedTx,
   insertPatchMarkerFencedTx,
   insertStepLogFencedTx,
   inspectWorkflowTx,
   listWorkflowExecutionsTx,
+  loadWorkflowExecutionTx,
   loadWorkflowPatchMarkersTx,
   loadWorkflowStepLogsTx,
   markStepLogCompensatedFencedTx,
@@ -61,10 +65,10 @@ import Haskavel.Workflow.Store (
   signalWorkflowTx,
   startWorkflowTx,
   updateWorkflowStatusFencedTx,
+  yieldOrParkTimerFencedTx,
  )
 import Haskavel.Workflow.Types (
   CompensationPolicy (..),
-  FencingToken (..),
   SchemaVersion,
   SignalName (..),
   StepKey (..),
@@ -154,7 +158,7 @@ reapExpiredWorkflowLeases cfg = do
     Left err -> pure (Left err)
     Right () -> do
       now <- liftIO env.clock.nowUtc
-      Right <$> transaction_ (reapExpiredWorkflowLeasesTx now cfg.wfJobTimeoutSeconds)
+      transaction (reapExpiredWorkflowLeasesTx now cfg.wfJobTimeoutSeconds)
 
 -- * Deterministic replay engine
 
@@ -194,20 +198,19 @@ runWorkflowPass cfg registry wfId = do
         Just exec ->
           case lookupWorkflowDefinition exec.wfExecName exec.wfExecVersion registry of
             Nothing -> do
+              -- Release lease back to Pending (preserving Compensating if already compensating)
+              -- rather than failing permanently so rolling deployments can retry on a newer worker.
               nowErr <- liftIO env.clock.nowUtc
-              let msg =
-                    "Unknown workflow definition: "
-                      <> exec.wfExecName
-                      <> " v"
-                      <> T.pack (show exec.wfExecVersion)
+              let releaseStatus =
+                    if exec.wfExecStatus == WfCompensating then WfCompensating else WfPending
               _ <-
                 transaction $
                   updateWorkflowStatusFencedTx
                     wfId
                     exec.wfExecFencingToken
-                    WfFailed
+                    releaseStatus
                     Nothing
-                    (Just (object ["error" .= msg]))
+                    Nothing
                     Nothing
                     True
                     nowErr
@@ -255,101 +258,105 @@ executeForwardPass env cfg exec def = do
           }
   outcome <- liftIO (evalWf env cfg exec initState (def.wfDefRun exec.wfExecInput))
   case outcome of
-    Right (_, outVal) -> do
-      nowDone <- liftIO env.clock.nowUtc
-      eUpd <-
-        transaction $
-          updateWorkflowStatusFencedTx wfId tok WfCompleted (Just outVal) Nothing Nothing True nowDone
-      pure $ case eUpd of
-        Left (WorkflowFencingLost _ _) -> Right WorkflowPassFencingLost
-        Left err -> Left err
-        Right () -> Right (WorkflowPassCompleted outVal)
+    Right (stFinal, outVal)
+      | stFinal.rsStepSeq <= stFinal.rsMaxRecordedSeq ->
+          let msg =
+                "Determinism mismatch: workflow completed at step_seq "
+                  <> T.pack (show (stFinal.rsStepSeq - 1))
+                  <> " with unvisited recorded step_seq up to "
+                  <> T.pack (show stFinal.rsMaxRecordedSeq)
+           in failDeterminism env exec msg stFinal.rsStepSeq
+      | otherwise -> do
+          nowDone <- liftIO env.clock.nowUtc
+          eUpd <-
+            transaction $
+              updateWorkflowStatusFencedTx wfId tok WfCompleted (Just outVal) Nothing Nothing True nowDone
+          pure $ case eUpd of
+            Left (WorkflowFencingLost _ _) -> Right WorkflowPassFencingLost
+            Left err -> Left err
+            Right () -> Right (WorkflowPassCompleted outVal)
     Left StopFencingLost ->
       pure (Right WorkflowPassFencingLost)
     Left (StopYielded nextSeq) -> do
       nowY <- liftIO env.clock.nowUtc
-      let wakeSeq = fromIntegral tok.unFencingToken * 1000 + nextSeq
-      eUpd <- transaction $ do
-        eRes <- updateWorkflowStatusFencedTx wfId tok WfPending Nothing Nothing Nothing True nowY
-        case eRes of
-          Left err -> pure (Left err)
-          Right () -> do
-            enqueueWorkflowResumeTx wfId wakeSeq Nothing exec.wfExecCorrelationId cfg.wfJobTimeoutSeconds
-            pure (Right ())
+      eUpd <-
+        transaction $
+          yieldOrParkTimerFencedTx
+            wfId
+            tok
+            WfPending
+            Nothing
+            exec.wfExecCorrelationId
+            nowY
+            cfg.wfJobTimeoutSeconds
       pure $ case eUpd of
         Left (WorkflowFencingLost _ _) -> Right WorkflowPassFencingLost
         Left err -> Left err
         Right () -> Right (WorkflowPassYielded nextSeq)
-    Left (StopWaitingTimer targetUtc seqNum) -> do
+    Left (StopWaitingTimer targetUtc _) -> do
       nowW <- liftIO env.clock.nowUtc
-      let wakeSeq = fromIntegral tok.unFencingToken * 1000 + seqNum
-      eUpd <- transaction $ do
-        eRes <-
-          updateWorkflowStatusFencedTx
+      eUpd <-
+        transaction $
+          yieldOrParkTimerFencedTx
             wfId
             tok
             WfWaitingTimer
-            Nothing
-            Nothing
             (Just targetUtc)
-            True
+            exec.wfExecCorrelationId
             nowW
-        case eRes of
-          Left err -> pure (Left err)
-          Right () -> do
-            enqueueWorkflowResumeTx
-              wfId
-              wakeSeq
-              (Just targetUtc)
-              exec.wfExecCorrelationId
-              cfg.wfJobTimeoutSeconds
-            pure (Right ())
+            cfg.wfJobTimeoutSeconds
       pure $ case eUpd of
         Left (WorkflowFencingLost _ _) -> Right WorkflowPassFencingLost
         Left err -> Left err
         Right () -> Right (WorkflowPassWaitingTimer targetUtc)
-    Left (StopWaitingSignal sigName) -> do
-      nowW <- liftIO env.clock.nowUtc
-      eUpd <-
-        transaction $
-          updateWorkflowStatusFencedTx wfId tok WfWaitingSignal Nothing Nothing Nothing True nowW
-      pure $ case eUpd of
-        Left (WorkflowFencingLost _ _) -> Right WorkflowPassFencingLost
-        Left err -> Left err
-        Right () -> Right (WorkflowPassWaitingSignal sigName)
-    Left (StopDeterminism msg seqNum) -> do
-      nowD <- liftIO env.clock.nowUtc
-      liftIO $
-        logWithLevel
-          env.logger
-          LogError
-          exec.wfExecCorrelationId
-          "workflow.determinism_failed"
-          ( Map.fromList
-              [ ("workflowId", toJSON wfId)
-              , ("workflowName", toJSON exec.wfExecName)
-              , ("stepSeq", toJSON seqNum)
-              , ("traceId", toJSON exec.wfExecTraceId)
-              , ("error", toJSON msg)
-              ]
-          )
-      eUpd <-
-        transaction $
-          updateWorkflowStatusFencedTx
-            wfId
-            tok
-            WfDeterminismFailed
-            Nothing
-            (Just (object ["error" .= msg, "stepSeq" .= seqNum]))
-            Nothing
-            True
-            nowD
-      pure $ case eUpd of
-        Left (WorkflowFencingLost _ _) -> Right WorkflowPassFencingLost
-        Left err -> Left err
-        Right () -> Right (WorkflowPassDeterminismFailed msg)
+    Left (StopWaitingSignal sigName) ->
+      -- WaitingSignal status and lease release were already committed atomically with the
+      -- empty unread-signal check inside consumeOrParkWaitingSignalFencedTx.
+      pure (Right (WorkflowPassWaitingSignal sigName))
+    Left (StopDeterminism msg seqNum) ->
+      failDeterminism env exec msg seqNum
     Left (StopFailed errMsg) ->
       runCompensationsAndFail env cfg exec def errMsg
+
+failDeterminism ::
+  AppEnv ->
+  WorkflowExecution ->
+  Text ->
+  Int ->
+  AppM (Either WorkflowError WorkflowPassOutcome)
+failDeterminism env exec msg seqNum = do
+  let wfId = exec.wfExecId
+      tok = exec.wfExecFencingToken
+  nowD <- liftIO env.clock.nowUtc
+  liftIO $
+    logWithLevel
+      env.logger
+      LogError
+      exec.wfExecCorrelationId
+      "workflow.determinism_failed"
+      ( Map.fromList
+          [ ("workflowId", toJSON wfId)
+          , ("workflowName", toJSON exec.wfExecName)
+          , ("stepSeq", toJSON seqNum)
+          , ("traceId", toJSON exec.wfExecTraceId)
+          , ("error", toJSON msg)
+          ]
+      )
+  eUpd <-
+    transaction $
+      updateWorkflowStatusFencedTx
+        wfId
+        tok
+        WfDeterminismFailed
+        Nothing
+        (Just (object ["error" .= msg, "stepSeq" .= seqNum]))
+        Nothing
+        True
+        nowD
+  pure $ case eUpd of
+    Left (WorkflowFencingLost _ _) -> Right WorkflowPassFencingLost
+    Left err -> Left err
+    Right () -> Right (WorkflowPassDeterminismFailed msg)
 
 runCompensationsAndFail ::
   AppEnv ->
@@ -456,7 +463,7 @@ runCompensationsAndFail env cfg exec def errMsg = do
               let idemKey = compensationIdempotencyKey exec.wfExecId entry.wslStepSeq
               eAttempt <- tryCompRetries 1 handlerFn compPayload idemKey
               case eAttempt of
-                Left compErr -> pure (Left (WorkflowCompensationExhausted compErr))
+                Left err -> pure (Left err)
                 Right () -> do
                   nowC <- liftIO env.clock.nowUtc
                   eMarked <-
@@ -464,25 +471,36 @@ runCompensationsAndFail env cfg exec def errMsg = do
                       markStepLogCompensatedFencedTx exec.wfExecId exec.wfExecFencingToken entry.wslStepSeq nowC
                   case eMarked of
                     Left err -> pure (Left err)
-                    Right () -> runLifoComps rest
+                    Right () -> do
+                      renewed <- liftIO (renewAfterStep env cfg exec)
+                      if renewed
+                        then runLifoComps rest
+                        else pure (Left (WorkflowFencingLost exec.wfExecId exec.wfExecFencingToken))
 
-    tryCompRetries :: Int -> (Value -> Text -> AppM ()) -> Value -> Text -> AppM (Either Text ())
+    tryCompRetries ::
+      Int -> (Value -> Text -> AppM ()) -> Value -> Text -> AppM (Either WorkflowError ())
     tryCompRetries attempt fn payloadVal idemKey = do
-      res <- liftIO (try @SomeException (runAppM env (fn payloadVal idemKey)))
-      case res of
-        Right () -> pure (Right ())
-        Left ex
-          | Just (_ :: SomeAsyncException) <- fromException ex -> liftIO (throwIO ex)
-          | attempt < maxRetries -> tryCompRetries (attempt + 1) fn payloadVal idemKey
-          | otherwise ->
-              pure
-                ( Left
-                    ( "Compensation handler failed after "
-                        <> T.pack (show maxRetries)
-                        <> " attempts: "
-                        <> T.pack (show ex)
+      renewed <- liftIO (renewAfterStep env cfg exec)
+      if not renewed
+        then pure (Left (WorkflowFencingLost exec.wfExecId exec.wfExecFencingToken))
+        else do
+          res <- liftIO (try @SomeException (runAppM env (fn payloadVal idemKey)))
+          case res of
+            Right () -> pure (Right ())
+            Left ex
+              | Just (_ :: SomeAsyncException) <- fromException ex -> liftIO (throwIO ex)
+              | attempt < maxRetries -> tryCompRetries (attempt + 1) fn payloadVal idemKey
+              | otherwise ->
+                  pure
+                    ( Left
+                        ( WorkflowCompensationExhausted
+                            ( "Compensation handler failed after "
+                                <> T.pack (show maxRetries)
+                                <> " attempts: "
+                                <> T.pack (show ex)
+                            )
+                        )
                     )
-                )
 
     parseCompReg :: Value -> Either Text (Text, Value)
     parseCompReg (Object km) =
@@ -521,6 +539,7 @@ evalWf env _ exec st (WfPatched patchId)
 evalWf _ _ _ st (WfDeprecatePatch _) = pure (Right (st, ()))
 evalWf env cfg exec st (WfStepTx sk ver decodeFn encodeFn txAct) =
   runDeterministicStep env cfg exec st sk ver StepKindTx decodeFn $ \seqNum -> do
+    maybe (pure ()) (\hook -> hook exec.wfExecId seqNum StepKindTx) cfg.wfBeforeStepCommitHook
     now <- env.clock.nowUtc
     eRun <-
       try @SomeException . runAppM env . transaction $ do
@@ -542,12 +561,11 @@ evalWf env cfg exec st (WfStepTx sk ver decodeFn encodeFn txAct) =
     case eRun of
       Left ex
         | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+        | isTransientDbException ex -> throwIO ex
         | otherwise -> pure (Left (StopFailed (T.pack (show ex))))
       Right (Left (WorkflowFencingLost _ _)) -> pure (Left StopFencingLost)
       Right (Left err) -> pure (Left (StopFailed (T.pack (show err))))
-      Right (Right val) -> do
-        maybe (pure ()) (\hook -> hook exec.wfExecId seqNum StepKindTx) cfg.wfBeforeStepCommitHook
-        pure (Right val)
+      Right (Right val) -> pure (Right val)
 evalWf env cfg exec st (WfActivity sk ver decodeFn encodeFn actFn) =
   runDeterministicStep env cfg exec st sk ver StepKindActivity decodeFn $ \seqNum -> do
     let idemKey = activityIdempotencyKey exec.wfExecId seqNum
@@ -609,16 +627,19 @@ evalWf env cfg exec st (WfSleepUntil targetUtc) =
                   case eRes of
                     Left stop -> pure (Left stop)
                     Right () -> do
-                      _ <- renewAfterStep env cfg exec
-                      pure
-                        ( Right
-                            ( st
-                                { rsStepSeq = st.rsStepSeq + 1
-                                , rsNewStepsExecuted = st.rsNewStepsExecuted + 1
-                                }
-                            , ()
+                      renewed <- renewAfterStep env cfg exec
+                      if renewed
+                        then
+                          pure
+                            ( Right
+                                ( st
+                                    { rsStepSeq = st.rsStepSeq + 1
+                                    , rsNewStepsExecuted = st.rsNewStepsExecuted + 1
+                                    }
+                                , ()
+                                )
                             )
-                        )
+                        else pure (Left StopFencingLost)
 evalWf env cfg exec st (WfWaitForSignal sigName@(SignalName sName)) =
   let sk = StepKey ("sys.signal:" <> sName)
    in case Map.lookup st.rsStepSeq st.rsStepMap of
@@ -634,7 +655,7 @@ evalWf env cfg exec st (WfWaitForSignal sigName@(SignalName sName)) =
               now <- env.clock.nowUtc
               eCons <-
                 runAppM env . transaction $
-                  consumeOldestUnreadSignalFencedTx
+                  consumeOrParkWaitingSignalFencedTx
                     exec.wfExecId
                     exec.wfExecFencingToken
                     st.rsStepSeq
@@ -645,16 +666,19 @@ evalWf env cfg exec st (WfWaitForSignal sigName@(SignalName sName)) =
                 Left err -> pure (Left (StopFailed (T.pack (show err))))
                 Right Nothing -> pure (Left (StopWaitingSignal sigName))
                 Right (Just payloadVal) -> do
-                  _ <- renewAfterStep env cfg exec
-                  pure
-                    ( Right
-                        ( st
-                            { rsStepSeq = st.rsStepSeq + 1
-                            , rsNewStepsExecuted = st.rsNewStepsExecuted + 1
-                            }
-                        , payloadVal
+                  renewed <- renewAfterStep env cfg exec
+                  if renewed
+                    then
+                      pure
+                        ( Right
+                            ( st
+                                { rsStepSeq = st.rsStepSeq + 1
+                                , rsNewStepsExecuted = st.rsNewStepsExecuted + 1
+                                }
+                            , payloadVal
+                            )
                         )
-                    )
+                    else pure (Left StopFencingLost)
 evalWf env cfg exec st (WfRegisterComp compKey handlerName compPayload) =
   runDeterministicStep env cfg exec st compKey 1 StepKindCompensationReg (const (Right ())) $ \seqNum -> do
     now <- env.clock.nowUtc
@@ -714,16 +738,19 @@ runDeterministicStep env cfg exec st sk ver kind decodeFn runFrontier =
               case eVal of
                 Left stop -> pure (Left stop)
                 Right val -> do
-                  _ <- renewAfterStep env cfg exec
-                  pure
-                    ( Right
-                        ( st
-                            { rsStepSeq = seqNum + 1
-                            , rsNewStepsExecuted = st.rsNewStepsExecuted + 1
-                            }
-                        , val
+                  renewed <- renewAfterStep env cfg exec
+                  if renewed
+                    then
+                      pure
+                        ( Right
+                            ( st
+                                { rsStepSeq = seqNum + 1
+                                , rsNewStepsExecuted = st.rsNewStepsExecuted + 1
+                                }
+                            , val
+                            )
                         )
-                    )
+                    else pure (Left StopFencingLost)
 
 checkReplayEntry :: WorkflowStepLogEntry -> StepKey -> SchemaVersion -> StepKind -> Either Text ()
 checkReplayEntry existing expectedKey expectedVer expectedKind
@@ -854,5 +881,36 @@ registerWorkflowResumeJob cfg registry =
           eRes <- runWorkflowPass cfg registry payload.wrjWorkflowId
           case eRes of
             Left err -> liftIO (throwIO err)
+            Right WorkflowPassNotClaimed -> do
+              -- Guard against slight DB-vs-worker clock skew when job_queue pops a delayed timer job
+              -- marginally before env.clock.nowUtc reaches wake_at: fail transiently so job_queue retries.
+              env <- ask
+              now <- liftIO env.clock.nowUtc
+              mExec <- transaction_ (loadWorkflowExecutionTx payload.wrjWorkflowId)
+              case mExec of
+                Just ex
+                  | ex.wfExecStatus == WfWaitingTimer
+                  , Just wakeAt <- ex.wfExecWakeAt
+                  , now < wakeAt ->
+                      liftIO
+                        ( throwIO
+                            ( WorkflowStorageError
+                                "Delayed workflow.resume popped before worker clock reached wake_at; retrying."
+                            )
+                        )
+                _ -> pure ()
             Right _ -> pure ()
       }
+
+isTransientDbException :: SomeException -> Bool
+isTransientDbException ex
+  | Just (_ :: TxInfrastructureError) <- fromException ex = True
+  | Just (pgErr :: PG.SqlError) <- fromException ex =
+      let code = TE.decodeUtf8Lenient pgErr.sqlState
+       in code == "40001"
+            || code == "40P01"
+            || "08" `T.isPrefixOf` code
+            || "57P" `T.isPrefixOf` code
+  | Just (sqErr :: Sqlite.SqliteException) <- fromException ex =
+      sqErr.seError == Sqlite.ErrorBusy || sqErr.seError == Sqlite.ErrorLocked
+  | otherwise = False

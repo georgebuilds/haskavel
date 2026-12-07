@@ -19,8 +19,10 @@ module Haskavel.Workflow.Store (
   markStepLogCompensatedFencedTx,
   insertPatchMarkerFencedTx,
   consumeOldestUnreadSignalFencedTx,
+  consumeOrParkWaitingSignalFencedTx,
   signalWorkflowTx,
   updateWorkflowStatusFencedTx,
+  yieldOrParkTimerFencedTx,
   cancelWorkflowTx,
   resetWorkflowForReplayTx,
   reapExpiredWorkflowLeasesTx,
@@ -34,7 +36,7 @@ module Haskavel.Workflow.Store (
 
 import Control.Applicative ((<|>))
 import Control.Monad.Reader (ReaderT (..), runReaderT)
-import Data.Aeson (Value (..), eitherDecodeStrict', encode)
+import Data.Aeson (Value (..), eitherDecodeStrict', encode, toJSON)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
@@ -119,7 +121,7 @@ enqueueWorkflowResumeTx ::
   Maybe UTCTime ->
   Maybe Text ->
   Int ->
-  TxM ()
+  TxM (Either WorkflowError ())
 enqueueWorkflowResumeTx wfId wakeSeq mRunAt mCorrId timeoutSecs = do
   let payload =
         WorkflowResumeJobV1
@@ -135,19 +137,18 @@ enqueueWorkflowResumeTx wfId wakeSeq mRunAt mCorrId timeoutSecs = do
           , enqRunAt = mRunAt
           , enqTimeoutSeconds = Just (max 5 timeoutSecs)
           }
-  _ <-
+  eJob <-
     enqueueRawJobTx
       "workflows"
       workflowResumeJobType
       1
-      (encodeToValue payload)
+      (toJSON payload)
       opts
       5
       (max 5 timeoutSecs)
-  pure ()
-  where
-    encodeToValue :: WorkflowResumeJobV1 -> Value
-    encodeToValue j = either (const Null) id (eitherDecodeStrict' (LBS.toStrict (encode j)))
+  pure $ case eJob of
+    Left jobErr -> Left (WorkflowStorageError ("Failed to enqueue workflow.resume job: " <> T.pack (show jobErr)))
+    Right _ -> Right ()
 
 {- | Starts a durable workflow idempotently on @(workflow_name, idempotency_key)@
 and atomically enqueues its initial @workflow.resume@ job in the same SQL transaction.
@@ -171,11 +172,12 @@ startWorkflowTx wfName wfVer idemKey inputVal mCorr mTrace now jobTimeoutSecs
       eWfId <- insertOrResolveExecutionTx wfName wfVer idemKey inputVal mCorr mTrace now
       case eWfId of
         Left err -> pure (Left err)
-        Right (wfId, createdNew) -> do
+        Right (wfId, createdNew) ->
           if createdNew
-            then enqueueWorkflowResumeTx wfId 0 Nothing mCorr jobTimeoutSecs
-            else pure ()
-          pure (Right wfId)
+            then do
+              eEnq <- enqueueWorkflowResumeTx wfId 0 Nothing mCorr jobTimeoutSecs
+              pure (fmap (const wfId) eEnq)
+            else pure (Right wfId)
 
 insertOrResolveExecutionTx ::
   Text ->
@@ -325,7 +327,7 @@ renewWorkflowLeaseTx (WorkflowId wid) (FencingToken tok) now leaseSecs =
                 rawExecuteCount
                   "UPDATE workflow_execution \
                   \SET lease_expires_at = ?, updated_at = ? \
-                  \WHERE id = ? AND fencing_token = ? AND status = 'Running'"
+                  \WHERE id = ? AND fencing_token = ? AND status IN ('Running', 'Compensating')"
                   [ PersistText (formatSqliteUtc leaseUntil)
                   , PersistText (formatSqliteUtc now)
                   , PersistInt64 wid
@@ -524,8 +526,40 @@ consumeOldestUnreadSignalFencedTx wfId@(WorkflowId wid) tok stepSeq (SignalName 
               now
           pure (fmap (const (Just payloadVal)) eIns)
 
+{- | Atomically consumes the oldest unread signal matching @(workflow_id, signal_name)@
+and records its step log entry inside the same SQL transaction. When no unread
+signal exists, atomically transitions the execution to @WaitingSignal@ under the
+same row lock so concurrent 'signalWorkflowTx' calls cannot cause a lost wakeup.
+-}
+consumeOrParkWaitingSignalFencedTx ::
+  WorkflowId ->
+  FencingToken ->
+  Int ->
+  SignalName ->
+  UTCTime ->
+  TxM (Either WorkflowError (Maybe Value))
+consumeOrParkWaitingSignalFencedTx wfId tok stepSeq sigName now = do
+  eConsumed <- consumeOldestUnreadSignalFencedTx wfId tok stepSeq sigName now
+  case eConsumed of
+    Left err -> pure (Left err)
+    Right (Just payloadVal) -> pure (Right (Just payloadVal))
+    Right Nothing -> do
+      eParked <-
+        updateWorkflowStatusFencedTx
+          wfId
+          tok
+          WfWaitingSignal
+          Nothing
+          Nothing
+          Nothing
+          True
+          now
+      pure (fmap (const Nothing) eParked)
+
 {- | Delivers an idempotent external signal, validating payload size ceiling and
-rejecting signals targeting terminal workflow executions.
+rejecting signals targeting terminal workflow executions. Acquires a row-level
+@FOR UPDATE@ lock on PostgreSQL 16 so concurrent signal arrival and @WaitingSignal@
+parking serialize cleanly without lost wakeups.
 -}
 signalWorkflowTx ::
   WorkflowId ->
@@ -542,7 +576,7 @@ signalWorkflowTx wfId@(WorkflowId wid) (SignalName sName) idemKey payloadVal max
   | BS.length (encodeJsonBytes payloadVal) > maxSignalBytes =
       pure (Left (WorkflowSignalTooLarge (BS.length (encodeJsonBytes payloadVal)) maxSignalBytes))
   | otherwise = do
-      mExec <- loadWorkflowExecutionTx wfId
+      mExec <- loadWorkflowExecutionForUpdateTx wfId
       case mExec of
         Nothing -> pure (Left (WorkflowNotFound wfId))
         Just ex
@@ -576,36 +610,58 @@ signalWorkflowTx wfId@(WorkflowId wid) (SignalName sName) idemKey payloadVal max
                         pure (n == 1)
               if inserted && ex.wfExecStatus == WfWaitingSignal
                 then do
-                  _ <- wakeWaitingSignalTx wfId now
-                  enqueueWorkflowResumeTx
-                    wfId
-                    (fromIntegral ex.wfExecFencingToken.unFencingToken + 1)
-                    Nothing
-                    ex.wfExecCorrelationId
-                    jobTimeoutSecs
-                else pure ()
-              pure (Right inserted)
+                  mWakeSeq <- wakeWaitingSignalTx wfId now
+                  case mWakeSeq of
+                    Nothing -> pure (Right inserted)
+                    Just wakeSeq -> do
+                      eEnq <-
+                        enqueueWorkflowResumeTx
+                          wfId
+                          wakeSeq
+                          Nothing
+                          ex.wfExecCorrelationId
+                          jobTimeoutSecs
+                      pure (fmap (const inserted) eEnq)
+                else pure (Right inserted)
 
-wakeWaitingSignalTx :: WorkflowId -> UTCTime -> TxM ()
+wakeWaitingSignalTx :: WorkflowId -> UTCTime -> TxM (Maybe Int)
 wakeWaitingSignalTx (WorkflowId wid) now =
   TxM . ReaderT $ \txEnv ->
     case txEnv.backendHandle of
       TxPostgres conn -> do
-        _ <-
-          PG.execute
+        rows <-
+          PG.query
             conn
-            "UPDATE workflow_execution SET status = 'Pending', lease_owner = NULL, lease_expires_at = NULL, updated_at = ? \
-            \WHERE id = ? AND status = 'WaitingSignal'"
-            (now, wid)
-        pure ()
-      TxSqlite -> do
-        _ <-
-          flip runReaderT txEnv.sqlBackend $
+            "UPDATE workflow_execution \
+            \SET status = 'Pending', lease_owner = NULL, lease_expires_at = NULL, \
+            \    wake_seq = wake_seq + 1, updated_at = ? \
+            \WHERE id = ? AND status = 'WaitingSignal' \
+            \RETURNING wake_seq"
+            (now, wid) ::
+            IO [Only Int64]
+        pure $ case rows of
+          [Only ws] -> Just (fromIntegral ws)
+          _ -> Nothing
+      TxSqlite ->
+        flip runReaderT txEnv.sqlBackend $ do
+          updated <-
             rawExecuteCount
-              "UPDATE workflow_execution SET status = 'Pending', lease_owner = NULL, lease_expires_at = NULL, updated_at = ? \
+              "UPDATE workflow_execution \
+              \SET status = 'Pending', lease_owner = NULL, lease_expires_at = NULL, \
+              \    wake_seq = wake_seq + 1, updated_at = ? \
               \WHERE id = ? AND status = 'WaitingSignal'"
               [PersistText (formatSqliteUtc now), PersistInt64 wid]
-        pure ()
+          if updated == 1
+            then do
+              rows <-
+                rawSql
+                  "SELECT wake_seq FROM workflow_execution WHERE id = ? LIMIT 1"
+                  [PersistInt64 wid] ::
+                  ReaderT SqlBackend IO [Single Int64]
+              pure $ case rows of
+                [Single ws] -> Just (fromIntegral ws)
+                _ -> Nothing
+            else pure Nothing
 
 updateWorkflowStatusFencedTx ::
   WorkflowId ->
@@ -669,55 +725,114 @@ updateWorkflowStatusFencedTx wfId@(WorkflowId wid) tok@(FencingToken rawTok) nex
               ]
         pure (if n == 1 then Right () else Left (WorkflowFencingLost wfId tok))
 
+{- | Atomically releases the lease, transitions to @Pending@ (bounded yield) or
+@WaitingTimer@ (durable sleep), increments @wake_seq@ monotonically, and enqueues
+the corresponding @workflow.resume@ job inside the same SQL transaction.
+-}
+yieldOrParkTimerFencedTx ::
+  WorkflowId ->
+  FencingToken ->
+  WorkflowStatus ->
+  Maybe UTCTime ->
+  Maybe Text ->
+  UTCTime ->
+  Int ->
+  TxM (Either WorkflowError ())
+yieldOrParkTimerFencedTx wfId@(WorkflowId wid) tok@(FencingToken rawTok) nextStatus mWake mCorr now jobTimeoutSecs = do
+  eWakeSeq <-
+    TxM . ReaderT $ \txEnv ->
+      case txEnv.backendHandle of
+        TxPostgres conn -> do
+          rows <-
+            PG.query
+              conn
+              "UPDATE workflow_execution \
+              \SET status = ?, wake_at = ?, lease_owner = NULL, lease_expires_at = NULL, \
+              \    wake_seq = wake_seq + 1, updated_at = ? \
+              \WHERE id = ? AND fencing_token = ? \
+              \RETURNING wake_seq"
+              (workflowStatusToText nextStatus, mWake, now, wid, rawTok) ::
+              IO [Only Int64]
+          pure $ case rows of
+            [Only ws] -> Right (fromIntegral ws)
+            _ -> Left (WorkflowFencingLost wfId tok)
+        TxSqlite ->
+          flip runReaderT txEnv.sqlBackend $ do
+            n <-
+              rawExecuteCount
+                "UPDATE workflow_execution \
+                \SET status = ?, wake_at = ?, lease_owner = NULL, lease_expires_at = NULL, \
+                \    wake_seq = wake_seq + 1, updated_at = ? \
+                \WHERE id = ? AND fencing_token = ?"
+                [ PersistText (workflowStatusToText nextStatus)
+                , maybe PersistNull (PersistText . formatSqliteUtc) mWake
+                , PersistText (formatSqliteUtc now)
+                , PersistInt64 wid
+                , PersistInt64 rawTok
+                ]
+            if n == 1
+              then do
+                rows <-
+                  rawSql
+                    "SELECT wake_seq FROM workflow_execution WHERE id = ? LIMIT 1"
+                    [PersistInt64 wid] ::
+                    ReaderT SqlBackend IO [Single Int64]
+                pure $ case rows of
+                  [Single ws] -> Right (fromIntegral ws)
+                  _ -> Left (WorkflowNotFound wfId)
+              else pure (Left (WorkflowFencingLost wfId tok))
+  case eWakeSeq of
+    Left err -> pure (Left err)
+    Right wakeSeq -> enqueueWorkflowResumeTx wfId wakeSeq mWake mCorr jobTimeoutSecs
+
 cancelWorkflowTx ::
   WorkflowId -> Maybe Text -> UTCTime -> TxM (Either WorkflowError WorkflowExecution)
 cancelWorkflowTx wfId@(WorkflowId wid) mReason now = do
-  mExec <- loadWorkflowExecutionTx wfId
+  mExec <- loadWorkflowExecutionForUpdateTx wfId
   case mExec of
     Nothing -> pure (Left (WorkflowNotFound wfId))
     Just ex
       | isTerminalWorkflowStatus ex.wfExecStatus ->
           pure (Left (WorkflowTerminalState wfId ex.wfExecStatus))
       | otherwise -> do
-          let errJson =
-                Just
-                  ( either (const Null) id
-                      . eitherDecodeStrict'
-                      . LBS.toStrict
-                      . encode
-                      $ ("Cancelled" <> maybe "" (": " <>) mReason)
-                  )
-          TxM . ReaderT $ \txEnv ->
-            case txEnv.backendHandle of
-              TxPostgres conn -> do
-                _ <-
-                  PG.execute
-                    conn
-                    "UPDATE workflow_execution \
-                    \SET status = 'Cancelled', error_json = ?::jsonb, lease_owner = NULL, lease_expires_at = NULL, \
-                    \    fencing_token = fencing_token + 1, wake_at = NULL, updated_at = ? \
-                    \WHERE id = ?"
-                    (fmap encodeJsonBytes errJson, now, wid)
-                pure ()
-              TxSqlite -> do
-                _ <-
-                  flip runReaderT txEnv.sqlBackend $
-                    rawExecuteCount
+          let errJson = Just (toJSON ("Cancelled" <> maybe "" (": " <>) mReason))
+          updated <-
+            TxM . ReaderT $ \txEnv ->
+              case txEnv.backendHandle of
+                TxPostgres conn -> do
+                  n <-
+                    PG.execute
+                      conn
                       "UPDATE workflow_execution \
-                      \SET status = 'Cancelled', error_json = ?, lease_owner = NULL, lease_expires_at = NULL, \
+                      \SET status = 'Cancelled', error_json = ?::jsonb, lease_owner = NULL, lease_expires_at = NULL, \
                       \    fencing_token = fencing_token + 1, wake_at = NULL, updated_at = ? \
-                      \WHERE id = ?"
-                      [ maybe PersistNull (PersistText . encodeJsonText) errJson
-                      , PersistText (formatSqliteUtc now)
-                      , PersistInt64 wid
-                      ]
-                pure ()
+                      \WHERE id = ? \
+                      \  AND status NOT IN ('Completed','Failed','CompensationFailed','Cancelled','DeterminismFailed')"
+                      (fmap encodeJsonBytes errJson, now, wid)
+                  pure (n == 1)
+                TxSqlite ->
+                  flip runReaderT txEnv.sqlBackend $ do
+                    n <-
+                      rawExecuteCount
+                        "UPDATE workflow_execution \
+                        \SET status = 'Cancelled', error_json = ?, lease_owner = NULL, lease_expires_at = NULL, \
+                        \    fencing_token = fencing_token + 1, wake_at = NULL, updated_at = ? \
+                        \WHERE id = ? \
+                        \  AND status NOT IN ('Completed','Failed','CompensationFailed','Cancelled','DeterminismFailed')"
+                        [ maybe PersistNull (PersistText . encodeJsonText) errJson
+                        , PersistText (formatSqliteUtc now)
+                        , PersistInt64 wid
+                        ]
+                    pure (n == 1)
           mUpdated <- loadWorkflowExecutionTx wfId
-          pure (maybe (Left (WorkflowNotFound wfId)) Right mUpdated)
+          pure $ case (updated, mUpdated) of
+            (True, Just row) -> Right row
+            (False, Just row) -> Left (WorkflowTerminalState wfId row.wfExecStatus)
+            (_, Nothing) -> Left (WorkflowNotFound wfId)
 
-{- | Data-only replay reset: resets a failed/determinism-failed/compensation-failed
-workflow back to @Pending@, optionally truncates @workflow_step_log@ from
-@step_seq >= fromStep@, and enqueues @workflow.resume@.
+{- | Data-only replay reset: acquires the row lock, rejects actively @Running@ or
+@Compensating@ executions, bumps @fencing_token@ and @wake_seq@ BEFORE truncating
+@workflow_step_log@ from @step_seq >= fromStep@, and enqueues @workflow.resume@.
 -}
 resetWorkflowForReplayTx ::
   WorkflowId ->
@@ -726,64 +841,106 @@ resetWorkflowForReplayTx ::
   Int ->
   TxM (Either WorkflowError WorkflowExecution)
 resetWorkflowForReplayTx wfId@(WorkflowId wid) mFromStep now jobTimeoutSecs = do
-  mExec <- loadWorkflowExecutionTx wfId
+  mExec <- loadWorkflowExecutionForUpdateTx wfId
   case mExec of
     Nothing -> pure (Left (WorkflowNotFound wfId))
-    Just ex ->
-      case mFromStep of
-        Just n | n < 1 -> pure (Left (WorkflowInvalidOption "--from-step must be >= 1."))
-        _ -> do
-          TxM . ReaderT $ \txEnv ->
-            case txEnv.backendHandle of
-              TxPostgres conn -> do
-                case mFromStep of
-                  Just fromSeq -> do
-                    _ <-
-                      PG.execute
-                        conn
-                        "DELETE FROM workflow_step_log WHERE workflow_id = ? AND step_seq >= ?"
-                        (wid, fromSeq)
-                    pure ()
-                  Nothing -> pure ()
-                _ <-
-                  PG.execute
-                    conn
-                    "UPDATE workflow_execution \
-                    \SET status = 'Pending', error_json = NULL, output_json = NULL, \
-                    \    lease_owner = NULL, lease_expires_at = NULL, wake_at = NULL, \
-                    \    fencing_token = fencing_token + 1, updated_at = ? \
-                    \WHERE id = ?"
-                    (now, wid)
-                pure ()
-              TxSqlite ->
-                flip runReaderT txEnv.sqlBackend $ do
-                  case mFromStep of
-                    Just fromSeq -> do
-                      _ <-
-                        rawExecuteCount
-                          "DELETE FROM workflow_step_log WHERE workflow_id = ? AND step_seq >= ?"
-                          [PersistInt64 wid, PersistInt64 (fromIntegral fromSeq)]
-                      pure ()
-                    Nothing -> pure ()
-                  _ <-
-                    rawExecuteCount
-                      "UPDATE workflow_execution \
-                      \SET status = 'Pending', error_json = NULL, output_json = NULL, \
-                      \    lease_owner = NULL, lease_expires_at = NULL, wake_at = NULL, \
-                      \    fencing_token = fencing_token + 1, updated_at = ? \
-                      \WHERE id = ?"
-                      [PersistText (formatSqliteUtc now), PersistInt64 wid]
-                  pure ()
-          let nextWakeSeq = fromIntegral ex.wfExecFencingToken.unFencingToken + 100
-          enqueueWorkflowResumeTx wfId nextWakeSeq Nothing ex.wfExecCorrelationId jobTimeoutSecs
-          mUpdated <- loadWorkflowExecutionTx wfId
-          pure (maybe (Left (WorkflowNotFound wfId)) Right mUpdated)
+    Just ex
+      | ex.wfExecStatus `elem` [WfRunning, WfCompensating] ->
+          pure
+            ( Left
+                ( WorkflowInvalidOption
+                    "Cannot replay an actively Running or Compensating workflow; cancel it or wait for lease expiry first."
+                )
+            )
+      | otherwise ->
+          case mFromStep of
+            Just n | n < 1 -> pure (Left (WorkflowInvalidOption "--from-step must be >= 1."))
+            _ -> do
+              eWakeSeq <-
+                TxM . ReaderT $ \txEnv ->
+                  case txEnv.backendHandle of
+                    TxPostgres conn -> do
+                      rows <-
+                        PG.query
+                          conn
+                          "UPDATE workflow_execution \
+                          \SET status = 'Pending', error_json = NULL, output_json = NULL, \
+                          \    lease_owner = NULL, lease_expires_at = NULL, wake_at = NULL, \
+                          \    fencing_token = fencing_token + 1, wake_seq = wake_seq + 1, updated_at = ? \
+                          \WHERE id = ? AND status NOT IN ('Running','Compensating') \
+                          \RETURNING wake_seq"
+                          (now, wid) ::
+                          IO [Only Int64]
+                      case rows of
+                        [Only ws] -> do
+                          case mFromStep of
+                            Just fromSeq -> do
+                              _ <-
+                                PG.execute
+                                  conn
+                                  "DELETE FROM workflow_step_log WHERE workflow_id = ? AND step_seq >= ?"
+                                  (wid, fromSeq)
+                              pure ()
+                            Nothing -> pure ()
+                          pure (Right (fromIntegral ws))
+                        _ ->
+                          pure
+                            ( Left
+                                ( WorkflowInvalidOption
+                                    "Cannot replay an actively Running or Compensating workflow."
+                                )
+                            )
+                    TxSqlite ->
+                      flip runReaderT txEnv.sqlBackend $ do
+                        n <-
+                          rawExecuteCount
+                            "UPDATE workflow_execution \
+                            \SET status = 'Pending', error_json = NULL, output_json = NULL, \
+                            \    lease_owner = NULL, lease_expires_at = NULL, wake_at = NULL, \
+                            \    fencing_token = fencing_token + 1, wake_seq = wake_seq + 1, updated_at = ? \
+                            \WHERE id = ? AND status NOT IN ('Running','Compensating')"
+                            [PersistText (formatSqliteUtc now), PersistInt64 wid]
+                        if n == 1
+                          then do
+                            case mFromStep of
+                              Just fromSeq -> do
+                                _ <-
+                                  rawExecuteCount
+                                    "DELETE FROM workflow_step_log WHERE workflow_id = ? AND step_seq >= ?"
+                                    [PersistInt64 wid, PersistInt64 (fromIntegral fromSeq)]
+                                pure ()
+                              Nothing -> pure ()
+                            rows <-
+                              rawSql
+                                "SELECT wake_seq FROM workflow_execution WHERE id = ? LIMIT 1"
+                                [PersistInt64 wid] ::
+                                ReaderT SqlBackend IO [Single Int64]
+                            pure $ case rows of
+                              [Single ws] -> Right (fromIntegral ws)
+                              _ -> Left (WorkflowNotFound wfId)
+                          else
+                            pure
+                              ( Left
+                                  ( WorkflowInvalidOption
+                                      "Cannot replay an actively Running or Compensating workflow."
+                                  )
+                              )
+              case eWakeSeq of
+                Left err -> pure (Left err)
+                Right nextWakeSeq -> do
+                  eEnq <- enqueueWorkflowResumeTx wfId nextWakeSeq Nothing ex.wfExecCorrelationId jobTimeoutSecs
+                  case eEnq of
+                    Left err -> pure (Left err)
+                    Right () -> do
+                      mUpdated <- loadWorkflowExecutionTx wfId
+                      pure (maybe (Left (WorkflowNotFound wfId)) Right mUpdated)
 
 {- | Global stale-lease and due-timer reaper guarded by PostgreSQL advisory lock
 class @1819436655@ (transaction-scoped @pg_try_advisory_xact_lock@). Increments
-@fencing_token@ on reclaimed @Running@ executions so zombie workers cannot commit.
+@fencing_token@ and @wake_seq@ atomically on reclaimed executions so zombie workers
+cannot commit and wakeups never collide in @job_queue@.
 -}
-reapExpiredWorkflowLeasesTx :: UTCTime -> Int -> TxM [WorkflowId]
+reapExpiredWorkflowLeasesTx :: UTCTime -> Int -> TxM (Either WorkflowError [WorkflowId])
 reapExpiredWorkflowLeasesTx now jobTimeoutSecs = do
   reclaimed <-
     TxM . ReaderT $ \txEnv ->
@@ -803,20 +960,20 @@ reapExpiredWorkflowLeasesTx now jobTimeoutSecs = do
                   "UPDATE workflow_execution \
                   \SET status = CASE WHEN status = 'Compensating' THEN 'Compensating' ELSE 'Pending' END, \
                   \    lease_owner = NULL, lease_expires_at = NULL, \
-                  \    wake_at = NULL, fencing_token = fencing_token + 1, updated_at = ? \
+                  \    wake_at = NULL, fencing_token = fencing_token + 1, wake_seq = wake_seq + 1, updated_at = ? \
                   \WHERE (status IN ('Running', 'Compensating') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?) \
                   \   OR (status = 'WaitingTimer' AND wake_at IS NOT NULL AND wake_at <= ?) \
-                  \RETURNING id, fencing_token, correlation_id"
+                  \RETURNING id, wake_seq, correlation_id"
                   (now, now, now) ::
                   IO [(Int64, Int64, Maybe Text)]
-              pure [(WorkflowId wid, fromIntegral fTok, mCorr) | (wid, fTok, mCorr) <- rows]
+              pure [(WorkflowId wid, fromIntegral wSeq, mCorr) | (wid, wSeq, mCorr) <- rows]
             _ -> pure []
         TxSqlite ->
           flip runReaderT txEnv.sqlBackend $ do
             let nowTxt = formatSqliteUtc now
             rows <-
               rawSql
-                "SELECT id, fencing_token, correlation_id FROM workflow_execution \
+                "SELECT id, wake_seq, correlation_id FROM workflow_execution \
                 \WHERE (status IN ('Running', 'Compensating') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?) \
                 \   OR (status = 'WaitingTimer' AND wake_at IS NOT NULL AND wake_at <= ?)"
                 [PersistText nowTxt, PersistText nowTxt] ::
@@ -826,16 +983,44 @@ reapExpiredWorkflowLeasesTx now jobTimeoutSecs = do
                 "UPDATE workflow_execution \
                 \SET status = CASE WHEN status = 'Compensating' THEN 'Compensating' ELSE 'Pending' END, \
                 \    lease_owner = NULL, lease_expires_at = NULL, \
-                \    wake_at = NULL, fencing_token = fencing_token + 1, updated_at = ? \
+                \    wake_at = NULL, fencing_token = fencing_token + 1, wake_seq = wake_seq + 1, updated_at = ? \
                 \WHERE (status IN ('Running', 'Compensating') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?) \
                 \   OR (status = 'WaitingTimer' AND wake_at IS NOT NULL AND wake_at <= ?)"
                 [PersistText nowTxt, PersistText nowTxt, PersistText nowTxt]
             pure
-              [(WorkflowId wid, fromIntegral fTok + 1, mCorr) | (Single wid, Single fTok, Single mCorr) <- rows]
-  mapM_
-    (\(wfId, wakeSeq, mCorr) -> enqueueWorkflowResumeTx wfId wakeSeq Nothing mCorr jobTimeoutSecs)
-    reclaimed
-  pure [wfId | (wfId, _, _) <- reclaimed]
+              [(WorkflowId wid, fromIntegral wSeq + 1, mCorr) | (Single wid, Single wSeq, Single mCorr) <- rows]
+  enqueueAll reclaimed
+  where
+    enqueueAll :: [(WorkflowId, Int, Maybe Text)] -> TxM (Either WorkflowError [WorkflowId])
+    enqueueAll [] = pure (Right [])
+    enqueueAll ((wfId, wakeSeq, mCorr) : rest) = do
+      eOne <- enqueueWorkflowResumeTx wfId wakeSeq Nothing mCorr jobTimeoutSecs
+      case eOne of
+        Left err -> pure (Left err)
+        Right () -> fmap (wfId :) <$> enqueueAll rest
+
+loadWorkflowExecutionForUpdateTx :: WorkflowId -> TxM (Maybe WorkflowExecution)
+loadWorkflowExecutionForUpdateTx wfId@(WorkflowId wid) =
+  TxM . ReaderT $ \txEnv ->
+    case txEnv.backendHandle of
+      TxPostgres conn -> do
+        rows <-
+          PG.query
+            conn
+            "SELECT id, workflow_name, workflow_version, idempotency_key, status, \
+            \       input_json::text, output_json::text, error_json::text, \
+            \       lease_owner, lease_expires_at, fencing_token, correlation_id, \
+            \       trace_id, wake_at, created_at, updated_at \
+            \FROM workflow_execution WHERE id = ? LIMIT 1 FOR UPDATE"
+            (Only wid) ::
+            IO
+              [ (Int64, Text, Int, Text, Text, Text, Maybe Text, Maybe Text)
+                :. (Maybe Text, Maybe UTCTime, Int64, Maybe Text, Maybe Text, Maybe UTCTime, UTCTime, UTCTime)
+              ]
+        pure $ case rows of
+          [(a :. b)] -> Just (pgExecRowToRecord a b)
+          _ -> Nothing
+      TxSqlite -> runReaderT ((loadWorkflowExecutionTx wfId).unTxM) txEnv
 
 loadWorkflowExecutionTx :: WorkflowId -> TxM (Maybe WorkflowExecution)
 loadWorkflowExecutionTx (WorkflowId wid) =

@@ -17,7 +17,7 @@
       "plan": "default",
       "exposedModuleCount": 44,
       "trackedWildcardTypes": 254,
-      "surfaceSha256": "901d3a7395e37193266d27197d415a99586718797f6e05edd5047656f0636d4e",
+      "surfaceSha256": "71c5b42b00913aee34766996a993be699c3cae0186fadd55352265f130b9ffe4",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -1038,6 +1038,7 @@
           "cancelWorkflowTx",
           "claimWorkflowExecutionTx",
           "consumeOldestUnreadSignalFencedTx",
+          "consumeOrParkWaitingSignalFencedTx",
           "enqueueWorkflowResumeTx",
           "insertPatchMarkerFencedTx",
           "insertStepLogFencedTx",
@@ -1053,7 +1054,8 @@
           "resetWorkflowForReplayTx",
           "signalWorkflowTx",
           "startWorkflowTx",
-          "updateWorkflowStatusFencedTx"
+          "updateWorkflowStatusFencedTx",
+          "yieldOrParkTimerFencedTx"
         ],
         "Haskavel.Workflow.Types": [
           "CompensationHandler",

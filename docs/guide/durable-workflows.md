@@ -10,8 +10,8 @@ Haskavel provides a PostgreSQL-native durable workflow runtime (`Haskavel.Workfl
 
 Migration `0012_create_workflows.sql` (with its SQLite 3 companion under `starter/database/migrations/sqlite/0012_create_workflows.sql`) creates four framework-owned tables tracked by `Haskavel.Data.SchemaCheck`:
 
-- `workflow_execution`: durable execution metadata, idempotency key `(workflow_name, idempotency_key)`, current `WorkflowStatus`, lease owner/expiry, monotonic `fencing_token`, correlation/trace identifiers, and `wake_at` timer index.
-- `workflow_step_log`: ordered step history keyed by `(workflow_id, step_seq)` storing `step_key`, `schema_version`, `kind` (`StepTx`, `Activity`, `Primitive`, `CompensationReg`), `status` (`Completed`, `Compensated`), and JSON output.
+- `workflow_execution`: durable execution metadata, idempotency key `(workflow_name, idempotency_key)`, current `WorkflowStatus`, lease owner/expiry, monotonic `fencing_token` and `wake_seq`, correlation/trace identifiers, and `wake_at` timer index.
+- `workflow_step_log`: ordered step history keyed by `(workflow_id, step_seq)` storing `step_key`, `schema_version`, `kind` (`StepTx`, `Activity`, `Primitive`, `CompensationReg`), `status` (`Completed`, `Compensated`, `Failed`), and JSON output.
 - `workflow_patch_marker`: non-sequence patch markers keyed by `(workflow_id, patch_id)` for evolving in-flight workflow definitions safely.
 - `workflow_signal`: durable external signals with `(workflow_id, idempotency_key)` deduplication and a partial unread index (`consumed_at IS NULL`) for FIFO consumption.
 

@@ -1,7 +1,7 @@
 module Feature.WorkflowSpec (spec) where
 
 import Application (allStarterEntityDefs)
-import Control.Concurrent.Async (async, wait)
+import Control.Concurrent.Async (async, cancel, wait)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Concurrent.STM (
   atomically,
@@ -23,12 +23,20 @@ import Haskavel.Cli.Workflow (
   WorkflowCliConfig (..),
   workflowCommands,
  )
+import Haskavel.Config (CoreConfig (..))
+import Haskavel.Config.Secret (DbDialect (..))
 import Haskavel.Core.App (AppEnv (..), runAppM)
 import Haskavel.Data (runSql, transaction, transaction_)
 import Haskavel.Data.SchemaCheck (checkSchemaDrift)
 import Haskavel.Data.Tx (runTxPool, withTxPgConn)
 import Haskavel.Extension (CliCommand (..))
-import Haskavel.Jobs (emptyJobRegistry, registeredJobTypes)
+import Haskavel.Jobs (
+  WorkerOptions (..),
+  emptyJobRegistry,
+  registeredJobTypes,
+  runWorkerOnce,
+  workerOptionsFromConfig,
+ )
 import Haskavel.Services (Clock (..), LogEntry (..), LogLevel (..))
 import Haskavel.Test (
   TestDbEnv (..),
@@ -74,15 +82,18 @@ import Haskavel.Workflow (
   failWorkflow,
   insertStepLogFencedTx,
   inspectWorkflow,
+  lookupWorkflowDefinition,
   patched,
   reapExpiredWorkflowLeases,
   registerWorkflow,
   registerWorkflowResumeJob,
+  replayWorkflow,
   runWorkflowPass,
   signalWorkflow,
   sleepUntil,
   startWorkflow,
   stepTx,
+  validateWorkflowDialect,
   waitForSignal,
   withCompensation,
   workflowNow,
@@ -155,6 +166,10 @@ findCliCommand cmds name =
   case [c | c <- cmds, c.cmdName == name] of
     [c] -> pure c
     _ -> fail ("Missing workflow CLI command: " <> T.unpack name)
+
+isLeftInvalidOption :: Either WorkflowError a -> Bool
+isLeftInvalidOption (Left (WorkflowInvalidOption _)) = True
+isLeftInvalidOption _ = False
 
 spec :: Spec
 spec = do
@@ -721,6 +736,192 @@ spec = do
         cancelCmd.cmdRun [wfIdText, "--reason", "done", "--json"] >>= (`shouldBe` ExitSuccess)
         assertWorkflowStatus tenv.appEnv wfId WfCancelled
 
+    it
+      "enforces dialect/budget guards, version-safe lookup, trailing step truncation, active-replay guard, and multi-pass WfCompensating crash recovery"
+      $ do
+        -- 1. Pure config and rolling-deploy version-floor guards
+        validateWorkflowDialect
+          (sqliteLocalConfig {wfPassBudgetSeconds = 60, wfJobTimeoutSeconds = 60})
+          DbSqlite
+          `shouldSatisfy` isLeftInvalidOption
+        validateWorkflowDialect (sqliteLocalConfig {wfPassBudgetSeconds = 0}) DbSqlite
+          `shouldSatisfy` isLeftInvalidOption
+        validateWorkflowDialect (sqliteLocalConfig {wfLeaseSeconds = 0}) DbPostgres
+          `shouldSatisfy` isLeftInvalidOption
+        validateWorkflowDialect (sqliteLocalConfig {wfWorkerConcurrency = 0}) DbPostgres
+          `shouldSatisfy` isLeftInvalidOption
+
+        let v1Only =
+              WorkflowDefinition
+                { wfDefName = "ver.flow"
+                , wfDefVersion = 1
+                , wfDefCompensations = Map.empty
+                , wfDefRun = \_ -> pure (object [])
+                }
+        regV1Only <- mustRegister [v1Only]
+        -- Older worker with only v1 must NOT downgrade a v2 execution
+        fmap (.wfDefVersion) (lookupWorkflowDefinition "ver.flow" 2 regV1Only) `shouldBe` Nothing
+        fmap (.wfDefVersion) (lookupWorkflowDefinition "ver.flow" 1 regV1Only) `shouldBe` Just 1
+
+        cfg <- defaultSqliteTestConfig
+        withSqliteTestDb cfg $ \tenv -> do
+          -- 2. Trailing step truncation on replay triggers WfDeterminismFailed
+          let longDef =
+                WorkflowDefinition
+                  { wfDefName = "trunc.flow"
+                  , wfDefVersion = 1
+                  , wfDefCompensations = Map.empty
+                  , wfDefRun = \_ -> do
+                      _ <- stepTx (StepKey "t.1") 1 (pure (1 :: Int))
+                      _ <- stepTx (StepKey "t.2") 1 (pure (2 :: Int))
+                      _ <- waitForSignal (SignalName "go")
+                      pure (toJSON ("full" :: Text))
+                  }
+              shortDef =
+                longDef
+                  { wfDefRun = \_ -> do
+                      _ <- stepTx (StepKey "t.1") 1 (pure (1 :: Int))
+                      pure (toJSON ("short" :: Text))
+                  }
+          regLong <- mustRegister [longDef]
+          regShort <- mustRegister [shortDef]
+          wfTrunc <-
+            either (fail . show) pure
+              =<< runAppM
+                tenv.appEnv
+                (startWorkflow sqliteLocalConfig "trunc.flow" 1 "trunc-1" (object []) Nothing Nothing)
+          runWorkflowToIdle tenv.appEnv sqliteLocalConfig regLong wfTrunc 4
+            >>= (`shouldBe` Right (WorkflowPassWaitingSignal (SignalName "go")))
+          eTruncDet <-
+            deliverWorkflowSignal
+              tenv.appEnv
+              sqliteLocalConfig
+              regShort
+              wfTrunc
+              (SignalName "go")
+              "tg-1"
+              (object [])
+          case eTruncDet of
+            Right (WorkflowPassDeterminismFailed _) -> pure ()
+            other -> expectationFailure ("Expected trailing truncation WfDeterminismFailed, got: " <> show other)
+          assertWorkflowStatus tenv.appEnv wfTrunc WfDeterminismFailed
+
+          -- 3. Multi-pass crash during WfCompensating: flight compensates, worker crashes before hotel,
+          -- reaper preserves WfCompensating, second worker runs ONLY hotel (never re-runs flight)!
+          compLogVar <- newTVarIO ([] :: [Text])
+          enteredHotelVar <- newEmptyMVar
+          blockHotelVar <- newEmptyMVar
+          crashHotelOnceVar <- newTVarIO True
+
+          let crashCompDef =
+                WorkflowDefinition
+                  { wfDefName = "comp.crash"
+                  , wfDefVersion = 1
+                  , wfDefCompensations =
+                      Map.fromList
+                        [
+                          ( "undo.flight"
+                          , \_ _ -> liftIO (atomically (modifyTVar' compLogVar (<> ["flight"])))
+                          )
+                        ,
+                          ( "undo.hotel"
+                          , \_ _ ->
+                              liftIO $ do
+                                shouldBlock <- readTVarIO crashHotelOnceVar
+                                if shouldBlock
+                                  then do
+                                    atomically (modifyTVar' crashHotelOnceVar (const False))
+                                    putMVar enteredHotelVar ()
+                                    takeMVar blockHotelVar
+                                  else atomically (modifyTVar' compLogVar (<> ["hotel"]))
+                          )
+                        ]
+                  , wfDefRun = \_ -> do
+                      _ <-
+                        withCompensation
+                          (StepKey "comp.hotel")
+                          "undo.hotel"
+                          (toJSON ("H" :: Text))
+                          (activity (StepKey "book.hotel") 1 (\_ -> pure ("H" :: Text)))
+                      _ <-
+                        withCompensation
+                          (StepKey "comp.flight")
+                          "undo.flight"
+                          (toJSON ("F" :: Text))
+                          (activity (StepKey "book.flight") 1 (\_ -> pure ("F" :: Text)))
+                      failWorkflow "trigger crash mid-compensation"
+                  }
+          regCrashComp <- mustRegister [crashCompDef]
+          wfCompCrash <-
+            either (fail . show) pure
+              =<< runAppM
+                tenv.appEnv
+                (startWorkflow sqliteLocalConfig "comp.crash" 1 "cc-1" (object []) Nothing Nothing)
+
+          worker1 <- async (runAppM tenv.appEnv (runWorkflowPass sqliteLocalConfig regCrashComp wfCompCrash))
+          takeMVar enteredHotelVar
+          -- Flight already completed and committed StepLogCompensated; kill worker1 mid-hotel
+          cancel worker1
+          assertWorkflowStatus tenv.appEnv wfCompCrash WfCompensating
+          assertWorkflowStepStatus tenv.appEnv wfCompCrash 4 StepLogCompensated
+          assertWorkflowStepStatus tenv.appEnv wfCompCrash 2 StepLogCompleted
+
+          -- Active WfCompensating workflow must reject replayWorkflow
+          eReplayActive <- runAppM tenv.appEnv (replayWorkflow sqliteLocalConfig wfCompCrash Nothing)
+          eReplayActive `shouldSatisfy` isLeftInvalidOption
+
+          -- Expire lease -> reaper preserves WfCompensating -> second worker finishes ONLY hotel!
+          eReapedComp <- expireWorkflowLease tenv.appEnv tenv.testHandles.fakeClock sqliteLocalConfig 120
+          eReapedComp `shouldBe` Right [wfCompCrash]
+          assertWorkflowStatus tenv.appEnv wfCompCrash WfCompensating
+
+          eResumed <- runWorkflowToIdle tenv.appEnv sqliteLocalConfig regCrashComp wfCompCrash 4
+          case eResumed of
+            Right (WorkflowPassFailed _) -> pure ()
+            other ->
+              expectationFailure ("Expected WorkflowPassFailed after resumed compensation, got: " <> show other)
+          assertWorkflowStatus tenv.appEnv wfCompCrash WfFailed
+          assertWorkflowStepStatus tenv.appEnv wfCompCrash 2 StepLogCompensated
+          assertWorkflowStepStatus tenv.appEnv wfCompCrash 4 StepLogCompensated
+          readTVarIO compLogVar >>= (`shouldBe` ["flight", "hotel"])
+
+          -- Cancelling an already-terminal workflow returns WorkflowTerminalState
+          eCancelTerm <- runAppM tenv.appEnv (cancelWorkflow wfCompCrash (Just "too late"))
+          eCancelTerm `shouldBe` Left (WorkflowTerminalState wfCompCrash WfFailed)
+
+          -- 4. Signal arriving while workflow is Running (no lost wakeup) + end-to-end workflow.resume via job_queue
+          let sigWhileRunningDef =
+                WorkflowDefinition
+                  { wfDefName = "sig.running"
+                  , wfDefVersion = 1
+                  , wfDefCompensations = Map.empty
+                  , wfDefRun = \_ -> do
+                      _ <- stepTx (StepKey "pre.step") 1 (pure ("ready" :: Text))
+                      sig <- waitForSignal (SignalName "ping")
+                      pure (object ["pong" .= sig])
+                  }
+          regSigRun <- mustRegister [sigWhileRunningDef]
+          wfSigRun <-
+            either (fail . show) pure
+              =<< runAppM
+                tenv.appEnv
+                (startWorkflow sqliteLocalConfig "sig.running" 1 "sr-1" (object []) Nothing Nothing)
+          -- Deliver signal while Running via a pre-step hook right after pre.step starts
+          let sendSignalMidRunCfg =
+                sqliteLocalConfig
+                  { wfBeforeStepCommitHook =
+                      Just $ \wid seqNo _ ->
+                        if wid == wfSigRun && seqNo == 1
+                          then do
+                            _ <-
+                              runAppM tenv.appEnv $
+                                signalWorkflow sqliteLocalConfig wfSigRun (SignalName "ping") "mid-run-key" (toJSON ("hi" :: Text))
+                            pure ()
+                          else pure ()
+                  }
+          eMidRun <- runWorkflowToIdle tenv.appEnv sendSignalMidRunCfg regSigRun wfSigRun 4
+          eMidRun `shouldBe` Right (WorkflowPassCompleted (object ["pong" .= ("hi" :: Text)]))
+
   describe "Postgres Feature.WorkflowSpec (multi-worker)" $ do
     it
       "enforces PostgreSQL 16 zero-drift, FOR UPDATE SKIP LOCKED concurrent isolation, reaper fencing, and zombie rollback"
@@ -881,3 +1082,27 @@ spec = do
         assertWorkflowStatus tenv.appEnv wfId WfFailed
         assertWorkflowStepStatus tenv.appEnv wfId 2 StepLogCompensated
         readTVarIO undoVar >>= (`shouldSatisfy` ((== 1) . length))
+
+        -- End-to-end workflow.resume execution via Haskavel.Jobs.runWorkerOnce on PostgreSQL 16
+        let pgJobDef =
+              WorkflowDefinition
+                { wfDefName = "pg.jobs.e2e"
+                , wfDefVersion = 1
+                , wfDefCompensations = Map.empty
+                , wfDefRun = \_ -> do
+                    _ <- stepTx (StepKey "pg.e2e.s1") 1 (pure (42 :: Int))
+                    pure (toJSON ("pg-job-done" :: Text))
+                }
+        regPgJob <- mustRegister [pgJobDef]
+        jobReg <- either (fail . show) pure (registerWorkflowResumeJob pgCfg regPgJob emptyJobRegistry)
+        wfJob <-
+          either (fail . show) pure
+            =<< runAppM tenv.appEnv (startWorkflow pgCfg "pg.jobs.e2e" 1 "pg-e2e-1" (object []) Nothing Nothing)
+        baseOpts <- workerOptionsFromConfig tenv.appEnv.config.queue
+        let workerOpts =
+              baseOpts
+                { woQueues = ["workflows"]
+                , woConcurrency = 1
+                }
+        _ <- runWorkerOnce tenv.appEnv jobReg workerOpts
+        assertWorkflowStatus tenv.appEnv wfJob WfCompleted

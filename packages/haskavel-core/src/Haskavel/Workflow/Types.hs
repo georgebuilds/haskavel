@@ -94,7 +94,7 @@ import Data.Aeson (
   (.:?),
   (.=),
  )
-import Data.Char (isAlphaNum)
+import Data.Char (isAscii, isAsciiLower, isAsciiUpper, isDigit)
 import Data.Int (Int32, Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -143,7 +143,9 @@ mkSignalName raw =
         else Right (SignalName clean)
 
 isSafeTokenChar :: Char -> Bool
-isSafeTokenChar c = isAlphaNum c || c == '.' || c == '_' || c == ':' || c == '-'
+isSafeTokenChar c =
+  isAscii c
+    && (isAsciiLower c || isAsciiUpper c || isDigit c || c == '.' || c == '_' || c == ':' || c == '-')
 
 type SchemaVersion = Int
 
@@ -490,6 +492,16 @@ multi-worker workflows; SQLite 3 requires explicit single-worker @--local@ mode.
 -}
 validateWorkflowDialect :: WorkflowEngineConfig -> DbDialect -> Either WorkflowError ()
 validateWorkflowDialect cfg dialect
+  | cfg.wfLeaseSeconds <= 0 =
+      Left (WorkflowInvalidOption "wfLeaseSeconds must be > 0.")
+  | cfg.wfMaxStepsPerPass <= 0 =
+      Left (WorkflowInvalidOption "wfMaxStepsPerPass must be > 0.")
+  | cfg.wfPassBudgetSeconds <= 0 =
+      Left (WorkflowInvalidOption "wfPassBudgetSeconds must be > 0.")
+  | cfg.wfJobTimeoutSeconds <= 0 =
+      Left (WorkflowInvalidOption "wfJobTimeoutSeconds must be > 0.")
+  | cfg.wfWorkerConcurrency < 1 =
+      Left (WorkflowInvalidOption "wfWorkerConcurrency must be >= 1.")
   | cfg.wfPassBudgetSeconds >= cfg.wfJobTimeoutSeconds =
       Left
         ( WorkflowInvalidOption
@@ -646,7 +658,8 @@ lookupWorkflowDefinition name ver (WorkflowRegistry m) =
   case Map.lookup (name, ver) m of
     Just d -> Just d
     Nothing ->
-      -- Fall back to latest registered version for the workflow name (supports in-flight patched evolution).
-      case [d | ((n, _), d) <- Map.toDescList m, n == name] of
+      -- Only fall forward to registered versions >= the execution's version so older workers
+      -- during rolling deployments never downgrade a newer execution.
+      case [d | ((n, v), d) <- Map.toDescList m, n == name, v >= ver] of
         (latest : _) -> Just latest
         [] -> Nothing

@@ -17,6 +17,7 @@ CREATE TABLE workflow_execution (
   lease_owner TEXT NULL,
   lease_expires_at TIMESTAMPTZ NULL,
   fencing_token BIGINT NOT NULL DEFAULT 0,
+  wake_seq BIGINT NOT NULL DEFAULT 0,
   correlation_id TEXT NULL,
   trace_id TEXT NULL,
   wake_at TIMESTAMPTZ NULL,
