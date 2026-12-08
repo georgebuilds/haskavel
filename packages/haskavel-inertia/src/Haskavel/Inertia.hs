@@ -223,7 +223,7 @@ data ShellOverrideEntry props m
 
 {- | Inertia v3 page builder with lazy deferred/once prop thunks, Stage 5
 merge, liveProps, history metadata, and optional per-request root-shell
-overrides (@<head>@, @<html lang>@, and @<body class>@).
+overrides (@\<head\>@, @\<html lang\>@, and @\<body class\>@).
 -}
 data PageWith (pageId :: Symbol) props m = PageWith
   { pageBaseAction :: !(m props)
