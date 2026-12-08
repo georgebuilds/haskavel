@@ -273,9 +273,9 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "default",
-      "exposedModuleCount": 45,
-      "trackedWildcardTypes": 244,
-      "surfaceSha256": "55bbfc741b8950b4b9dd637d45be08fa81ab427378fb7cf690f87e3c60d87f1e",
+      "exposedModuleCount": 50,
+      "trackedWildcardTypes": 261,
+      "surfaceSha256": "937e38669a2185d727014d73721cb4a53fd326d91d6260e7685a97236996f26c",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -1128,6 +1128,18 @@
           "systemClock",
           "unObjectKey"
         ],
+        "Haskavel.Storage.Image": [
+          "ImageDimensionError (..)",
+          "ImageDimensionLimits (..)",
+          "ImageDimensions (..)",
+          "ImageFormat (..)",
+          "defaultImageDimensionLimits",
+          "imageFormatMime",
+          "maxImageHeaderBytes",
+          "renderImageDimensionError",
+          "sniffImageDimensions",
+          "sniffImageDimensionsWith"
+        ],
         "Haskavel.Storage.Upload": [
           "ParsedMultipartUpload (..)",
           "UploadError (..)",
@@ -1217,6 +1229,15 @@
           "resolveViteRuntime",
           "viteStaticAssetsMount"
         ],
+        "Haskavel.Web.AcceptLanguage": [
+          "AcceptLanguageConfig (..)",
+          "LanguageRange (..)",
+          "acceptLanguageVaryHeader",
+          "defaultAcceptLanguageConfig",
+          "mkAcceptLanguageConfig",
+          "negotiateAcceptLanguage",
+          "parseAcceptLanguage"
+        ],
         "Haskavel.Web.Security": [
           "BodyLimitOverride (..)",
           "BrowserSecurityConfig (..)",
@@ -1302,6 +1323,56 @@
           "withReadOnlySessionLoad",
           "withRequestSessionMemoization",
           "xsrfCookieName"
+        ],
+        "Haskavel.Web.SignedUrl": [
+          "SignedUrlError (..)",
+          "SignedUrlSpec (..)",
+          "renderSignedUrlError",
+          "signSignedUrl",
+          "temporarySignedUrl",
+          "verifySignedUrl",
+          "verifySignedUrlRequest"
+        ],
+        "Haskavel.Web.Static": [
+          "CacheRule",
+          "EtagMode (..)",
+          "RangeParseResult (..)",
+          "RangeSpec (..)",
+          "ResolvedRange (..)",
+          "StaticConfig (..)",
+          "StaticConfigError (..)",
+          "StaticServer",
+          "cacheRuleContentTypePrefix",
+          "cacheRuleCustom",
+          "cacheRuleExtension",
+          "cacheRulePrefix",
+          "contentRangeHeader",
+          "defaultStaticCacheControl",
+          "defaultStaticConfig",
+          "etagMatchesIfNoneMatch",
+          "etagMatchesIfRange",
+          "makeStrongEtag",
+          "makeWeakEtag",
+          "mimeTypeForPath",
+          "mkStaticServer",
+          "parseSingleRange",
+          "renderStaticConfigError",
+          "resolveByteRange",
+          "staticHandler",
+          "staticMiddleware",
+          "staticMiddlewareWithFallthrough",
+          "tryServeStatic",
+          "unsatisfiableContentRange"
+        ],
+        "Haskavel.Web.Webhook": [
+          "WebhookSignature (..)",
+          "WebhookSignatureConfig (..)",
+          "WebhookSignatureError (..)",
+          "defaultWebhookSignatureConfig",
+          "parseWebhookSignatureHeader",
+          "renderWebhookSignatureError",
+          "signWebhookPayload",
+          "verifyWebhookSignature"
         ],
         "Haskavel.Workflow": [
           "module Haskavel.Workflow.Engine",
@@ -4141,6 +4212,67 @@
             }
           ]
         },
+        "Haskavel.Storage.Image": {
+          "ImageDimensionError": [
+            {
+              "constructor": "ImageDimensionEmpty",
+              "arity": 0
+            },
+            {
+              "constructor": "ImageDimensionUnsupported",
+              "arity": 0
+            },
+            {
+              "constructor": "ImageDimensionTruncated",
+              "arity": 2
+            },
+            {
+              "constructor": "ImageDimensionInvalid",
+              "arity": 2
+            },
+            {
+              "constructor": "ImageDimensionLimitsInvalid",
+              "arity": 0
+            },
+            {
+              "constructor": "ImageDimensionExceeded",
+              "arity": 5
+            }
+          ],
+          "ImageDimensionLimits": [
+            {
+              "constructor": "ImageDimensionLimits",
+              "fields": [
+                "maxImageWidth",
+                "maxImageHeight"
+              ]
+            }
+          ],
+          "ImageDimensions": [
+            {
+              "constructor": "ImageDimensions",
+              "fields": [
+                "imageDimensionsFormat",
+                "imageDimensionsWidth",
+                "imageDimensionsHeight"
+              ]
+            }
+          ],
+          "ImageFormat": [
+            {
+              "constructor": "ImagePng",
+              "arity": 0
+            },
+            {
+              "constructor": "ImageJpeg",
+              "arity": 0
+            },
+            {
+              "constructor": "ImageWebp",
+              "arity": 0
+            }
+          ]
+        },
         "Haskavel.Storage.Upload": {
           "ParsedMultipartUpload": [
             {
@@ -4344,6 +4476,28 @@
             {
               "constructor": "ViteProd",
               "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Web.AcceptLanguage": {
+          "AcceptLanguageConfig": [
+            {
+              "constructor": "AcceptLanguageConfig",
+              "fields": [
+                "acceptLanguageSupported",
+                "acceptLanguageFallback"
+              ]
+            }
+          ],
+          "LanguageRange": [
+            {
+              "constructor": "LanguageRange",
+              "fields": [
+                "languageRangeTag",
+                "languageRangeWildcard",
+                "languageRangeQuality",
+                "languageRangeIndex"
+              ]
             }
           ]
         },
@@ -4555,6 +4709,167 @@
               "fields": [
                 "sessionUnavailableReason"
               ]
+            }
+          ]
+        },
+        "Haskavel.Web.SignedUrl": {
+          "SignedUrlError": [
+            {
+              "constructor": "SignedUrlMalformed",
+              "arity": 0
+            },
+            {
+              "constructor": "SignedUrlInvalidSignature",
+              "arity": 0
+            },
+            {
+              "constructor": "SignedUrlExpired",
+              "arity": 0
+            },
+            {
+              "constructor": "SignedUrlInvalidInput",
+              "arity": 1
+            }
+          ],
+          "SignedUrlSpec": [
+            {
+              "constructor": "SignedUrlSpec",
+              "fields": [
+                "signedUrlMethod",
+                "signedUrlPath",
+                "signedUrlQuery",
+                "signedUrlExpiresAt"
+              ]
+            }
+          ]
+        },
+        "Haskavel.Web.Static": {
+          "EtagMode": [
+            {
+              "constructor": "EtagWeak",
+              "arity": 0
+            },
+            {
+              "constructor": "EtagStrong",
+              "arity": 0
+            },
+            {
+              "constructor": "EtagDisabled",
+              "arity": 0
+            }
+          ],
+          "RangeParseResult": [
+            {
+              "constructor": "RangeAccepted",
+              "arity": 1
+            },
+            {
+              "constructor": "RangeIgnored",
+              "arity": 0
+            },
+            {
+              "constructor": "RangeUnsatisfiable",
+              "arity": 0
+            }
+          ],
+          "RangeSpec": [
+            {
+              "constructor": "RangeBounded",
+              "arity": 2
+            },
+            {
+              "constructor": "RangeFrom",
+              "arity": 1
+            },
+            {
+              "constructor": "RangeSuffix",
+              "arity": 1
+            }
+          ],
+          "ResolvedRange": [
+            {
+              "constructor": "ResolvedRange",
+              "fields": [
+                "resolvedStart",
+                "resolvedEnd",
+                "resolvedTotal"
+              ]
+            }
+          ],
+          "StaticConfig": [
+            {
+              "constructor": "StaticConfig",
+              "fields": [
+                "staticRoot",
+                "staticUrlPrefix",
+                "staticEtagMode",
+                "staticCacheRules",
+                "staticDefaultCacheControl",
+                "staticMimeOverrides",
+                "staticDenyDotfiles",
+                "staticDenyPath",
+                "staticChunkSize"
+              ]
+            }
+          ],
+          "StaticConfigError": [
+            {
+              "constructor": "StaticConfigInvalidRoot",
+              "arity": 0
+            },
+            {
+              "constructor": "StaticConfigInvalidChunkSize",
+              "arity": 0
+            },
+            {
+              "constructor": "StaticConfigUnsafeHeaderValue",
+              "arity": 1
+            }
+          ]
+        },
+        "Haskavel.Web.Webhook": {
+          "WebhookSignature": [
+            {
+              "constructor": "WebhookSignature",
+              "fields": [
+                "webhookSignatureTimestamp",
+                "webhookSignatureCandidates"
+              ]
+            }
+          ],
+          "WebhookSignatureConfig": [
+            {
+              "constructor": "WebhookSignatureConfig",
+              "fields": [
+                "webhookToleranceSeconds",
+                "webhookSignatureHeader"
+              ]
+            }
+          ],
+          "WebhookSignatureError": [
+            {
+              "constructor": "WebhookSignatureMalformed",
+              "arity": 0
+            },
+            {
+              "constructor": "WebhookSignatureMissingTimestamp",
+              "arity": 0
+            },
+            {
+              "constructor": "WebhookSignatureMissingSignature",
+              "arity": 0
+            },
+            {
+              "constructor": "WebhookSignatureInvalidTolerance",
+              "arity": 0
+            },
+            {
+              "constructor": "WebhookSignatureTimestampOutOfWindow",
+              "arity": 2
+            },
+            {
+              "constructor": "WebhookSignatureMismatch",
+              "arity": 0
             }
           ]
         },

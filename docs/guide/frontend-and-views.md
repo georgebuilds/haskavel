@@ -156,6 +156,7 @@ Because `vite build` transpiles TypeScript without type-checking Vue templates, 
   2. `"vite-" <> take 16 manifestRawSha256` derived from the raw bytes of `manifest.json` in `ViteProd` mode.
   3. `"dev"` in `ViteDev` mode.
 - **Safe static serving:** `viteStaticAssetsMount` mounts `public/build` at `/build` via `MountedWai`. It allows only `GET` and `HEAD` (`405` otherwise), hides `manifest.json`, rejects path traversal and symlink escapes via `canonicalizePath` (`404`), sets accurate `Content-Type` headers, and serves `/build/assets/...` with `Cache-Control: public, max-age=31536000, immutable`.
+- **General-purpose static files:** `Haskavel.Web.Static` serves a configured root such as `public/static` with symlink-safe confinement, weak or strong ETags, `304`, ordered cache rules, and RFC 9110 single-range `206` / `416` responses. See [HTTP foundations and media](/guide/http-foundations).
 
 To run Vite locally alongside the starter server during development:
 

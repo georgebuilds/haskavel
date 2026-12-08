@@ -126,12 +126,17 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Routing` | Route inventory, `RouteMeta`, typed links, `MountedWai`, `routes.ts` rendering | [Routing and contracts](/guide/routing-and-contracts) |
 | `Haskavel.Schedule` | 5-field POSIX `CronExpr`, PostgreSQL 16 advisory-lock distributed scheduler, overlap policies, and lease takeover | [Scheduling, cache, and rate limits](/guide/scheduling-cache-and-rate-limits) |
 | `Haskavel.Services` | `Clock`, `Logger`, `Mailer`, `Storage`, `ObjectKey` and their default implementations | [AppM, WebM, and TxM](/concepts/appm-webm-txm) |
+| `Haskavel.Storage.Image` | Decoder-free PNG, JPEG, and WebP dimension sniffing with decode-safety caps | [HTTP foundations and media](/guide/http-foundations) |
 | `Haskavel.Storage.Upload` | Streaming multipart parsing, magic-byte MIME verification, filename sanitization, and `UploadPolicy` | [File uploads and local storage](/guide/uploads-and-storage) |
 | `Haskavel.Validation` | Applicative `Validation`, `FieldErrors`, and constraint-to-field error mapping | [Validation, smart constructors, and Patch](/guide/validation-and-patches) |
 | `Haskavel.Views` | `HtmlResponse`, `FlashBanner`, `FieldSpec`, Hamlet/HTMX helpers, and custom Servant `HTML` server instance | [Frontend, Inertia, and views](/guide/frontend-and-views) |
 | `Haskavel.Views.Vite` | Vite 6 dev-server tags, production manifest loading, and safe `/build` static asset mounting | [Frontend, Inertia, and views](/guide/frontend-and-views) |
+| `Haskavel.Web.AcceptLanguage` | Deterministic `Accept-Language` negotiation with exact, same-language, wildcard, and `q=0` handling | [HTTP foundations and media](/guide/http-foundations) |
 | `Haskavel.Web.Security` | CIDR trusted-proxy resolution, CSRF/Origin middleware, default security headers, route body limits, and secret audits | [Policies and browser security defaults](/guide/policies-and-security) |
 | `Haskavel.Web.Session` | Server-backed SQL and in-memory sessions, signed cookies, rotation, revocation, CSRF verification, and flash bags | [Authentication and sessions](/guide/authentication-and-sessions) |
+| `Haskavel.Web.SignedUrl` | HKDF-style HMAC-SHA256 temporary URLs over method, path, query, and expiry with constant-time verification | [HTTP foundations and media](/guide/http-foundations) |
+| `Haskavel.Web.Static` | Confined static file serving with ETag, `304`, cache rules, and RFC 9110 byte ranges | [HTTP foundations and media](/guide/http-foundations) |
+| `Haskavel.Web.Webhook` | Timestamped HMAC-SHA256 webhook verification with constant-time comparison and a replay window | [HTTP foundations and media](/guide/http-foundations) |
 | `Haskavel.Workflow` | Umbrella re-export for durable replayable workflows (`WorkflowM`, `stepTx`, `activity`, `patched`, timers, signals, compensations) | [Durable workflows](/guide/durable-workflows) |
 | `Haskavel.Workflow.Types` | Non-`MonadIO` `WorkflowM` GADT, typed IDs, statuses, `WorkflowDefinition`, `WorkflowRegistry`, and dialect guards | [Durable workflows](/guide/durable-workflows) |
 | `Haskavel.Workflow.Store` | Dual-dialect PostgreSQL 16 and SQLite 3 persistence for migration `0012`, row-level `FOR UPDATE SKIP LOCKED` fencing, and advisory-lock `1819436655` reaper | [Durable workflows](/guide/durable-workflows) |

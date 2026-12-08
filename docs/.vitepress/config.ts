@@ -69,6 +69,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Authentication and sessions', link: '/guide/authentication-and-sessions' },
     { text: 'Policies and security', link: '/guide/policies-and-security' },
     { text: 'Uploads and local storage', link: '/guide/uploads-and-storage' },
+    { text: 'HTTP foundations and media', link: '/guide/http-foundations' },
     { text: 'Typed mail and local capture', link: '/guide/mail-and-capture' },
     { text: 'Queues and background jobs', link: '/guide/queues-and-jobs' },
     { text: 'Durable workflows', link: '/guide/durable-workflows' },
