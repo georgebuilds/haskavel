@@ -1,11 +1,12 @@
 $doctype 5
-<html lang="en">
+<html lang="#{vm.rootShellContext.shellLang}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title data-inertia>#{vm.pageTitle}
+    <title data-inertia>#{effectivePageTitle}
+    #{extraHeadHtml}
     #{assetsHtml}
-  <body>
+  <body :hasBodyClass:class="#{bodyClass}">
     <div #app>
     $maybe companion <- companionHtmlMarkup
       <template #lh-companion-preview>#{companion}

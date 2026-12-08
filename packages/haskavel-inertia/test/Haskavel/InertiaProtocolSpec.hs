@@ -10,7 +10,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
-import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Proxy (Proxy (..))
 import Data.Set qualified as Set
@@ -40,10 +40,15 @@ import Haskavel.Contract (
 import Haskavel.Contract.TypeScript (renderTypeScriptModule)
 import Haskavel.Inertia (
   BrowserPost,
+  HeadNode (..),
   InertiaGet,
+  InertiaGetLazy,
   InertiaRuntime (..),
+  InertiaShellRuntime (..),
   PageMetadata (..),
   PageWith (..),
+  RootShellContext (..),
+  RootShellOverrides (..),
   SharedAuth (..),
   SharedFlash (..),
   SharedProps (..),
@@ -52,6 +57,8 @@ import Haskavel.Inertia (
   SsrError (..),
   SsrPage (..),
   checkAssetVersionConflict,
+  defaultInertiaShellRuntime,
+  emptyRootShellOverrides,
   escapeJsonForScriptTag,
   filterPartialProps,
   hVary,
@@ -71,12 +78,20 @@ import Haskavel.Inertia (
   pageWith,
   parseSsrPageBytes,
   redirectSeeOther,
+  renderHeadNodesText,
   renderInertiaDocument,
+  renderInertiaDocumentWithContext,
   renderInertiaError,
+  resolveRootShellContext,
   sharedAuthFromPrincipal,
   varyInertiaAcceptValue,
+  withBodyClass,
   withClearHistory,
+  withHeadFromProps,
+  withHeadM,
+  withLangFromProps,
   withSsrCircuitBreaker,
+  withTitleFromProps,
  )
 import Haskavel.Services (Clock (..), noopLogger, systemClock)
 import Haskavel.Web.Security (SecretAuditConfig (..))
@@ -147,6 +162,34 @@ data DemoRoutes mode = DemoRoutes
   , conflictDemo :: mode :- "conflict" :> InertiaGet "Demo/Show" DemoProps
   }
   deriving stock (Generic)
+
+data ShellRoutes mode = ShellRoutes
+  { shellDemo :: mode :- "shell" :> InertiaGetLazy "Demo/Shell" DemoProps
+  , cleanShellDemo :: mode :- "clean-shell" :> InertiaGetLazy "Demo/Shell" DemoProps
+  }
+  deriving stock (Generic)
+
+data ShellCounters = ShellCounters
+  { shellDefaultHeadCalls :: !(IORef Int)
+  , shellDefaultLangCalls :: !(IORef Int)
+  , shellDefaultBodyClassCalls :: !(IORef Int)
+  , shellOverrideCalls :: !(IORef Int)
+  }
+
+newShellCounters :: IO ShellCounters
+newShellCounters =
+  ShellCounters
+    <$> newIORef 0
+    <*> newIORef 0
+    <*> newIORef 0
+    <*> newIORef 0
+
+assertShellCountersZero :: ShellCounters -> IO ()
+assertShellCountersZero counters = do
+  readIORef counters.shellDefaultHeadCalls >>= (`shouldBe` 0)
+  readIORef counters.shellDefaultLangCalls >>= (`shouldBe` 0)
+  readIORef counters.shellDefaultBodyClassCalls >>= (`shouldBe` 0)
+  readIORef counters.shellOverrideCalls >>= (`shouldBe` 0)
 
 sendWai :: Wai.Application -> ByteString -> ByteString -> [Header] -> LazyByteString -> IO SResponse
 sendWai app method path hdrs body =
@@ -231,8 +274,274 @@ decodeObj raw =
     Right (Object o) -> pure o
     other -> fail ("Expected JSON object, got: " <> show other)
 
+shellDemoProps :: DemoProps
+shellDemoProps =
+  DemoProps
+    { title = "Page <title> & \"quoted\""
+    , summary = "Page <description> & \"quoted\""
+    , secondary = "fr-CA"
+    }
+
+instrumentedShellRuntime :: ShellCounters -> InertiaShellRuntime
+instrumentedShellRuntime counters =
+  InertiaShellRuntime
+    { defaultHead = \_ -> do
+        modifyIORef' counters.shellDefaultHeadCalls (+ 1)
+        pure
+          [ HeadTitle "Default <title>"
+          , HeadMeta "description" "Default description"
+          , HeadMeta "robots" "index,follow"
+          , HeadLink "canonical" "https://example.test/default" []
+          ]
+    , defaultLang = \req -> do
+        modifyIORef' counters.shellDefaultLangCalls (+ 1)
+        pure
+          ( maybe
+              "fr-FR"
+              TE.decodeUtf8Lenient
+              (lookup "X-Demo-Lang" (Wai.requestHeaders req))
+          )
+    , defaultBodyClass = \_ -> do
+        modifyIORef' counters.shellDefaultBodyClassCalls (+ 1)
+        pure (Just "default-body")
+    , renderRootShellWithContext = renderInertiaDocumentWithContext
+    }
+
+mkShellApp :: ShellCounters -> Maybe InertiaShellRuntime -> IO Wai.Application
+mkShellApp counters mShellRuntime = do
+  store <- newInMemorySessionStore systemClock defaultSessionConfig
+  let secretKey = mkSecret "inertia-shell-spec-secret-key-at-least-32-bytes"
+  pure $ \req respond -> do
+    (sh, csrf) <- resolveOrInitSession store secretKey defaultSessionConfig Nothing req
+    let rt =
+          InertiaRuntime
+            { appEnvMode = Development
+            , assetVersion = "shell-v1"
+            , sessionHandle = sh
+            , csrfToken = csrf
+            , principal = Nothing
+            , extraSharedProps = const (pure KM.empty)
+            , secureCookies = False
+            , secretAudit = Nothing
+            , htmlCompanionShell = const (pure Nothing)
+            , renderRootShell = \pageVal mCompanion ->
+                "<!--legacy-shell-->" <> renderInertiaDocument pageVal mCompanion
+            , ssrRender = Nothing
+            }
+        server :: ShellRoutes (AsServerT Handler)
+        server =
+          ShellRoutes
+            { shellDemo =
+                withBodyClass "page-body"
+                  $ withLangFromProps (.secondary)
+                  $ withTitleFromProps (.title)
+                  $ withHeadM
+                    ( do
+                        liftIO (modifyIORef' counters.shellOverrideCalls (+ 1))
+                        pure
+                          [ HeadJsonLd
+                              ( object
+                                  [ "@context" .= ("https://schema.org" :: Text)
+                                  , "name" .= ("</script><script>evil()</script>" :: Text)
+                                  ]
+                              )
+                          , HeadLink
+                              "alternate"
+                              "https://example.test/fr?a=1&b=2"
+                              [("hreflang", "fr-CA"), ("onclick", "evil()"), ("data-kind", "locale")]
+                          , HeadLink "unsafe" "java\nscript:alert(1)" []
+                          ]
+                    )
+                  $ withHeadFromProps
+                    ( \propsVal ->
+                        [ HeadMeta "description" propsVal.summary
+                        , HeadMetaProperty "og:title" propsVal.title
+                        , HeadMetaHttpEquiv "content-language" propsVal.secondary
+                        , HeadLink "canonical" "https://example.test/page?a=1&b=2" []
+                        ]
+                    )
+                  $ pageWith (pure shellDemoProps)
+            , cleanShellDemo = pageWith (pure shellDemoProps)
+            }
+    case mShellRuntime of
+      Nothing ->
+        serveWithContext
+          (Proxy @(NamedRoutes ShellRoutes))
+          (rt :. EmptyContext)
+          server
+          req
+          respond
+      Just shellRuntime ->
+        serveWithContext
+          (Proxy @(NamedRoutes ShellRoutes))
+          (rt :. shellRuntime :. EmptyContext)
+          server
+          req
+          respond
+
 spec :: Spec
 spec = describe "Haskavel.InertiaProtocolSpec (IN-01..IN-10)" $ do
+  it "ROOT-01: resolves right-biased typed head overrides with normalized lang and body class" $ do
+    let overrides =
+          emptyRootShellOverrides
+            { overrideLang = Just " \n fr-CA \t"
+            , overrideHead =
+                [ HeadTitle "Page <title>"
+                , HeadMeta "description" "Page & description"
+                ]
+            , overrideBodyClass = Just " page \n shell\t"
+            }
+        resolved =
+          resolveRootShellContext
+            "en"
+            [HeadTitle "Default", HeadMeta "description" "Default", HeadMeta "robots" "index"]
+            (Just "default-body")
+            overrides
+    resolved.shellLang `shouldBe` "fr-CA"
+    resolved.shellBodyClass `shouldBe` Just "page shell"
+    resolved.shellHead
+      `shouldBe` [ HeadMeta "robots" "index"
+                 , HeadTitle "Page <title>"
+                 , HeadMeta "description" "Page & description"
+                 ]
+    let cleared =
+          resolveRootShellContext
+            "en"
+            []
+            (Just "default-body")
+            emptyRootShellOverrides {overrideBodyClass = Just " \n\t"}
+    cleared.shellBodyClass `shouldBe` Nothing
+    cleared.shellLang `shouldBe` "en"
+
+  it "ROOT-02: escapes every typed head variant and blocks raw HTML and unsafe link injection" $ do
+    let rendered =
+          renderHeadNodesText
+            [ HeadTitle "Page <title> & \"quoted\""
+            , HeadMeta "description" "5 < 6 & \"quoted\""
+            , HeadMetaProperty "og:title" "Tom & Sue"
+            , HeadMetaHttpEquiv "content-language" "fr-CA"
+            , HeadLink "canonical" "https://example.test/?a=1&b=2" []
+            , HeadLink
+                "alternate"
+                "https://example.test/fr"
+                [("hreflang", "fr-CA"), ("onclick", "evil()"), ("rel", "spoof"), ("data-kind", "locale")]
+            , HeadLink "unsafe" "java\nscript:alert(1)" []
+            , HeadJsonLd (object ["name" .= ("</script><script>evil()</script>" :: Text)])
+            ]
+    rendered
+      `shouldSatisfy` T.isInfixOf "<title data-inertia>Page &lt;title&gt; &amp; &quot;quoted&quot;</title>"
+    rendered
+      `shouldSatisfy` T.isInfixOf "<meta name=\"description\" content=\"5 &lt; 6 &amp; &quot;quoted&quot;\">"
+    rendered `shouldSatisfy` T.isInfixOf "<meta property=\"og:title\" content=\"Tom &amp; Sue\">"
+    rendered `shouldSatisfy` T.isInfixOf "<meta http-equiv=\"content-language\" content=\"fr-CA\">"
+    rendered `shouldSatisfy` T.isInfixOf "href=\"https://example.test/?a=1&amp;b=2\""
+    rendered `shouldSatisfy` T.isInfixOf "hreflang=\"fr-CA\""
+    rendered `shouldSatisfy` T.isInfixOf "data-kind=\"locale\""
+    rendered
+      `shouldSatisfy` T.isInfixOf "\\u003c/script\\u003e\\u003cscript\\u003eevil()\\u003c/script\\u003e"
+    rendered `shouldSatisfy` (not . T.isInfixOf "onclick")
+    rendered `shouldSatisfy` (not . T.isInfixOf "javascript:")
+    rendered `shouldSatisfy` (not . T.isInfixOf "rel=\"spoof\"")
+    rendered `shouldSatisfy` (not . T.isInfixOf "</script><script>")
+
+  it "ROOT-03: keeps clean defaults and preserves the legacy renderer without the optional context" $ do
+    counters <- newShellCounters
+    app <- mkShellApp counters (Just defaultInertiaShellRuntime)
+    response <- sendWai app methodGet "/clean-shell" [] ""
+    simpleStatus response `shouldBe` status200
+    let html = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody response))
+    html `shouldSatisfy` T.isInfixOf "<html lang=\"en\">"
+    html `shouldSatisfy` T.isInfixOf "<title data-inertia>Haskavel</title>"
+    html `shouldSatisfy` T.isInfixOf "</head><body><div id=\"app\"></div>"
+    html `shouldSatisfy` (not . T.isInfixOf "<!--legacy-shell-->")
+    assertShellCountersZero counters
+
+    legacyApp <- mkShellApp counters Nothing
+    legacyResponse <- sendWai legacyApp methodGet "/shell" [] ""
+    simpleStatus legacyResponse `shouldBe` status200
+    let legacyHtml = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody legacyResponse))
+    legacyHtml `shouldSatisfy` T.isInfixOf "<!--legacy-shell-->"
+    legacyHtml `shouldSatisfy` T.isInfixOf "<title data-inertia>Haskavel</title>"
+    legacyHtml `shouldSatisfy` (not . T.isInfixOf "Page &lt;title&gt;")
+    assertShellCountersZero counters
+
+  it "ROOT-04: resolves request-aware defaults for pages without overrides" $ do
+    counters <- newShellCounters
+    app <- mkShellApp counters (Just (instrumentedShellRuntime counters))
+    response <- sendWai app methodGet "/clean-shell" [("X-Demo-Lang", "de-DE")] ""
+    simpleStatus response `shouldBe` status200
+    let html = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody response))
+    html `shouldSatisfy` T.isInfixOf "<html lang=\"de-DE\">"
+    html `shouldSatisfy` T.isInfixOf "<title data-inertia>Default &lt;title&gt;</title>"
+    html `shouldSatisfy` T.isInfixOf "<meta name=\"description\" content=\"Default description\">"
+    html `shouldSatisfy` T.isInfixOf "<meta name=\"robots\" content=\"index,follow\">"
+    html `shouldSatisfy` T.isInfixOf "<body class=\"default-body\">"
+    readIORef counters.shellDefaultHeadCalls >>= (`shouldBe` 1)
+    readIORef counters.shellDefaultLangCalls >>= (`shouldBe` 1)
+    readIORef counters.shellDefaultBodyClassCalls >>= (`shouldBe` 1)
+    readIORef counters.shellOverrideCalls >>= (`shouldBe` 0)
+
+  it "ROOT-05: applies prop-derived and effectful page overrides only to the initial HTML shell" $ do
+    counters <- newShellCounters
+    app <- mkShellApp counters (Just (instrumentedShellRuntime counters))
+    response <- sendWai app methodGet "/shell" [] ""
+    simpleStatus response `shouldBe` status200
+    let html = TE.decodeUtf8Lenient (LBS.toStrict (simpleBody response))
+    html `shouldSatisfy` T.isInfixOf "<html lang=\"fr-CA\">"
+    html
+      `shouldSatisfy` T.isInfixOf "<title data-inertia>Page &lt;title&gt; &amp; &quot;quoted&quot;</title>"
+    html
+      `shouldSatisfy` T.isInfixOf
+        "<meta name=\"description\" content=\"Page &lt;description&gt; &amp; &quot;quoted&quot;\">"
+    html
+      `shouldSatisfy` T.isInfixOf "<meta property=\"og:title\" content=\"Page &lt;title&gt; &amp; &quot;quoted&quot;\">"
+    html `shouldSatisfy` T.isInfixOf "<meta http-equiv=\"content-language\" content=\"fr-CA\">"
+    html `shouldSatisfy` T.isInfixOf "<meta name=\"robots\" content=\"index,follow\">"
+    html
+      `shouldSatisfy` T.isInfixOf "<link rel=\"canonical\" href=\"https://example.test/page?a=1&amp;b=2\">"
+    html `shouldSatisfy` T.isInfixOf "hreflang=\"fr-CA\""
+    html `shouldSatisfy` T.isInfixOf "data-kind=\"locale\""
+    html `shouldSatisfy` T.isInfixOf "<body class=\"page-body\">"
+    html
+      `shouldSatisfy` T.isInfixOf "\\u003c/script\\u003e\\u003cscript\\u003eevil()\\u003c/script\\u003e"
+    html `shouldSatisfy` (not . T.isInfixOf "Default description")
+    html `shouldSatisfy` (not . T.isInfixOf "Default &lt;title&gt;")
+    html `shouldSatisfy` (not . T.isInfixOf "onclick")
+    html `shouldSatisfy` (not . T.isInfixOf "javascript:")
+    html `shouldSatisfy` (not . T.isInfixOf "</script><script>")
+    T.count "<title data-inertia>" html `shouldBe` 1
+    T.count "<meta name=\"description\"" html `shouldBe` 1
+    T.count "<link rel=\"canonical\"" html `shouldBe` 1
+    readIORef counters.shellDefaultHeadCalls >>= (`shouldBe` 1)
+    readIORef counters.shellDefaultLangCalls >>= (`shouldBe` 1)
+    readIORef counters.shellDefaultBodyClassCalls >>= (`shouldBe` 1)
+    readIORef counters.shellOverrideCalls >>= (`shouldBe` 1)
+
+  it "ROOT-06: leaves XHR JSON unchanged and skips all shell effects on XHR and HEAD" $ do
+    counters <- newShellCounters
+    app <- mkShellApp counters (Just (instrumentedShellRuntime counters))
+    jsonResponse <-
+      sendWai
+        app
+        methodGet
+        "/shell"
+        [(hXInertia, "true"), (hXInertiaVersion, "shell-v1")]
+        ""
+    simpleStatus jsonResponse `shouldBe` status200
+    lookup hXInertia (simpleHeaders jsonResponse) `shouldBe` Just "true"
+    envelope <- decodeObj (simpleBody jsonResponse)
+    KM.size envelope `shouldBe` 6
+    KM.lookup "component" envelope `shouldBe` Just (String "Demo/Shell")
+    KM.member "head" envelope `shouldBe` False
+    KM.member "lang" envelope `shouldBe` False
+    KM.member "bodyClass" envelope `shouldBe` False
+    assertShellCountersZero counters
+
+    headResponse <- sendWai app methodHead "/shell" [] ""
+    simpleStatus headResponse `shouldBe` status200
+    simpleBody headResponse `shouldBe` LBS.empty
+    assertShellCountersZero counters
+
   it "IN-02: escapes <, >, &, U+2028, and U+2029 inside script JSON and decodes back verbatim" $ do
     let payloadTxt = "</script><script>evil()</script><!--\x2028\x2029&"
         rawJson = LBS.fromStrict (TE.encodeUtf8 ("{\"msg\":\"" <> payloadTxt <> "\"}"))

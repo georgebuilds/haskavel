@@ -15,6 +15,9 @@ import Haskavel.Auth.Password (emptyPasswordHash)
 import Haskavel.Core.App (AppEnv (..), runAppM)
 import Haskavel.Data (runSql, transaction_)
 import Haskavel.Inertia (
+  HeadNode (..),
+  RootShellContext (..),
+  defaultRootShellContext,
   hXInertia,
   hXInertiaErrorBag,
   hXInertiaLocation,
@@ -82,6 +85,7 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createSymbolicLink)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldNotBe, shouldSatisfy)
+import Views.InertiaRoot qualified as InertiaRoot
 
 sendReq :: Wai.Application -> ByteString -> ByteString -> [Header] -> LazyByteString -> IO SResponse
 sendReq app method path hdrs body =
@@ -100,6 +104,47 @@ sendReq app method path hdrs body =
 
 spec :: Spec
 spec = do
+  it "ROOT-STARTER: renders dynamic escaped head nodes, lang, and optional body class" $ do
+    let baseVm =
+          InertiaRoot.InertiaRootViewModel
+            { InertiaRoot.pageTitle = "Fallback <Starter>"
+            , InertiaRoot.rootShellContext = defaultRootShellContext
+            , InertiaRoot.viteConfig = defaultDevViteConfig
+            , InertiaRoot.viteManifest = Nothing
+            , InertiaRoot.encodedPageJson = encode (object [])
+            , InertiaRoot.companionHtml = Nothing
+            }
+        dynamicVm =
+          baseVm
+            { InertiaRoot.rootShellContext =
+                RootShellContext
+                  { shellLang = "fr-CA"
+                  , shellHead =
+                      [ HeadTitle "Posts <Index> & \"Latest\""
+                      , HeadMeta "description" "Posts & updates"
+                      , HeadLink "canonical" "https://example.test/posts?a=1&b=2" []
+                      , HeadJsonLd (object ["name" .= ("</script><script>evil()</script>" :: Text)])
+                      ]
+                  , shellBodyClass = Just "posts-page shell"
+                  }
+            }
+        defaultHtml = TE.decodeUtf8Lenient (LBS.toStrict (InertiaRoot.renderInertiaRoot baseVm))
+        dynamicHtml = TE.decodeUtf8Lenient (LBS.toStrict (InertiaRoot.renderInertiaRoot dynamicVm))
+    defaultHtml `shouldSatisfy` T.isInfixOf "<html lang=\"en\">"
+    defaultHtml `shouldSatisfy` T.isInfixOf "<title data-inertia>Fallback &lt;Starter&gt;</title>"
+    defaultHtml `shouldSatisfy` T.isInfixOf "<body>"
+    dynamicHtml `shouldSatisfy` T.isInfixOf "<html lang=\"fr-CA\">"
+    dynamicHtml
+      `shouldSatisfy` T.isInfixOf "<title data-inertia>Posts &lt;Index&gt; &amp; &quot;Latest&quot;</title>"
+    dynamicHtml
+      `shouldSatisfy` T.isInfixOf "<meta name=\"description\" content=\"Posts &amp; updates\">"
+    dynamicHtml
+      `shouldSatisfy` T.isInfixOf "<link rel=\"canonical\" href=\"https://example.test/posts?a=1&amp;b=2\">"
+    dynamicHtml `shouldSatisfy` T.isInfixOf "<body class=\"posts-page shell\">"
+    dynamicHtml
+      `shouldSatisfy` T.isInfixOf "\\u003c/script\\u003e\\u003cscript\\u003eevil()\\u003c/script\\u003e"
+    dynamicHtml `shouldSatisfy` (not . T.isInfixOf "</script><script>")
+
   describe "Feature.InertiaStarterSpec Vite and asset versioning (VT-01..VT-06)" $ do
     it
       "VT-01, VT-02, VT-03, VT-04: follows 3-step assetVersion precedence and renders dev vs prod Vite tags"

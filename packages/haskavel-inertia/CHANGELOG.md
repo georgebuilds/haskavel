@@ -1,5 +1,11 @@
 # Revision history for haskavel-inertia
 
+## Unreleased
+
+* Added typed, escaped `HeadNode` and `RootShellContext` rendering for dynamic initial-HTML titles, meta/link entries, JSON-LD, document language, and body class without adding template-engine dependencies.
+* Added optional `InertiaShellRuntime` Servant context defaults and `PageWith` pure, prop-derived, and effectful root-shell overrides while preserving the existing `InertiaRuntime` fields and Inertia XHR JSON envelopes.
+* Updated the starter root Hamlet shell to render the resolved context and added unit and WAI coverage for defaults, override precedence, escaping, legacy fallback, and XHR/HEAD effect skipping.
+
 ## 0.2.1.0 -- 2026-12-07
 
 * Restricted `BrowserGetRedirect` routes to `GET` requests so `HEAD` probes cannot consume one-shot redirect tokens.

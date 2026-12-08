@@ -69,6 +69,7 @@ import Data.Aeson (Object, Value, encode, object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
+import Data.ByteString.Lazy (LazyByteString)
 import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Int (Int64)
@@ -152,11 +153,15 @@ import Haskavel.Extension (
  )
 import Haskavel.Inertia (
   InertiaRuntime (..),
+  InertiaShellRuntime (..),
+  RootShellContext,
   SsrError (..),
   SsrRenderer,
+  defaultRootShellContext,
   hXInertia,
+  headTitle,
   isInertiaRequest,
-  renderInertiaError,
+  renderInertiaErrorWithShell,
  )
 import Haskavel.Jobs (JobRegistry, emptyJobRegistry, registerJob, registerMailSendJob)
 import Haskavel.Mail (devMailPreviewMount, mailerFromConfig)
@@ -903,13 +908,14 @@ waiResponseToServerError resp = do
 renderAccessPolicyError ::
   StarterViewRuntime ->
   InertiaRuntime ->
+  InertiaShellRuntime ->
   RequestContext ->
   Bool ->
   Wai.Request ->
   RouteAccessValue ->
   PolicyError ->
   IO ServerError
-renderAccessPolicyError viewRt runtime reqCtx secureFlag _servReq _levelVal policyErr =
+renderAccessPolicyError viewRt runtime shellRuntime reqCtx secureFlag _servReq _levelVal policyErr =
   let req = reqCtx.rawRequest
    in case Wai.pathInfo req of
         ("api" : _) ->
@@ -994,7 +1000,7 @@ renderAccessPolicyError viewRt runtime reqCtx secureFlag _servReq _levelVal poli
                           , errHeaders = (hContentType, "text/html; charset=utf-8") : cookieHdrs
                           }
                     else do
-                      inertiaResp <- renderInertiaError runtime req status403 publicReason
+                      inertiaResp <- renderInertiaErrorWithShell runtime (Just shellRuntime) req status403 publicReason
                       waiResponseToServerError inertiaResp
 
 buildWaiApplication ::
@@ -1084,15 +1090,25 @@ buildWaiApplicationWithSsr rawEnv viewRt extraPropsFn extraProbes mSsrRender ext
           )
       apiHealthHandler :: Handler Value
       apiHealthHandler = pure (object ["status" .= ("ok" :: Text)])
-      renderShell pageVal mComp =
+      renderShell = renderContextualShell defaultRootShellContext
+      renderContextualShell :: RootShellContext -> Value -> Maybe LazyByteString -> LazyByteString
+      renderContextualShell shellCtx pageVal mComp =
         renderInertiaRoot
           InertiaRootViewModel
             { pageTitle = env.config.appName
+            , rootShellContext = shellCtx
             , viteConfig = viewRt.viteConfig
             , viteManifest = viewRt.viteManifest
             , encodedPageJson = encode pageVal
             , companionHtml = mComp
             }
+      shellRuntime =
+        InertiaShellRuntime
+          { defaultHead = const (pure [headTitle env.config.appName])
+          , defaultLang = const (pure "en")
+          , defaultBodyClass = const (pure Nothing)
+          , renderRootShellWithContext = renderContextualShell
+          }
       isRequestAuthenticated :: Wai.Request -> IO Bool
       isRequestAuthenticated = isRequestSessionAuthenticated env.config env.sessionStore
       baseAuditCfg = defaultSecretAuditConfig env.config
@@ -1137,8 +1153,9 @@ buildWaiApplicationWithSsr rawEnv viewRt extraPropsFn extraProbes mSsrRender ext
                 reqCtx <- mkLazyRequestContext env req
                 let runtime = buildInertiaRuntime reqCtx
                 resp <-
-                  renderInertiaError
+                  renderInertiaErrorWithShell
                     runtime
+                    (Just shellRuntime)
                     req
                     (mkStatus 419 "Page Expired")
                     "CSRF token mismatch (419 Page Expired)."
@@ -1211,10 +1228,10 @@ buildWaiApplicationWithSsr rawEnv viewRt extraPropsFn extraProbes mSsrRender ext
                 accessCtx =
                   AccessContext
                     { accessPrincipal = reqCtx.principal
-                    , accessRenderError = renderAccessPolicyError viewRt runtime reqCtx secureFlag
+                    , accessRenderError = renderAccessPolicyError viewRt runtime shellRuntime reqCtx secureFlag
                     }
-                ctx = runtime :. accessCtx :. EmptyContext
-                ctxProxy = Proxy :: Proxy '[InertiaRuntime, AccessContext]
+                ctx = runtime :. shellRuntime :. accessCtx :. EmptyContext
+                ctxProxy = Proxy :: Proxy '[InertiaRuntime, InertiaShellRuntime, AccessContext]
                 webServer :: ServerT (NamedRoutes WebRoutes) Handler
                 webServer =
                   hoistServerWithContext
@@ -1254,7 +1271,8 @@ buildWaiApplicationWithSsr rawEnv viewRt extraPropsFn extraProbes mSsrRender ext
                     && code `elem` [400, 404, 405]
                     && not (alreadyRenderedForBrowser respHdrs)
                     then do
-                      inertiaResp <- renderInertiaError runtime req st (defaultStatusHeadline code)
+                      inertiaResp <-
+                        renderInertiaErrorWithShell runtime (Just shellRuntime) req st (defaultStatusHeadline code)
                       respond inertiaResp
                     else respond resp
       secCfg =
