@@ -79,12 +79,17 @@ library
     Haskavel.Routing
     Haskavel.Schedule
     Haskavel.Services
+    Haskavel.Storage.Image
     Haskavel.Storage.Upload
     Haskavel.Validation
     Haskavel.Views
     Haskavel.Views.Vite
+    Haskavel.Web.AcceptLanguage
     Haskavel.Web.Security
     Haskavel.Web.Session
+    Haskavel.Web.SignedUrl
+    Haskavel.Web.Static
+    Haskavel.Web.Webhook
     Haskavel.Workflow
     Haskavel.Workflow.Engine
     Haskavel.Workflow.Store
@@ -146,6 +151,7 @@ test-suite haskavel-core-test
   hs-source-dirs: test
   main-is:        Main.hs
   other-modules:
+    Haskavel.AcceptLanguageSpec
     Haskavel.AuthPasswordSpec
     Haskavel.AuthThrottleSpec
     Haskavel.AuthTokensSpec
@@ -171,9 +177,13 @@ test-suite haskavel-core-test
     Haskavel.ServicesSpec
     Haskavel.SessionSpec
     Haskavel.SqliteSpec
+    Haskavel.Storage.ImageSpec
     Haskavel.Storage.UploadSpec
     Haskavel.ValidationSpec
     Haskavel.ViewsSpec
+    Haskavel.Web.SignedUrlSpec
+    Haskavel.Web.StaticSpec
+    Haskavel.WebhookSpec
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:
     , aeson           >= 2.2  && < 2.4

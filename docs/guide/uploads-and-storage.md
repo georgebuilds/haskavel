@@ -47,6 +47,7 @@ Use `runStorageGetStream` to invoke the polymorphic `storageGetStream` field cle
   - `image/webp`: `RIFF....WEBP` (`.webp`)
   - `application/pdf`: `%PDF-` (`.pdf`)
   - `text/plain`: non-empty valid UTF-8 with no NUL bytes, no non-whitespace ASCII control bytes, and no executable or active-markup prefixes (`MZ`, ELF, `<!doctype`, `<html`, `<script`, `<svg`) (`.txt`)
+- **Image dimension sniffing (`Haskavel.Storage.Image`)**: `sniffImageDimensionsWith` reads PNG `IHDR`, JPEG `SOF0`/`SOF1`/`SOF2`, and WebP `VP8 `/`VP8L`/`VP8X` headers from the same bounded prefix, without decoding pixels or linking an image codec. Reject truncated or malformed headers and images above your decode-safety caps before `storagePutStream` opens a staging file; the defaults are 8192 by 8192 pixels and `maxImageHeaderBytes` is 65,536.
 - **Opaque server-generated keys (`generateObjectKey`)**: User filenames never participate in storage path construction. Keys take the form `attachments/<postId>/<32-hex-csprng>.<ext>`, where the extension comes strictly from the verified MIME type.
 - **Filename sanitization and RFC 5987 headers**: `sanitizeOriginalFilename` strips traversal segments, NUL bytes, control characters, and leading dots, truncating to `200` characters. `contentDispositionAttachment` formats `attachment; filename="<ascii-fallback>"; filename*=UTF-8''<percent-encoded>` so filenames cannot inject response headers.
 
@@ -95,6 +96,7 @@ The starter application wires post attachments through `Models.Attachments`, `Ac
 
 ## Related pages
 
+- [HTTP foundations and media](/guide/http-foundations) covers decoder-free image dimension sniffing, confined static serving, and signed URLs.
 - [Configuration and lifecycle](/guide/configuration-and-lifecycle) covers `StorageConfig`, `withMaxRequestBodyPolicy`, and startup validation.
 - [Policies and security](/guide/policies-and-security) covers route `Access` policies, multipart CSRF verification, and runtime prop auditing.
 - [Environment variables](/reference/configuration) lists every core and starter configuration key.

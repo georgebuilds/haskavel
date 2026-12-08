@@ -57,6 +57,11 @@ In Haskavel, the function's type says what it can do. A function in `AppM` can r
 | CSRF middleware | Signed `haskavel_session` plus `XSRF-TOKEN`, `419` on mismatch | Shipped |
 | `Inertia::render('Posts/Edit', $props)` | `pure (page props)` in a handler typed `WebM (Page "Posts/Edit" PostEditProps)` | Shipped (server adapter) |
 | Mounting another app (`Route::mount`) | `mountWai ["internal", "ping"] "label" app` | Shipped |
+| `URL::temporarySignedRoute(...)` / `Storage::temporaryUrl(...)` | `Haskavel.Web.SignedUrl` (`signSignedUrl`, `temporarySignedUrl`, `verifySignedUrlRequest`) | Shipped |
+| `Storage::disk('public')->url(...)` and static middleware | `Haskavel.Web.Static` with ETag, `304`, cache rules, and byte ranges | Shipped |
+| `$request->getPreferredLanguage(...)` | `Haskavel.Web.AcceptLanguage.negotiateAcceptLanguage` | Shipped |
+| `$request->validate` plus webhook signature middleware | `Haskavel.Web.Webhook.verifyWebhookSignature` (timestamped HMAC-SHA256, replay window) | Shipped |
+| `Image::make($file)->width()` | `Haskavel.Storage.Image.sniffImageDimensions` (PNG/JPEG/WebP, no codec) | Shipped |
 | Blade | `Haskavel.Views`, Hamlet (`resources/views/**/*.hamlet`) + `blaze-html` + HTMX | Shipped |
 | Gates and policies | `Access` route combinator, `Policies.Post`, `Policies.Attachment`, `Actions.Posts` | Shipped |
 | Authentication (Breeze, Fortify) | `Haskavel.Auth.*`, `postgresSessionStore`, `0005_create_auth_sessions_and_tokens.sql` | Shipped |

@@ -5,6 +5,7 @@
 * Added `Haskavel.Crypto.FieldAead` (HKDF-SHA256 purpose-scoped AES-256-GCM, `kid` keyring rotation, `needsReencrypt`, and a `PersistField` `EncryptedField` wrapper with compile-time `ToJSON` / `HasContract` guards).
 * Added `Haskavel.Auth.Totp` (pure-Haskell RFC 6238 TOTP over HMAC-SHA1/256/512, RFC 4648 Base32, `otpauth://` URIs, replay-safe window verification, and single-use hashed recovery codes).
 * Added `LegacyPasswordVerifier`, `newPasswordHasherWithLegacy`, and `mkLegacyPasswordHash` to `Haskavel.Auth.Password` for transparent legacy hash migration inside the existing `BoundedRunner`.
+* Added `Haskavel.Web.Static` (confined static files with ETag, `304`, cache rules, and RFC 9110 byte ranges), `Haskavel.Web.SignedUrl` (temporary HMAC-SHA256 capability URLs), `Haskavel.Web.Webhook` (timestamped HMAC-SHA256 verification and replay window), `Haskavel.Web.AcceptLanguage` (deterministic locale negotiation), and `Haskavel.Storage.Image` (decoder-free PNG, JPEG, and WebP dimension sniffing).
 
 ## 0.2.1.0 -- 2026-12-07
 
