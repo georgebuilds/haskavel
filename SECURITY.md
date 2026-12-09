@@ -4,6 +4,10 @@
 
 Haskavel is currently in pre-1.0 development. Security fixes are applied to the `main` branch.
 
+## OIDC ID token verification
+
+OAuth/OIDC providers that return an `id_token` are verified with the provider's published JSON Web Key Set. Haskavel fetches `jwks_uri` over HTTPS with a bounded timeout, selects a key by the JWT header's `kid` and `alg`, verifies the compact JWT signature, and accepts only `RS256` and `ES256`. It rejects `alg: none`, unsupported algorithms, missing or unknown key ids after one bounded JWKS refresh, and unsupported critical header parameters before evaluating `iss`, `aud`, `exp`, `iat`, or `nonce`. JWKS responses are cached in process for five minutes and are never persisted.
+
 ## Reporting a vulnerability
 
 Please do not open public GitHub issues for security vulnerabilities.

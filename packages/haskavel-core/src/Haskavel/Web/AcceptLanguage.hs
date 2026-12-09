@@ -24,7 +24,9 @@ module Haskavel.Web.AcceptLanguage (
 
 import Data.ByteString (ByteString)
 import Data.Char (isAscii, isDigit, toLower)
+import Data.List (maximumBy)
 import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Ord (comparing)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -201,29 +203,40 @@ candidateLanguageRange candidate = candidate.candidateLocale
 
 bestLocal :: [LanguageRange] -> Text -> Maybe (LanguageRange, Int)
 bestLocal ranges supportedTag =
-  chooseBestLocal $
-    [ (range, specificity)
-    | range <- ranges
-    , Just specificity <- [matchSpecificity range supportedTag]
-    ]
-
-chooseBestLocal :: [(LanguageRange, Int)] -> Maybe (LanguageRange, Int)
-chooseBestLocal [] = Nothing
-chooseBestLocal (first : rest) = Just (foldl pick first rest)
+  case matches of
+    [] -> Nothing
+    _ ->
+      let maxSpecificity = maximum (map snd matches)
+          mostSpecific = [(range, specificity) | (range, specificity) <- matches, specificity == maxSpecificity]
+       in if any (\(range, _) -> range.languageRangeQuality == 0) mostSpecific
+            then Just (bestBySpecificityThenIndex mostSpecific)
+            else Just (bestPositiveMatch matches)
   where
-    pick current candidate =
-      if betterLocal candidate current then candidate else current
+    matches =
+      [ (range, specificity)
+      | range <- ranges
+      , Just specificity <- [matchSpecificity range supportedTag]
+      ]
 
-betterLocal :: (LanguageRange, Int) -> (LanguageRange, Int) -> Bool
-betterLocal (candidate, candidateSpecificity) (current, currentSpecificity) =
-  case compare candidateSpecificity currentSpecificity of
-    GT -> True
-    LT -> False
-    EQ ->
-      candidate.languageRangeQuality > current.languageRangeQuality
-        || ( candidate.languageRangeQuality == current.languageRangeQuality
-               && candidate.languageRangeIndex < current.languageRangeIndex
-           )
+bestPositiveMatch :: [(LanguageRange, Int)] -> (LanguageRange, Int)
+bestPositiveMatch matches =
+  maximumBy
+    ( comparing
+        ( \(range, specificity) ->
+            (range.languageRangeQuality, specificity, negate range.languageRangeIndex)
+        )
+    )
+    [match | match@(range, _) <- matches, range.languageRangeQuality > 0]
+
+bestBySpecificityThenIndex :: [(LanguageRange, Int)] -> (LanguageRange, Int)
+bestBySpecificityThenIndex matches =
+  maximumBy
+    ( comparing
+        ( \(range, specificity) ->
+            (specificity, negate range.languageRangeIndex)
+        )
+    )
+    matches
 
 chooseBestCandidate :: [Candidate] -> Maybe Candidate
 chooseBestCandidate [] = Nothing

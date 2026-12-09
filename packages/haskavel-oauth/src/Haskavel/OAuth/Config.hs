@@ -76,6 +76,7 @@ data OAuthProviderConfig = OAuthProviderConfig
   , userInfoEndpoint :: !(Maybe Text)
   , emailsEndpoint :: !(Maybe Text)
   , expectedIssuer :: !(Maybe Text)
+  , jwksUri :: !(Maybe Text)
   , scopes :: ![Text]
   , responseMode :: !OAuthResponseMode
   , allowInsecureHttpForLocalTest :: !Bool
@@ -100,6 +101,8 @@ instance Show OAuthProviderConfig where
       <> show p.emailsEndpoint
       <> ", expectedIssuer = "
       <> show p.expectedIssuer
+      <> ", jwksUri = "
+      <> show p.jwksUri
       <> ", scopes = "
       <> show p.scopes
       <> ", responseMode = "
@@ -475,6 +478,7 @@ parseGitHubProvider mode src =
                 , userInfoEndpoint = Just vUser
                 , emailsEndpoint = Just vEmail
                 , expectedIssuer = Nothing
+                , jwksUri = Nothing
                 , scopes = ["read:user", "user:email"]
                 , responseMode = respMode
                 , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
@@ -501,8 +505,14 @@ parseGoogleProvider mode src =
                   (T.strip . snd)
                   (src.lookupConfigKey "OAUTH_GOOGLE_TOKEN_URL")
               iss = maybe "https://accounts.google.com" (T.strip . snd) (src.lookupConfigKey "OAUTH_GOOGLE_ISSUER")
+              jwksRaw =
+                maybe
+                  "https://www.googleapis.com/oauth2/v3/certs"
+                  (T.strip . snd)
+                  (src.lookupConfigKey "OAUTH_GOOGLE_JWKS_URL")
           vAuth <- validateEndpointHttps mode src "OAUTH_GOOGLE_AUTH_URL" authEp
           vTok <- validateEndpointHttps mode src "OAUTH_GOOGLE_TOKEN_URL" tokEp
+          vJwks <- validateEndpointHttps mode src "OAUTH_GOOGLE_JWKS_URL" jwksRaw
           Right $
             Just
               OAuthProviderConfig
@@ -515,6 +525,7 @@ parseGoogleProvider mode src =
                 , userInfoEndpoint = Nothing
                 , emailsEndpoint = Nothing
                 , expectedIssuer = Just iss
+                , jwksUri = Just vJwks
                 , scopes = ["openid", "email", "profile"]
                 , responseMode = respMode
                 , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
@@ -549,9 +560,11 @@ parseGenericOidcProvider mode src =
             else do
               authEp <- requireEnvText src "OAUTH_OIDC_AUTH_URL"
               tokEp <- requireEnvText src "OAUTH_OIDC_TOKEN_URL"
+              jwksEp <- requireEnvText src "OAUTH_OIDC_JWKS_URL"
               iss <- requireEnvText src "OAUTH_OIDC_ISSUER"
               vAuth <- validateEndpointHttps mode src "OAUTH_OIDC_AUTH_URL" authEp
               vTok <- validateEndpointHttps mode src "OAUTH_OIDC_TOKEN_URL" tokEp
+              vJwks <- validateEndpointHttps mode src "OAUTH_OIDC_JWKS_URL" jwksEp
               Right $
                 Just
                   OAuthProviderConfig
@@ -564,6 +577,7 @@ parseGenericOidcProvider mode src =
                     , userInfoEndpoint = Nothing
                     , emailsEndpoint = Nothing
                     , expectedIssuer = Just iss
+                    , jwksUri = Just vJwks
                     , scopes = ["openid", "email", "profile"]
                     , responseMode = respMode
                     , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok

@@ -1,6 +1,12 @@
 module Haskavel.OAuthSpec (spec) where
 
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
+import Crypto.Hash (SHA256 (..))
+import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
+import Crypto.PubKey.ECC.Generate qualified as ECCGenerate
+import Crypto.PubKey.ECC.Types (CurveName (..), Point (..), getCurveByName)
+import Crypto.PubKey.RSA qualified as RSA
+import Crypto.PubKey.RSA.PKCS15 qualified as RSA15
 import Data.Aeson (Value (..), encode, object, (.=))
 import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertToBase)
 import Data.ByteString (ByteString)
@@ -51,6 +57,8 @@ import Haskavel.Data.Migrations (
 import Haskavel.Data.Sqlite (createConfiguredSqlitePool, defaultSqliteBusyTimeoutMs)
 import Haskavel.Data.Tx (runSql, runTxPool)
 import Haskavel.OAuth (
+  Jwk (..),
+  JwkSet (..),
   OAuthAccountLinkingPolicy (..),
   OAuthAccountStore (..),
   OAuthAttemptRecord (..),
@@ -58,10 +66,12 @@ import Haskavel.OAuth (
   OAuthIdentityRecord (..),
   OAuthIntent (..),
   OAuthProviderConfig (..),
+  OAuthProviderError (..),
   OAuthProviderKind (..),
   OAuthResponseMode (..),
   OAuthRuntime (..),
   OAuthSecurityEvent (..),
+  OAuthUserIdentity (..),
   OidcIdTokenClaims (..),
   PkceChallenge (..),
   PkceVerifier (..),
@@ -72,9 +82,11 @@ import Haskavel.OAuth (
   defaultOAuthConfig,
   defaultSqlOAuthAccountStore,
   encryptCodeVerifier,
+  exchangeAuthorizationCode,
   generatePkcePair,
   hashOAuthSecretText,
   insertOAuthAttemptTx,
+  newJwksCache,
   oauthWaiMount,
   parseOAuthConfigForMode,
   renderRedactedOAuthSummary,
@@ -197,21 +209,113 @@ withMigratedSqliteApp action =
     destroyAllResources pool
     pure res
 
-mkUnsignedTestJwt :: Value -> Text
-mkUnsignedTestJwt claims =
-  let hdr =
-        TE.decodeUtf8
-          ( convertToBase
-              Base64URLUnpadded
-              (LBS.toStrict (encode (object ["alg" .= ("RS256" :: Text), "typ" .= ("JWT" :: Text)])))
+data TestJwtSigner = TestJwtSigner
+  { testSignerKeyId :: !Text
+  , testSignerPublic :: !RSA.PublicKey
+  , testSignerPrivate :: !RSA.PrivateKey
+  }
+
+newTestJwtSigner :: IO TestJwtSigner
+newTestJwtSigner = do
+  (publicKey, privateKey) <- RSA.generate 256 65537
+  pure
+    TestJwtSigner
+      { testSignerKeyId = "test-key"
+      , testSignerPublic = publicKey
+      , testSignerPrivate = privateKey
+      }
+
+testJwkSet :: TestJwtSigner -> JwkSet
+testJwkSet signer =
+  JwkSet
+    [ Jwk
+        { jwkKeyId = Just signer.testSignerKeyId
+        , jwkKeyType = "RSA"
+        , jwkAlgorithm = Just "RS256"
+        , jwkUse = Just "sig"
+        , jwkRsaModulus = Just (base64Url (integerBytes signer.testSignerPublic.public_n))
+        , jwkRsaExponent = Just (base64Url (integerBytes signer.testSignerPublic.public_e))
+        , jwkCurve = Nothing
+        , jwkX = Nothing
+        , jwkY = Nothing
+        }
+    ]
+
+base64Url :: ByteString -> Text
+base64Url = TE.decodeUtf8 . convertToBase Base64URLUnpadded
+
+integerBytes :: Integer -> ByteString
+integerBytes raw =
+  let go 0 acc = if null acc then [0] else acc
+      go value acc = go (value `div` 256) (fromIntegral (value `mod` 256) : acc)
+   in BS.pack (go raw [])
+
+fixedIntegerBytes :: Int -> Integer -> ByteString
+fixedIntegerBytes size raw =
+  let encoded = integerBytes raw
+      padLen = max 0 (size - BS.length encoded)
+   in BS.replicate padLen 0 <> encoded
+
+ecCoordinates :: ECDSA.PublicKey -> (Integer, Integer)
+ecCoordinates (ECDSA.PublicKey _ (Point x y)) = (x, y)
+ecCoordinates (ECDSA.PublicKey _ PointO) =
+  error "P-256 key generation returned the point at infinity"
+
+mkSignedTestJwt :: TestJwtSigner -> Value -> Text
+mkSignedTestJwt signer = mkTestJwt signer signer.testSignerKeyId "RS256"
+
+mkTestJwt :: TestJwtSigner -> Text -> Text -> Value -> Text
+mkTestJwt signer keyId algorithm claims =
+  let header =
+        base64Url
+          ( LBS.toStrict
+              ( encode
+                  ( object
+                      [ "alg" .= algorithm
+                      , "kid" .= keyId
+                      , "typ" .= ("JWT" :: Text)
+                      ]
+                  )
+              )
           )
-      pay = TE.decodeUtf8 (convertToBase Base64URLUnpadded (LBS.toStrict (encode claims)))
-   in hdr <> "." <> pay <> ".stub-sig"
+      payload = base64Url (LBS.toStrict (encode claims))
+      signingInput = header <> "." <> payload
+   in if algorithm == "none"
+        then signingInput <> ".stub-signature"
+        else
+          let signature =
+                either
+                  (error . show)
+                  id
+                  (RSA15.sign Nothing (Just SHA256) signer.testSignerPrivate (TE.encodeUtf8 signingInput))
+           in signingInput <> "." <> base64Url signature
+
+tamperedJwt :: Text -> Text
+tamperedJwt token =
+  case T.splitOn "." token of
+    [header, payload, _signature] -> header <> "." <> payload <> ".AAAA"
+    _ -> token
+
+jwksJson :: TestJwtSigner -> Value
+jwksJson signer =
+  object
+    [ "keys"
+        .= [ object
+               [ "kid" .= signer.testSignerKeyId
+               , "kty" .= ("RSA" :: Text)
+               , "alg" .= ("RS256" :: Text)
+               , "use" .= ("sig" :: Text)
+               , "n" .= base64Url (integerBytes signer.testSignerPublic.public_n)
+               , "e" .= base64Url (integerBytes signer.testSignerPublic.public_e)
+               ]
+           ]
+    ]
 
 data StubIdpState = StubIdpState
   { stubExpectedChallenge :: !(Maybe Text)
   , stubExpectedRedirectUri :: !Text
   , stubOidcClaims :: !Value
+  , stubSigner :: !TestJwtSigner
   , stubGitHubEmail :: !Text
   , stubGitHubVerified :: !Bool
   , stubGitHubUserId :: !Integer
@@ -227,6 +331,13 @@ readStrictBody req = go []
 stubIdpWaiApp :: TVar StubIdpState -> Wai.Application
 stubIdpWaiApp stateVar req respond =
   case Wai.pathInfo req of
+    ["oidc", "jwks"] -> do
+      st <- readTVarIO stateVar
+      respond $
+        Wai.responseLBS
+          status200
+          [(hContentType, "application/json")]
+          (encode (jwksJson st.stubSigner))
     ["oidc", "token"] -> do
       body <- readStrictBody req
       let params = parseSimpleQuery body
@@ -255,7 +366,7 @@ stubIdpWaiApp stateVar req respond =
                   ( object
                       [ "access_token" .= ("ephemeral-oidc-access-token" :: Text)
                       , "refresh_token" .= ("ephemeral-oidc-refresh-token" :: Text)
-                      , "id_token" .= mkUnsignedTestJwt st.stubOidcClaims
+                      , "id_token" .= mkSignedTestJwt st.stubSigner st.stubOidcClaims
                       ]
                   )
               )
@@ -362,6 +473,7 @@ mkTestOAuthConfig port policy =
           , userInfoEndpoint = Just (idpBase <> "/github/user")
           , emailsEndpoint = Just (idpBase <> "/github/user/emails")
           , expectedIssuer = Nothing
+          , jwksUri = Nothing
           , scopes = ["read:user", "user:email"]
           , responseMode = OAuthResponseModeQuery
           , allowInsecureHttpForLocalTest = True
@@ -377,6 +489,7 @@ mkTestOAuthConfig port policy =
           , userInfoEndpoint = Nothing
           , emailsEndpoint = Nothing
           , expectedIssuer = Just "https://accounts.google.com"
+          , jwksUri = Just (idpBase <> "/oidc/jwks")
           , scopes = ["openid", "email", "profile"]
           , responseMode = OAuthResponseModeQuery
           , allowInsecureHttpForLocalTest = True
@@ -476,10 +589,52 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
         `shouldSatisfy` either (const True) (const False)
 
   it
+    "requires HTTPS JWKS configuration for Google and generic OIDC providers"
+    $ do
+      let googleSrc =
+            mkConfigSource
+              [ ("APP_BASE_URL", "https://app.example.test")
+              , ("OAUTH_GOOGLE_CLIENT_ID", "cid")
+              , ("OAUTH_GOOGLE_CLIENT_SECRET", "top-secret-value")
+              ]
+      googleCfg <- either (fail . show) pure (parseOAuthConfigForMode Production googleSrc)
+      (Map.lookup "google" googleCfg.oauthProviders >>= (.jwksUri))
+        `shouldBe` Just "https://www.googleapis.com/oauth2/v3/certs"
+
+      let oidcBase =
+            [ ("APP_BASE_URL", "https://app.example.test")
+            , ("OAUTH_OIDC_CLIENT_ID", "cid")
+            , ("OAUTH_OIDC_CLIENT_SECRET", "top-secret-value")
+            , ("OAUTH_OIDC_AUTH_URL", "https://idp.example.test/authorize")
+            , ("OAUTH_OIDC_TOKEN_URL", "https://idp.example.test/token")
+            , ("OAUTH_OIDC_ISSUER", "https://idp.example.test")
+            ]
+      parseOAuthConfigForMode Production (mkConfigSource oidcBase)
+        `shouldSatisfy` either (const True) (const False)
+
+      parseOAuthConfigForMode
+        Production
+        (mkConfigSource (oidcBase <> [("OAUTH_OIDC_JWKS_URL", "http://idp.example.test/jwks")]))
+        `shouldSatisfy` either (const True) (const False)
+
+      oidcCfg <-
+        either
+          (fail . show)
+          pure
+          ( parseOAuthConfigForMode
+              Production
+              (mkConfigSource (oidcBase <> [("OAUTH_OIDC_JWKS_URL", "https://idp.example.test/jwks")]))
+          )
+      (Map.lookup "oidc" oidcCfg.oauthProviders >>= (.jwksUri))
+        `shouldBe` Just "https://idp.example.test/jwks"
+
+  it
     "S5.3-12: validates OIDC Core 3.1.3.7 claims strictly (iss, aud, azp, exp, iat, nonce, email_verified)"
     $ do
       now <- getCurrentTime
+      signer <- newTestJwtSigner
       let nowSec = floor (utcTimeToPOSIXSeconds now) :: Integer
+          jwks = testJwkSet signer
           prov =
             OAuthProviderConfig
               { providerName = "google"
@@ -491,6 +646,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
               , userInfoEndpoint = Nothing
               , emailsEndpoint = Nothing
               , expectedIssuer = Just "https://accounts.google.com"
+              , jwksUri = Nothing
               , scopes = ["openid", "email"]
               , responseMode = OAuthResponseModeQuery
               , allowInsecureHttpForLocalTest = False
@@ -498,7 +654,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
           expectedNonce = "nonce-xyz-123"
           expectedNonceHash = Just (hashOAuthSecretText expectedNonce)
           goodJwt =
-            mkUnsignedTestJwt $
+            mkSignedTestJwt signer $
               object
                 [ "iss" .= ("https://accounts.google.com" :: Text)
                 , "sub" .= ("sub-42" :: Text)
@@ -510,14 +666,14 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "email_verified" .= True
                 ]
       claims <-
-        either (fail . show) pure (validateOidcIdTokenClaims prov expectedNonceHash now 60 goodJwt)
+        either (fail . show) pure (validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks goodJwt)
       claims.oidcSubject `shouldBe` "sub-42"
       claims.oidcEmail `shouldBe` Just "alice@example.test"
       claims.oidcEmailVerified `shouldBe` True
 
       -- Blank/whitespace email claim normalizes to Nothing
       let blankEmailJwt =
-            mkUnsignedTestJwt $
+            mkSignedTestJwt signer $
               object
                 [ "iss" .= ("https://accounts.google.com" :: Text)
                 , "sub" .= ("sub-43" :: Text)
@@ -529,12 +685,15 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "email_verified" .= True
                 ]
       blankClaims <-
-        either (fail . show) pure (validateOidcIdTokenClaims prov expectedNonceHash now 60 blankEmailJwt)
+        either
+          (fail . show)
+          pure
+          (validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks blankEmailJwt)
       blankClaims.oidcEmail `shouldBe` Nothing
 
       -- Wrong issuer -> rejected
       let badIssJwt =
-            mkUnsignedTestJwt $
+            mkSignedTestJwt signer $
               object
                 [ "iss" .= ("https://evil.example" :: Text)
                 , "sub" .= ("sub-42" :: Text)
@@ -542,12 +701,12 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "exp" .= (nowSec + 300)
                 , "nonce" .= expectedNonce
                 ]
-      validateOidcIdTokenClaims prov expectedNonceHash now 60 badIssJwt
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badIssJwt
         `shouldSatisfy` either (const True) (const False)
 
       -- Multi-aud without matching azp -> rejected
       let badAzpJwt =
-            mkUnsignedTestJwt $
+            mkSignedTestJwt signer $
               object
                 [ "iss" .= ("https://accounts.google.com" :: Text)
                 , "sub" .= ("sub-42" :: Text)
@@ -556,12 +715,12 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "exp" .= (nowSec + 300)
                 , "nonce" .= expectedNonce
                 ]
-      validateOidcIdTokenClaims prov expectedNonceHash now 60 badAzpJwt
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badAzpJwt
         `shouldSatisfy` either (const True) (const False)
 
       -- Expired exp -> rejected
       let expiredJwt =
-            mkUnsignedTestJwt $
+            mkSignedTestJwt signer $
               object
                 [ "iss" .= ("https://accounts.google.com" :: Text)
                 , "sub" .= ("sub-42" :: Text)
@@ -569,12 +728,12 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "exp" .= (nowSec - 120)
                 , "nonce" .= expectedNonce
                 ]
-      validateOidcIdTokenClaims prov expectedNonceHash now 60 expiredJwt
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks expiredJwt
         `shouldSatisfy` either (const True) (const False)
 
       -- Future iat beyond skew -> rejected
       let futureIatJwt =
-            mkUnsignedTestJwt $
+            mkSignedTestJwt signer $
               object
                 [ "iss" .= ("https://accounts.google.com" :: Text)
                 , "sub" .= ("sub-42" :: Text)
@@ -583,12 +742,12 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "iat" .= (nowSec + 300)
                 , "nonce" .= expectedNonce
                 ]
-      validateOidcIdTokenClaims prov expectedNonceHash now 60 futureIatJwt
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks futureIatJwt
         `shouldSatisfy` either (const True) (const False)
 
       -- Nonce mismatch -> rejected
       let badNonceJwt =
-            mkUnsignedTestJwt $
+            mkSignedTestJwt signer $
               object
                 [ "iss" .= ("https://accounts.google.com" :: Text)
                 , "sub" .= ("sub-42" :: Text)
@@ -596,8 +755,176 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "exp" .= (nowSec + 300)
                 , "nonce" .= ("wrong-nonce" :: Text)
                 ]
-      validateOidcIdTokenClaims prov expectedNonceHash now 60 badNonceJwt
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badNonceJwt
         `shouldSatisfy` either (const True) (const False)
+
+      -- Tampered payload -> signature rejected before claims
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks (tamperedJwt goodJwt)
+        `shouldSatisfy` either (const True) (const False)
+
+      -- A token signed by a different key under the same kid -> rejected
+      wrongSigner <- newTestJwtSigner
+      let signatureClaims =
+            object
+              [ "iss" .= ("https://accounts.google.com" :: Text)
+              , "sub" .= ("sub-42" :: Text)
+              , "aud" .= ("client-123" :: Text)
+              , "exp" .= (nowSec + 300)
+              , "nonce" .= expectedNonce
+              ]
+          wrongKeyJwt = mkSignedTestJwt wrongSigner signatureClaims
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks wrongKeyJwt
+        `shouldSatisfy` either (const True) (const False)
+
+      -- alg=none is rejected
+      validateOidcIdTokenClaims
+        prov
+        expectedNonceHash
+        now
+        60
+        jwks
+        (mkTestJwt signer signer.testSignerKeyId "none" signatureClaims)
+        `shouldSatisfy` either (const True) (const False)
+
+      -- Unknown kid is surfaced for one bounded JWKS refresh
+      validateOidcIdTokenClaims
+        prov
+        expectedNonceHash
+        now
+        60
+        jwks
+        (mkTestJwt signer "unknown-kid" "RS256" signatureClaims)
+        `shouldBe` Left (OAuthUnknownIdTokenKey "unknown-kid")
+
+  it "verifies ES256 compact JWT signatures with a P-256 JWK" $ do
+    now <- getCurrentTime
+    (publicKey, privateKey) <- ECCGenerate.generate (getCurveByName SEC_p256r1)
+    let (x, y) = ecCoordinates publicKey
+        jwk =
+          Jwk
+            { jwkKeyId = Just "ec-key"
+            , jwkKeyType = "EC"
+            , jwkAlgorithm = Just "ES256"
+            , jwkUse = Just "sig"
+            , jwkRsaModulus = Nothing
+            , jwkRsaExponent = Nothing
+            , jwkCurve = Just "P-256"
+            , jwkX = Just (base64Url (fixedIntegerBytes 32 x))
+            , jwkY = Just (base64Url (fixedIntegerBytes 32 y))
+            }
+        claims =
+          object
+            [ "iss" .= ("https://accounts.google.com" :: Text)
+            , "sub" .= ("ec-subject" :: Text)
+            , "aud" .= ("client-123" :: Text)
+            , "exp" .= (floor (utcTimeToPOSIXSeconds now) + 300 :: Integer)
+            ]
+        header =
+          base64Url
+            ( LBS.toStrict
+                ( encode
+                    ( object
+                        [ "alg" .= ("ES256" :: Text)
+                        , "kid" .= ("ec-key" :: Text)
+                        ]
+                    )
+                )
+            )
+        payload = base64Url (LBS.toStrict (encode claims))
+        signingInput = header <> "." <> payload
+    signature <- ECDSA.sign privateKey SHA256 (TE.encodeUtf8 signingInput)
+    let ECDSA.Signature signatureR signatureS = signature
+        token =
+          signingInput
+            <> "."
+            <> base64Url
+              ( fixedIntegerBytes 32 signatureR
+                  <> fixedIntegerBytes 32 signatureS
+              )
+        prov =
+          OAuthProviderConfig
+            { providerName = "google"
+            , providerKind = OAuthProviderGoogle
+            , clientId = "client-123"
+            , clientSecret = mkSecret "sec"
+            , authorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
+            , tokenEndpoint = "https://oauth2.googleapis.com/token"
+            , userInfoEndpoint = Nothing
+            , emailsEndpoint = Nothing
+            , expectedIssuer = Just "https://accounts.google.com"
+            , jwksUri = Nothing
+            , scopes = ["openid"]
+            , responseMode = OAuthResponseModeQuery
+            , allowInsecureHttpForLocalTest = False
+            }
+    claimsResult <-
+      either (fail . show) pure (validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [jwk]) token)
+    claimsResult.oidcSubject `shouldBe` "ec-subject"
+
+  it "refreshes the JWKS cache once when a rotated signing key appears" $ do
+    now <- getCurrentTime
+    signer1 <- newTestJwtSigner
+    signer2 <- (\signer -> signer {testSignerKeyId = "rotated-key"}) <$> newTestJwtSigner
+    let nowSec = floor (utcTimeToPOSIXSeconds now) :: Integer
+        claims =
+          object
+            [ "iss" .= ("https://accounts.google.com" :: Text)
+            , "sub" .= ("sub-1" :: Text)
+            , "aud" .= ("google-client-id" :: Text)
+            , "exp" .= (nowSec + 300)
+            ]
+    idpStateVar <-
+      newTVarIO
+        StubIdpState
+          { stubExpectedChallenge = Nothing
+          , stubExpectedRedirectUri = "https://app.example.test/auth/oauth/google/callback"
+          , stubOidcClaims = claims
+          , stubSigner = signer1
+          , stubGitHubEmail = "unused@example.test"
+          , stubGitHubVerified = False
+          , stubGitHubUserId = 0
+          }
+    mgr <- newManager defaultManagerSettings
+    Warp.testWithApplication (pure (stubIdpWaiApp idpStateVar)) $ \port -> do
+      jwksCache <- newJwksCache
+      let cfg = mkTestOAuthConfig port OAuthManualLinkOnly
+      prov <-
+        maybe
+          (fail "missing google provider")
+          pure
+          (Map.lookup "google" cfg.oauthProviders)
+      firstIdentity <-
+        either
+          (fail . show)
+          pure
+          =<< exchangeAuthorizationCode
+            mgr
+            jwksCache
+            cfg
+            prov
+            "code-1"
+            (PkceVerifier "first-verifier")
+            Nothing
+            now
+      firstIdentity
+        `shouldBe` OAuthUserIdentity "google" "sub-1" Nothing False Nothing
+
+      atomically (modifyTVar' idpStateVar (\state -> state {stubSigner = signer2}))
+      rotatedIdentity <-
+        either
+          (fail . show)
+          pure
+          =<< exchangeAuthorizationCode
+            mgr
+            jwksCache
+            cfg
+            prov
+            "code-2"
+            (PkceVerifier "second-verifier")
+            Nothing
+            now
+      rotatedIdentity
+        `shouldBe` OAuthUserIdentity "google" "sub-1" Nothing False Nothing
 
   it
     "S5.3-09, S5.3-10, S5.3-12: enforces single-use state replay, session binding, front-channel id_token rejection, pre-hijack defence, session rotation, and 0 persisted tokens"
@@ -605,12 +932,14 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
     $ \(pool, env, sessStore) -> do
       now <- getCurrentTime
       let nowSec = floor (utcTimeToPOSIXSeconds now) :: Integer
+      signer <- newTestJwtSigner
       idpStateVar <-
         newTVarIO
           StubIdpState
             { stubExpectedChallenge = Nothing
             , stubExpectedRedirectUri = "https://app.example.test/auth/oauth/google/callback"
             , stubOidcClaims = object []
+            , stubSigner = signer
             , stubGitHubEmail = "unverified@example.test"
             , stubGitHubVerified = False
             , stubGitHubUserId = 9001
@@ -618,12 +947,14 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       mgr <- newManager defaultManagerSettings
       secEventsVar <- newTVarIO ([] :: [OAuthSecurityEvent])
       Warp.testWithApplication (pure (stubIdpWaiApp idpStateVar)) $ \port -> do
+        jwksCache <- newJwksCache
         let cfg = mkTestOAuthConfig port OAuthVerifiedEmailClearPassword
             rt =
               OAuthRuntime
                 { oauthRuntimeConfig = cfg
                 , oauthRuntimeAppEnv = env
                 , oauthRuntimeHttpManager = mgr
+                , oauthRuntimeJwksCache = jwksCache
                 , oauthRuntimeAccountStore = defaultSqlOAuthAccountStore
                 , oauthRuntimeOnSecurityEvent = \ev -> atomically (modifyTVar' secEventsVar (<> [ev]))
                 , oauthRuntimeCheckRecentReauth = \_ _ -> pure True
@@ -845,12 +1176,14 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
     "S5.3-11: enforces CSRF (419) on link/unlink, link account_id binding, recent re-auth, and last-login-method lockout guard"
     $ withMigratedSqliteApp
     $ \(pool, env, sessStore) -> do
+      signer <- newTestJwtSigner
       idpStateVar <-
         newTVarIO
           StubIdpState
             { stubExpectedChallenge = Nothing
             , stubExpectedRedirectUri = "https://app.example.test/auth/oauth/github/callback"
             , stubOidcClaims = object []
+            , stubSigner = signer
             , stubGitHubEmail = "alice@example.test"
             , stubGitHubVerified = True
             , stubGitHubUserId = 777
@@ -858,12 +1191,14 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       mgr <- newManager defaultManagerSettings
       reauthAllowedVar <- newTVarIO True
       Warp.testWithApplication (pure (stubIdpWaiApp idpStateVar)) $ \port -> do
+        jwksCache <- newJwksCache
         let cfg = mkTestOAuthConfig port OAuthManualLinkOnly
             rt =
               OAuthRuntime
                 { oauthRuntimeConfig = cfg
                 , oauthRuntimeAppEnv = env
                 , oauthRuntimeHttpManager = mgr
+                , oauthRuntimeJwksCache = jwksCache
                 , oauthRuntimeAccountStore = defaultSqlOAuthAccountStore
                 , oauthRuntimeOnSecurityEvent = \_ -> pure ()
                 , oauthRuntimeCheckRecentReauth = \_ _ -> readTVarIO reauthAllowedVar
@@ -999,12 +1334,14 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       Warp.testWithApplication (pure redirectIdpApp) $ \redirPort ->
         withMigratedSqliteApp $ \(_, redirEnv, _) -> do
           redirMgr <- newManager defaultManagerSettings
+          jwksCache <- newJwksCache
           let cfg = mkTestOAuthConfig redirPort OAuthManualLinkOnly
               rt =
                 OAuthRuntime
                   { oauthRuntimeConfig = cfg
                   , oauthRuntimeAppEnv = redirEnv
                   , oauthRuntimeHttpManager = redirMgr
+                  , oauthRuntimeJwksCache = jwksCache
                   , oauthRuntimeAccountStore = defaultSqlOAuthAccountStore
                   , oauthRuntimeOnSecurityEvent = \_ -> pure ()
                   , oauthRuntimeCheckRecentReauth = \_ _ -> pure True

@@ -1,5 +1,10 @@
 # Changelog for `haskavel-oauth`
 
+## Unreleased
+
+- Verify OIDC ID token signatures against the provider's JWKS before trusting claims. Supports `RS256` and `ES256`, rejects `alg: none` and unsupported algorithms, caches keys for five minutes, and refreshes once on an unknown `kid`.
+- Added `Haskavel.OAuth.Jwks` for RFC 7517 JWK/JWKS parsing and the bounded process-local cache. Generic OIDC configuration now requires `OAUTH_OIDC_JWKS_URL`; Google defaults to `https://www.googleapis.com/oauth2/v3/certs` with an `OAUTH_GOOGLE_JWKS_URL` override.
+
 ## 0.2.1.0 - 2026-12-07
 
 - Enforced `OAUTH_ENABLED=false` kill switch, aligned `APP_URL` fallback parity, and failed fast on invalid `buildStarterOAuthMounts` configuration.

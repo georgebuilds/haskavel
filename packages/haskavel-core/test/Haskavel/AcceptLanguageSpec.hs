@@ -41,6 +41,11 @@ spec = describe "Haskavel.Web.AcceptLanguage (AL-01..AL-10)" $ do
     negotiate cfg "en-US,en;q=0.9" `shouldBe` "en_US"
     negotiate cfg "en-GB,en;q=0.9" `shouldBe` "en_GB"
 
+  it "uses the highest-quality matching range before exact-match specificity" $ do
+    let cfg = mkConfig ["en_US", "fr"] Nothing
+    negotiate cfg "en;q=0.9, en-US;q=0.5, fr;q=0.7" `shouldBe` "en_US"
+    negotiate cfg "en-US;q=0, en;q=0.9, fr;q=0.7" `shouldBe` "fr"
+
   it "orders candidates by quality value" $ do
     negotiate defaultAcceptLanguageConfig "de;q=1, es;q=0.5, fr;q=0.8" `shouldBe` "fr"
     negotiate defaultAcceptLanguageConfig "de, fr;q=0.5, es;q=0.8" `shouldBe` "es"

@@ -2,7 +2,7 @@ cabal-version:   3.4
 name:            haskavel-oauth
 version:         0.2.1.0
 synopsis:        Optional PKCE OAuth2 and OIDC social login integration for Haskavel
-description:     Opt-in MIT OAuth2 and OIDC social login package isolated in cabal.project.drivers (+with-oauth), featuring single-use DB-backed PKCE/state/nonce attempts, pre-registration account-hijack defence, GitHub email verification, and OIDC Core 3.1.3.7 TLS-channel claim validation.
+description:     Opt-in MIT OAuth2 and OIDC social login package isolated in cabal.project.drivers (+with-oauth), featuring single-use DB-backed PKCE/state/nonce attempts, pre-registration account-hijack defence, GitHub email verification, JWKS-backed ID token signature verification, and OIDC Core 3.1.3.7 claim validation.
 homepage:        https://georgebuilds.github.io/haskavel/
 bug-reports:     https://github.com/georgebuilds/haskavel/issues
 category:        Web
@@ -48,6 +48,7 @@ library
     Haskavel.OAuth.AttemptStore
     Haskavel.OAuth.Config
     Haskavel.OAuth.Extension
+    Haskavel.OAuth.Jwks
     Haskavel.OAuth.Pkce
     Haskavel.OAuth.Provider
     Haskavel.OAuth.Routes
@@ -83,6 +84,7 @@ test-suite haskavel-oauth-test
     , base               >= 4.18 && < 4.22
     , bytestring         >= 0.11 && < 0.13
     , containers         >= 0.6  && < 0.8
+    , crypton            >= 1.0  && < 1.2
     , directory          >= 1.3  && < 1.4
     , filepath           >= 1.4  && < 1.6
     , haskavel-core      >= 0.2  && < 0.3

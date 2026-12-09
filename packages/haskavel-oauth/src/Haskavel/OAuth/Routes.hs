@@ -67,6 +67,7 @@ import Haskavel.OAuth.Config (
   OAuthProviderKind (..),
   lookupOAuthProvider,
  )
+import Haskavel.OAuth.Jwks (JwksCache, newJwksCache)
 import Haskavel.OAuth.Pkce (
   OAuthNonce (..),
   OAuthState (..),
@@ -182,6 +183,7 @@ data OAuthRuntime = OAuthRuntime
   { oauthRuntimeConfig :: !OAuthConfig
   , oauthRuntimeAppEnv :: !AppEnv
   , oauthRuntimeHttpManager :: !Manager
+  , oauthRuntimeJwksCache :: !JwksCache
   , oauthRuntimeAccountStore :: !OAuthAccountStore
   , oauthRuntimeOnSecurityEvent :: !(OAuthSecurityEvent -> IO ())
   , oauthRuntimeCheckRecentReauth :: !(SessionRecord -> UTCTime -> IO Bool)
@@ -191,11 +193,13 @@ data OAuthRuntime = OAuthRuntime
 defaultOAuthRuntime :: OAuthConfig -> AppEnv -> IO OAuthRuntime
 defaultOAuthRuntime cfg env = do
   mgr <- newTlsManager
+  jwksCache <- newJwksCache
   pure
     OAuthRuntime
       { oauthRuntimeConfig = cfg
       , oauthRuntimeAppEnv = env
       , oauthRuntimeHttpManager = mgr
+      , oauthRuntimeJwksCache = jwksCache
       , oauthRuntimeAccountStore = defaultSqlOAuthAccountStore
       , oauthRuntimeOnSecurityEvent = \_ -> pure ()
       , oauthRuntimeCheckRecentReauth = \sessRec now ->
@@ -539,6 +543,8 @@ renderPublicProviderError (OAuthInvalidTokenResponse _) =
   "OAuth authorization code exchange failed."
 renderPublicProviderError (OAuthInvalidIdTokenClaims _) =
   "OAuth identity verification failed."
+renderPublicProviderError (OAuthUnknownIdTokenKey _) =
+  "OAuth identity verification failed."
 renderPublicProviderError (OAuthGitHubProfileError _) =
   "Unable to verify profile with OAuth provider."
 
@@ -823,6 +829,7 @@ handleCallbackFlow rt provSlug req respond =
                                     eIdent <-
                                       exchangeAuthorizationCode
                                         rt.oauthRuntimeHttpManager
+                                        rt.oauthRuntimeJwksCache
                                         rt.oauthRuntimeConfig
                                         prov
                                         code

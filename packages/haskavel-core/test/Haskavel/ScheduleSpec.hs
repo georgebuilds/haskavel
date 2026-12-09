@@ -19,6 +19,7 @@ import Haskavel.Schedule (
   CronParseError (..),
   OverlapPolicy (..),
   ScheduleError (..),
+  ScheduleRunStatus (..),
   ScheduledTask (..),
   emptyScheduleRegistry,
   floorToMinute,
@@ -27,6 +28,7 @@ import Haskavel.Schedule (
   parseCronExpr,
   registerScheduledTask,
   renderCronExpr,
+  scheduleRunStatusCountsAsCompleted,
   schedulerLeadershipLockClassId,
   schedulerLeadershipLockObjId,
   schedulerOverlapLockClassId,
@@ -238,6 +240,14 @@ spec = describe "Haskavel.Schedule (CR-01..CR-04 pure unit & QuickCheck)" $ do
           map (.taskName) (listScheduledTasks reg1) `shouldBe` ["task.one"]
           fmap (map (.taskName) . listScheduledTasks) (registerScheduledTask (mkTask "task.one") reg1)
             `shouldBe` Left (ScheduleDuplicateTask "task.one")
+
+  it "CR-05: admitted background tasks are not counted as completed executions" $ do
+    scheduleRunStatusCountsAsCompleted RunStarted `shouldBe` False
+    scheduleRunStatusCountsAsCompleted RunSucceeded `shouldBe` True
+    scheduleRunStatusCountsAsCompleted (RunFailed "boom") `shouldBe` True
+    scheduleRunStatusCountsAsCompleted RunTimedOut `shouldBe` True
+    scheduleRunStatusCountsAsCompleted RunSkippedOverlap `shouldBe` False
+    scheduleRunStatusCountsAsCompleted RunSkippedAlreadyRan `shouldBe` False
   where
     isFieldErr expected (Left (CronInvalidField f _ _)) = f == expected
     isFieldErr _ _ = False
