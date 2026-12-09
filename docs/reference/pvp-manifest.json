@@ -275,7 +275,7 @@
       "plan": "default",
       "exposedModuleCount": 50,
       "trackedWildcardTypes": 261,
-      "surfaceSha256": "937e38669a2185d727014d73721cb4a53fd326d91d6260e7685a97236996f26c",
+      "surfaceSha256": "9f413b21ee580857db7317b754a98c41110886e73b547b045aa949d07dc40bc9",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -4861,6 +4861,10 @@
             },
             {
               "constructor": "WebhookSignatureInvalidTolerance",
+              "arity": 0
+            },
+            {
+              "constructor": "WebhookSignatureInvalidSecret",
               "arity": 0
             },
             {
