@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Quality hardening (`haskavel-core`):** Rejects empty webhook signing secrets, restricts the `/build/*` rate-limit exemption to GET/HEAD, and scrubs configured secret canaries from worker and scheduler error logs.
 - **OAuth PKCE verifier encryption (`haskavel-oauth`):** `encryptCodeVerifier` now delegates to `Haskavel.Crypto.FieldAead` (5-segment `v1.oauth-pkce-v1.<iv>.<ct>.<tag>` envelopes), and `decryptCodeVerifier` still accepts legacy 4-segment envelopes so in-flight login attempts survive the upgrade.
 - **CLI JSON manifest (`haskavel-cli`):** `haskavel new --json` now reports `"profile": "full" | "minimal"` alongside `createdCount`, `createdFiles`, `database`, `frontend`, `packageName`, `schemaVersion`, and `targetDir`.
 

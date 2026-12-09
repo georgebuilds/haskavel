@@ -35,7 +35,15 @@ import Haskavel.Web.Session (
   sessionCookieName,
   signSessionToken,
  )
-import Network.HTTP.Types (hAccept, hContentType, hCookie, status200, status429, status503)
+import Network.HTTP.Types (
+  hAccept,
+  hContentType,
+  hCookie,
+  methodPost,
+  status200,
+  status429,
+  status503,
+ )
 import Network.Socket (SockAddr (..), tupleToHostAddress)
 import Network.Wai qualified as Wai
 import Network.Wai.Test (
@@ -178,6 +186,9 @@ spec = describe "Haskavel.RateLimit (RL-02..RL-06 unit)" $ do
       isRateLimitExemptRequest (mkReqFromIp (203, 0, 113, 1) "/healthz" []) `shouldBe` True
       isRateLimitExemptRequest (mkReqFromIp (203, 0, 113, 1) "/readyz" []) `shouldBe` True
       isRateLimitExemptRequest (mkReqFromIp (203, 0, 113, 1) "/build/assets/app.js" []) `shouldBe` True
+      isRateLimitExemptRequest
+        ((mkReqFromIp (203, 0, 113, 1) "/build/assets/app.js" []) {Wai.requestMethod = methodPost})
+        `shouldBe` False
       isRateLimitExemptRequest (mkReqFromIp (203, 0, 113, 1) "/api/posts" []) `shouldBe` False
 
       -- API requests: 2 allowed with X-RateLimit-* headers, 3rd returns 429 JSON + Retry-After

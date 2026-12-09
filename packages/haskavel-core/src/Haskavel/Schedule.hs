@@ -91,6 +91,7 @@ import Haskavel.Observability (
   SpanContext (..),
   SpanKind (SpanScheduler),
   runWithSpan,
+  scrubSecretsText,
  )
 import Haskavel.Services (
   Clock (..),
@@ -99,6 +100,7 @@ import Haskavel.Services (
   logWithClock,
   logWithCorrelation,
  )
+import Haskavel.Web.Security (defaultSecretAuditConfig)
 import System.Posix.Process (getProcessID)
 import System.Posix.Unistd (SystemID (..), getSystemID)
 import Text.Read (readMaybe)
@@ -1014,7 +1016,10 @@ executeTaskAction env task ctx leaseSecs = do
       Left ex
         | isAsyncException ex -> throwIO ex
         | otherwise -> do
-            let errTxt = T.pack (show ex)
+            let errTxt =
+                  scrubSecretsText
+                    (defaultSecretAuditConfig env.config)
+                    (T.pack (show ex))
             logTaskEvent
               env
               (Just spanCtx)
@@ -1120,7 +1125,15 @@ runSchedulerLoop env tickSeconds reg = do
                         LogError
                         Nothing
                         "scheduler.tick_error"
-                        (Map.singleton "error" (toJSON (T.pack (show ex))))
+                        ( Map.singleton
+                            "error"
+                            ( toJSON
+                                ( scrubSecretsText
+                                    (defaultSecretAuditConfig env.config)
+                                    (T.pack (show ex))
+                                )
+                            )
+                        )
                       pure (ticks, executed)
                 Right summary ->
                   let ranNow = length (filter didExecute summary.tickOutcomes)

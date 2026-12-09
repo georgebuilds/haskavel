@@ -104,6 +104,7 @@ import Haskavel.Observability (
   SpanKind (SpanWorker),
   parseTraceparent,
   runWithSpan,
+  scrubSecretsText,
  )
 import Haskavel.Services (
   Clock (..),
@@ -114,6 +115,7 @@ import Haskavel.Services (
   logWithClock,
   logWithCorrelation,
  )
+import Haskavel.Web.Security (defaultSecretAuditConfig)
 import System.Posix.Process (getProcessID)
 import System.Posix.Unistd (SystemID (..), getSystemID)
 
@@ -431,7 +433,14 @@ runWorkerLoop env reg opts = do
                     Nothing
                     "worker.poll_error"
                     ( Map.fromList
-                        [ ("error", toJSON (T.pack (show ex)))
+                        [
+                          ( "error"
+                          , toJSON
+                              ( scrubSecretsText
+                                  (defaultSecretAuditConfig env.config)
+                                  (T.pack (show ex))
+                              )
+                          )
                         , ("workerId", toJSON opts.woWorkerId)
                         ]
                     )
@@ -592,7 +601,9 @@ handleJobFailure ::
   IO JobExecOutcome
 handleJobFailure env mSpanCtx pool opts claimed err = do
   now <- env.clock.nowUtc
-  let (errKind, errMsg) = describeJobError err
+  let auditCfg = defaultSecretAuditConfig env.config
+      (errKind, rawErrMsg) = describeJobError err
+      errMsg = scrubSecretsText auditCfg rawErrMsg
       failureRec =
         JobFailureRecord
           { jfrKind = errKind
@@ -683,31 +694,40 @@ logJobEvent ::
   Map Text Value ->
   IO ()
 logJobEvent env mSpanCtx level claimed opts eventName extraFields =
-  logWithCorrelation
-    env.clock
-    env.logger
-    level
-    LogCorrelation
-      { corrRequestId = claimed.cjCorrelationId
-      , corrJobId = Just claimed.cjId.unJobId
-      , corrTraceId = fmap (.traceId) mSpanCtx
-      , corrSpanId = fmap (.spanId) mSpanCtx
-      }
-    eventName
-    ( Map.union
-        extraFields
-        ( Map.fromList
-            [ ("attempt", toJSON claimed.cjAttempts)
-            , ("correlationId", toJSON claimed.cjCorrelationId)
-            , ("jobId", toJSON claimed.cjId.unJobId)
-            , ("jobType", toJSON claimed.cjJobType)
-            , ("maxAttempts", toJSON claimed.cjMaxAttempts)
-            , ("payloadVersion", toJSON claimed.cjPayloadVersion)
-            , ("queue", toJSON claimed.cjQueueName)
-            , ("workerId", toJSON opts.woWorkerId)
-            ]
-        )
-    )
+  let auditCfg = defaultSecretAuditConfig env.config
+      scrubField value =
+        case value of
+          String txt -> String (scrubSecretsText auditCfg txt)
+          other -> other
+      fields =
+        Map.map
+          scrubField
+          ( Map.union
+              extraFields
+              ( Map.fromList
+                  [ ("attempt", toJSON claimed.cjAttempts)
+                  , ("correlationId", toJSON claimed.cjCorrelationId)
+                  , ("jobId", toJSON claimed.cjId.unJobId)
+                  , ("jobType", toJSON claimed.cjJobType)
+                  , ("maxAttempts", toJSON claimed.cjMaxAttempts)
+                  , ("payloadVersion", toJSON claimed.cjPayloadVersion)
+                  , ("queue", toJSON claimed.cjQueueName)
+                  , ("workerId", toJSON opts.woWorkerId)
+                  ]
+              )
+          )
+   in logWithCorrelation
+        env.clock
+        env.logger
+        level
+        LogCorrelation
+          { corrRequestId = claimed.cjCorrelationId
+          , corrJobId = Just claimed.cjId.unJobId
+          , corrTraceId = fmap (.traceId) mSpanCtx
+          , corrSpanId = fmap (.spanId) mSpanCtx
+          }
+        eventName
+        fields
 
 isAsyncException :: SomeException -> Bool
 isAsyncException ex =
