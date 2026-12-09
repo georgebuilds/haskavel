@@ -175,7 +175,7 @@ isRateLimitExemptRequest req =
    in case Wai.pathInfo req of
         ["healthz"] -> isSafeProbeMethod
         ["readyz"] -> isSafeProbeMethod
-        ("build" : _) -> True
+        ("build" : _) -> isSafeProbeMethod
         _ -> False
 
 decisionFromHit :: Int -> UTCTime -> Int -> UTCTime -> RateLimitDecision
