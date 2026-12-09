@@ -230,9 +230,10 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | --- | --- | --- |
 | `Haskavel.OAuth` | Umbrella re-export module for OAuth2/OIDC configuration, PKCE, attempts, providers, routes, and extension | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.Config` | Redacted `OAuthConfig` and `OAuthProviderConfig`, `form_post` startup rejection, `APP_BASE_URL` `buildOAuthRedirectUri` | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.Jwks` | RFC 7517 JWK/JWKS parsing and a bounded process-local cache used for OIDC ID token signature verification | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.Pkce` | CSPRNG PKCE S256 verifier/challenge pairs, state/nonce minting, SHA-256 constant-time hashing, and AES-256-GCM verifier encryption | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.AttemptStore` | Single-use DB-backed `oauth_login_attempt` insert, atomic consume, and expiry pruning across PG16 and SQLite 3 | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
-| `Haskavel.OAuth.Provider` | Back-channel TLS code exchange, GitHub `/user/emails` primary/verified check, and OIDC Core Section 3.1.3.7 claim validation | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.Provider` | Back-channel TLS code exchange, GitHub `/user/emails` primary/verified check, JWKS `RS256`/`ES256` signature verification, and OIDC Core Section 3.1.3.7 claim validation | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.Routes` | `oauthWaiApp` / `oauthWaiMount` (`mountSubApp`), pre-hijack defence, session/CSRF rotation, and CSRF-protected link/unlink flows | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.Extension` | `oauthExtension` config validation and redacted `oauth:status` CLI probe | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 

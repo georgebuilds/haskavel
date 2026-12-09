@@ -13,12 +13,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Legacy password verifier hook (`haskavel-core`):** Added `LegacyPasswordVerifier`, `newPasswordHasherWithLegacy`, and `mkLegacyPasswordHash` in `Haskavel.Auth.Password`. Legacy verification runs inside the existing `BoundedRunner`, failed legacy checks still run the dummy Argon2id verification, and the existing `checkNeedsRehash` login path upgrades legacy hashes to Argon2id transparently.
 - **Clean app skeleton (`haskavel-cli`):** Added `haskavel new --minimal`, orthogonal to `--db` and `--frontend`, which emits a welcome route, `/api/status`, `/healthz` and `/readyz` probes, auth and session wiring, one baseline PostgreSQL 16 and SQLite 3 migration, the Vite + Inertia shell, smoke tests, and six tailored `.agents/skills/` guides without the demo `Posts` and `Attachments` modules, pages, or twelve demo migrations.
 - **HTTP foundations (`haskavel-core`):** Added `Haskavel.Web.Static` for confined `public/static` serving with weak or strong ETags, `304` validators, ordered cache rules, `GET`/`HEAD`, and RFC 9110 single-range `206` / `416` responses; `Haskavel.Web.SignedUrl` for HKDF-style HMAC-SHA256 temporary URLs over method, path, sorted query parameters, and expiry; `Haskavel.Web.Webhook` for timestamped HMAC-SHA256 webhook verification with constant-time comparison and a replay window; `Haskavel.Web.AcceptLanguage` for deterministic locale negotiation; and `Haskavel.Storage.Image` for decoder-free PNG, JPEG, and WebP dimension sniffing with decode-safety caps.
+- **OIDC ID token signature verification (`haskavel-oauth`):** Added `Haskavel.OAuth.Jwks` and JWKS-backed verification for compact ID tokens. `RS256` and `ES256` signatures are checked against a bounded five-minute key cache, key rotation refreshes once on an unknown `kid`, and `alg: none` or unsupported algorithms are rejected before claims are trusted. Generic OIDC now requires `OAUTH_OIDC_JWKS_URL`, and Google defaults to `https://www.googleapis.com/oauth2/v3/certs`.
+- **Explicit scheduler admission (`haskavel-core`, `haskavel-cli`):** Added `RunStarted` and `scheduleRunStatusCountsAsCompleted` to `Haskavel.Schedule`, and rendered the new status as `started` in `schedule:list`.
 
 ### Changed
 
 - **Quality hardening (`haskavel-core`):** Rejects empty webhook signing secrets, restricts the `/build/*` rate-limit exemption to GET/HEAD, and scrubs configured secret canaries from worker and scheduler error logs.
 - **OAuth PKCE verifier encryption (`haskavel-oauth`):** `encryptCodeVerifier` now delegates to `Haskavel.Crypto.FieldAead` (5-segment `v1.oauth-pkce-v1.<iv>.<ct>.<tag>` envelopes), and `decryptCodeVerifier` still accepts legacy 4-segment envelopes so in-flight login attempts survive the upgrade.
 - **CLI JSON manifest (`haskavel-cli`):** `haskavel new --json` now reports `"profile": "full" | "minimal"` alongside `createdCount`, `createdFiles`, `database`, `frontend`, `packageName`, `schemaVersion`, and `targetDir`.
+
+### Fixed
+
+- **Locale negotiation and scheduler metrics (`haskavel-core`):** `Haskavel.Web.AcceptLanguage` now chooses a candidate's matching range by quality before specificity while preserving the most-specific `q=0` exclusion, so a higher-quality primary-language range is no longer masked by a lower-quality regional exact match. Background allow-overlap scheduler tasks now report `RunStarted` and are excluded from completed tick metrics until their async work writes a terminal status.
 
 ## [0.2.1.0] - 2026-12-07
 

@@ -26,6 +26,7 @@ module Haskavel.Schedule (
 
   -- * Run outcomes and execution loops
   ScheduleRunStatus (..),
+  scheduleRunStatusCountsAsCompleted,
   ScheduleRunOutcome (..),
   ScheduleTickSummary (..),
   SchedulerLoopSummary (..),
@@ -341,11 +342,26 @@ listScheduledTasks reg = reg.unScheduleRegistry
 
 data ScheduleRunStatus
   = RunSucceeded
+  | RunStarted
   | RunFailed !Text
   | RunSkippedOverlap
   | RunSkippedAlreadyRan
   | RunTimedOut
   deriving stock (Eq, Show)
+
+{- | Whether a scheduler outcome represents work that finished during the tick.
+Background allow-overlap tasks return 'RunStarted' after admission; their final
+outcome is written by the async worker and must not count as a completed tick.
+-}
+scheduleRunStatusCountsAsCompleted :: ScheduleRunStatus -> Bool
+scheduleRunStatusCountsAsCompleted status =
+  case status of
+    RunSucceeded -> True
+    RunStarted -> False
+    RunFailed _ -> True
+    RunTimedOut -> True
+    RunSkippedOverlap -> False
+    RunSkippedAlreadyRan -> False
 
 data ScheduleRunOutcome = ScheduleRunOutcome
   { outcomeTaskName :: !Text
@@ -745,7 +761,7 @@ spawnAllowOverlapTaskPg env pool bgVar workerNode scheduledFor task = do
           { outcomeTaskName = task.taskName
           , outcomeScheduledFor = scheduledFor
           , outcomeCorrelationId = corrId
-          , outcomeStatus = RunSucceeded
+          , outcomeStatus = RunStarted
           , outcomeDurationMs = 0
           }
 
@@ -953,24 +969,30 @@ onAsyncFinalize action cleanup = do
       throwIO asyncEx
 
 updateRunStatusPg :: PG.Connection -> Int64 -> ScheduleRunStatus -> UTCTime -> Int64 -> IO ()
-updateRunStatusPg conn runId status finishedAt durationMs = do
-  let (statusTxt, mErr) =
-        case status of
-          RunSucceeded -> ("succeeded" :: Text, Nothing)
-          RunFailed errMsg -> ("failed", Just errMsg)
-          RunTimedOut -> ("timed_out", Just "Scheduled task exceeded lease deadline")
-          RunSkippedOverlap -> ("skipped_overlap", Nothing)
-          RunSkippedAlreadyRan -> ("skipped_overlap", Nothing)
-  void $
-    PG.execute
-      conn
-      "UPDATE scheduled_task_run \
-      \   SET status = ?, \
-      \       finished_at = ?, \
-      \       duration_ms = ?, \
-      \       error_message = ? \
-      \ WHERE id = ?"
-      (statusTxt, finishedAt, max 0 durationMs, mErr, runId)
+updateRunStatusPg conn runId status finishedAt durationMs =
+  case status of
+    RunStarted ->
+      -- Admitted background work keeps its existing running_concurrent row;
+      -- the async worker writes the terminal status when it finishes.
+      pure ()
+    RunSucceeded -> write "succeeded" Nothing
+    RunFailed errMsg -> write "failed" (Just errMsg)
+    RunTimedOut -> write "timed_out" (Just "Scheduled task exceeded lease deadline")
+    RunSkippedOverlap -> write "skipped_overlap" Nothing
+    RunSkippedAlreadyRan -> write "skipped_overlap" Nothing
+  where
+    write :: Text -> Maybe Text -> IO ()
+    write statusTxt mErr =
+      void $
+        PG.execute
+          conn
+          "UPDATE scheduled_task_run \
+          \   SET status = ?, \
+          \       finished_at = ?, \
+          \       duration_ms = ?, \
+          \       error_message = ? \
+          \ WHERE id = ?"
+          (statusTxt, finishedAt, max 0 durationMs, mErr, runId)
 
 executeTaskAction ::
   AppEnv -> ScheduledTask -> ScheduledTaskContext -> NominalDiffTime -> IO (ScheduleRunStatus, Int64)
@@ -1152,10 +1174,4 @@ runSchedulerLoop env tickSeconds reg = do
       , loopDrainedCleanly = drained
       }
   where
-    didExecute outcome =
-      case outcome.outcomeStatus of
-        RunSucceeded -> True
-        RunFailed _ -> True
-        RunTimedOut -> True
-        RunSkippedOverlap -> False
-        RunSkippedAlreadyRan -> False
+    didExecute outcome = scheduleRunStatusCountsAsCompleted outcome.outcomeStatus

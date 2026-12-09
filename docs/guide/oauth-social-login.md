@@ -35,7 +35,18 @@ OAUTH_GITHUB_CLIENT_SECRET=your-github-client-secret
 
 OAUTH_GOOGLE_CLIENT_ID=your-google-client-id
 OAUTH_GOOGLE_CLIENT_SECRET=your-google-client-secret
+# Optional; defaults to https://www.googleapis.com/oauth2/v3/certs
+OAUTH_GOOGLE_JWKS_URL=https://www.googleapis.com/oauth2/v3/certs
+
+OAUTH_OIDC_CLIENT_ID=your-oidc-client-id
+OAUTH_OIDC_CLIENT_SECRET=your-oidc-client-secret
+OAUTH_OIDC_AUTH_URL=https://idp.example.com/oauth2/authorize
+OAUTH_OIDC_TOKEN_URL=https://idp.example.com/oauth2/token
+OAUTH_OIDC_JWKS_URL=https://idp.example.com/oauth2/jwks
+OAUTH_OIDC_ISSUER=https://idp.example.com
 ```
+
+`OAUTH_OIDC_JWKS_URL` is required for generic OIDC providers. Google defaults to its public certificate endpoint, which `OAUTH_GOOGLE_JWKS_URL` can override.
 
 Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuthRedirectUri` (never from incoming `Host` or `X-Forwarded-*` headers), and `return_to` query parameters pass through `sanitizeSafeRelativeUrl`.
 
@@ -44,7 +55,7 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 `parseOAuthConfigForMode` enforces strict startup invariants before the HTTP server accepts traffic:
 
 - `response_mode=form_post` is rejected at startup (exit code `2`) to prevent `SameSite=Lax` session cookie omission and CSRF failures; only `response_mode=query` is permitted.
-- Production requires `https://` for `APP_BASE_URL` and all provider authorization/token/API endpoints.
+- Production requires `https://` for `APP_BASE_URL` and all provider authorization, token, JWKS, and API endpoints.
 - Client secrets are wrapped in `Secret ByteString` and redacted from `Show`, config errors, and `starter-cli oauth:status --json`.
 
 ## Pre-registration account-hijack defence
@@ -59,7 +70,7 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 ## Provider verification and OIDC Core Section 3.1.3.7 trust
 
 - **GitHub (OAuth2):** Exchanges the authorization code + PKCE `code_verifier`, fetches `/user`, and calls `GET /user/emails`. An email is marked `provider_email_verified = True` only when an entry has `primary == true && verified == true`.
-- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `validateOidcIdTokenClaims` enforces exact `iss`, `aud` / `azp`, `exp`, bounded `iat` skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
+- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `validateOidcIdTokenClaims` verifies the compact JWT signature against the provider's `jwks_uri` before trusting claims: it accepts `RS256` and `ES256`, selects the key by `kid` and `alg`, rejects `alg: none` and unsupported algorithms, fetches the JWKS with a bounded timeout, caches it for five minutes, and refreshes once when a token carries an unknown `kid`. It then enforces exact `iss`, `aud` / `azp`, `exp`, bounded `iat` skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
 
 ## Link, unlink, and `routes.ts` parity
 

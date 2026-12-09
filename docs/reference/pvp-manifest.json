@@ -275,7 +275,7 @@
       "plan": "default",
       "exposedModuleCount": 50,
       "trackedWildcardTypes": 261,
-      "surfaceSha256": "9f413b21ee580857db7317b754a98c41110886e73b547b045aa949d07dc40bc9",
+      "surfaceSha256": "aed42231453b40e4e9c28b4f2c938740ebfcf1d02e3733806bc3d3a838053939",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -1093,6 +1093,7 @@
           "renderCronExpr",
           "runDueTasksOnce",
           "runSchedulerLoop",
+          "scheduleRunStatusCountsAsCompleted",
           "schedulerLeadershipLockClassId",
           "schedulerLeadershipLockObjId",
           "schedulerOverlapLockClassId"
@@ -4020,6 +4021,10 @@
           "ScheduleRunStatus": [
             {
               "constructor": "RunSucceeded",
+              "arity": 0
+            },
+            {
+              "constructor": "RunStarted",
               "arity": 0
             },
             {
@@ -7165,14 +7170,15 @@
       "majorSeries": "0.2",
       "license": "MIT",
       "plan": "drivers",
-      "exposedModuleCount": 7,
-      "trackedWildcardTypes": 20,
-      "surfaceSha256": "1043fc2042736ec9b59f8d760951221d05d78d3151ae6deefeb9b17ec4e3ab89",
+      "exposedModuleCount": 8,
+      "trackedWildcardTypes": 22,
+      "surfaceSha256": "4c3733af50d309d22e43addfa23fb4db61f7f4faa5b3f45b0e807ad2561ab58f",
       "modules": {
         "Haskavel.OAuth": [
           "module Haskavel.OAuth.AttemptStore",
           "module Haskavel.OAuth.Config",
           "module Haskavel.OAuth.Extension",
+          "module Haskavel.OAuth.Jwks",
           "module Haskavel.OAuth.Pkce",
           "module Haskavel.OAuth.Provider",
           "module Haskavel.OAuth.Routes"
@@ -7204,6 +7210,14 @@
         "Haskavel.OAuth.Extension": [
           "oauthExtension",
           "oauthExtensionWithConfig"
+        ],
+        "Haskavel.OAuth.Jwks": [
+          "Jwk (..)",
+          "JwkSet (..)",
+          "JwksCache",
+          "lookupJwksCache",
+          "newJwksCache",
+          "storeJwksCache"
         ],
         "Haskavel.OAuth.Pkce": [
           "OAuthNonce (..)",
@@ -7318,6 +7332,7 @@
                 "userInfoEndpoint",
                 "emailsEndpoint",
                 "expectedIssuer",
+                "jwksUri",
                 "scopes",
                 "responseMode",
                 "allowInsecureHttpForLocalTest"
@@ -7346,6 +7361,32 @@
             {
               "constructor": "OAuthResponseModeFormPost",
               "arity": 0
+            }
+          ]
+        },
+        "Haskavel.OAuth.Jwks": {
+          "Jwk": [
+            {
+              "constructor": "Jwk",
+              "fields": [
+                "jwkKeyId",
+                "jwkKeyType",
+                "jwkAlgorithm",
+                "jwkUse",
+                "jwkRsaModulus",
+                "jwkRsaExponent",
+                "jwkCurve",
+                "jwkX",
+                "jwkY"
+              ]
+            }
+          ],
+          "JwkSet": [
+            {
+              "constructor": "JwkSet",
+              "fields": [
+                "unJwkSet"
+              ]
             }
           ]
         },
@@ -7403,6 +7444,10 @@
             },
             {
               "constructor": "OAuthInvalidIdTokenClaims",
+              "arity": 1
+            },
+            {
+              "constructor": "OAuthUnknownIdTokenKey",
               "arity": 1
             },
             {
@@ -7521,6 +7566,7 @@
                 "oauthRuntimeConfig",
                 "oauthRuntimeAppEnv",
                 "oauthRuntimeHttpManager",
+                "oauthRuntimeJwksCache",
                 "oauthRuntimeAccountStore",
                 "oauthRuntimeOnSecurityEvent",
                 "oauthRuntimeCheckRecentReauth"

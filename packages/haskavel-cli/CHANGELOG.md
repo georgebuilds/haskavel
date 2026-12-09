@@ -1,5 +1,9 @@
 # Revision history for haskavel-cli
 
+## Unreleased
+
+* Rendered the new `RunStarted` scheduler status as `started` in `schedule:list` output.
+
 ## 0.2.1.0 -- 2026-12-07
 
 * Rethrew `SomeAsyncException` in `debounceLoop` and CLI command guards (`Migrate`, `Queue`, `Schedule`), drained `stdout` and `stderr` concurrently in `runProjectCliCaptureJsonWith`, stripped `Expect` and streamed SSE responses with reload/shutdown teardown in `haskavel dev`, reused existing migrations on `make:model --migration --force`, wired `mailerFromConfig` and `devMailPreviewMount` in scaffolded apps, updated scaffold templates (`PostStatus`, Vite `base`, `createSSRApp`, `usePatchForm`, `scalars.ts`, `tag: v0.2.1.0`), and added `workflow:*` commands to `defaultProjectCommandNames`.

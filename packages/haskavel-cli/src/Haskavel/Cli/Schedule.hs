@@ -160,6 +160,7 @@ runStatusText :: ScheduleRunStatus -> Text
 runStatusText status =
   case status of
     RunSucceeded -> "succeeded"
+    RunStarted -> "started"
     RunFailed _ -> "failed"
     RunSkippedOverlap -> "skipped_overlap"
     RunSkippedAlreadyRan -> "skipped_already_ran"

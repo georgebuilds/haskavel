@@ -164,6 +164,7 @@ frameworkExposedModules =
     , "Haskavel.OAuth.AttemptStore"
     , "Haskavel.OAuth.Config"
     , "Haskavel.OAuth.Extension"
+    , "Haskavel.OAuth.Jwks"
     , "Haskavel.OAuth.Pkce"
     , "Haskavel.OAuth.Provider"
     , "Haskavel.OAuth.Routes"

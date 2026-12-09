@@ -12,6 +12,7 @@ module Haskavel.OAuth (
   module Haskavel.OAuth.Pkce,
   module Haskavel.OAuth.AttemptStore,
   module Haskavel.OAuth.Provider,
+  module Haskavel.OAuth.Jwks,
   module Haskavel.OAuth.Routes,
   module Haskavel.OAuth.Extension,
 ) where
@@ -19,6 +20,7 @@ module Haskavel.OAuth (
 import Haskavel.OAuth.AttemptStore
 import Haskavel.OAuth.Config
 import Haskavel.OAuth.Extension
+import Haskavel.OAuth.Jwks
 import Haskavel.OAuth.Pkce
 import Haskavel.OAuth.Provider
 import Haskavel.OAuth.Routes
