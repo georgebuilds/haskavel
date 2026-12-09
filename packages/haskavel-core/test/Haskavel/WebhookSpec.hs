@@ -143,10 +143,23 @@ spec = describe "Haskavel.Web.Webhook (WH-01..WH-12)" $ do
       `shouldBe` Left WebhookSignatureInvalidTolerance
     signWebhookPayload appSecret (-1) body `shouldSatisfy` isLeft
 
+  it "rejects an empty signing secret" $ do
+    signWebhookPayload (secret BS.empty) timestamp body
+      `shouldBe` Left WebhookSignatureInvalidSecret
+    verifyWebhookSignature
+      (secret BS.empty)
+      defaultWebhookSignatureConfig
+      timestamp
+      body
+      vectorHeader
+      `shouldBe` Left WebhookSignatureInvalidSecret
+
   it "renders stable non-secret error text" $ do
     renderWebhookSignatureError WebhookSignatureMismatch
       `shouldBe` "Webhook signature is invalid."
     renderWebhookSignatureError WebhookSignatureMalformed
       `shouldBe` "Webhook signature header is malformed."
+    renderWebhookSignatureError WebhookSignatureInvalidSecret
+      `shouldBe` "Webhook signing secret must not be empty."
     renderWebhookSignatureError (WebhookSignatureTimestampOutOfWindow 1 2)
       `shouldBe` "Webhook timestamp is outside the accepted replay window."

@@ -67,6 +67,7 @@ data WebhookSignatureError
   | WebhookSignatureMissingTimestamp
   | WebhookSignatureMissingSignature
   | WebhookSignatureInvalidTolerance
+  | WebhookSignatureInvalidSecret
   | -- | received timestamp, configured tolerance
     WebhookSignatureTimestampOutOfWindow !Int64 !Int64
   | WebhookSignatureMismatch
@@ -80,6 +81,7 @@ renderWebhookSignatureError err =
     WebhookSignatureMissingTimestamp -> "Webhook signature header has no timestamp."
     WebhookSignatureMissingSignature -> "Webhook signature header has no v1 signature."
     WebhookSignatureInvalidTolerance -> "Webhook replay tolerance must be non-negative."
+    WebhookSignatureInvalidSecret -> "Webhook signing secret must not be empty."
     WebhookSignatureTimestampOutOfWindow _ _ ->
       "Webhook timestamp is outside the accepted replay window."
     WebhookSignatureMismatch -> "Webhook signature is invalid."
@@ -189,6 +191,7 @@ signWebhookPayload ::
   ByteString ->
   Either WebhookSignatureError ByteString
 signWebhookPayload secret timestamp body
+  | BS.null (exposeSecret secret) = Left WebhookSignatureInvalidSecret
   | timestamp < 0 = Left WebhookSignatureMalformed
   | otherwise =
       Right
@@ -209,6 +212,9 @@ verifyWebhookSignature ::
   ByteString ->
   Either WebhookSignatureError ()
 verifyWebhookSignature secret cfg now body headerBytes = do
+  if BS.null (exposeSecret secret)
+    then Left WebhookSignatureInvalidSecret
+    else Right ()
   if cfg.webhookToleranceSeconds < 0
     then Left WebhookSignatureInvalidTolerance
     else Right ()
