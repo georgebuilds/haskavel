@@ -1,5 +1,9 @@
 # Revision history for haskavel-test
 
+## 0.3.0.0 -- 2026-12-11
+
+* Aligned with the Haskavel `0.3.0.0` release.
+
 ## 0.2.1.0 -- 2026-12-07
 
 * Clamped negative `advanceFakeClock` deltas at `Integer` before `Word64` conversion to prevent monotonic clock underflow.

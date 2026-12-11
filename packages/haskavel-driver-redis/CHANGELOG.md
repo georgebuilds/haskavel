@@ -1,5 +1,9 @@
 # Revision history for haskavel-driver-redis
 
+## 0.3.0.0 -- 2026-12-11
+
+* Aligned with the Haskavel `0.3.0.0` release.
+
 ## 0.2.1.0 -- 2026-12-07
 
 * Honored `isReadOnlySessionLoad` in `redisSessionStore`, included `BROADCAST_DRIVER` in `isRedisDriverRequested`, and replaced unbounded `SMEMBERS` with bounded `SSCAN` and batched Lua account pruning.

@@ -54,6 +54,13 @@ If `contract:generate --check --json` reports drift after a contract type update
 - If your code constructs `NewOptions` or `NewProjectResult` from `Haskavel.Cli.New`, set the new `newFrontend :: FrontendPreset` (`FrontendVue` or `FrontendReact`) and `resFrontend :: FrontendPreset` fields.
 - Existing `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-driver-s3`, and `haskavel-driver-smtp` application code compiles unchanged on `0.2.0.0`.
 
+### Upgrading from `0.2.x` to `0.3.0.0`
+
+- Update internal `haskavel-*` bounds to `>= 0.3 && < 0.4` and use `tag: v0.3.0.0` in standalone `cabal.project` files.
+- Handle `RunStarted` in exhaustive matches on `ScheduleRunStatus`. Use `scheduleRunStatusCountsAsCompleted` to count terminal runs.
+- Update direct `PageWith` construction for the added `pageShell` field, or use the page helper functions.
+- Set `OAUTH_OIDC_JWKS_URL` for generic OIDC providers and handle `OAuthUnknownIdTokenKey` in exhaustive OAuth error matches.
+
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
 
 When bumping `index-state` in the framework workspace (or in an application that enables the optional `cabal.project.drivers` overlay), both `cabal.project.freeze` and `cabal.project.drivers.freeze` MUST stay at 100% shared version parity (`0` mismatches across all `{{ pins.defaultFreezeCount }}` shared packages) and keep cloud/SMTP/copyleft packages out of the default plan.

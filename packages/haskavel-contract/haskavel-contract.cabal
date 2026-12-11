@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-contract
-version:         0.2.1.0
+version:         0.3.0.0
 synopsis:        Pure zero-C typed JSON contracts, 3-state Patch, and validation for Haskavel
 description:     Pure zero-C MIT-licensed shared contract and validation library for Haskavel, compiling identically on native GHC servers and WebAssembly browser clients.
 homepage:        https://georgebuilds.github.io/haskavel/
@@ -65,6 +65,6 @@ test-suite haskavel-contract-test
     , base               >= 4.18 && < 4.22
     , bytestring         >= 0.11 && < 0.13
     , containers         >= 0.6  && < 0.8
-    , haskavel-contract  >= 0.2  && < 0.3
+    , haskavel-contract  >= 0.3  && < 0.4
     , text               >= 2.0  && < 2.2
     , time               >= 1.12 && < 1.16

@@ -126,7 +126,7 @@ renderMinimalCabalFile isReact pkgName =
    in T.unlines
         [ "cabal-version: 3.4"
         , "name:          " <> pkgName
-        , "version:       0.2.1.0"
+        , "version:       0.3.0.0"
         , "synopsis:      Haskavel minimal full-stack application"
         , "description:   Minimal Haskavel application with typed Servant routes, Inertia v3 + "
             <> frontendLabel
@@ -187,8 +187,8 @@ renderMinimalCabalFile isReact pkgName =
         , "    , containers            >= 0.6  && < 0.8"
         , "    , http-api-data         >= 0.5  && < 0.7"
         , "    , http-types            >= 0.12 && < 0.13"
-        , "    , haskavel-core         >= 0.2  && < 0.3"
-        , "    , haskavel-inertia      >= 0.2  && < 0.3"
+        , "    , haskavel-core         >= 0.3  && < 0.4"
+        , "    , haskavel-inertia      >= 0.3  && < 0.4"
         , "    , mtl                   >= 2.2  && < 2.4"
         , "    , persistent            >= 2.14 && < 2.19"
         , "    , persistent-postgresql >= 2.13 && < 2.19"
@@ -210,7 +210,7 @@ renderMinimalCabalFile isReact pkgName =
         , "  build-depends:"
         , "    , " <> pkgName
         , "    , base          >= 4.18 && < 4.22"
-        , "    , haskavel-core >= 0.2  && < 0.3"
+        , "    , haskavel-core >= 0.3  && < 0.4"
         , ""
         , "executable " <> pkgName <> "-cli"
         , "  import:         shared-opts"
@@ -221,9 +221,9 @@ renderMinimalCabalFile isReact pkgName =
         , "    , " <> pkgName
         , "    , base             >= 4.18 && < 4.22"
         , "    , filepath         >= 1.4  && < 1.6"
-        , "    , haskavel-cli     >= 0.2  && < 0.3"
-        , "    , haskavel-core    >= 0.2  && < 0.3"
-        , "    , haskavel-inertia >= 0.2  && < 0.3"
+        , "    , haskavel-cli     >= 0.3  && < 0.4"
+        , "    , haskavel-core    >= 0.3  && < 0.4"
+        , "    , haskavel-inertia >= 0.3  && < 0.4"
         , "    , text             >= 2.0  && < 2.2"
         , ""
         , "test-suite " <> pkgName <> "-test"
@@ -240,8 +240,8 @@ renderMinimalCabalFile isReact pkgName =
         , "    , bytestring    >= 0.11 && < 0.13"
         , "    , hspec         >= 2.11 && < 2.13"
         , "    , http-types    >= 0.12 && < 0.13"
-        , "    , haskavel-core >= 0.2  && < 0.3"
-        , "    , haskavel-test >= 0.2  && < 0.3"
+        , "    , haskavel-core >= 0.3  && < 0.4"
+        , "    , haskavel-test >= 0.3  && < 0.4"
         , "    , text          >= 2.0  && < 2.2"
         , "    , wai           >= 3.2  && < 3.3"
         , "    , wai-extra     >= 3.1  && < 3.2"

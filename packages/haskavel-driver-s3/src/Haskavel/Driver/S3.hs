@@ -126,7 +126,7 @@ instance Eq S3Config where
       && a.s3KeyPrefix == b.s3KeyPrefix
 
 s3DriverVersion :: Text
-s3DriverVersion = "haskavel-driver-s3/0.2.1.0"
+s3DriverVersion = "haskavel-driver-s3/0.3.0.0"
 
 {- | Internal abort signal raised inside the bounded ConduitT source so minio-hs
 aborts before completeMultipartUpload executes.

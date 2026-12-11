@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0.0] - 2026-12-11
+
+PVP major prerelease with changes to the exported scheduler, Inertia page, and OAuth types.
+
 ### Added
 
 - **Purpose-scoped field encryption (`haskavel-core`):** Added `Haskavel.Crypto.FieldAead` with RFC 5869 HKDF-SHA256 per-purpose key derivation, AES-256-GCM sealing that authenticates the envelope version, key ID, purpose, and caller AAD, `kid` keyring rotation with previous keys, `needsReencrypt` / `reencryptFieldIfNeeded`, and a `PersistField` `EncryptedField` column wrapper whose `ToJSON` and `HasContract` instances fail at compile time.
@@ -15,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **HTTP foundations (`haskavel-core`):** Added `Haskavel.Web.Static` for confined `public/static` serving with weak or strong ETags, `304` validators, ordered cache rules, `GET`/`HEAD`, and RFC 9110 single-range `206` / `416` responses; `Haskavel.Web.SignedUrl` for HKDF-style HMAC-SHA256 temporary URLs over method, path, sorted query parameters, and expiry; `Haskavel.Web.Webhook` for timestamped HMAC-SHA256 webhook verification with constant-time comparison and a replay window; `Haskavel.Web.AcceptLanguage` for deterministic locale negotiation; and `Haskavel.Storage.Image` for decoder-free PNG, JPEG, and WebP dimension sniffing with decode-safety caps.
 - **OIDC ID token signature verification (`haskavel-oauth`):** Added `Haskavel.OAuth.Jwks` and JWKS-backed verification for compact ID tokens. `RS256` and `ES256` signatures are checked against a bounded five-minute key cache, key rotation refreshes once on an unknown `kid`, and `alg: none` or unsupported algorithms are rejected before claims are trusted. Generic OIDC now requires `OAUTH_OIDC_JWKS_URL`, and Google defaults to `https://www.googleapis.com/oauth2/v3/certs`.
 - **Explicit scheduler admission (`haskavel-core`, `haskavel-cli`):** Added `RunStarted` and `scheduleRunStatusCountsAsCompleted` to `Haskavel.Schedule`, and rendered the new status as `started` in `schedule:list`.
+
+- **Dynamic Inertia root shells (`haskavel-inertia`):** Added typed, escaped document head and shell overrides for initial HTML responses.
 
 ### Changed
 

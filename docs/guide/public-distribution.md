@@ -8,16 +8,20 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 # Public distribution and packaging
 
-Haskavel distributes six MIT-licensed framework packages at aligned version `{{ pins.releaseVersion }}` alongside a standalone `haskavel` CLI binary and a reference `starter/` application. Every distribution invariant on this page is verified automatically in CI by `scripts/verify-release-readiness.py`, `scripts/check-pvp.py`, `scripts/check-release-plan.py`, and `scripts/audit-plan.py`.
+Haskavel releases its MIT-licensed framework packages at aligned version `{{ pins.releaseVersion }}`. The workspace also provides the `haskavel` CLI and a reference `starter/` application. CI verifies the source packages with `scripts/verify-release-readiness.py`, `scripts/check-pvp.py`, `scripts/check-release-plan.py`, and `scripts/audit-plan.py`.
 
-## Six MIT framework packages
+## GitHub prerelease downloads
+
+The [GitHub releases page](https://github.com/georgebuilds/haskavel/releases) provides standalone source archives for `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, `haskavel-driver-redis`, `haskavel-oauth`, and `haskavel-miso`. Download `SHA256SUMS.txt` alongside the archives and run `sha256sum -c SHA256SUMS.txt` from the download directory. Build the CLI from source and use the WASM overlay for Miso. The tagged repository includes the SMTP driver and its patched dependency.
+
+## Core and production storage and mail packages
 
 All six reusable packages declare `license: MIT`, `license-file: LICENSE`, `extra-doc-files: CHANGELOG.md`, `tested-with: GHC == {{ pins.ghc }}`, strict PVP lower and upper bounds on every dependency, and complete Hackage metadata (`homepage`, `bug-reports`, and `source-repository head`).
 
 | Package | Build plan | Tarball contents verified by `verify-release-readiness.py` | Distribution notes |
 | --- | --- | --- | --- |
 | `haskavel-core` | Default (`cabal.project`) | `LICENSE`, `CHANGELOG.md`, `haskavel-core.cabal`, 38 exposed modules | Resolves strictly against Hackage with zero cloud SDKs, SMTP libraries, or copyleft packages. |
-| `haskavel-inertia` | Default (`cabal.project`) | `LICENSE`, `CHANGELOG.md`, `haskavel-inertia.cabal`, all 16 `test/Fixtures/Conformance/ic-*.json` files | Framework-agnostic Inertia v3 server adapter without Vue, React, Node.js, or Template Haskell dependencies. |
+| `haskavel-inertia` | Default (`cabal.project`) | `LICENSE`, `CHANGELOG.md`, `haskavel-inertia.cabal`, all 21 `test/Fixtures/Conformance/ic-*.json` files | Framework-agnostic Inertia v3 server adapter without Vue, React, Node.js, or Template Haskell dependencies. |
 | `haskavel-test` | Default (`cabal.project`) | `LICENSE`, `CHANGELOG.md`, `haskavel-test.cabal` | SQLite and PostgreSQL test harnesses, query-count assertions, and fakes. |
 | `haskavel-cli` | Default (`cabal.project`) | `LICENSE`, `CHANGELOG.md`, `haskavel-cli.cabal`, library and `executable haskavel` | Standalone CLI binary (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `schedule:*`, `make:*`, `skills:check`). |
 | `haskavel-driver-s3` | Drivers overlay (`cabal.project.drivers`) | `LICENSE`, `CHANGELOG.md`, `haskavel-driver-s3.cabal` | Opt-in MIT streaming S3 and MinIO driver (`minio-hs`); resolves directly against Hackage. |
@@ -79,8 +83,8 @@ The audit verifies six domains in one pass:
 2. MIT `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, and Laravel trademark non-affiliation disclaimers.
 3. Zero leaked internal planning labels across root docs, `.cabal` files, changelogs, active `docs/` pages, `llms.txt` / `llms-full.txt`, and public Haddock comments in `packages/*/src/`.
 4. Six-package `cabal check` (`0` warnings), Hackage metadata, and strict PVP bounds.
-5. Six-package `cabal sdist` tarball integrity (including all 16 conformance fixtures in `haskavel-inertia`).
-6. Exact `16 / 16` bijection between [Inertia v3 feature matrix](/reference/inertia-matrix) and `packages/haskavel-inertia/test/Fixtures/Conformance/`, plus `vendor/smtp-mail-0.3.0.0/` isolation.
+5. Six-package `cabal sdist` tarball integrity (including all 21 conformance fixtures in `haskavel-inertia`).
+6. Exact `21 / 21` bijection between [Inertia v3 feature matrix](/reference/inertia-matrix) and `packages/haskavel-inertia/test/Fixtures/Conformance/`, plus `vendor/smtp-mail-0.3.0.0/` isolation.
 
 ## Related pages
 
