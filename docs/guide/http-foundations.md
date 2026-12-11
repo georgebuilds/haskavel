@@ -115,7 +115,7 @@ The default window is 300 seconds and the default header name is `X-Haskavel-Sig
 
 ## Accept-Language negotiation
 
-`Haskavel.Web.AcceptLanguage` selects one locale from a validated catalog. Exact locale matches outrank same-primary-language matches, quality values select winners, wildcards fill gaps, and explicit `q=0` ranges exclude a locale even when a wildcard is present.
+`Haskavel.Web.AcceptLanguage` selects one locale from a validated catalog. For each locale, the highest-quality matching range supplies its weight. Equal-quality ranges for the same locale prefer exact matches, then same-primary-language matches, then wildcards. A `q=0` range at the highest matching specificity excludes the locale from negotiation, even if a duplicate or a broader range gives it a positive weight.
 
 ```haskell
 import Haskavel.Web.AcceptLanguage
@@ -125,7 +125,7 @@ localeFor header =
   negotiateAcceptLanguage defaultAcceptLanguageConfig (Just header)
 ```
 
-`mkAcceptLanguageConfig` rejects an empty catalog and a fallback that is not in the catalog. The default catalog is `en_US`, `es`, `fr` with an `en_US` fallback. Append `acceptLanguageVaryHeader` (`Vary: Accept-Language`) to responses that depend on the negotiated locale. Missing, empty, wholly malformed, and wholly unsupported headers return the fallback.
+`mkAcceptLanguageConfig` rejects an empty catalog and a fallback that is not in the catalog. The default catalog is `en_US`, `es`, `fr` with an `en_US` fallback. Append `acceptLanguageVaryHeader` (`Vary: Accept-Language`) to responses that depend on the negotiated locale. When negotiation finds no acceptable candidate, it returns the configured fallback. This also applies when explicit exclusions eliminate every matching locale.
 
 ## Image dimension sniffing
 

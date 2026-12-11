@@ -60,6 +60,19 @@ spec = describe "Haskavel.Web.AcceptLanguage (AL-01..AL-10)" $ do
     negotiate defaultAcceptLanguageConfig "fr;q=0, *;q=0.5" `shouldBe` "en_US"
     negotiate defaultAcceptLanguageConfig "fr;q=0, es;q=0, *;q=0" `shouldBe` "en_US"
 
+  it "honours equally specific exclusions in either duplicate range order" $ do
+    let cfg = mkConfig ["en_US", "fr"] Nothing
+    negotiate cfg "en-US, en_US;q=0, fr;q=0.5" `shouldBe` "fr"
+    negotiate cfg "en-US;q=0, en_US, fr;q=0.5" `shouldBe` "fr"
+
+  it "treats all valid decimal forms of full quality as positive weights" $ do
+    let cfg = mkConfig ["en_US", "fr"] Nothing
+    map
+      (\range -> range.languageRangeQuality)
+      (parseAcceptLanguage "en;q=1., en;q=1.0, en;q=1.00, en;q=1.000")
+      `shouldBe` [1000, 1000, 1000, 1000]
+    negotiate cfg "en-US, en_US;q=1.0, fr;q=0.5" `shouldBe` "en_US"
+
   it "skips malformed ranges and quality values without rejecting sibling ranges" $ do
     negotiate defaultAcceptLanguageConfig "en--US, fr;q=0.5" `shouldBe` "fr"
     negotiate defaultAcceptLanguageConfig "en;q=abc, es;q=0.4" `shouldBe` "es"
