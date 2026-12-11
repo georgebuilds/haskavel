@@ -125,7 +125,7 @@ localeFor header =
   negotiateAcceptLanguage defaultAcceptLanguageConfig (Just header)
 ```
 
-`mkAcceptLanguageConfig` rejects an empty catalog and a fallback that is not in the catalog. The default catalog is `en_US`, `es`, `fr` with an `en_US` fallback. Append `acceptLanguageVaryHeader` (`Vary: Accept-Language`) to responses that depend on the negotiated locale. Missing, empty, wholly malformed, and wholly unsupported headers return the fallback.
+`mkAcceptLanguageConfig` rejects an empty catalog and a fallback that is not in the catalog. The default catalog is `en_US`, `es`, `fr` with an `en_US` fallback. Append `acceptLanguageVaryHeader` (`Vary: Accept-Language`) to responses that depend on the negotiated locale. When negotiation finds no acceptable candidate, it returns the configured fallback. This also applies when explicit exclusions eliminate every matching locale.
 
 ## Image dimension sniffing
 

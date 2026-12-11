@@ -108,6 +108,8 @@ Business actions run in `AppM` (`ReaderT AppEnv IO`) and HTTP handlers run in `W
 - **`BoundedRunner`**: Enforces an explicit concurrency ceiling via STM permits (`withBoundedPermit`, `mapConcurrentlyBounded`), cancels sibling tasks when one item fails, and restores all permits via `bracket_`. Callers executing database work should size limits below the connection pool ceiling (`<= max 1 (pool.maxConnections - 2)`).
 - **Graceful `SIGINT` and `SIGTERM` shutdown**: `installShutdownHandlers` hooks POSIX `SIGINT` and `SIGTERM` into `ShutdownHandle` (and `markDraining` flips readiness before closing the listener). `runServerWithGracefulShutdown` wraps Warp with `trackInFlightMiddlewareWithBypass isHealthProbeRequest` so ordinary traffic receives HTTP `503` with `Connection: close` once shutdown begins while `GET`/`HEAD` `/healthz` (`200`) and `/readyz` (`503` with `"status":"draining"`) remain reachable without incrementing `inFlightVar`. Warp stops accepting new sockets, drains active requests via `drainInFlight` up to `server.gracefulShutdownTimeout`, cancels scoped background tasks (`spawnScopedTask`), and unwinds `ResourceScope` cleanups in LIFO order before exiting `0`. See [Observability and health probes](/guide/observability-and-health) for full probe semantics.
 
+The in-flight middleware releases each admitted request when it finishes, throws, or is canceled. It masks admission through cleanup registration. The application and response callbacks retain the caller’s masking state.
+
 ## Running the starter server
 
 Start the root starter server using `starter/.env.example` as a template:
