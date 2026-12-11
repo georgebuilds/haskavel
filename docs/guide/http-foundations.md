@@ -115,7 +115,7 @@ The default window is 300 seconds and the default header name is `X-Haskavel-Sig
 
 ## Accept-Language negotiation
 
-`Haskavel.Web.AcceptLanguage` selects one locale from a validated catalog. Exact locale matches outrank same-primary-language matches, quality values select winners, wildcards fill gaps, and explicit `q=0` ranges exclude a locale even when a wildcard is present.
+`Haskavel.Web.AcceptLanguage` selects one locale from a validated catalog. For each locale, the highest-quality matching range supplies its weight. Equal-quality ranges for the same locale prefer exact matches, then same-primary-language matches, then wildcards. A `q=0` range at the highest matching specificity excludes the locale from negotiation, even if a duplicate or a broader range gives it a positive weight.
 
 ```haskell
 import Haskavel.Web.AcceptLanguage

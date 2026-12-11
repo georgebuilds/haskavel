@@ -3,10 +3,10 @@ Module      : Haskavel.Web.AcceptLanguage
 Description : Deterministic RFC 9110 Accept-Language negotiation for locale catalogs.
 License     : MIT
 
-Parses @Accept-Language@ quality values, prefers exact locale matches over
-same-primary-language matches, honours wildcards and explicit @q=0@ exclusions,
-and falls back deterministically when a header is missing, malformed, or wholly
-unsupported.
+Parses @Accept-Language@ quality values, favours more specific matches when
+choosing between equally weighted ranges for a locale, honours wildcards and
+explicit @q=0@ exclusions, and falls back deterministically when a header is
+missing, malformed, or wholly unsupported.
 
 The negotiator matches catalog identifiers case-insensitively and treats
 underscores and hyphens as equivalent separators, so @en-US@ selects an
@@ -209,7 +209,7 @@ bestLocal ranges supportedTag =
       let maxSpecificity = maximum (map snd matches)
           mostSpecific = [(range, specificity) | (range, specificity) <- matches, specificity == maxSpecificity]
        in if any (\(range, _) -> range.languageRangeQuality == 0) mostSpecific
-            then Just (bestBySpecificityThenIndex mostSpecific)
+            then Nothing
             else Just (bestPositiveMatch matches)
   where
     matches =
@@ -227,16 +227,6 @@ bestPositiveMatch matches =
         )
     )
     [match | match@(range, _) <- matches, range.languageRangeQuality > 0]
-
-bestBySpecificityThenIndex :: [(LanguageRange, Int)] -> (LanguageRange, Int)
-bestBySpecificityThenIndex matches =
-  maximumBy
-    ( comparing
-        ( \(range, specificity) ->
-            (specificity, negate range.languageRangeIndex)
-        )
-    )
-    matches
 
 chooseBestCandidate :: [Candidate] -> Maybe Candidate
 chooseBestCandidate [] = Nothing

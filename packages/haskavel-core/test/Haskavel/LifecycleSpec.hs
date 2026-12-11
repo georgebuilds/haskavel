@@ -1,17 +1,19 @@
 module Haskavel.LifecycleSpec (spec) where
 
 import Control.Concurrent (MVar, newEmptyMVar, putMVar, takeMVar, threadDelay)
-import Control.Concurrent.Async (AsyncCancelled, async, cancel, wait, waitCatch)
+import Control.Concurrent.Async (AsyncCancelled, async, cancel, wait, waitCatch, withAsync)
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
 import Control.Exception (
   ErrorCall (..),
   IOException,
+  MaskingState (Unmasked),
   SomeException,
   bracket,
   bracket_,
   catch,
   finally,
   fromException,
+  getMaskingState,
   try,
  )
 import Data.ByteString (ByteString)
@@ -424,6 +426,20 @@ spec = describe "Haskavel.Core.Lifecycle (L-01..L-08)" $ do
       resp <- wait worker
       simpleStatus resp `shouldBe` status200
       drainInFlight 0.5 handle >>= (`shouldBe` DrainedCleanly)
+
+  it "cancels an admitted request without retaining it in the drain count" $ do
+    handle <- newShutdownHandle
+    entered <- newEmptyMVar
+    releaseReq <- newEmptyMVar :: IO (MVar ())
+    let blockingApp _req respond = do
+          getMaskingState >>= putMVar entered
+          takeMVar releaseReq
+          respond (Wai.responseLBS status200 [] "done")
+    withAsync (runSession (request defaultRequest) (trackInFlightMiddleware handle blockingApp)) $ \worker -> do
+      takeMVar entered >>= (`shouldBe` Unmasked)
+      currentInFlightCount handle >>= (`shouldBe` 1)
+      cancel worker
+      drainInFlight 0.04 handle >>= (`shouldBe` DrainedCleanly)
 
   it "L-08: live ephemeral Warp server drains in-flight request on SIGTERM and runs LIFO cleanups" $ do
     port <- findFreePort

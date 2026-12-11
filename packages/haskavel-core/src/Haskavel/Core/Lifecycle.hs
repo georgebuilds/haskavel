@@ -513,7 +513,7 @@ shutdown503Response =
 trackInFlightMiddlewareWithBypass :: (Wai.Request -> Bool) -> ShutdownHandle -> Wai.Middleware
 trackInFlightMiddlewareWithBypass shouldBypass handle app req respond
   | shouldBypass req = app req respond
-  | otherwise = do
+  | otherwise = mask $ \restore -> do
       acquired <- atomically $ do
         shuttingDown <- readTVar handle.shutdownRequestedVar
         if shuttingDown
@@ -522,9 +522,9 @@ trackInFlightMiddlewareWithBypass shouldBypass handle app req respond
             modifyTVar' handle.inFlightVar (+ 1)
             pure True
       if not acquired
-        then respond shutdown503Response
+        then restore (respond shutdown503Response)
         else
-          app req respond
+          restore (app req respond)
             `finally` atomically (modifyTVar' handle.inFlightVar (\n -> max 0 (n - 1)))
 
 trackInFlightMiddleware :: ShutdownHandle -> Wai.Middleware
