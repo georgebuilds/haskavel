@@ -143,9 +143,9 @@ parseQualityValue raw =
       , T.length fraction <= 3
       , T.all isDigit fraction ->
           let thousandths = readThousandths fraction
-           in if whole == "1" && thousandths /= 0
-                then Nothing
-                else Just thousandths
+           in if whole == "0"
+                then Just thousandths
+                else if thousandths == 0 then Just fullQuality else Nothing
     _ -> Nothing
   where
     readThousandths fraction =
