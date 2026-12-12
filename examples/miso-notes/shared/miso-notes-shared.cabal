@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            miso-notes-shared
-version:         0.2.1.0
+version:         0.3.0.0
 synopsis:        Shared zero-C domain contracts and validation for the Haskavel Miso Notes example
 description:     Pure Haskell library shared unchanged between the native server and WebAssembly browser client with zero CPP forks.
 license:         MIT
@@ -39,6 +39,6 @@ library
     , aeson              >= 2.2  && < 2.4
     , base               >= 4.18 && < 4.22
     , containers         >= 0.6  && < 0.8
-    , haskavel-contract  >= 0.2  && < 0.3
+    , haskavel-contract  >= 0.3  && < 0.4
     , text               >= 2.0  && < 2.2
     , time               >= 1.12 && < 1.16

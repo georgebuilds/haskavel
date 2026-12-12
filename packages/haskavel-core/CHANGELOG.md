@@ -1,6 +1,6 @@
 # Revision history for haskavel-core
 
-## Unreleased
+## 0.3.0.0 -- 2026-12-11
 
 * Hardened `Haskavel.Web.Webhook` to reject empty signing secrets, limited the `Haskavel.RateLimit` `/build/*` exemption to GET and HEAD, and scrubbed configured secret canaries from worker and scheduler error logs.
 * Added `Haskavel.Crypto.FieldAead` (HKDF-SHA256 purpose-scoped AES-256-GCM, `kid` keyring rotation, `needsReencrypt`, and a `PersistField` `EncryptedField` wrapper with compile-time `ToJSON` / `HasContract` guards).
@@ -9,9 +9,8 @@
 * Added `Haskavel.Web.Static` (confined static files with ETag, `304`, cache rules, and RFC 9110 byte ranges), `Haskavel.Web.SignedUrl` (temporary HMAC-SHA256 capability URLs), `Haskavel.Web.Webhook` (timestamped HMAC-SHA256 verification and replay window), `Haskavel.Web.AcceptLanguage` (deterministic locale negotiation), and `Haskavel.Storage.Image` (decoder-free PNG, JPEG, and WebP dimension sniffing).
 * Added `RunStarted` and `scheduleRunStatusCountsAsCompleted` to `Haskavel.Schedule` so admitted background allow-overlap tasks are no longer reported as completed successes before their async work finishes.
 
-## Unreleased fixes
-
-* `Haskavel.Web.AcceptLanguage` now chooses each candidate's matching range by quality before specificity (while preserving the most-specific `q=0` exclusion), so a higher-quality primary-language range is no longer masked by a lower-quality exact regional range.
+* `Haskavel.Web.AcceptLanguage` now chooses each candidate's matching range by quality before specificity (while preserving the most-specific `q=0` exclusion), so a higher-quality primary-language range is no longer masked by a lower-quality exact regional range. Duplicate ranges preserve explicit zero-quality exclusions, and valid decimal forms of `q=1` retain full weight.
+* Made graceful shutdown request accounting cancellation-safe while preserving the caller’s masking state in application and response callbacks.
 
 ## 0.2.1.0 -- 2026-12-07
 

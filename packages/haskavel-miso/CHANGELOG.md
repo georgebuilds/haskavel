@@ -1,5 +1,9 @@
 # Revision history for haskavel-miso
 
+## 0.3.0.0 -- 2026-12-11
+
+* Aligned with the Haskavel `0.3.0.0` release.
+
 ## 0.2.1.0 -- 2026-12-07
 
 * Classified `Response.text()` rejections as transport errors, released promise callbacks on synchronous `then` exceptions, and guarded `onFulfill`/`onReject` exceptions in `Haskavel.Miso.Client`.

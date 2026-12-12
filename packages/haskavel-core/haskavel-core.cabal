@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-core
-version:         0.2.1.0
+version:         0.3.0.0
 synopsis:        Core runtime, typed extensions, and capabilities for Haskavel
 description:     Lightweight MIT-licensed core runtime for Haskavel without cloud SDK or frontend dependencies.
 homepage:        https://georgebuilds.github.io/haskavel/
@@ -101,7 +101,7 @@ library
     , async                 >= 2.2  && < 2.3
     , base                  >= 4.18 && < 4.22
     , base64-bytestring     >= 1.2  && < 1.3
-    , haskavel-contract     >= 0.2  && < 0.3
+    , haskavel-contract     >= 0.3  && < 0.4
     , blaze-html            >= 0.9  && < 0.10
     , blaze-markup          >= 0.8  && < 0.9
     , bytestring            >= 0.11 && < 0.13
@@ -196,7 +196,7 @@ test-suite haskavel-core-test
     , filepath        >= 1.4  && < 1.6
     , hspec           >= 2.11 && < 2.13
     , http-types      >= 0.12 && < 0.13
-    , haskavel-core   >= 0.2  && < 0.3
+    , haskavel-core   >= 0.3  && < 0.4
     , network         >= 3.1  && < 3.3
     , persistent        >= 2.14 && < 2.19
     , persistent-sqlite >= 2.13 && < 2.15

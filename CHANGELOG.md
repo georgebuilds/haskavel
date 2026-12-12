@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0.0] - 2026-12-11
+
+PVP major prerelease with changes to the exported scheduler, Inertia page, and OAuth types.
+
 ### Added
 
 - **Purpose-scoped field encryption (`haskavel-core`):** Added `Haskavel.Crypto.FieldAead` with RFC 5869 HKDF-SHA256 per-purpose key derivation, AES-256-GCM sealing that authenticates the envelope version, key ID, purpose, and caller AAD, `kid` keyring rotation with previous keys, `needsReencrypt` / `reencryptFieldIfNeeded`, and a `PersistField` `EncryptedField` column wrapper whose `ToJSON` and `HasContract` instances fail at compile time.
@@ -16,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **OIDC ID token signature verification (`haskavel-oauth`):** Added `Haskavel.OAuth.Jwks` and JWKS-backed verification for compact ID tokens. `RS256` and `ES256` signatures are checked against a bounded five-minute key cache, key rotation refreshes once on an unknown `kid`, and `alg: none` or unsupported algorithms are rejected before claims are trusted. Generic OIDC now requires `OAUTH_OIDC_JWKS_URL`, and Google defaults to `https://www.googleapis.com/oauth2/v3/certs`.
 - **Explicit scheduler admission (`haskavel-core`, `haskavel-cli`):** Added `RunStarted` and `scheduleRunStatusCountsAsCompleted` to `Haskavel.Schedule`, and rendered the new status as `started` in `schedule:list`.
 
+- **Dynamic Inertia root shells (`haskavel-inertia`):** Added typed, escaped document head and shell overrides for initial HTML responses.
+
 ### Changed
 
 - **Quality hardening (`haskavel-core`):** Rejects empty webhook signing secrets, restricts the `/build/*` rate-limit exemption to GET/HEAD, and scrubs configured secret canaries from worker and scheduler error logs.
@@ -24,7 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- **Locale negotiation and scheduler metrics (`haskavel-core`):** `Haskavel.Web.AcceptLanguage` now chooses a candidate's matching range by quality before specificity while preserving the most-specific `q=0` exclusion, so a higher-quality primary-language range is no longer masked by a lower-quality regional exact match. Background allow-overlap scheduler tasks now report `RunStarted` and are excluded from completed tick metrics until their async work writes a terminal status.
+- **HTTP request accounting (`haskavel-core`):** Graceful shutdown releases in-flight request counts on cancellation and preserves the caller’s masking state in the application and response callbacks.
+
+- **Locale negotiation and scheduler metrics (`haskavel-core`):** `Haskavel.Web.AcceptLanguage` now chooses a candidate's matching range by quality before specificity while preserving the most-specific `q=0` exclusion, so a higher-quality primary-language range is no longer masked by a lower-quality regional exact match. Duplicate ranges preserve explicit zero-quality exclusions, and valid decimal forms of `q=1` retain full weight. Background allow-overlap scheduler tasks now report `RunStarted` and are excluded from completed tick metrics until their async work writes a terminal status.
 
 ## [0.2.1.0] - 2026-12-07
 

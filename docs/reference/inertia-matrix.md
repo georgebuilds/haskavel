@@ -1,5 +1,5 @@
 ---
-description: Honest Inertia v3 protocol feature coverage matrix for Haskavel v0.2, classifying every capability as Supported, Experimental, or Unavailable and linking directly to the client-independent IC-01 through IC-21 conformance fixtures.
+description: Honest Inertia v3 protocol feature coverage matrix for Haskavel v0.3, classifying every capability as Supported, Experimental, or Unavailable and linking directly to the client-independent IC-01 through IC-21 conformance fixtures.
 ---
 
 # Inertia v3 feature matrix
@@ -10,13 +10,13 @@ Every claim on this page is verified directly in CI against twenty-one client-in
 
 ## Status classifications
 
-- **Supported:** Shipped in `haskavel-inertia` (`0.2.0.0`), covered by Haskell PVP stability guarantees, and verified by one or more `IC-XX` conformance fixtures under `packages/haskavel-inertia/test/Fixtures/Conformance/`.
+- **Supported:** Shipped in `haskavel-inertia` (`0.3.0.0`), covered by Haskell PVP stability guarantees, and verified by one or more `IC-XX` conformance fixtures under `packages/haskavel-inertia/test/Fixtures/Conformance/`.
 - **Experimental:** Shipped with narrower constraints or application-layer coupling (noted alongside its boundaries below) and subject to API refinement before `1.0`.
-- **Unavailable:** Not implemented in `v0.2`. Explicit boundary probes (`IC-15` and `IC-16`) verify clean, non-silent server behavior on standard routes without emitting fabricated envelope keys.
+- **Unavailable:** Not implemented in `v0.3`. Explicit boundary probes (`IC-15` and `IC-16`) verify clean, non-silent server behavior on standard routes without emitting fabricated envelope keys.
 
 ## Protocol coverage table
 
-| Inertia v3 capability | Status | Fixture ID(s) | Published wire and API behavior in Haskavel `v0.2` |
+| Inertia v3 capability | Status | Fixture ID(s) | Published wire and API behavior in Haskavel `v0.3` |
 | --- | --- | --- | --- |
 | Initial HTML root shell (`<script type="application/json" data-page="app">`) | Supported | `IC-01` | Renders `<div id="app"></div>` and the Inertia v3 JSON script element with `Content-Type: text/html; charset=utf-8` and `Vary: X-Inertia, Accept`. |
 | Script-element JSON XSS and Unicode line-separator escaping | Supported | `IC-02` | `escapeJsonForScriptTag` escapes `<`, `>`, `&`, `U+2028`, and `U+2029` while preserving exact JSON round-trip fidelity. |
@@ -37,7 +37,7 @@ Every claim on this page is verified directly in CI against twenty-one client-in
 | History encryption and one-shot history clearing (`encryptHistory`, `clearHistory`) | Supported | `IC-20` | `withEncryptHistory` and `encryptHistoryWeb` set `encryptHistory: true`; `withClearHistory` and `clearHistoryWeb` set `clearHistory: true` once across `303` redirects (including post-logout revoked sessions) while preserving state across non-destructive `HEAD` requests. |
 | Realtime `@inertiajs/core 3.11.0` `liveProps` envelope metadata (`withLiveProp`, `withLivePropsEnvelope`) | Supported | `IC-21` | Emits `liveProps` channel listener specifications and optional refresh throttle in milliseconds without adding transport dependencies to `haskavel-inertia`. |
 | Streaming multipart uploads (`BrowserMultipartPost`), companion HTML shell injection (`htmlCompanionShell`), and opt-in transport-free SSR hook (`Haskavel.Inertia.Ssr`) | Experimental | `IC-06`, `IC-10`, `IC-16` | `BrowserMultipartPost` enforces CSRF `419` and `303` redirects while delegating MIME and size policy to `Haskavel.Storage.Upload`; `htmlCompanionShell` injects non-JS companion markup; `ssrRender` on `InertiaRuntime` invokes a transport-free `SsrRenderer` strictly after `secretAudit` and only on non-`HEAD` HTML document responses, with a 2 MiB ceiling, loopback validation, fail-open circuit breaker, and zero HTTP/TLS/JS dependencies in `haskavel-inertia` (reference loopback HTTP/Unix client lives in `starter/app/InertiaSsrClient.hs`). |
-| Infinite scroll metadata (`scrollProps` and `X-Inertia-Infinite-Scroll-Merge-Intent`) | Unavailable | `IC-15` | Not implemented in `v0.2`. Envelopes never fabricate `scrollProps` keys; applications use cursor pagination and `mergeProps` / `prependProps` instead. |
+| Infinite scroll metadata (`scrollProps` and `X-Inertia-Infinite-Scroll-Merge-Intent`) | Unavailable | `IC-15` | Not implemented in `v0.3`. Envelopes never fabricate `scrollProps` keys; applications use cursor pagination and `mergeProps` / `prependProps` instead. |
 | Top-level `flash` envelope key and `rescuedProps` | Unavailable | `IC-15`, `IC-16` | Flash messages remain under `props.flash` (`SharedFlash`) for backward compatibility with `v0.1` starters; top-level `flash` and `rescuedProps` keys are not emitted. |
 
 ## Conformance fixture catalog (`IC-01` through `IC-21`)

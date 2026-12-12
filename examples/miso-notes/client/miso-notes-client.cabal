@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            miso-notes-client
-version:         0.2.1.0
+version:         0.3.0.0
 synopsis:        WebAssembly Miso browser client for the Haskavel Miso Notes example
 description:     Client-only WASM executable compiling Domain.Notes from miso-notes-shared with zero code generation or Template Haskell.
 license:         MIT
@@ -41,8 +41,8 @@ executable miso-notes-client
   build-depends:
     , base               >= 4.18 && < 4.22
     , containers         >= 0.6  && < 0.8
-    , haskavel-contract  >= 0.2  && < 0.3
-    , haskavel-miso      >= 0.2  && < 0.3
+    , haskavel-contract  >= 0.3  && < 0.4
+    , haskavel-miso      >= 0.3  && < 0.4
     , miso               >= 1.9  && < 2
     , miso-notes-shared
     , text               >= 2.0  && < 2.2

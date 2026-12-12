@@ -2375,11 +2375,6 @@ starterPageRegistry = pageRegistryFromApi (Proxy @(NamedRoutes WebRoutes))
         1,
     )
     cabal_txt = cabal_txt.replace(
-        "    , haskavel-core       >= 0.2  && < 0.3\n",
-        "    , haskavel-core       >= 0.2  && < 0.3\n",
-        1,
-    )
-    cabal_txt = cabal_txt.replace(
         "  other-modules:\n"
         "    Feature.SmokeSpec\n",
         "  other-modules:\n"
@@ -2392,7 +2387,7 @@ starterPageRegistry = pageRegistryFromApi (Proxy @(NamedRoutes WebRoutes))
         "    , aeson           >= 2.2  && < 2.4\n"
         "    , bytestring      >= 0.11 && < 0.13\n"
         "    , filepath        >= 1.4  && < 1.6\n"
-        "    , haskavel-inertia >= 0.2 && < 0.3\n"
+        "    , haskavel-inertia >= 0.3 && < 0.4\n"
         "    , persistent      >= 2.14 && < 2.19\n"
         "    , temporary       >= 1.3  && < 1.4\n"
         "    , time            >= 1.12 && < 1.16\n"

@@ -1,7 +1,8 @@
 # Revision history for haskavel-cli
 
-## Unreleased
+## 0.3.0.0 -- 2026-12-11
 
+* Added the `--minimal` scaffold profile and the `profile` field in scaffold JSON output.
 * Rendered the new `RunStarted` scheduler status as `started` in `schedule:list` output.
 
 ## 0.2.1.0 -- 2026-12-07

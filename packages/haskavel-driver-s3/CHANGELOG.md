@@ -1,5 +1,9 @@
 # Revision history for haskavel-driver-s3
 
+## 0.3.0.0 -- 2026-12-11
+
+* Aligned with the Haskavel `0.3.0.0` release.
+
 ## 0.2.1.0 -- 2026-12-07
 
 * Rethrew `BodyTooLargeException` during streaming S3 uploads so callers receive HTTP 413 instead of a generic storage failure.

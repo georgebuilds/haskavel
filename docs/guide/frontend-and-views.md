@@ -21,7 +21,7 @@ The workspace keeps frontend tooling strictly separated from the reusable Haskel
 
 ## Inertia v3 protocol summary
 
-For the canonical `v0.2` capability table (Supported, Experimental, and Unavailable) backed 1:1 by the twenty-one client-independent conformance fixtures (`IC-01` through `IC-21`), see the [Inertia v3 feature matrix](/reference/inertia-matrix).
+For the canonical `v0.3` capability table (Supported, Experimental, and Unavailable) backed 1:1 by the twenty-one client-independent conformance fixtures (`IC-01` through `IC-21`), see the [Inertia v3 feature matrix](/reference/inertia-matrix).
 
 Haskavel ships the Inertia v3 protocol in `Haskavel.Inertia`, `Haskavel.Inertia.Protocol`, and `Haskavel.Inertia.Ssr`:
 
