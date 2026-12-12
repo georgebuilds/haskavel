@@ -281,7 +281,7 @@ export default defineConfig({
     footer: {
       message:
         'Released under the MIT License. Laravel is a registered trademark of Laravel Holdings Inc. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.',
-      copyright: 'Public Beta v0.1 · Independent Haskell web framework by georgebuilds.',
+      copyright: 'Independent Haskell web framework by georgebuilds.',
     },
   },
 })

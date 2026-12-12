@@ -5,7 +5,7 @@
   "versions": [
     {
       "id": "latest",
-      "label": "Latest (v0.3)",
+      "label": "Recommended prerelease (v0.3.0.0)",
       "base": "/haskavel/",
       "isLatest": true,
       "status": "current",

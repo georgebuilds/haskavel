@@ -1,5 +1,5 @@
 ---
-description: Public MIT distribution model for Haskavel v0.1, covering all six framework packages, cabal sdist tarballs, CLI installation, naming and Laravel trademark policy, and isolated optional driver overlays.
+description: Haskavel's MIT source prereleases, Cabal archives and CLI installation, with package and optional driver details.
 ---
 
 <script setup lang="ts">
@@ -14,11 +14,12 @@ Haskavel releases its MIT-licensed framework packages at aligned version `{{ pin
 
 The [GitHub releases page](https://github.com/georgebuilds/haskavel/releases) provides standalone source archives for `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, `haskavel-driver-redis`, `haskavel-oauth`, and `haskavel-miso`. Download `SHA256SUMS.txt` alongside the archives and run `sha256sum -c SHA256SUMS.txt` from the download directory. The GitHub prerelease provides the Haskavel packages while Hackage publication is pending. To build from the archives, extract the packages you need and list them together under `packages:` in a Cabal project so Cabal can resolve their Haskavel dependencies locally. The CLI uses the native toolchain and Miso uses the WASM overlay. The tagged repository provides the preconfigured build plans, including the SMTP driver and its patched dependency.
 
-To install the CLI from the tagged repository using the pinned native toolchain:
+For new applications use the [Quickstart](/guide/getting-started) from the recommended GitHub prerelease. To put the CLI on your PATH from the same tag:
 
 ```sh
 git clone --branch v0.3.0.0 https://github.com/georgebuilds/haskavel.git
 cd haskavel
+cabal update
 cabal install exe:haskavel
 haskavel version
 ```
