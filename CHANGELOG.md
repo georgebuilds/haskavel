@@ -30,7 +30,9 @@ PVP major prerelease with changes to the exported scheduler, Inertia page, and O
 
 ### Fixed
 
-- **Locale negotiation and scheduler metrics (`haskavel-core`):** `Haskavel.Web.AcceptLanguage` now chooses a candidate's matching range by quality before specificity while preserving the most-specific `q=0` exclusion, so a higher-quality primary-language range is no longer masked by a lower-quality regional exact match. Background allow-overlap scheduler tasks now report `RunStarted` and are excluded from completed tick metrics until their async work writes a terminal status.
+- **HTTP request accounting (`haskavel-core`):** Graceful shutdown releases in-flight request counts on cancellation and preserves the caller’s masking state in the application and response callbacks.
+
+- **Locale negotiation and scheduler metrics (`haskavel-core`):** `Haskavel.Web.AcceptLanguage` now chooses a candidate's matching range by quality before specificity while preserving the most-specific `q=0` exclusion, so a higher-quality primary-language range is no longer masked by a lower-quality regional exact match. Duplicate ranges preserve explicit zero-quality exclusions, and valid decimal forms of `q=1` retain full weight. Background allow-overlap scheduler tasks now report `RunStarted` and are excluded from completed tick metrics until their async work writes a terminal status.
 
 ## [0.2.1.0] - 2026-12-07
 

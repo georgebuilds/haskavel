@@ -10,7 +10,7 @@ Every claim on this page is verified directly in CI against twenty-one client-in
 
 ## Status classifications
 
-- **Supported:** Shipped in `haskavel-inertia` (`0.2.0.0`), covered by Haskell PVP stability guarantees, and verified by one or more `IC-XX` conformance fixtures under `packages/haskavel-inertia/test/Fixtures/Conformance/`.
+- **Supported:** Shipped in `haskavel-inertia` (`0.3.0.0`), covered by Haskell PVP stability guarantees, and verified by one or more `IC-XX` conformance fixtures under `packages/haskavel-inertia/test/Fixtures/Conformance/`.
 - **Experimental:** Shipped with narrower constraints or application-layer coupling (noted alongside its boundaries below) and subject to API refinement before `1.0`.
 - **Unavailable:** Not implemented in `v0.3`. Explicit boundary probes (`IC-15` and `IC-16`) verify clean, non-silent server behavior on standard routes without emitting fabricated envelope keys.
 

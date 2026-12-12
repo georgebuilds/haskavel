@@ -60,6 +60,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Handle `RunStarted` in exhaustive matches on `ScheduleRunStatus`. Use `scheduleRunStatusCountsAsCompleted` to count terminal runs.
 - Update direct `PageWith` construction for the added `pageShell` field, or use the page helper functions.
 - Set `OAUTH_OIDC_JWKS_URL` for generic OIDC providers and handle `OAuthUnknownIdTokenKey` in exhaustive OAuth error matches.
+- Pass a `JwksCache` to `exchangeAuthorizationCode` and provide `jwksUri` when constructing `OAuthProviderConfig` directly.
 
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
 
