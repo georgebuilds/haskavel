@@ -11,8 +11,8 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 Haskavel is an MIT-licensed, Laravel-inspired full-stack web framework for Haskell. New applications created with `haskavel new` default to a zero-config local SQLite database (`database/database.sqlite`) backed by Hackage-pinned `persistent-sqlite`, so you can scaffold, migrate, run tests, and start the live reload loop without Docker or an external database server. PostgreSQL {{ pins.postgres }} remains first-class for staging, CI, and production via `--db postgres` or a `.env` change.
 
-::: info Public Beta v0.1 status
-Haskavel is in **Public Beta (`v0.1`)** across the full application and operational stack (accounts and sessions, applicative validation and 3-state `Patch`, type-level route policies and browser security defaults, streaming uploads and local storage, typed mail with `/_dev/mail` capture, dual SQLite and PostgreSQL 16 support, durable PostgreSQL 16 background queue workers, overlap-safe cron scheduling, typed caching, shared rate limits, opt-in S3 and SMTP drivers, correlated JSON observability with `/healthz` and `/readyz` probes, and multi-stage non-root containers). Review the [supported toolchain matrix and PVP policy](/reference/compatibility), <a href="/haskavel/api/index.html" target="_self">unified Haddock API reference</a>, [Inertia v3 feature matrix](/reference/inertia-matrix), and [Beta readiness (v0.1)](/reference/beta-readiness) before building production services.
+::: info Recommended prerelease
+Start with <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/' + pins.releaseTag">{{ pins.releaseTag }}</a>, a GitHub source prerelease. Hackage publication is pending. For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
 :::
 
 ## 1. Prerequisites
@@ -58,11 +58,13 @@ If a native library or port check fails, see [Troubleshooting](/reference/troubl
 
 ## 2. Build the CLI and scaffold a fresh project
 
-From a clean checkout of the Haskavel repository, compile the workspace (the first build compiles Hackage dependencies into your Cabal store; subsequent builds are incremental):
+Clone the tagged prerelease and compile the CLI. Cabal downloads its dependencies from Hackage and reuses them on later builds.
 
 ```sh
+git clone --branch v0.3.0.0 https://github.com/georgebuilds/haskavel.git
+cd haskavel
 cabal update
-cabal build all --ghc-options="-Werror"
+cabal build exe:haskavel
 ```
 
 Resolve the built `haskavel` binary (or add it to your `PATH`) and scaffold a fresh application in a clean directory:

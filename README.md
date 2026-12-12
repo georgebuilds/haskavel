@@ -17,18 +17,23 @@ An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.
 
 Haskavel pairs familiar full-stack web ergonomics with static guarantees from GHC: cycle-free Servant named routes, one contract definition driving both Aeson JSON codecs and generated TypeScript declarations, single-connection database transactions, dual SQLite and PostgreSQL 16 support, durable background job workers, overlap-safe scheduling, typed caching, shared rate limiting, correlated observability and health probes, opt-in S3 and SMTP drivers, multi-stage non-root container deployment, and a supervised GHCi + Vite development server.
 
-> **Public Beta (v0.1) status:** Haskavel is in Public Beta (`v0.1`). The full application and operational stack is shipped and verified across six MIT-licensed packages: core runtime, typed Servant routes, single-source JSON and TypeScript contracts, Inertia v3 + Vue 3 conformance fixtures and Hamlet/HTMX views, SQL-first migrations with drift checks, authentication, applicative validation with 3-state `Patch`, route policies and browser security defaults, streaming uploads, typed mail with `/_dev/mail` capture, durable PostgreSQL 16 queues, overlap-safe cron scheduling, typed caching, shared HTTP/API rate limits, opt-in S3 and SMTP drivers, correlated JSON observability with `/healthz` and `/readyz` probes, multi-stage non-root container deployment, unified Haddock API docs (`/api/`), versioned documentation snapshots (`/v0.1/`), external `haskavel new` pilot apps, and automated operator failure-diagnosis drills.
+> **Recommended prerelease:** [Haskavel v0.3.0.0](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.0) is the GitHub source prerelease for new projects. Hackage publication is pending. The [v0.1 Public Beta docs](https://georgebuilds.github.io/haskavel/v0.1/) remain available as a historical snapshot.
 >
 > **Documentation:** [https://georgebuilds.github.io/haskavel/](https://georgebuilds.github.io/haskavel/)
 
 ## Quick start (zero Docker)
 
-Install the pinned toolchain (GHC `9.10.3`, Cabal `3.16.1.0`, Node 22+, and native `libpq` / `zlib` / `openssl` headers), then scaffold and boot a new SQLite-backed app from this repository:
+Install the pinned toolchain (GHC `9.10.3`, Cabal `3.16.1.0`, Node 22+, and native `libpq` / `zlib` / `openssl` headers), then build the CLI from the tagged source and scaffold a SQLite-backed app:
 
 ```bash
+git clone --branch v0.3.0.0 https://github.com/georgebuilds/haskavel.git
+cd haskavel
+cabal update
+cabal build exe:haskavel
 CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
 "$CLI_BIN" new my-app --framework-path "$PWD"
 cd my-app
+npm install
 "$CLI_BIN" migrate
 "$CLI_BIN" dev
 ```
@@ -109,7 +114,7 @@ npm --prefix docs run dev
 
 | Project | Language | Status | Links |
 | --- | --- | --- | --- |
-| **Haskavel** | Haskell | Public Beta (v0.1) | [Docs](https://georgebuilds.github.io/haskavel/) · [GitHub](https://github.com/georgebuilds/haskavel) |
+| **Haskavel** | Haskell | Recommended prerelease (v0.3.0.0) | [Docs](https://georgebuilds.github.io/haskavel/) · [GitHub](https://github.com/georgebuilds/haskavel) |
 | **Camavel** | OCaml | In development | [More projects](https://georgebuilds.github.io/) |
 
 ## License

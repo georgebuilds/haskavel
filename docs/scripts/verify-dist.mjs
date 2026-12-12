@@ -220,13 +220,14 @@ function verify404ClientBundle(siteRoot, siteBase, relLabel, requireVersionBanne
         .map((f) => readFileSync(join(chunksDir, f), 'utf8'))
     : []
   const combinedClientBundle = [appBundle, ...themeChunks].join('\n')
+  const releaseMarker = requireVersionBanner ? 'Public Beta v0.1' : 'Recommended prerelease'
   if (
     !combinedClientBundle.includes('lh-alpha-banner') ||
-    !combinedClientBundle.includes('Public Beta v0.1') ||
+    !combinedClientBundle.includes(releaseMarker) ||
     !combinedClientBundle.includes('Independent Laravel-inspired framework for Haskell.')
   ) {
     errors.push(
-      `${relLabel}: client app/theme bundle does not include persistent Public Beta v0.1 banner or non-affiliation notice`,
+      `${relLabel}: client app/theme bundle is missing the release banner or non-affiliation notice`,
     )
   }
   if (requireVersionBanner && !combinedClientBundle.includes('lh-version-banner')) {
@@ -576,11 +577,11 @@ for (const file of allHtmlFiles) {
     }
     if (
       !html.includes('lh-alpha-banner') ||
-      !html.includes('Public Beta v0.1') ||
+      !html.includes('Recommended prerelease') ||
       !html.includes('Independent Laravel-inspired framework for Haskell.')
     ) {
       errors.push(
-        `${relFile}: missing persistent Public Beta v0.1 banner or non-affiliation notice`,
+        `${relFile}: missing recommended prerelease banner or non-affiliation notice`,
       )
     }
     if (!html.includes('lh-version-switcher') || !html.includes(`${BASE}api/index.html`)) {

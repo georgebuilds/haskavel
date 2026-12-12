@@ -10,6 +10,7 @@ description: "An MIT-licensed, Laravel-inspired full-stack web framework for Has
 <script setup lang="ts">
 import { withBase } from 'vitepress'
 import TinkerTerminal from './.vitepress/theme/TinkerTerminal.vue'
+import { data as versions } from './.vitepress/versions.data'
 
 const link = (path: string) => withBase(path)
 </script>
@@ -17,7 +18,7 @@ const link = (path: string) => withBase(path)
 <main class="lh-home">
   <section class="lh-hero">
     <div class="lh-hero-copy">
-      <p class="lh-stage">Public Beta · v0.1</p>
+      <p class="lh-stage">Recommended prerelease · v{{ versions.packageVersion }}</p>
       <div class="lh-hero-lockup">
         <img
           class="lh-hero-logo lh-logo-light"
@@ -65,7 +66,7 @@ const link = (path: string) => withBase(path)
 
   <section class="lh-section" aria-labelledby="shipped">
     <div class="lh-section-head">
-      <h2 id="shipped">What ships in Public Beta v0.1</h2>
+      <h2 id="shipped">What ships in v{{ versions.packageVersion }}</h2>
       <p>Every subsystem below is built, tested, and wired into the reference team publishing application on the pinned MIT-licensed toolchain.</p>
     </div>
     <ul class="lh-features">
@@ -100,7 +101,7 @@ const link = (path: string) => withBase(path)
         <p>Correlated 7-field JSON logs with W3C <code>traceparent</code>, vendor-neutral <code>Tracer</code> and <code>MetricsSink</code> hooks, redacted <code>500</code> <code>ErrorReferenceId</code> pages, <code>/healthz</code> and <code>/readyz</code> drain probes, and multi-stage non-root Debian containers with chaos and RSS/GC drills.</p>
       </li>
     </ul>
-    <p class="lh-note">Haskavel is now in <strong>Public Beta (v0.1)</strong>. Review the <a :href="link('/reference/compatibility.html')">supported toolchain matrix and PVP policy</a>, the <a :href="link('/reference/inertia-matrix.html')">Inertia v3 feature matrix</a>, unified <a href="/haskavel/api/index.html" target="_self">Haddock API reference</a> (<code>/api/</code>), versioned <a href="/haskavel/v0.1/index.html" target="_self">v0.1 documentation snapshot</a> (<code>/v0.1/</code>), <a :href="link('/guide/operator-diagnostics.html')">operator diagnostics runbook</a>, and <a :href="link('/reference/beta-readiness.html')">Public Beta v0.1 readiness report</a>, or browse upcoming demand-led work on the <a :href="link('/reference/roadmap.html')">roadmap</a>.</p>
+    <p class="lh-note">Start with the <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/v' + versions.packageVersion">v{{ versions.packageVersion }} GitHub prerelease</a> and build from its source tag. <a :href="link('/guide/public-distribution.html')">Hackage publication</a> is pending. The <a href="/haskavel/v0.1/index.html" target="_self">v0.1 documentation snapshot</a> and <a :href="link('/reference/beta-readiness.html')">v0.1 readiness report</a> cover the historical Public Beta release.</p>
   </section>
 
   <section class="lh-section" aria-labelledby="proof">
