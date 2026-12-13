@@ -8,7 +8,7 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 # Public distribution and packaging
 
-Haskavel releases its MIT-licensed framework packages at aligned version `{{ pins.releaseVersion }}`. The workspace also provides the `haskavel` CLI and a reference `starter/` application. CI verifies the source packages with `scripts/verify-release-readiness.py`, `scripts/check-pvp.py`, `scripts/check-release-plan.py`, and `scripts/audit-plan.py`.
+This checkout prepares the MIT-licensed framework packages at aligned version `{{ pins.releaseVersion }}`. The workspace also provides the `haskavel` CLI and a reference `starter/` application. CI verifies the source packages with `scripts/verify-release-readiness.py`, `scripts/check-pvp.py`, `scripts/check-release-plan.py`, and `scripts/audit-plan.py`.
 
 ## GitHub prerelease downloads
 
@@ -54,7 +54,7 @@ Run the full integration suites from the source tag. For example, three OAuth te
 Applications scaffolded with `haskavel new` consume the five default framework packages (`haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`) through a git `source-repository-package` stanza pinned to tag `{{ pins.releaseTag }}`:
 
 - **From a local checkout (pre-tag or local framework work):** Build `cabal build exe:haskavel` and pass `--framework-path /path/to/haskavel` to `haskavel new my-app`. The generated `cabal.project` references your local checkout and copies `cabal.project.freeze` so builds remain reproducible without network tag fetches.
-- **From a published GitHub tag (`{{ pins.releaseTag }}`):** Install or run `haskavel` built from tag `{{ pins.releaseTag }}` and run `haskavel new my-app` without `--framework-path`. Cabal resolves the five framework subdirectories directly from `https://github.com/georgebuilds/haskavel.git` at `tag: {{ pins.releaseTag }}`.
+- **Once the matching GitHub tag exists:** Install or run `haskavel` built from tag `{{ pins.releaseTag }}` and run `haskavel new my-app` without `--framework-path`. Cabal resolves the five framework subdirectories directly from `https://github.com/georgebuilds/haskavel.git` at `tag: {{ pins.releaseTag }}`.
 
 See [Compatibility and PVP policy](/reference/compatibility#pre-tag-vs-post-tag-haskavel-new-workflows) and [haskavel CLI](/reference/cli) for full command flags and JSON schemas.
 

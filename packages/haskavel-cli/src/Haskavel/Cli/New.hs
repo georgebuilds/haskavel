@@ -581,7 +581,7 @@ renderCabalProjectStandalone pkgName =
     , "source-repository-package"
     , "  type: git"
     , "  location: https://github.com/georgebuilds/haskavel.git"
-    , "  tag: v0.3.0.0"
+    , "  tag: v0.3.0.1"
     , "  subdir:"
     , "    packages/haskavel-contract"
     , "    packages/haskavel-core"
@@ -605,7 +605,7 @@ renderCabalFileForFrontend frontend pkgName =
    in T.unlines
         [ "cabal-version: 3.4"
         , "name:          " <> pkgName
-        , "version:       0.3.0.0"
+        , "version:       0.3.0.1"
         , "synopsis:      Haskavel full-stack application"
         , "description:   Laravel-shaped Haskell application with typed Servant routes, Inertia v3 + "
             <> frontendLabel

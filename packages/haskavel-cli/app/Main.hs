@@ -60,7 +60,7 @@ import System.Exit (ExitCode (..), exitWith)
 import System.IO (stderr)
 
 cliVersion :: Text
-cliVersion = "haskavel 0.3.0.0"
+cliVersion = "haskavel 0.3.0.1"
 
 newtype ProjectListPayload = ProjectListPayload
   { projectCommands :: [CommandListEntry]

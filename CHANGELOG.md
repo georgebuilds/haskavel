@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0.1] - 2026-12-12
+
+- Corrected the generated and reference Posts page subtitle for SQLite and PostgreSQL. The quickstart walks through creating a draft, reloading it and checking the saved database row.
+
 ## [0.3.0.0] - 2026-12-11
 
 PVP major prerelease with changes to the exported scheduler, Inertia page, and OAuth types.

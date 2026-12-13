@@ -1,5 +1,9 @@
 # Revision history for haskavel-core
 
+## 0.3.0.1 -- 2026-12-12
+
+* Aligned the package version with Haskavel 0.3.0.1.
+
 ## 0.3.0.0 -- 2026-12-11
 
 * Hardened `Haskavel.Web.Webhook` to reject empty signing secrets, limited the `Haskavel.RateLimit` `/build/*` exemption to GET and HEAD, and scrubbed configured secret canaries from worker and scheduler error logs.

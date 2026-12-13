@@ -1,5 +1,9 @@
 # Revision history for haskavel-cli
 
+## 0.3.0.1 -- 2026-12-12
+
+* The generated Posts page now describes the available actions on both SQLite and PostgreSQL.
+
 ## 0.3.0.0 -- 2026-12-11
 
 * Added the `--minimal` scaffold profile and the `profile` field in scaffold JSON output.

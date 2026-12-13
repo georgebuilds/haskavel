@@ -4689,7 +4689,7 @@ tpl_46 =
     , "  <div .lh-header-row>"
     , "    <div>"
     , "      <h1>Posts"
-    , "      <p .lh-muted>Server-rendered Hamlet and HTMX companion over PostgreSQL."
+    , "      <p .lh-muted>Browse your posts or create a draft."
     , "    <a .lh-btn .lh-btn-primary href=@{RouteHtmlPostCreate}>Create post"
     , ""
     , "  <form .lh-search-form method=\"get\" action=@{RouteHtmlPostsIndex}>"

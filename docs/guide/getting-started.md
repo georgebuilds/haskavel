@@ -4,6 +4,7 @@ description: Go from a fresh checkout to a running, verified Haskavel applicatio
 
 <script setup lang="ts">
 import { data as pins } from '../.vitepress/toolchain.data'
+import { data as versions } from '../.vitepress/versions.data'
 import { data as workspace } from '../.vitepress/workspace.data'
 </script>
 
@@ -12,7 +13,7 @@ import { data as workspace } from '../.vitepress/workspace.data'
 Build a local publishing app, open its first page, and save a draft in SQLite. This walkthrough uses the full generated scaffold and its server-rendered Hamlet form. You can run it with GHC and Cabal before installing Node or starting a database server.
 
 ::: info Recommended prerelease
-Start with <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/' + pins.releaseTag">{{ pins.releaseTag }}</a>, a GitHub source prerelease. Hackage publication is pending. For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
+Start with <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/v' + versions.recommendedVersion">v{{ versions.recommendedVersion }}</a>, a GitHub source prerelease. Hackage publication is pending. For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
 :::
 
 ## 1. Prerequisites

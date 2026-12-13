@@ -576,6 +576,7 @@ function readWorkspaceContext() {
     inertiaVue3,
     typescript,
     vueTsc,
+    recommendedVersion: JSON.parse(readFileSync(join(DOCS_DIR, 'versions.json'), 'utf8')).recommendedVersion,
     releaseVersion,
     releaseTag: `v${releaseVersion}`,
     packages,
@@ -671,6 +672,7 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
     ['{{ pins.inertiaVue3 }}', ctx.inertiaVue3],
     ['{{ pins.typescript }}', ctx.typescript],
     ['{{ pins.vueTsc }}', ctx.vueTsc],
+    ['{{ versions.recommendedVersion }}', ctx.recommendedVersion],
     ['{{ pins.releaseVersion }}', ctx.releaseVersion],
     ['{{ pins.releaseTag }}', ctx.releaseTag],
     ['{{ workspace.indexState }}', ctx.indexState],
@@ -715,7 +717,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Haskavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell. Start with the GitHub source prerelease ${ctx.releaseTag}. Hackage publication is pending. Pinned toolchain: GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, and Node ${ctx.nodeVersion}. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell. Start with the GitHub source prerelease v${ctx.recommendedVersion}. Hackage publication is pending. Pinned toolchain: GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, and Node ${ctx.nodeVersion}. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',
@@ -724,7 +726,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const fullParts = [
     '# Haskavel Documentation (Full)',
     '',
-    `> Haskavel ${ctx.releaseTag} prerelease documentation (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.`,
+    `> Haskavel ${ctx.releaseTag} workspace documentation (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.`,
     `> Canonical index: ${new URL('llms.txt', siteUrl).href}`,
     '',
   ]

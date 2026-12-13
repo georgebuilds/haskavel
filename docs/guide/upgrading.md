@@ -10,7 +10,7 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 Haskavel separates dependency management into two explicit layers so upgrades stay predictable across developer laptops, CI runners, and production containers:
 
-1. **Workspace pins (`cabal.project`):** Pins `with-compiler: ghc-{{ pins.ghc }}`, Hackage `index-state: {{ pins.indexState }}`, and either the released framework git tag (`{{ pins.releaseTag }}`) or local `--framework-path` packages.
+1. **Workspace pins (`cabal.project`):** Pins `with-compiler: ghc-{{ pins.ghc }}`, Hackage `index-state: {{ pins.indexState }}`, and either the matching framework git tag after publication or local `--framework-path` packages.
 2. **Exact solve constraints (`cabal.project.freeze`):** Locks every transitive Hackage package version (`{{ pins.defaultFreezeCount }}` constraints in the default plan, and `{{ pins.driversFreezeCount }}` constraints in `cabal.project.drivers.freeze` when optional S3/SMTP drivers are enabled, sharing `{{ pins.defaultFreezeCount }}/{{ pins.defaultFreezeCount }}` exact versions).
 
 Review [Compatibility and PVP policy](/reference/compatibility) and root `CHANGELOG.md` before starting an upgrade.

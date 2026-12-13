@@ -1,5 +1,9 @@
 # Changelog for `haskavel-oauth`
 
+## 0.3.0.1 -- 2026-12-12
+
+* Aligned the package version with Haskavel 0.3.0.1.
+
 ## 0.3.0.0 -- 2026-12-11
 
 - Verify OIDC ID token signatures against the provider's JWKS before trusting claims. Supports `RS256` and `ES256`, rejects `alg: none` and unsupported algorithms, caches keys for five minutes, and refreshes once on an unknown `kid`.
