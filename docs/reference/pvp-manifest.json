@@ -7,7 +7,7 @@
     "cabal": "3.16.1.0",
     "hls": "2.14.0.0",
     "fourmolu": "0.17.0.0",
-    "indexState": "2026-12-04T01:29:38Z"
+    "indexState": "2026-12-12T23:23:31Z"
   },
   "packages": {
     "haskavel-contract": {

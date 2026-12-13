@@ -1,5 +1,5 @@
 ---
-description: Repeatable playbook for upgrading Haskavel applications across 0.3.x releases, bumping Hackage index-state while preserving 195/195 freeze parity, checking SQL migrations and drift, and verifying generated TypeScript contracts.
+description: Repeatable playbook for upgrading Haskavel applications across 0.3.x releases, bumping Hackage index-state while preserving shared freeze parity, checking SQL migrations and drift, and verifying generated TypeScript contracts.
 ---
 
 <script setup lang="ts">
@@ -142,6 +142,8 @@ Before tagging a new version (for example `{{ pins.releaseTag }}`):
 2. Run `python3 scripts/check-pvp.py --write-baseline` if the exposed API changes intentionally under a minor `C` or major `A.B` bump. The native PVP check runs ten Cabal checks including the starter and builds nine native sdists including SMTP. The GitHub release supplies eight native archives and one Miso WASM archive. Test Miso with the separate WASM project and distribute SMTP through the repository overlay.
 3. Run `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)"` to confirm standalone `haskavel new`, `deploy/Dockerfile`, `docs/guide/getting-started.md`, and freeze parity all align.
 4. Create the annotated git tag (`git tag -a {{ pins.releaseTag }} -m "Release {{ pins.releaseTag }}"`) and confirm `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)" --require-git-tag` exits `0`.
+
+5. Download the nine release assets and `SHA256SUMS.txt` into an empty directory. Independently record the approved full source commit and run `python3 scripts/verify-release-assets.py --source-ref "$TAG" --expected-commit "$APPROVED_SHA" --archives "$DOWNLOAD_DIR"`. The verifier peels the tag, rebuilds native and WASM sdists from that Git object, and matches every asset to its declared and rebuilt SHA-256.
 
 ## Related pages
 

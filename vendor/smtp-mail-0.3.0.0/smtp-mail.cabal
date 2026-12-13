@@ -34,13 +34,13 @@ library
                , base16-bytestring
                , base64-bytestring
                , bytestring
-               , connection
+               , crypton-connection >= 0.4.6 && < 0.5
                , filepath
                , mime-mail
                , network
                , network-bsd
                , text
-               , cryptonite
+               , crypton >= 2.1.8 && < 2.4
                , memory
 
   ghc-options: -Wall -fwarn-tabs

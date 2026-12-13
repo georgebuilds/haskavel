@@ -26,16 +26,16 @@ haskavel version
 
 ### Build the downloaded archives with the supported freezes
 
-From the directory containing the v0.3.0.0 GitHub release assets, first run `sha256sum -c SHA256SUMS.txt`. For the native CLI, include contract, core, Inertia, test and CLI. The following project also includes all three downloadable native drivers. Install the [native toolchain and libpq headers](/guide/getting-started#_1-prerequisites) before building.
+From the directory containing the v0.3.0.0 GitHub release assets, first run `sha256sum -c SHA256SUMS.txt`. For the native CLI, include contract, core, Inertia, test and CLI. The following project builds the five default native packages. See the [driver transport notice](/guide/production-drivers#candidate-transport-dependencies) before using the v0.3.0.0 optional drivers. Install the [native toolchain and libpq headers](/guide/getting-started#_1-prerequisites) before building.
 
 ```bash
 tag=v0.3.0.0
 version=${tag#v}
 mkdir native
-for package in contract core inertia test cli driver-s3 driver-redis oauth; do
+for package in contract core inertia test cli; do
   tar -xzf "haskavel-$package-$version.tar.gz" -C native
 done
-curl -fsSL "https://raw.githubusercontent.com/georgebuilds/haskavel/$tag/cabal.project.drivers.freeze" -o native/cabal.project.freeze
+curl -fsSL "https://raw.githubusercontent.com/georgebuilds/haskavel/$tag/cabal.project.freeze" -o native/cabal.project.freeze
 cat > native/cabal.project <<'PROJECT'
 packages: haskavel-*/*.cabal
 with-compiler: ghc-9.10.3
@@ -44,6 +44,8 @@ tests: False
 PROJECT
 (cd native && cabal build all && cabal run exe:haskavel -- version --json)
 ```
+
+For the 0.3.0.1 review artifacts, the native registry-compatible group under verification adds `haskavel-driver-redis` and `haskavel-oauth` to those five packages. Use the candidate's `cabal.project.drivers.freeze` and index state `2026-12-12T23:23:31Z`. Its S3 source overlay requires the exact unreleased MinIO commit. The registry-compatible group and the source-only S3 plan are verified separately. All registry publication awaits the release decision.
 
 Miso uses a separate compiler, freeze and package closure. Install the [pinned WASM toolchain](/guide/haskell-frontends) and run the following from the same download directory.
 
@@ -111,7 +113,8 @@ See [Compatibility and PVP policy](/reference/compatibility#pre-tag-vs-post-tag-
 Keeping optional cloud and mail transport dependencies out of the default build plan is a core design invariant:
 
 1. **The native packages without SMTP use Hackage for external dependencies** with zero vendored source packages. Supply the Haskavel packages from the archives or Git tag.
-2. **`haskavel-driver-smtp` builds a clean MIT `cabal sdist` tarball**, while its `cabal.project.drivers` overlay pins locally patched BSD-3-Clause `vendor/smtp-mail-0.3.0.0/` to stay compatible with frozen `network >= 3.2.10` and `minio-hs-1.7.0` (`tls-1.6.0`). See `vendor/smtp-mail-0.3.0.0/PATCH.md` and `vendor/smtp-mail-0.3.0.0/LICENSE` for exact patch notes and upstream copyright attribution.
+2. **`haskavel-driver-smtp` builds an MIT sdist.** Its repository overlay includes the patched BSD-3-Clause `vendor/smtp-mail-0.3.0.0/` using `crypton-connection`. See the vendor directory’s `PATCH.md` and `LICENSE` for the modifications and copyright notice.
+
 3. **`vendor/smtp-mail-0.3.0.0/` does not enter default `cabal.project` or `cabal.project.freeze`**, enforced on every pull request by both `scripts/audit-plan.py` and `scripts/verify-release-readiness.py`. Adopters enabling SMTP reference both `subdir: packages/haskavel-driver-smtp` and `subdir: vendor/smtp-mail-0.3.0.0` in their `cabal.project` until an upstream Hackage release resolves alongside `minio-hs` without local patches.
 
 ## Naming, licensing, security, and trademark policy

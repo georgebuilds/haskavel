@@ -77,7 +77,7 @@ python3 scripts/check-pvp.py --write-baseline
 
 ## Distribution policy for `vendor/smtp-mail-0.3.0.0/`
 
-`haskavel-driver-smtp` depends on `smtp-mail >= 0.3 && < 0.4` and `mime-mail >= 0.5 && < 0.6`. Upstream Hackage `smtp-mail-0.3.0.0` (BSD-3-Clause) does not compile against frozen `network-3.2.16.0` (due to the `getHostName` export added in `network >= 3.2.10`) and contains socket-leak and partial response-parsing bugs fixed locally in `vendor/smtp-mail-0.3.0.0/PATCH.md`, while newer SMTP libraries conflict with `minio-hs-1.7.0`'s `connection-0.3.1` and `tls-1.6.0` transitive constraints.
+`haskavel-driver-smtp` uses the vendored BSD-3-Clause `smtp-mail-0.3.0.0`, adapted for the pinned network library and maintained TLS adapter. The S3 source overlay uses an unreleased upstream MinIO commit. See the [candidate transport dependencies](/guide/production-drivers#candidate-transport-dependencies).
 
 To keep the core framework cleanly MIT-licensed and isolated from optional driver trade-offs, Haskavel enforces three rules:
 

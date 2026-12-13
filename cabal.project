@@ -7,7 +7,7 @@ packages:
   starter
 
 with-compiler: ghc-9.10.3
-index-state: 2026-12-04T01:29:38Z
+index-state: 2026-12-12T23:23:31Z
 
 tests: True
 benchmarks: False
@@ -31,3 +31,5 @@ package haskavel-cli
 package application
   optimization: False
   flags: -with-s3 -with-smtp -with-redis -with-oauth
+
+constraints: crypton-x509 >= 1.11.1

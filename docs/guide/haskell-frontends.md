@@ -44,6 +44,27 @@ bash scripts/verify-workflows-and-miso.sh
 bash scripts/verify-workflows-and-miso.sh --wasm
 ```
 
+### Run the Notes example in a browser
+
+From the repository root, create the three assets the native example serves. The browser entry point initializes WASI, connects GHC’s JavaScript imports and calls the exported Haskell startup function. The build uses the WASM project’s freeze.
+
+```bash
+assets="$(mktemp -d)"
+(
+  source "$HOME/.ghc-wasm/env"
+  wasm32-wasi-cabal build --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm exe:miso-notes-client
+  wasm="$(wasm32-wasi-cabal list-bin -v0 --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm exe:miso-notes-client)"
+  cp "$wasm" "$assets/miso-notes-client.wasm"
+  node "$(wasm32-wasi-ghc --print-libdir)/post-link.mjs" -i "$wasm" -o "$assets/ghc_wasm_jsffi.js"
+)
+cp examples/miso-notes/client/browser.mjs "$assets/browser.mjs"
+npm install --prefix "$assets" --no-audit --no-fund @bjorn3/browser_wasi_shim@0.4.2 esbuild@0.25.12
+"$assets/node_modules/.bin/esbuild" "$assets/browser.mjs" --bundle --format=esm --external:./ghc_wasm_jsffi.js --outfile="$assets/miso-notes.js"
+MISO_NOTES_STATIC_DIR="$assets" cabal run --project-file=examples/miso-notes/cabal.project exe:miso-notes-server
+```
+
+Open [the local Notes app](http://127.0.0.1:8081). The first note is **Welcome to Haskavel + Miso**. Create a note and reload the page to see it again while the in-memory example server is still running.
+
 ## Empirical frontend comparison rubric
 
 All measurements below were captured directly from this repository on Ubuntu 24.04 (`x86_64`) using `scripts/verify-workflows-and-miso.sh` and starter production builds (`gzip -9`).

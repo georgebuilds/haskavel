@@ -23,7 +23,7 @@ cabal build all \
   --builddir=dist-newstyle-drivers \
   --ghc-options="-Werror"
 
-# Verify zero Redis/hedis packages in default plan and 195/195 shared freeze parity
+# Verify zero Redis/hedis packages in default plan and shared freeze parity
 python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
 python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 

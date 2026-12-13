@@ -546,7 +546,7 @@ renderCabalProjectWithFramework pkgName absFwRoot =
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-cli")
     , ""
     , "with-compiler: ghc-9.10.3"
-    , "index-state: 2026-12-04T01:29:38Z"
+    , "index-state: 2026-12-12T23:23:31Z"
     , ""
     , "tests: True"
     , "benchmarks: False"
@@ -578,7 +578,7 @@ renderCabalProjectStandalone pkgName =
     , "  ."
     , ""
     , "with-compiler: ghc-9.10.3"
-    , "index-state: 2026-12-04T01:29:38Z"
+    , "index-state: 2026-12-12T23:23:31Z"
     , ""
     , "tests: True"
     , "benchmarks: False"
