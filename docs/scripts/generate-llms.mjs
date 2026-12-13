@@ -14,7 +14,7 @@ const SECTIONS = [
         rel: 'guide/getting-started.md',
         title: 'Getting started',
         description:
-          'Install the pinned toolchain, consume the seven published 0.3.0.1 Hackage library packages, or build haskavel 0.3.0.1 from source with --framework-path to scaffold, migrate, and submit your first SQLite post.',
+          'Install the pinned toolchain, install haskavel-cli-0.3.0.1 from Hackage to scaffold, migrate, and submit your first SQLite post, or consume the published 0.3.0.1 Hackage libraries directly.',
       },
     ],
   },
@@ -311,7 +311,7 @@ const SECTIONS = [
         rel: 'guide/public-distribution.md',
         title: 'Public distribution and packaging',
         description:
-          'Published 0.3.0.1 Hackage library packages, tested native and WASM consumer entry points, haskavel CLI source workflow prior to public v0.3.0.1 tagging, S3 source-pin and vendor/smtp-mail-0.3.0.0 overlay boundaries, and release verification.',
+          'Eight published 0.3.0.1 Hackage packages (including haskavel-cli-0.3.0.1), tested native and WASM consumer entry points, v0.3.0.1 GitHub release archives, S3 source-pin and vendor/smtp-mail-0.3.0.0 overlay boundaries, and release verification.',
       },
       {
         rel: 'guide/stage-0-walkthrough.md',
@@ -717,7 +717,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Haskavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell (v${ctx.recommendedVersion}). Seven 0.3.0.1 library packages are published on Hackage: haskavel-contract-0.3.0.1, haskavel-core-0.3.0.1, haskavel-inertia-0.3.0.1, haskavel-test-0.3.0.1, haskavel-driver-redis-0.3.0.1, haskavel-oauth-0.3.0.1, and WebAssembly haskavel-miso-0.3.0.1. Build haskavel 0.3.0.1 from the GitHub repository with --framework-path until the public v0.3.0.1 Git tag and haskavel-cli Hackage upload are verified; haskavel-driver-s3 is held on a pinned upstream minio-hs Git commit and haskavel-driver-smtp is a repository overlay with patched vendor/smtp-mail-0.3.0.0/. Pinned toolchain: GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, and Node ${ctx.nodeVersion}. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell (v${ctx.recommendedVersion}). Eight 0.3.0.1 packages are published on Hackage: haskavel-contract-0.3.0.1, haskavel-core-0.3.0.1, haskavel-inertia-0.3.0.1, haskavel-test-0.3.0.1, haskavel-cli-0.3.0.1, haskavel-driver-redis-0.3.0.1, haskavel-oauth-0.3.0.1, and WebAssembly haskavel-miso-0.3.0.1. Install haskavel-cli-0.3.0.1 from Hackage and run haskavel new against the public v0.3.0.1 tag; haskavel-driver-s3 is held on a pinned upstream minio-hs Git commit and haskavel-driver-smtp is a repository overlay with patched vendor/smtp-mail-0.3.0.0/. Pinned toolchain: GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, and Node ${ctx.nodeVersion}. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',

@@ -13,7 +13,7 @@ import { data as workspace } from '../.vitepress/workspace.data'
 Build a local publishing app, open its first page, and save a draft in SQLite. This walkthrough uses the full generated scaffold and its server-rendered Hamlet form. You can run it with GHC and Cabal before installing Node or starting a database server.
 
 ::: info Recommended prerelease (`v0.3.0.1`)
-Seven `0.3.0.1` library packages are published on Hackage: [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1), [`haskavel-core-0.3.0.1`](https://hackage.haskell.org/package/haskavel-core-0.3.0.1), [`haskavel-inertia-0.3.0.1`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1), [`haskavel-test-0.3.0.1`](https://hackage.haskell.org/package/haskavel-test-0.3.0.1), [`haskavel-driver-redis-0.3.0.1`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1), [`haskavel-oauth-0.3.0.1`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1), and WebAssembly [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1). For the full-stack CLI and SQLite walkthrough below, build `haskavel 0.3.0.1` from the [GitHub repository](https://github.com/georgebuilds/haskavel) with `--framework-path` until the public `v0.3.0.1` Git tag and `haskavel-cli` Hackage upload are verified. `haskavel-driver-s3` is held on a pinned upstream `minio-hs` Git commit, and `haskavel-driver-smtp` is a repository overlay with patched `vendor/smtp-mail-0.3.0.0/` (see [Public distribution and packaging](/guide/public-distribution)). For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
+[Haskavel v0.3.0.1](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.1) is published on GitHub Releases and Hackage. Eight `0.3.0.1` packages are live on Hackage: [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1), [`haskavel-core-0.3.0.1`](https://hackage.haskell.org/package/haskavel-core-0.3.0.1), [`haskavel-inertia-0.3.0.1`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1), [`haskavel-test-0.3.0.1`](https://hackage.haskell.org/package/haskavel-test-0.3.0.1), [`haskavel-cli-0.3.0.1`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.1), [`haskavel-driver-redis-0.3.0.1`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1), [`haskavel-oauth-0.3.0.1`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1), and WebAssembly [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1). `haskavel-driver-s3` is held on a pinned upstream `minio-hs` Git commit, and `haskavel-driver-smtp` is a repository overlay with patched `vendor/smtp-mail-0.3.0.0/` (see [Public distribution and packaging](/guide/public-distribution)). For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
 :::
 
 ## 1. Prerequisites
@@ -109,37 +109,30 @@ cabal run -v0 hello-hackage
 
 **Separate WebAssembly prerequisites:** [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1) (paired with [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1)) compiles exclusively under `arch(wasm32)` and requires the pinned `ghc-wasm-meta` compiler (`wasm32-wasi-ghc 9.12.4.20261206` and `wasm32-wasi-cabal` with `constraints: miso +aeson -template-haskell, text -simdutf`), documented in [Haskell frontends (Miso & WASM)](/guide/haskell-frontends).
 
-## 2. Build the CLI and scaffold a fresh project
+## 2. Install the CLI and scaffold a fresh project
 
-Standalone `haskavel new` without `--framework-path` fetches the matching public Git tag `v0.3.0.1`, so `haskavel-cli` (`0.3.0.1`) is held from Hackage until that public tag resolves on GitHub. Until the public `v0.3.0.1` tag and `haskavel-cli-0.3.0.1` Hackage upload are verified, clone the default repository branch and compile `exe:haskavel` (`haskavel 0.3.0.1`):
+Install [`haskavel-cli-0.3.0.1`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.1) from Hackage onto your `PATH` (`~/.local/bin` by default), check its version, and scaffold a fresh application pinned to the public `v0.3.0.1` Git tag:
 
 ```sh
-git clone https://github.com/georgebuilds/haskavel.git
-cd haskavel
+export PATH="$HOME/.local/bin:$PATH"
 cabal update
-cabal build exe:haskavel
-```
-
-Verify the built CLI version (`haskavel 0.3.0.1`), then pass `--framework-path "$PWD"` to scaffold a fresh application in a clean directory:
-
-```sh
-CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
-"$CLI_BIN" version
+cabal install -w ghc-9.10.3 haskavel-cli-0.3.0.1
+haskavel version
 # haskavel 0.3.0.1
-"$CLI_BIN" new ./my-publishing-app --framework-path "$PWD"
+haskavel new ./my-publishing-app
 cd ./my-publishing-app
 ```
 
-The CLI generates a local SQLite configuration in `.env` (including a private per-project `DEMO_EDITOR_PASSWORD` with mode `0600`), a fresh session secret, and a Cabal freeze file copied from your checkout. (The earlier [v0.3.0.0 source prerelease tag](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.0) also remains available as an archived snapshot.) For other scaffolds, see the [CLI reference](/reference/cli) and [database guide](/guide/database-backends).
+The CLI generates a local SQLite configuration in `.env` (including a private per-project `DEMO_EDITOR_PASSWORD` with mode `0600`), a fresh session secret, and a `cabal.project` pinned to `https://github.com/georgebuilds/haskavel.git` at `tag: v0.3.0.1`. (When working against a local framework checkout, build `cabal build exe:haskavel` and pass `--framework-path /path/to/haskavel` to `haskavel new`.) For other scaffolds, see the [CLI reference](/reference/cli) and [database guide](/guide/database-backends).
 
 ## 3. Apply SQL migrations and check schema drift
 
 Run pending migrations, inspect migration status in machine-readable JSON, and verify zero drift between the live database catalog and your Persistent models:
 
 ```sh
-"$CLI_BIN" migrate
-"$CLI_BIN" migrate:status --json
-"$CLI_BIN" migrate:check-drift --json
+haskavel migrate
+haskavel migrate:status --json
+haskavel migrate:check-drift --json
 ```
 
 On a fresh `0.3.0.1` scaffold, the first run prints the created database file and all twelve migrations (the lock wait varies):
@@ -167,10 +160,10 @@ On SQLite, `haskavel migrate` creates `database/database.sqlite` automatically, 
 
 ## 4. Save your first SQLite post
 
-Tested with `haskavel 0.3.0.1` built from the default `main` branch of [`georgebuilds/haskavel`](https://github.com/georgebuilds/haskavel) (`--framework-path`) on December 13, 2026. From the generated app directory, start the backend and leave it running.
+Tested with [`haskavel-cli-0.3.0.1`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.1) from Hackage and the [v0.3.0.1 tag](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.1) on December 13, 2026. From the generated app directory, start the backend and leave it running.
 
 ```sh
-"$CLI_BIN" dev --port 3000 --no-vite
+haskavel dev --port 3000 --no-vite
 ```
 
 Wait for the first boot to end with a line like the following. The module count, timing, and generation number vary by machine:
@@ -205,7 +198,7 @@ Stop the backend with Ctrl+C. To explore the Vue frontend, install the pinned No
 
 ```sh
 npm install
-"$CLI_BIN" dev --port 3000 --vite-url http://127.0.0.1:5173
+haskavel dev --port 3000 --vite-url http://127.0.0.1:5173
 ```
 
 Open [the Vue posts page](http://127.0.0.1:3000/posts) to see the same draft. Stop the dev server before running the CLI in the same terminal.
@@ -213,7 +206,7 @@ Open [the Vue posts page](http://127.0.0.1:3000/posts) to see the same draft. St
 Open `haskavel tinker` to evaluate pure domain functions offline without touching the database, or run scoped database queries via `Dev.runTinker` and `Dev.runTinkerTx`:
 
 ```sh
-"$CLI_BIN" tinker --eval 'Domain.Posts.mkPostTitle "Shipping Alpha"'
+haskavel tinker --eval 'Domain.Posts.mkPostTitle "Shipping Alpha"'
 # Right (PostTitle "Shipping Alpha")
 ```
 
@@ -224,9 +217,9 @@ Verify your scaffolded project end to end:
 ```sh
 cabal build all --ghc-options="-Werror"
 cabal test all --test-show-details=direct
-"$CLI_BIN" contract:generate
-"$CLI_BIN" contract:generate --check --json
-"$CLI_BIN" skills:check --json
+haskavel contract:generate
+haskavel contract:generate --check --json
+haskavel skills:check --json
 npm run typecheck
 npm run build
 ```
