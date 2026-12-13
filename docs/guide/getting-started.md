@@ -12,8 +12,8 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 Build a local publishing app, open its first page, and save a draft in SQLite. This walkthrough uses the full generated scaffold and its server-rendered Hamlet form. You can run it with GHC and Cabal before installing Node or starting a database server.
 
-::: info Recommended prerelease
-Start with <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/v' + versions.recommendedVersion">v{{ versions.recommendedVersion }}</a>, a GitHub source prerelease. Hackage publication is pending. For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
+::: info Recommended prerelease (`v0.3.0.1`)
+Seven `0.3.0.1` library packages are published on Hackage: [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1), [`haskavel-core-0.3.0.1`](https://hackage.haskell.org/package/haskavel-core-0.3.0.1), [`haskavel-inertia-0.3.0.1`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1), [`haskavel-test-0.3.0.1`](https://hackage.haskell.org/package/haskavel-test-0.3.0.1), [`haskavel-driver-redis-0.3.0.1`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1), [`haskavel-oauth-0.3.0.1`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1), and WebAssembly [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1). For the full-stack CLI and SQLite walkthrough below, build `haskavel 0.3.0.1` from the [GitHub repository](https://github.com/georgebuilds/haskavel) with `--framework-path` until the public `v0.3.0.1` Git tag and `haskavel-cli` Hackage upload are verified. `haskavel-driver-s3` is held on a pinned upstream `minio-hs` Git commit, and `haskavel-driver-smtp` is a repository overlay with patched `vendor/smtp-mail-0.3.0.0/` (see [Public distribution and packaging](/guide/public-distribution)). For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
 :::
 
 ## 1. Prerequisites
@@ -58,26 +58,79 @@ ghcup install hls 2.14.0.0 --set
 
 If a native library or port check fails, see [Troubleshooting](/reference/troubleshooting).
 
-## 2. Build the CLI and scaffold a fresh project
+### Consume the published `0.3.0.1` library packages from Hackage
 
-Clone the tagged prerelease and compile the CLI. Cabal downloads its dependencies from Hackage and reuses them on later builds.
+If you are adding Haskavel libraries to an existing Cabal project rather than generating a full starter scaffold, consume the six native `0.3.0.1` libraries directly from Hackage ([`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1), [`haskavel-core-0.3.0.1`](https://hackage.haskell.org/package/haskavel-core-0.3.0.1), [`haskavel-inertia-0.3.0.1`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1), [`haskavel-test-0.3.0.1`](https://hackage.haskell.org/package/haskavel-test-0.3.0.1), [`haskavel-driver-redis-0.3.0.1`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1), and [`haskavel-oauth-0.3.0.1`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1)):
 
 ```sh
-git clone --branch v0.3.0.0 https://github.com/georgebuilds/haskavel.git
+mkdir -p hello-hackage/app && cd hello-hackage
+cat > cabal.project <<'EOF'
+packages: .
+with-compiler: ghc-9.10.3
+EOF
+cat > hello-hackage.cabal <<'EOF'
+cabal-version: 3.4
+name:          hello-hackage
+version:       0.1.0.0
+license:       MIT
+build-type:    Simple
+
+executable hello-hackage
+  default-language: GHC2021
+  default-extensions: OverloadedStrings
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+    , base              >= 4.18 && < 4.22
+    , haskavel-contract == 0.3.0.1
+    , haskavel-core     == 0.3.0.1
+    , haskavel-inertia  == 0.3.0.1
+EOF
+cat > app/Main.hs <<'EOF'
+module Main (main) where
+
+import Haskavel.Contract (Patch (..), escapeJsonForScriptTag)
+import Haskavel.Inertia (emptyPageRegistry, pageRegistryComponentNames)
+
+main :: IO ()
+main =
+  putStrLn $
+    "Haskavel 0.3.0.1 ready: patch="
+      <> show (Set ("SQLite" :: String))
+      <> " escaped="
+      <> show (escapeJsonForScriptTag "</script>")
+      <> " pages="
+      <> show (length (pageRegistryComponentNames emptyPageRegistry))
+EOF
+cabal update
+cabal run -v0 hello-hackage
+# Haskavel 0.3.0.1 ready: patch=Set "SQLite" escaped="\\u003c/script\\u003e" pages=0
+```
+
+**Separate WebAssembly prerequisites:** [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1) (paired with [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1)) compiles exclusively under `arch(wasm32)` and requires the pinned `ghc-wasm-meta` compiler (`wasm32-wasi-ghc 9.12.4.20261206` and `wasm32-wasi-cabal` with `constraints: miso +aeson -template-haskell, text -simdutf`), documented in [Haskell frontends (Miso & WASM)](/guide/haskell-frontends).
+
+## 2. Build the CLI and scaffold a fresh project
+
+Standalone `haskavel new` without `--framework-path` fetches the matching public Git tag `v0.3.0.1`, so `haskavel-cli` (`0.3.0.1`) is held from Hackage until that public tag resolves on GitHub. Until the public `v0.3.0.1` tag and `haskavel-cli-0.3.0.1` Hackage upload are verified, clone the default repository branch and compile `exe:haskavel` (`haskavel 0.3.0.1`):
+
+```sh
+git clone https://github.com/georgebuilds/haskavel.git
 cd haskavel
 cabal update
 cabal build exe:haskavel
 ```
 
-Resolve the built `haskavel` binary (or add it to your `PATH`) and scaffold a fresh application in a clean directory:
+Verify the built CLI version (`haskavel 0.3.0.1`), then pass `--framework-path "$PWD"` to scaffold a fresh application in a clean directory:
 
 ```sh
 CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
+"$CLI_BIN" version
+# haskavel 0.3.0.1
 "$CLI_BIN" new ./my-publishing-app --framework-path "$PWD"
 cd ./my-publishing-app
 ```
 
-The CLI generates a local SQLite configuration in `.env`, a fresh session secret, and a Cabal freeze file. For other scaffolds, see the [CLI reference](/reference/cli) and [database guide](/guide/database-backends).
+The CLI generates a local SQLite configuration in `.env` (including a private per-project `DEMO_EDITOR_PASSWORD` with mode `0600`), a fresh session secret, and a Cabal freeze file copied from your checkout. (The earlier [v0.3.0.0 source prerelease tag](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.0) also remains available as an archived snapshot.) For other scaffolds, see the [CLI reference](/reference/cli) and [database guide](/guide/database-backends).
 
 ## 3. Apply SQL migrations and check schema drift
 
@@ -89,7 +142,7 @@ Run pending migrations, inspect migration status in machine-readable JSON, and v
 "$CLI_BIN" migrate:check-drift --json
 ```
 
-On a fresh v0.3.0.0 scaffold, the first run prints the created database file and all twelve migrations (the lock wait varies):
+On a fresh `0.3.0.1` scaffold, the first run prints the created database file and all twelve migrations (the lock wait varies):
 
 ```text
 Created SQLite database file: database/database.sqlite
@@ -114,7 +167,7 @@ On SQLite, `haskavel migrate` creates `database/database.sqlite` automatically, 
 
 ## 4. Save your first SQLite post
 
-Tested with the [v0.3.0.0 source tag](https://github.com/georgebuilds/haskavel/tree/v0.3.0.0) on December 12, 2026. From the generated app directory, start the backend and leave it running.
+Tested with `haskavel 0.3.0.1` built from the default `main` branch of [`georgebuilds/haskavel`](https://github.com/georgebuilds/haskavel) (`--framework-path`) on December 13, 2026. From the generated app directory, start the backend and leave it running.
 
 ```sh
 "$CLI_BIN" dev --port 3000 --no-vite
@@ -133,10 +186,10 @@ curl -fsS -o /dev/null -w 'Posts page: HTTP %{http_code}\n' http://127.0.0.1:300
 # Posts page: HTTP 200
 ```
 
-The v0.3.0.0 full scaffold is an anonymous, single-user demo. Keep that server on your own loopback interface. In the 0.3.0.1 candidate, the local browser prompts for the username `editor` and the project’s randomly generated `DEMO_EDITOR_PASSWORD` from its private `.env` when you open the editor. Production mode disables demo mutations. For a multi-user application, follow the [accounts and authorization tutorial](/tutorial/02-accounts-and-auth).
+In `0.3.0.1`, the generated single-user demo editor requires HTTP Basic authentication in development and disables demo mutations in production. When your browser prompts for credentials on **Create post**, sign in with username `editor` and the `DEMO_EDITOR_PASSWORD` value from your generated `.env` file (`grep '^DEMO_EDITOR_PASSWORD=' .env`). Keep the development server on your own loopback interface. (If you run the older `v0.3.0.0` prerelease tag, its demo editor accepted anonymous writes on loopback.) For a multi-user application, follow the [accounts and authorization tutorial](/tutorial/02-accounts-and-auth).
 
 1. Open [the posts page](http://127.0.0.1:3000/html/posts). A fresh database shows **Posts**, **No posts yet**, and **Create post**.
-2. Choose **Create post**. Enter `My first SQLite post` for **Title**, `500` for **Word budget**, and `Saved from the browser.` for **Body markdown**. Leave the optional fields empty.
+2. Choose **Create post** and enter username `editor` with `DEMO_EDITOR_PASSWORD` from `.env` when prompted. Enter `My first SQLite post` for **Title**, `500` for **Word budget**, and `Saved from the browser.` for **Body markdown**. Leave the optional fields empty.
 3. Submit with **Create post**. The edit page shows **Edit post: My first SQLite post**. Reload that page, then choose **Back to all posts**. The list shows your title, draft status, and word budget of **500**.
 
 If you have the SQLite shell, run this read-only query from the generated app directory to see the row the browser saved.
