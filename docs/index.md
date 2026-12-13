@@ -41,9 +41,9 @@ const link = (path: string) => withBase(path)
         <h1>Hask<span>avel</span></h1>
       </div>
       <p class="lh-lede">An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.</p>
-      <p class="lh-intro">Typed Servant routes, shared JSON and TypeScript contracts, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, durable queues, scheduling, cache, shared rate limiting, correlated observability and health probes, opt-in S3/SMTP drivers, non-root container deployment, and a supervised GHCi + Vite 6 reload loop.</p>
+      <p class="lh-intro">Build a local publishing app, submit its first post, and reload the saved title. The walkthrough uses SQLite and a server-rendered Haskell form.</p>
       <div class="lh-actions">
-        <a class="lh-button" :href="link('/guide/getting-started.html')">Quickstart</a>
+        <a class="lh-button" :href="link('/guide/getting-started.html')">Save your first SQLite post</a>
         <a class="lh-button lh-button-secondary" :href="link('/tutorial/')">7-Chapter Tutorial</a>
         <a class="lh-button lh-button-secondary" :href="link('/reference/laravel-to-haskell.html')">Laravel to Haskavel Glossary</a>
         <a class="lh-button lh-button-secondary" href="/haskavel/api/index.html" target="_self">API Reference (Haddock)</a>

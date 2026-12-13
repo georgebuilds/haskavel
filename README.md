@@ -23,7 +23,7 @@ Haskavel pairs familiar full-stack web ergonomics with static guarantees from GH
 
 ## Quick start (zero Docker)
 
-Install the pinned toolchain (GHC `9.10.3`, Cabal `3.16.1.0`, Node 22+, and native `libpq` / `zlib` / `openssl` headers), then build the CLI from the tagged source and scaffold a SQLite-backed app:
+Install the pinned toolchain (GHC `9.10.3`, Cabal `3.16.1.0`, and native `libpq` / `zlib` / `openssl` headers), then build the CLI from the tagged source and scaffold a SQLite-backed app:
 
 ```bash
 git clone --branch v0.3.0.0 https://github.com/georgebuilds/haskavel.git
@@ -33,10 +33,11 @@ cabal build exe:haskavel
 CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
 "$CLI_BIN" new my-app --framework-path "$PWD"
 cd my-app
-npm install
 "$CLI_BIN" migrate
-"$CLI_BIN" dev
+"$CLI_BIN" dev --port 3000 --no-vite
 ```
+
+Open `http://127.0.0.1:3000/html/posts`. Follow [Save your first SQLite post](https://georgebuilds.github.io/haskavel/guide/getting-started.html#_4-save-your-first-sqlite-post) to submit the form and reload your saved draft.
 
 Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold from the start. Switching an existing SQLite app to PostgreSQL 16 only requires changing `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` and running `haskavel migrate`.
 

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const cabalProject = join(root, 'cabal.project')
 const cabalProjectDrivers = join(root, 'cabal.project.drivers')
+const cabalProjectWasm = join(root, 'cabal.project.wasm')
 const cabalFreeze = join(root, 'cabal.project.freeze')
 const ciWorkflow = join(root, '.github', 'workflows', 'ci.yml')
 
@@ -16,7 +17,7 @@ export interface WorkspacePackage {
   version: string
   license: string
   synopsis: string
-  defaultPlan: boolean
+  plan: 'Default' | 'Drivers overlay' | 'WASM overlay'
   modules: string[]
   executables: string[]
   testSuites: string[]
@@ -69,17 +70,19 @@ function cabalFileIn(dir: string): string {
   return join(root, dir, required(name, 'a .cabal file', join(root, dir)))
 }
 
-function allPackageDirs(): { defaultDirs: string[]; allDirs: string[] } {
+function allPackageDirs(): { defaultDirs: string[]; driverDirs: string[]; allDirs: string[] } {
   const defaultDirs = projectPackageDirs(read(cabalProject))
   const driverDirs = existsSync(cabalProjectDrivers)
     ? projectPackageDirs(read(cabalProjectDrivers)).filter((dir) => !dir.startsWith('vendor/'))
     : []
-  return { defaultDirs, allDirs: [...defaultDirs, ...driverDirs.filter((dir) => !defaultDirs.includes(dir))] }
+  const wasmDirs = projectPackageDirs(read(cabalProjectWasm)).filter((dir) => dir.startsWith('packages/'))
+  return { defaultDirs, driverDirs, allDirs: [...new Set([...defaultDirs, ...driverDirs, ...wasmDirs])] }
 }
 
 const watchedFiles = [
   cabalProject,
   cabalProjectDrivers,
+  cabalProjectWasm,
   cabalFreeze,
   ciWorkflow,
   ...allPackageDirs().allDirs.map(cabalFileIn),
@@ -91,9 +94,9 @@ export default {
     const project = read(cabalProject)
     const freeze = read(cabalFreeze)
     const ci = read(ciWorkflow)
-    const { defaultDirs, allDirs } = allPackageDirs()
+    const { defaultDirs, driverDirs, allDirs } = allPackageDirs()
 
-    const packages = allDirs.map((dir) => {
+    const packages = allDirs.map<WorkspacePackage>((dir) => {
       const src = read(cabalFileIn(dir))
       return {
         name: required(field(src, 'name'), 'a name field', dir),
@@ -101,7 +104,7 @@ export default {
         version: required(field(src, 'version'), 'a version field', dir),
         license: required(field(src, 'license'), 'a license field', dir),
         synopsis: field(src, 'synopsis') ?? '',
-        defaultPlan: defaultDirs.includes(dir),
+        plan: defaultDirs.includes(dir) ? 'Default' : driverDirs.includes(dir) ? 'Drivers overlay' : 'WASM overlay',
         modules: exposedModules(src),
         executables: stanzaNames(src, 'executable'),
         testSuites: stanzaNames(src, 'test-suite'),

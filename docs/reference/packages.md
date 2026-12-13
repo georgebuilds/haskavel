@@ -25,7 +25,7 @@ const moduleApiHref = (pkgName: string, modName: string) =>
 
 # Package map
 
-This page is generated in part from the repository itself. The package table below is read from `cabal.project`, `cabal.project.drivers`, and each package's `.cabal` file every time the site builds, so it always matches the code. Browse full cross-linked type signatures and hyperlinked sources in the <a href="/haskavel/api/index.html" target="_self">unified Haddock API reference</a>.
+This page is generated in part from the repository itself. The package table below is read from `cabal.project`, `cabal.project.drivers`, `cabal.project.wasm`, and each package's `.cabal` file every time the site builds, so it always matches the code. Browse full cross-linked type signatures and hyperlinked sources in the <a href="/haskavel/api/index.html" target="_self">unified Haddock API reference</a>.
 
 ## Packages
 
@@ -49,7 +49,7 @@ This page is generated in part from the repository itself. The package table bel
       <td><code>{{ pkg.path }}</code></td>
       <td><code>{{ pkg.version }}</code></td>
       <td>{{ pkg.license }}</td>
-      <td>{{ pkg.defaultPlan ? 'Default' : 'Drivers overlay' }}</td>
+      <td>{{ pkg.plan }}</td>
       <td>
         <span v-if="pkg.modules.length">library</span>
         <span v-for="exe in pkg.executables" :key="exe">, <code>exe:{{ exe }}</code></span>

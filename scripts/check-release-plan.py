@@ -22,6 +22,7 @@ FRAMEWORK_PACKAGES: tuple[tuple[str, str], ...] = (
     ("haskavel-driver-smtp", "packages/haskavel-driver-smtp"),
     ("haskavel-driver-redis", "packages/haskavel-driver-redis"),
     ("haskavel-oauth", "packages/haskavel-oauth"),
+    ("haskavel-miso", "packages/haskavel-miso"),
 )
 
 CORE_SUBDIRS: tuple[str, ...] = (
@@ -241,7 +242,7 @@ def main() -> int:
     repo_root = args.repo_root.resolve()
     errors: list[str] = []
 
-    # 1. Verify package versions across all 6 framework packages and starter/application.cabal
+    # 1. Verify package versions across all framework packages and starter/application.cabal
     pkg_versions: dict[str, str] = {}
     for pkg_name, rel_dir in FRAMEWORK_PACKAGES:
         cabal_text = (repo_root / rel_dir / f"{pkg_name}.cabal").read_text(encoding="utf-8")
