@@ -470,6 +470,68 @@ jobs:
             exit 1
           fi
 
+  packaged-scaffold-check:
+    name: Packaged CLI and SQLite form submit and reload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          restore-dist-cache: "false"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Build the packaged CLI and submit the documented form from Chromium
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          framework="$scratch/framework"
+          mkdir -p "$scratch/archives" "$framework/packages"
+          packages=(haskavel-contract haskavel-core haskavel-inertia haskavel-test haskavel-cli)
+          cabal sdist "${packages[@]}" --output-directory="$scratch/archives"
+          for package in "${packages[@]}"; do
+            mkdir "$framework/packages/$package"
+            tar -xf "$scratch/archives/$package"-*.tar.gz -C "$framework/packages/$package" --strip-components=1
+          done
+          sed '/^  starter$/d' cabal.project > "$framework/cabal.project"
+          cp cabal.project.freeze "$framework/"
+          browser_check="$PWD/scripts/verify-scaffold-post.cjs"
+          npm install --prefix "$scratch/browser" --no-audit --no-fund playwright-core@1.66.0
+          export NODE_PATH="$scratch/browser/node_modules"
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          cd "$framework"
+          cabal build -j2 exe:haskavel
+          cli="$(cabal list-bin exe:haskavel)"
+          "$cli" new "$scratch/first-post" --framework-path "$framework"
+          cd "$scratch/first-post"
+          ln -s "$framework/dist-newstyle" dist-newstyle
+          echo 'jobs: 2' > cabal.project.local
+          "$cli" migrate
+          "$cli" migrate:status --json | python3 -c "import json,sys; s=json.load(sys.stdin)['summary']; assert s['appliedCount']==12 and s['pendingCount']==0"
+          "$cli" migrate:check-drift --json | python3 -c "import json,sys; assert json.load(sys.stdin)['findingCount']==0"
+          "$cli" dev --port 33218 --no-vite > "$scratch/dev.log" 2>&1 &
+          dev_pid=$!
+          trap 'kill -INT "$dev_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 180); do
+            grep -q 'Serving current code on http://127.0.0.1:33218' "$scratch/dev.log" && break
+            kill -0 "$dev_pid"
+            sleep 2
+          done
+          grep -F 'Serving current code on http://127.0.0.1:33218' "$scratch/dev.log"
+          node "$browser_check"
+          python3 - <<'PY'
+          import sqlite3
+          with sqlite3.connect("file:database/database.sqlite?mode=ro", uri=True) as db:
+              rows = db.execute("SELECT title, word_budget FROM post_record WHERE title = ?", ("My first SQLite post",)).fetchall()
+          assert rows == [("My first SQLite post", 500)], rows
+          print("SQLite readback: My first SQLite post|500")
+          PY
+
   container-image-check:
     name: Container image build and smoke check (ubuntu-24.04)
     runs-on: ubuntu-24.04
