@@ -1,5 +1,5 @@
 ---
-description: Haskavel's MIT source prereleases, Cabal archives and CLI installation, with package and optional driver details.
+description: Haskavel's published 0.3.0.1 Hackage packages, source prereleases, Cabal archives, CLI installation workflow, and optional driver boundaries.
 ---
 
 <script setup lang="ts">
@@ -8,20 +8,97 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 # Public distribution and packaging
 
-This checkout prepares the MIT-licensed framework packages at aligned version `{{ pins.releaseVersion }}`. The workspace also provides the `haskavel` CLI and a reference `starter/` application. CI verifies the source packages with `scripts/verify-release-readiness.py`, `scripts/check-pvp.py`, `scripts/check-release-plan.py`, and `scripts/audit-plan.py`.
+This workspace maintains the ten MIT-licensed framework packages at aligned version `{{ pins.releaseVersion }}`, alongside the `haskavel` CLI and the reference `starter/` application. CI verifies package metadata and release archives with `scripts/verify-release-readiness.py`, `scripts/check-pvp.py`, `scripts/check-release-plan.py`, and `scripts/audit-plan.py`.
 
-## GitHub prerelease downloads
+## Published `0.3.0.1` library packages on Hackage
 
-The [GitHub releases page](https://github.com/georgebuilds/haskavel/releases) provides standalone source archives for `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, `haskavel-driver-redis`, `haskavel-oauth`, and `haskavel-miso`. Download `SHA256SUMS.txt` alongside the archives and run `sha256sum -c SHA256SUMS.txt` from the download directory. The GitHub prerelease provides the Haskavel packages while Hackage publication is pending. To build from the archives, extract the packages you need and list them together under `packages:` in a Cabal project so Cabal can resolve their Haskavel dependencies locally. The CLI uses the native toolchain and Miso uses the WASM overlay. The tagged repository provides the preconfigured build plans, including the SMTP driver and its patched dependency.
+Seven `0.3.0.1` framework library packages are live on Hackage:
 
-For new applications use the [Quickstart](/guide/getting-started) from the recommended GitHub prerelease. To put the CLI on your PATH from the same tag:
+- **Native default and test libraries (GHC `{{ pins.ghc }}`):**
+  - [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1): pure zero-C shared contract, `Patch`, and validation DSL.
+  - [`haskavel-core-0.3.0.1`](https://hackage.haskell.org/package/haskavel-core-0.3.0.1): core runtime (`AppM`, `WebM`, `TxM`), configuration, sessions, auth, SQLite and PostgreSQL migrations, durable queues, workflows, scheduler, cache, rate limiting, Servant routing, and TypeScript codegen.
+  - [`haskavel-inertia-0.3.0.1`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1): framework-agnostic Inertia v3 Servant and WAI server adapter.
+  - [`haskavel-test-0.3.0.1`](https://hackage.haskell.org/package/haskavel-test-0.3.0.1): SQLite and PostgreSQL test database fixtures, query-count budgets, fakes, and compile-fail helpers.
+- **Native optional integrations (GHC `{{ pins.ghc }}`):**
+  - [`haskavel-driver-redis-0.3.0.1`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1): Valkey 8 and Redis 7 cache, session, rate-limit, and Pub/Sub broadcast driver.
+  - [`haskavel-oauth-0.3.0.1`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1): PKCE OAuth2 and JWKS-verified OIDC social login.
+- **WebAssembly client library (`wasm32-wasi` GHC `9.12.4.20261206`):**
+  - [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1): `arch(wasm32)` Miso 1.15 hydration, CSRF fetch, and `Patch` helpers consuming `haskavel-contract-0.3.0.1`.
+
+The remaining three `0.3.0.1` packages have distinct distribution gates:
+
+- **`haskavel-cli` (`0.3.0.1`):** Held from Hackage until the public `v0.3.0.1` Git tag resolves on GitHub, because standalone `haskavel new` without `--framework-path` writes a `source-repository-package` stanza pinned to `tag: v0.3.0.1`. Until that public tag and CLI upload are verified, build `exe:haskavel` (`haskavel 0.3.0.1`) from the GitHub checkout and pass `--framework-path "$PWD"`.
+- **`haskavel-driver-s3` (`0.3.0.1`):** Distributed as a standalone source archive and repository package, held from Hackage while `cabal.project.drivers` pins an unmerged upstream `minio-hs` Git commit (`3e665784228cba7261560c104b8f1d928e7b5bd4`).
+- **`haskavel-driver-smtp` (`0.3.0.1`):** Repository-overlay package under `cabal.project.drivers` paired with the patched BSD-3-Clause `vendor/smtp-mail-0.3.0.0/` transport.
+
+### Tested native Hackage consumer entry point
+
+Install the [native toolchain and `libpq` / `zlib` / `openssl` headers](/guide/getting-started#_1-prerequisites), run `cabal update` so your local Hackage index includes `0.3.0.1` (`index-state` at or after `2026-12-13T16:16:24Z`), and build against the published native packages (`haskavel-test`, `haskavel-driver-redis`, and `haskavel-oauth` can be added directly to `build-depends` as needed):
+
+```bash
+mkdir -p hello-hackage/app && cd hello-hackage
+cat > cabal.project <<'EOF'
+packages: .
+with-compiler: ghc-9.10.3
+EOF
+cat > hello-hackage.cabal <<'EOF'
+cabal-version: 3.4
+name:          hello-hackage
+version:       0.1.0.0
+license:       MIT
+build-type:    Simple
+
+executable hello-hackage
+  default-language: GHC2021
+  default-extensions: OverloadedStrings
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+    , base              >= 4.18 && < 4.22
+    , haskavel-contract == 0.3.0.1
+    , haskavel-core     == 0.3.0.1
+    , haskavel-inertia  == 0.3.0.1
+EOF
+cat > app/Main.hs <<'EOF'
+module Main (main) where
+
+import Haskavel.Contract (Patch (..), escapeJsonForScriptTag)
+import Haskavel.Inertia (emptyPageRegistry, pageRegistryComponentNames)
+
+main :: IO ()
+main =
+  putStrLn $
+    "Haskavel 0.3.0.1 ready: patch="
+      <> show (Set ("SQLite" :: String))
+      <> " escaped="
+      <> show (escapeJsonForScriptTag "</script>")
+      <> " pages="
+      <> show (length (pageRegistryComponentNames emptyPageRegistry))
+EOF
+cabal update
+cabal run -v0 hello-hackage
+# Haskavel 0.3.0.1 ready: patch=Set "SQLite" escaped="\\u003c/script\\u003e" pages=0
+```
+
+### Separate WebAssembly consumer prerequisites (`haskavel-miso-0.3.0.1`)
+
+`haskavel-miso-0.3.0.1` uses a separate WebAssembly compiler and package closure and does not enter native GHC plans. Install the [pinned `ghc-wasm-meta` WASM toolchain](/guide/haskell-frontends) (`wasm32-wasi-ghc 9.12.4.20261206` and `wasm32-wasi-cabal`), run `wasm32-wasi-cabal update`, and include `constraints: miso +aeson -template-haskell, text -simdutf` in your WASM `cabal.project` when depending on `haskavel-contract == 0.3.0.1` and `haskavel-miso == 0.3.0.1`.
+
+## GitHub prerelease downloads and source CLI setup
+
+The [GitHub releases page](https://github.com/georgebuilds/haskavel/releases) provides standalone source archives for `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, `haskavel-driver-redis`, `haskavel-oauth`, and `haskavel-miso`. Download `SHA256SUMS.txt` alongside the archives and run `sha256sum -c SHA256SUMS.txt` from the download directory. To build from downloaded archives without Hackage, extract the packages you need and list them together under `packages:` in a Cabal project so Cabal resolves their Haskavel dependencies locally. The CLI uses the native toolchain and Miso uses the WASM overlay. The tagged repository provides the preconfigured build plans, including the SMTP driver and its patched dependency.
+
+For new full-stack applications before the public `v0.3.0.1` Git tag and `haskavel-cli` Hackage upload are verified, follow the [Quickstart](/guide/getting-started) from the repository checkout (`haskavel 0.3.0.1` with `--framework-path`):
 
 ```sh
-git clone --branch v0.3.0.0 https://github.com/georgebuilds/haskavel.git
+git clone https://github.com/georgebuilds/haskavel.git
 cd haskavel
 cabal update
-cabal install exe:haskavel
-haskavel version
+cabal build exe:haskavel
+CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
+"$CLI_BIN" version
+# haskavel 0.3.0.1
+"$CLI_BIN" new ../my-publishing-app --framework-path "$PWD"
 ```
 
 ### Build the downloaded archives with the supported freezes
@@ -45,7 +122,7 @@ PROJECT
 (cd native && cabal build all && cabal run exe:haskavel -- version --json)
 ```
 
-For the 0.3.0.1 review artifacts, the native registry-compatible group under verification adds `haskavel-driver-redis` and `haskavel-oauth` to those five packages. Use the candidate's `cabal.project.drivers.freeze` and index state `2026-12-12T23:23:31Z`. Its S3 source overlay requires the exact unreleased MinIO commit. The registry-compatible group and the source-only S3 plan are verified separately. All registry publication awaits the release decision.
+For the `0.3.0.1` archives, the six published native Hackage libraries (`haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-driver-redis`, and `haskavel-oauth`) and `haskavel-cli` validate against `cabal.project.drivers.freeze` and index state `2026-12-12T23:23:31Z` (or newer Hackage index states after `2026-12-13T16:16:24Z` when consuming the published libraries directly from Hackage). The `haskavel-driver-s3` source overlay requires the exact pinned upstream `minio-hs` commit (`3e665784228cba7261560c104b8f1d928e7b5bd4`) and is verified separately from the registry-published group.
 
 Miso uses a separate compiler, freeze and package closure. Install the [pinned WASM toolchain](/guide/haskell-frontends) and run the following from the same download directory.
 
@@ -82,16 +159,16 @@ The release contains nine standalone archives across these build plans. The WASM
 
 ### Registry publication order
 
-When the release decision permits registry publication, publish in this dependency and tag order, waiting for each required predecessor to appear in the Hackage index before uploading its dependents:
+Registry publication follows this dependency and tag order, waiting for each required predecessor to appear in the Hackage index before uploading its dependents (steps 1 through 4 are complete and live on Hackage for `0.3.0.1`; steps 5 and 6 remain gated on the final CLI tag release step):
 
-1. `haskavel-contract`
-2. `haskavel-core` (after `haskavel-contract`) and `haskavel-miso` in its separate WASM plan (after `haskavel-contract`)
-3. `haskavel-inertia`, `haskavel-driver-redis`, and `haskavel-oauth` (each after `haskavel-core`)
-4. `haskavel-test` (after `haskavel-core` and `haskavel-inertia`)
+1. `haskavel-contract` (`0.3.0.1` published on Hackage)
+2. `haskavel-core` (after `haskavel-contract`; `0.3.0.1` published on Hackage) and `haskavel-miso` in its separate WASM plan (after `haskavel-contract`; `0.3.0.1` published on Hackage)
+3. `haskavel-inertia`, `haskavel-driver-redis`, and `haskavel-oauth` (each after `haskavel-core`; `0.3.0.1` published on Hackage)
+4. `haskavel-test` (after `haskavel-core` and `haskavel-inertia`; `0.3.0.1` published on Hackage)
 5. Create and push the reviewed public Git tag `{{ pins.releaseTag }}` (and the nine release archives with `SHA256SUMS.txt`) on `https://github.com/georgebuilds/haskavel.git`, then verify that `git ls-remote --tags https://github.com/georgebuilds/haskavel.git refs/tags/{{ pins.releaseTag }}` resolves publicly before uploading `haskavel-cli`.
 6. `haskavel-cli` (after `haskavel-core` and `haskavel-inertia` are indexed and public tag `{{ pins.releaseTag }}` resolves on GitHub, because standalone `haskavel new <app>` without `--framework-path` writes a `source-repository-package` block pinned to `tag: {{ pins.releaseTag }}`)
 
-`haskavel-driver-s3` is held because its source overlay requires the exact unreleased MinIO commit, and `haskavel-driver-smtp` remains a repository-overlay-only package with its patched `smtp-mail`. Neither held package blocks the steps above. Fresh registry consumers must use a Hackage `index-state` timestamp that includes the uploaded packages. Recheck Hackage package-name ownership immediately before the first upload; none of the Haskavel package names exists on Hackage as of the 0.3.0.1 candidate.
+`haskavel-driver-s3` is held because its source overlay requires the exact unreleased MinIO commit, and `haskavel-driver-smtp` remains a repository-overlay-only package with its patched `smtp-mail`. Neither held package blocks the steps above. Fresh registry consumers must use a Hackage `index-state` timestamp at or after `2026-12-13T16:16:24Z` so the uploaded `0.3.0.1` libraries are present in the index.
 
 ## Source tarballs (`cabal sdist`) and per-package changelogs
 
