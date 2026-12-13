@@ -90,7 +90,7 @@ To keep the core framework cleanly MIT-licensed and isolated from optional drive
 `haskavel new <app>` generates a standalone `cabal.project` with a git `source-repository-package` block pointing to `https://github.com/georgebuilds/haskavel.git` at `tag: {{ pins.releaseTag }}` with the five core subdirectories (`packages/haskavel-contract`, `packages/haskavel-core`, `packages/haskavel-inertia`, `packages/haskavel-test`, `packages/haskavel-cli`).
 
 - **Before `{{ pins.releaseTag }}` is tagged on GitHub (or while testing local framework edits):** Pass `--framework-path /path/to/haskavel` to `haskavel new` so Cabal builds directly against your local checkout and copies `cabal.project.freeze`.
-- **After `{{ pins.releaseTag }}` is tagged on GitHub:** Run `haskavel new my-app` without `--framework-path`; Cabal fetches the tagged core packages cleanly without requiring a local monorepo checkout.
+- **After `{{ pins.releaseTag }}` is tagged on GitHub:** Run `haskavel new my-app` without `--framework-path`; Cabal fetches the tagged core packages cleanly without requiring a local monorepo checkout. Because this default scaffold fetches `tag: {{ pins.releaseTag }}` from GitHub even when the libraries are on Hackage, the public Git tag must exist and resolve before `haskavel-cli` is uploaded to Hackage.
 
 ### Release-plan verification with `scripts/check-release-plan.py`
 

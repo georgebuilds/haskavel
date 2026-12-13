@@ -669,6 +669,55 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       validateOidcIdTokenClaims prov expectedNonceHash now 60 shortKeys goodJwt
         `shouldBe` Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
 
+      -- Non-canonical leading zero octets on RSA n or e are rejected.
+      let validModulusBytes = integerBytes signer.testSignerPublic.public_n
+          validExponentBytes = integerBytes signer.testSignerPublic.public_e
+          paddedModulusKeys =
+            JwkSet
+              [ key {jwkRsaModulus = Just (base64Url (BS.cons 0 validModulusBytes))}
+              | key <- jwks.unJwkSet
+              ]
+          paddedExponentKeys =
+            JwkSet
+              [ key {jwkRsaExponent = Just (base64Url (BS.cons 0 validExponentBytes))}
+              | key <- jwks.unJwkSet
+              ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 paddedModulusKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA modulus has a leading zero octet")
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 paddedExponentKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA public exponent has a leading zero octet")
+
+      -- Even RSA modulus and out-of-range or even RSA public exponents are rejected.
+      let evenModulus = signer.testSignerPublic.public_n - 1
+          evenModulusKeys =
+            JwkSet
+              [ key {jwkRsaModulus = Just (base64Url (integerBytes evenModulus))}
+              | key <- jwks.unJwkSet
+              ]
+          expOneKeys =
+            JwkSet
+              [ key {jwkRsaExponent = Just (base64Url (BS.singleton 1))}
+              | key <- jwks.unJwkSet
+              ]
+          evenExpKeys =
+            JwkSet
+              [ key {jwkRsaExponent = Just (base64Url (integerBytes 65536))}
+              | key <- jwks.unJwkSet
+              ]
+          oversizeExpKeys =
+            JwkSet
+              [ key {jwkRsaExponent = Just (base64Url (integerBytes signer.testSignerPublic.public_n))}
+              | key <- jwks.unJwkSet
+              ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 evenModulusKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA modulus must be odd")
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 expOneKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA public exponent must be at least 3")
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 evenExpKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA public exponent must be odd")
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 oversizeExpKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA public exponent must be less than modulus")
+
       let missingIatJwt =
             mkSignedTestJwt signer $
               object
@@ -876,6 +925,13 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
     claimsResult <-
       either (fail . show) pure (validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [jwk]) token)
     claimsResult.oidcSubject `shouldBe` "ec-subject"
+
+    let paddedXJwk = jwk {jwkX = Just (base64Url (BS.cons 0 (fixedIntegerBytes 32 x)))}
+        shortYJwk = jwk {jwkY = Just (base64Url (BS.drop 1 (fixedIntegerBytes 32 y)))}
+    validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [paddedXJwk]) token
+      `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
+    validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [shortYJwk]) token
+      `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
 
   it "refreshes the JWKS cache once when a rotated signing key appears" $ do
     now <- getCurrentTime

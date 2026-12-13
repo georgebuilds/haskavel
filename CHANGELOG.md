@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Move native certificate parsing and optional transport to maintained packages. The S3 source overlay pins upstream MinIO while standalone S3 registry publication is gated.
 
 - Require a private per-project credential for single-user demo writes and disable the demo editor in production.
-- Require OIDC ID tokens to include a numeric issued-at claim. Bundle PostgreSQL and SQLite test fixtures in the core and OAuth archives.
+- Require OIDC ID tokens to include a numeric issued-at claim, validate RSA public-key invariants and P-256 JWK coordinate widths before signature verification, and declare the `crypton >= 2.1.9` floor in `haskavel-oauth`. Bundle PostgreSQL and SQLite test fixtures in the core and OAuth archives.
 - Corrected the generated and reference Posts page subtitle for SQLite and PostgreSQL. The quickstart walks through creating a draft, reloading it and checking the saved database row.
 
 ## [0.3.0.0] - 2026-12-11

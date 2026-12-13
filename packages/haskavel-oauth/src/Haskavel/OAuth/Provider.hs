@@ -312,18 +312,29 @@ verifyRsaSignature :: Jwk -> ByteString -> ByteString -> Either OAuthProviderErr
 verifyRsaSignature jwk signingInput signature = do
   modulus <- requiredJwkField "n" jwk.jwkRsaModulus
   exponentRaw <- requiredJwkField "e" jwk.jwkRsaExponent
-  modulusBytes <- decodeJwkInteger "n" modulus
-  exponentBytes <- decodeJwkInteger "e" exponentRaw
-  let modulusInteger = bytesToInteger modulusBytes
-  when (modulusInteger < 2 ^ (2047 :: Int)) $
-    Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
+  modulusBytes <- decodeJwkBase64Url "n" modulus
+  exponentBytes <- decodeJwkBase64Url "e" exponentRaw
   when (BS.take 1 modulusBytes == BS.singleton 0) $
     Left (OAuthInvalidIdTokenClaims "RSA modulus has a leading zero octet")
+  when (BS.take 1 exponentBytes == BS.singleton 0) $
+    Left (OAuthInvalidIdTokenClaims "RSA public exponent has a leading zero octet")
+  let modulusInteger = bytesToInteger modulusBytes
+      exponentInteger = bytesToInteger exponentBytes
+  when (modulusInteger < 2 ^ (2047 :: Int)) $
+    Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
+  when (even modulusInteger) $
+    Left (OAuthInvalidIdTokenClaims "RSA modulus must be odd")
+  when (exponentInteger < 3) $
+    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be at least 3")
+  when (even exponentInteger) $
+    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be odd")
+  when (exponentInteger >= modulusInteger) $
+    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be less than modulus")
   let publicKey =
         PublicKey
           { public_size = BS.length modulusBytes
           , public_n = modulusInteger
-          , public_e = bytesToInteger exponentBytes
+          , public_e = exponentInteger
           }
   if RSA.verifyDigest publicKey (hash signingInput :: Digest SHA256) signature
     then Right ()
@@ -333,30 +344,33 @@ verifyEcdsaSignature :: Jwk -> ByteString -> ByteString -> Either OAuthProviderE
 verifyEcdsaSignature jwk signingInput signature = do
   xText <- requiredJwkField "x" jwk.jwkX
   yText <- requiredJwkField "y" jwk.jwkY
-  xBytes <- decodeJwkInteger "x" xText
-  yBytes <- decodeJwkInteger "y" yText
-  if BS.length signature /= 64
-    then Left (OAuthInvalidIdTokenClaims "ES256 signature must be 64 bytes")
-    else do
-      let curve = getCurveByName SEC_p256r1
-          point = Point (bytesToInteger xBytes) (bytesToInteger yBytes)
-          publicKey = ECDSA.PublicKey curve point
-          (rBytes, sBytes) = BS.splitAt 32 signature
-          ecdsaSignature =
-            ECDSA.Signature (bytesToInteger rBytes) (bytesToInteger sBytes)
-      if not (isPointValid curve point)
-        then Left (OAuthInvalidIdTokenClaims "ES256 public key point is invalid")
-        else
-          if ECDSA.verify SHA256 publicKey ecdsaSignature signingInput
-            then Right ()
-            else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
+  xBytes <- decodeJwkBase64Url "x" xText
+  yBytes <- decodeJwkBase64Url "y" yText
+  if BS.length xBytes /= 32 || BS.length yBytes /= 32
+    then Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
+    else
+      if BS.length signature /= 64
+        then Left (OAuthInvalidIdTokenClaims "ES256 signature must be 64 bytes")
+        else do
+          let curve = getCurveByName SEC_p256r1
+              point = Point (bytesToInteger xBytes) (bytesToInteger yBytes)
+              publicKey = ECDSA.PublicKey curve point
+              (rBytes, sBytes) = BS.splitAt 32 signature
+              ecdsaSignature =
+                ECDSA.Signature (bytesToInteger rBytes) (bytesToInteger sBytes)
+          if not (isPointValid curve point)
+            then Left (OAuthInvalidIdTokenClaims "ES256 public key point is invalid")
+            else
+              if ECDSA.verify SHA256 publicKey ecdsaSignature signingInput
+                then Right ()
+                else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
 
 requiredJwkField :: Text -> Maybe Text -> Either OAuthProviderError Text
 requiredJwkField label =
   maybe (Left (OAuthInvalidIdTokenClaims ("JWK is missing required " <> label))) Right
 
-decodeJwkInteger :: Text -> Text -> Either OAuthProviderError ByteString
-decodeJwkInteger label raw =
+decodeJwkBase64Url :: Text -> Text -> Either OAuthProviderError ByteString
+decodeJwkBase64Url label raw =
   case convertFromBase Base64URLUnpadded (TE.encodeUtf8 raw) of
     Left _ -> Left (OAuthInvalidIdTokenClaims ("Invalid base64url JWK " <> label))
     Right bytes

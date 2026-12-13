@@ -2,10 +2,10 @@
 
 ## 0.3.0.1 -- 2026-12-12
 
-- Require at least 2048 significant modulus bits for RS256 verification.
-
-* Require the issued-at claim on provider-signed ID tokens.
-* Bundled the reference SQL migrations used by the PostgreSQL and SQLite integration tests in the source archive.
+- Require at least 2048 significant modulus bits, an odd modulus, an odd public exponent in `[3, n - 1]`, canonical `Base64urlUInt` RSA integers, and 32-octet P-256 coordinates when verifying JWKS-signed ID tokens.
+- Raise the declared `crypton` lower bound to `2.1.9` to match `Crypto.PubKey.RSA.PKCS15.verifyDigest`.
+- Require the issued-at claim on provider-signed ID tokens.
+- Bundled the reference SQL migrations used by the PostgreSQL and SQLite integration tests in the source archive.
 
 ## 0.3.0.0 -- 2026-12-11
 

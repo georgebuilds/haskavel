@@ -82,22 +82,22 @@ The release contains nine standalone archives across these build plans. The WASM
 
 ### Registry publication order
 
-When the release decision permits registry publication, upload the independently eligible packages in this dependency order and wait for each dependency to appear before uploading its dependents:
+When the release decision permits registry publication, publish in this dependency and tag order, waiting for each required predecessor to appear in the Hackage index before uploading its dependents:
 
 1. `haskavel-contract`
-2. `haskavel-core`
-3. `haskavel-inertia`
-4. `haskavel-test` and `haskavel-cli`
-5. `haskavel-driver-redis` and `haskavel-oauth`
-6. `haskavel-miso` in its separate WASM plan
+2. `haskavel-core` (after `haskavel-contract`) and `haskavel-miso` in its separate WASM plan (after `haskavel-contract`)
+3. `haskavel-inertia`, `haskavel-driver-redis`, and `haskavel-oauth` (each after `haskavel-core`)
+4. `haskavel-test` (after `haskavel-core` and `haskavel-inertia`)
+5. Create and push the reviewed public Git tag `{{ pins.releaseTag }}` (and the nine release archives with `SHA256SUMS.txt`) on `https://github.com/georgebuilds/haskavel.git`, then verify that `git ls-remote --tags https://github.com/georgebuilds/haskavel.git refs/tags/{{ pins.releaseTag }}` resolves publicly before uploading `haskavel-cli`.
+6. `haskavel-cli` (after `haskavel-core` and `haskavel-inertia` are indexed and public tag `{{ pins.releaseTag }}` resolves on GitHub, because standalone `haskavel new <app>` without `--framework-path` writes a `source-repository-package` block pinned to `tag: {{ pins.releaseTag }}`)
 
-`haskavel-driver-s3` is held because its source overlay requires the exact unreleased MinIO commit, and `haskavel-driver-smtp` remains a repository-overlay-only package with its patched `smtp-mail`. Neither held package blocks the six steps above. Recheck Hackage package-name ownership immediately before the first upload; none of the Haskavel package names exists on Hackage as of the 0.3.0.1 candidate.
+`haskavel-driver-s3` is held because its source overlay requires the exact unreleased MinIO commit, and `haskavel-driver-smtp` remains a repository-overlay-only package with its patched `smtp-mail`. Neither held package blocks the steps above. Fresh registry consumers must use a Hackage `index-state` timestamp that includes the uploaded packages. Recheck Hackage package-name ownership immediately before the first upload; none of the Haskavel package names exists on Hackage as of the 0.3.0.1 candidate.
 
 ## Source tarballs (`cabal sdist`) and per-package changelogs
 
 Cabal forbids parent-directory traversal (`../CHANGELOG.md`) in `extra-doc-files` during `cabal sdist`. Each framework package therefore stores its own `CHANGELOG.md` and `LICENSE` inside its package directory (`packages/<pkg>/`).
 
-To verify clean `cabal check` (`0` warnings) and inspect the nine native source tarballs locally:
+To verify clean `cabal check` (`0` warnings) and inspect the nine native source tarballs locally (the eight native release archives plus repository-overlay `haskavel-driver-smtp`; client-only `haskavel-miso` is packaged separately from `cabal.project.wasm`):
 
 ```sh
 python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.json
@@ -117,7 +117,7 @@ The v0.3.0.0 core notification and OAuth integration tests use the tagged reposi
 Applications scaffolded with `haskavel new` consume the five default framework packages (`haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`) through a git `source-repository-package` stanza pinned to tag `{{ pins.releaseTag }}`:
 
 - **From a local checkout (pre-tag or local framework work):** Build `cabal build exe:haskavel` and pass `--framework-path /path/to/haskavel` to `haskavel new my-app`. The generated `cabal.project` references your local checkout and copies `cabal.project.freeze` so builds remain reproducible without network tag fetches.
-- **Once the matching GitHub tag exists:** Install or run `haskavel` built from tag `{{ pins.releaseTag }}` and run `haskavel new my-app` without `--framework-path`. Cabal resolves the five framework subdirectories directly from `https://github.com/georgebuilds/haskavel.git` at `tag: {{ pins.releaseTag }}`.
+- **Once the matching GitHub tag exists:** Install or run `haskavel` built from tag `{{ pins.releaseTag }}` (or from Hackage once `haskavel-cli` is uploaded after that public tag resolves) and run `haskavel new my-app` without `--framework-path`. Cabal resolves the five framework subdirectories directly from `https://github.com/georgebuilds/haskavel.git` at `tag: {{ pins.releaseTag }}`.
 
 See [Compatibility and PVP policy](/reference/compatibility#pre-tag-vs-post-tag-haskavel-new-workflows) and [haskavel CLI](/reference/cli) for full command flags and JSON schemas.
 
@@ -125,7 +125,7 @@ See [Compatibility and PVP policy](/reference/compatibility#pre-tag-vs-post-tag-
 
 Keeping optional cloud and mail transport dependencies out of the default build plan is a core design invariant:
 
-1. **The native packages without SMTP use Hackage for external dependencies** with zero vendored source packages. Supply the Haskavel packages from the archives or Git tag.
+1. **The seven registry-eligible native packages (`haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-redis`, and `haskavel-oauth`) use Hackage for external dependencies** with zero vendored source packages or Git overrides. In `cabal.project.drivers`, `haskavel-driver-s3` adds a `source-repository-package` pin to upstream `minio-hs` commit `3e665784228cba7261560c104b8f1d928e7b5bd4` until a compatible `minio-hs` release reaches Hackage. Supply the Haskavel packages from the archives, Hackage, or Git tag according to the build plan.
 2. **`haskavel-driver-smtp` builds an MIT sdist.** Its repository overlay includes the patched BSD-3-Clause `vendor/smtp-mail-0.3.0.0/` using `crypton-connection`. See the vendor directory’s `PATCH.md` and `LICENSE` for the modifications and copyright notice.
 
 3. **`vendor/smtp-mail-0.3.0.0/` does not enter default `cabal.project` or `cabal.project.freeze`**, enforced on every pull request by both `scripts/audit-plan.py` and `scripts/verify-release-readiness.py`. Adopters enabling SMTP reference both `subdir: packages/haskavel-driver-smtp` and `subdir: vendor/smtp-mail-0.3.0.0` in their `cabal.project` until an upstream Hackage release resolves alongside `minio-hs` without local patches.

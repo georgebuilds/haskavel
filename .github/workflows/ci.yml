@@ -446,23 +446,22 @@ jobs:
           p.write_text(txt)
           '
           FRONTEND_LOG="$(mktemp)"
-          (
-            set -euo pipefail
+          bash -euo pipefail -c '
             npm install --no-audit --no-fund --prefer-offline
             npm run typecheck
             npm run build
-          ) >"$FRONTEND_LOG" 2>&1 &
+          ' >"$FRONTEND_LOG" 2>&1 &
           FRONTEND_PID=$!
 
           CABAL_RC=0
-          (
-            set -euo pipefail
+          bash -euo pipefail -c '
+            cli_bin="$1"
             cabal build smoke-blog:libs smoke-blog:exes smoke-blog:tests
             cabal test smoke-blog-test --test-show-details=direct
-            "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and any(r['uri']=='/readyz' for r in d['routes']) and all(r['access']!='undeclared' for r in d['routes'])"
-            "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['upToDate'] is True"
-            "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['findingCount']==0"
-          ) || CABAL_RC=$?
+            "$cli_bin" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"schemaVersion\"]==1 and any(r[\"uri\"]==\"/readyz\" for r in d[\"routes\"]) and all(r[\"access\"]!=\"undeclared\" for r in d[\"routes\"])"
+            "$cli_bin" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"upToDate\"] is True"
+            "$cli_bin" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"findingCount\"]==0"
+          ' _ "$CLI_BIN" || CABAL_RC=$?
 
           FRONTEND_RC=0
           wait "$FRONTEND_PID" || FRONTEND_RC=$?

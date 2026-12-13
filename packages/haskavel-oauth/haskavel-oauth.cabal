@@ -61,7 +61,7 @@ library
     , base               >= 4.18 && < 4.22
     , bytestring         >= 0.11 && < 0.13
     , containers         >= 0.6  && < 0.8
-    , crypton            >= 2.1.8 && < 2.4
+    , crypton            >= 2.1.9 && < 2.4
     , haskavel-core      >= 0.3  && < 0.4
     , http-client        >= 0.7  && < 0.8
     , http-client-tls    >= 0.4 && < 0.5
@@ -88,7 +88,7 @@ test-suite haskavel-oauth-test
     , base               >= 4.18 && < 4.22
     , bytestring         >= 0.11 && < 0.13
     , containers         >= 0.6  && < 0.8
-    , crypton            >= 2.1.8 && < 2.4
+    , crypton            >= 2.1.9 && < 2.4
     , filepath           >= 1.4  && < 1.6
     , haskavel-core      >= 0.3  && < 0.4
     , haskavel-oauth     >= 0.3  && < 0.4
