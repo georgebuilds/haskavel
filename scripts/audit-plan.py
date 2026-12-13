@@ -67,7 +67,10 @@ PERMISSIVE_TOKENS = {
 }
 
 BLOCKED_SUBSTRINGS = ("AGPL", "GPL", "LGPL", "AllRightsReserved")
+CABAL_NAME_RE = re.compile(r"^\s*name\s*:\s*(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
+CABAL_VERSION_RE = re.compile(r"^\s*version\s*:\s*(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
 LICENSE_RE = re.compile(r"^\s*license\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 FREEZE_PIN_RE = re.compile(r"(?:^|[\s,])(?:any\.)?([A-Za-z0-9-]+)\s*==\s*([0-9]+(?:\.[0-9]+)*)")
 INDEX_STATE_RE = re.compile(r"^\s*index-state\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 
@@ -75,6 +78,84 @@ INDEX_STATE_RE = re.compile(r"^\s*index-state\s*:\s*(.+?)\s*$", re.IGNORECASE | 
 def parse_cabal_license(text: str) -> str | None:
     match = LICENSE_RE.search(text)
     return match.group(1).strip() if match else None
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def resolve_source_repo_archive_license(
+    src_root: Path, name: str, ver: str, expected_sha256: object
+) -> str | None:
+    if not isinstance(expected_sha256, str):
+        return None
+    expected_hex = expected_sha256.strip().lower()
+    if not SHA256_HEX_RE.fullmatch(expected_hex) or not src_root.is_dir():
+        return None
+
+    expected_member = f"{name}-{ver}/{name}.cabal"
+    matched_archives = 0
+    matched_licenses: set[str] = set()
+
+    for archive_path in sorted(src_root.glob("*.tar.gz")):
+        if not archive_path.is_file():
+            continue
+        try:
+            if sha256_file(archive_path) != expected_hex:
+                continue
+        except OSError:
+            return None
+
+        matched_archives += 1
+        try:
+            with tarfile.open(archive_path, "r:gz") as tar:
+                top_cabal_members = []
+                target_members = []
+                for member in tar.getmembers():
+                    if not member.isfile():
+                        continue
+                    norm = member.name.lstrip("./")
+                    parts = Path(norm).parts
+                    if not parts or ".." in parts or norm.startswith("/"):
+                        return None
+                    if len(parts) == 2 and parts[1].endswith(".cabal"):
+                        top_cabal_members.append(norm)
+                    if norm == expected_member:
+                        target_members.append(member)
+
+                if len(target_members) != 1 or top_cabal_members != [expected_member]:
+                    return None
+
+                extracted = tar.extractfile(target_members[0])
+                if extracted is None:
+                    return None
+                manifest_text = extracted.read().decode("utf-8")
+        except (tarfile.TarError, OSError, UnicodeDecodeError):
+            return None
+
+        name_match = CABAL_NAME_RE.search(manifest_text)
+        ver_match = CABAL_VERSION_RE.search(manifest_text)
+        lic = parse_cabal_license(manifest_text)
+        if (
+            name_match is None
+            or ver_match is None
+            or name_match.group(1) != name
+            or ver_match.group(1) != ver
+            or not lic
+        ):
+            return None
+        matched_licenses.add(lic)
+
+    if matched_archives == 0 or len(matched_licenses) != 1:
+        return None
+    return next(iter(matched_licenses))
 
 
 def parse_freeze_constraints(path: Path) -> tuple[dict[str, str], str | None]:
@@ -384,6 +465,8 @@ def audit_plan(args: argparse.Namespace) -> int:
                 "pkg_src": unit.get("pkg-src", {}),
                 "unit_ids": [unit["id"]],
                 "pkg_cabal_sha256": unit.get("pkg-cabal-sha256"),
+                "pkg_src_sha256": unit.get("pkg-src-sha256"),
+                "ambiguous_source": False,
                 "license": None,
             }
             packages_by_id[pkg_id] = entry
@@ -392,6 +475,11 @@ def audit_plan(args: argparse.Namespace) -> int:
             unit_ids = entry["unit_ids"]
             assert isinstance(unit_ids, list)
             unit_ids.append(unit["id"])
+            if (
+                unit.get("pkg-src", {}) != entry["pkg_src"]
+                or unit.get("pkg-src-sha256") != entry["pkg_src_sha256"]
+            ):
+                entry["ambiguous_source"] = True
 
     unresolved: dict[tuple[str, str], str | None] = {}
     for entry in packages_in_order:
@@ -423,6 +511,23 @@ def audit_plan(args: argparse.Namespace) -> int:
             cabal_files = list(local_dir.glob("*.cabal"))
             if cabal_files:
                 lic = parse_cabal_license(cabal_files[0].read_text(encoding="utf-8"))
+        elif pkg_src.get("type") == "source-repo":
+            if not entry["ambiguous_source"]:
+                uid_licenses = {
+                    resolved
+                    for uid in unit_ids
+                    for resolved in (store_by_id.get(uid) or global_by_id.get(uid),)
+                    if resolved
+                }
+                if len(uid_licenses) == 1:
+                    lic = next(iter(uid_licenses))
+                elif len(uid_licenses) == 0:
+                    lic = resolve_source_repo_archive_license(
+                        src_root=args.plan.parent.parent / "src",
+                        name=name,
+                        ver=ver,
+                        expected_sha256=entry["pkg_src_sha256"],
+                    )
         else:
             for uid in unit_ids:
                 lic = store_by_id.get(uid) or global_by_id.get(uid)
@@ -603,11 +708,186 @@ def run_selftest() -> int:
     if probe("miso", "1.15.0.0", allow_cloud=False, allow_wasm=True) != 0:
         failures.append("WASM plan (--allow-wasm) unexpectedly rejected 'miso'")
 
+    def write_source_archive(
+        archive_path: Path, pkg_name: str, pkg_ver: str, cabal_body: str
+    ) -> str:
+        import io
+
+        member_name = f"{pkg_name}-{pkg_ver}/{pkg_name}.cabal"
+        raw = cabal_body.encode("utf-8")
+        with tarfile.open(archive_path, "w:gz") as tar:
+            info = tarfile.TarInfo(name=member_name)
+            info.size = len(raw)
+            tar.addfile(info, io.BytesIO(raw))
+        return sha256_file(archive_path)
+
+    with tempfile.TemporaryDirectory(prefix="haskavel-audit-srcrepo-") as tmp:
+        tmp_path = Path(tmp)
+        build_dir = tmp_path / "dist-newstyle"
+        cache_dir = build_dir / "cache"
+        src_dir = build_dir / "src"
+        empty_store = tmp_path / "empty-store"
+        cache_dir.mkdir(parents=True)
+        src_dir.mkdir(parents=True)
+        empty_store.mkdir(parents=True)
+
+        # Earlier-sorting checkout and archive carry GPL-3.0-only, while selected checkout is MIT.
+        early_dir = src_dir / "auditlib-0000000000000000"
+        early_dir.mkdir()
+        (early_dir / "auditlib.cabal").write_text(
+            "cabal-version: 3.0\nname: auditlib\nversion: 1.0.0\nlicense: GPL-3.0-only\n",
+            encoding="utf-8",
+        )
+        early_sha = write_source_archive(
+            src_dir / "auditlib-0000000000000000-auditlib-1.0.0.tar.gz",
+            "auditlib",
+            "1.0.0",
+            "cabal-version: 3.0\nname: auditlib\nversion: 1.0.0\nlicense: BSD-3-Clause\n",
+        )
+        selected_dir = src_dir / "auditlib-ffffffffffffffff"
+        selected_dir.mkdir()
+        (selected_dir / "auditlib.cabal").write_text(
+            "cabal-version: 3.0\nname: auditlib\nversion: 1.0.0\nlicense: MIT\n",
+            encoding="utf-8",
+        )
+        selected_sha = write_source_archive(
+            src_dir / "auditlib-ffffffffffffffff-auditlib-1.0.0.tar.gz",
+            "auditlib",
+            "1.0.0",
+            "cabal-version: 3.0\nname: auditlib\nversion: 1.0.0\nlicense: MIT\n",
+        )
+        assert early_sha != selected_sha
+
+        def run_srcrepo_audit(units_list: list[dict[str, object]]) -> tuple[int, dict[str, object]]:
+            plan_path = cache_dir / "plan.json"
+            report_path = tmp_path / "report.json"
+            plan_path.write_text(
+                json.dumps(
+                    {
+                        "compiler-id": "ghc-9.10.3",
+                        "os": "linux",
+                        "arch": "x86_64",
+                        "install-plan": units_list,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ns = argparse.Namespace(
+                plan=plan_path,
+                store_dir=empty_store,
+                ghc_pkg="ghc-pkg",
+                forbid_cloud=True,
+                allow_cloud=False,
+                allow_mpl=False,
+                allow_wasm=False,
+                json_out=report_path,
+            )
+            rc = audit_plan(ns)
+            return rc, json.loads(report_path.read_text(encoding="utf-8"))
+
+        base_src = {
+            "type": "source-repo",
+            "source-repo": {"type": "git", "location": "https://example.invalid/auditlib.git", "tag": "rev-b"},
+        }
+        rc_ok, rep_ok = run_srcrepo_audit(
+            [
+                {
+                    "id": "auditlib-1.0.0-selected",
+                    "type": "configured",
+                    "pkg-name": "auditlib",
+                    "pkg-version": "1.0.0",
+                    "pkg-src": base_src,
+                    "pkg-src-sha256": selected_sha,
+                }
+            ]
+        )
+        if rc_ok != 0 or rep_ok.get("license_counts") != {"MIT": 1}:
+            failures.append(
+                f"Two-checkout source-repo probe misattributed license: rc={rc_ok}, counts={rep_ok.get('license_counts')}"
+            )
+
+        # Missing pkg-src-sha256 must stay unresolved even when unpacked checkouts exist.
+        rc_no_sha, rep_no_sha = run_srcrepo_audit(
+            [
+                {
+                    "id": "auditlib-1.0.0-nosha",
+                    "type": "configured",
+                    "pkg-name": "auditlib",
+                    "pkg-version": "1.0.0",
+                    "pkg-src": base_src,
+                }
+            ]
+        )
+        if rc_no_sha == 0 or rep_no_sha.get("license_counts") != {"UNKNOWN": 1}:
+            failures.append("Missing pkg-src-sha256 unexpectedly resolved a license")
+
+        # Mismatched pkg-src-sha256 must fail closed without falling back to other archives or directories.
+        rc_bad_sha, rep_bad_sha = run_srcrepo_audit(
+            [
+                {
+                    "id": "auditlib-1.0.0-badsha",
+                    "type": "configured",
+                    "pkg-name": "auditlib",
+                    "pkg-version": "1.0.0",
+                    "pkg-src": base_src,
+                    "pkg-src-sha256": "0" * 64,
+                }
+            ]
+        )
+        if rc_bad_sha == 0 or rep_bad_sha.get("license_counts") != {"UNKNOWN": 1}:
+            failures.append("Mismatched pkg-src-sha256 unexpectedly resolved a license")
+
+        # Conflicting pkg-src-sha256 across two units of the same package-version must fail closed.
+        rc_ambig, rep_ambig = run_srcrepo_audit(
+            [
+                {
+                    "id": "auditlib-1.0.0-u1",
+                    "type": "configured",
+                    "pkg-name": "auditlib",
+                    "pkg-version": "1.0.0",
+                    "pkg-src": base_src,
+                    "pkg-src-sha256": selected_sha,
+                },
+                {
+                    "id": "auditlib-1.0.0-u2",
+                    "type": "configured",
+                    "pkg-name": "auditlib",
+                    "pkg-version": "1.0.0",
+                    "pkg-src": base_src,
+                    "pkg-src-sha256": early_sha,
+                },
+            ]
+        )
+        if rc_ambig == 0 or rep_ambig.get("license_counts") != {"UNKNOWN": 1}:
+            failures.append("Ambiguous multi-unit source-repo digests unexpectedly resolved a license")
+
+        # Mismatched version inside an otherwise hash-matched archive must fail closed.
+        mismatch_ver_sha = write_source_archive(
+            src_dir / "auditlib-badver-auditlib-1.0.0.tar.gz",
+            "auditlib",
+            "1.0.0",
+            "cabal-version: 3.0\nname: auditlib\nversion: 2.0.0\nlicense: MIT\n",
+        )
+        rc_badver, rep_badver = run_srcrepo_audit(
+            [
+                {
+                    "id": "auditlib-1.0.0-badver",
+                    "type": "configured",
+                    "pkg-name": "auditlib",
+                    "pkg-version": "1.0.0",
+                    "pkg-src": base_src,
+                    "pkg-src-sha256": mismatch_ver_sha,
+                }
+            ]
+        )
+        if rc_badver == 0 or rep_badver.get("license_counts") != {"UNKNOWN": 1}:
+            failures.append("Archive manifest version mismatch unexpectedly resolved a license")
+
     if failures:
         for err in failures:
             print(f"SELFTEST FAIL: {err}", file=sys.stderr)
         return 1
-    print("audit-plan selftest passed: 8/8 isolation probes verified")
+    print("audit-plan selftest passed: 13/13 isolation and source-identity probes verified")
     return 0
 
 

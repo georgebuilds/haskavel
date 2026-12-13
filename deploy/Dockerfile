@@ -145,13 +145,13 @@ COPY LICENSE LICENSE
 
 RUN if [ "${ENABLE_DRIVERS}" = "true" ]; then \
       cabal build --project-file=cabal.project.drivers --jobs="${CABAL_JOBS}" exe:application exe:starter-cli && \
-      python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json --store-dir /root/.cabal/store --allow-cloud --allow-mpl && \
+      python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json --allow-cloud --allow-mpl && \
       python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze && \
       APP_BIN="$(cabal list-bin --project-file=cabal.project.drivers -v0 exe:application)" && \
       CLI_BIN="$(cabal list-bin --project-file=cabal.project.drivers -v0 exe:starter-cli)"; \
     else \
       cabal build --jobs="${CABAL_JOBS}" exe:application exe:starter-cli && \
-      python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json --store-dir /root/.cabal/store && \
+      python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json && \
       APP_BIN="$(cabal list-bin -v0 exe:application)" && \
       CLI_BIN="$(cabal list-bin -v0 exe:starter-cli)"; \
     fi && \

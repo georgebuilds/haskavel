@@ -242,6 +242,9 @@ spec = describe "Haskavel.Cli.New" $ do
               appHs `shouldSatisfy` T.isInfixOf "withRequestObservabilityMiddleware"
               appHs `shouldSatisfy` T.isInfixOf "readyzWaiApp"
               appHs `shouldSatisfy` T.isInfixOf "assertAllRoutesDeclareAccess"
+              appHs `shouldSatisfy` T.isInfixOf "filter (not . T.null) (Wai.pathInfo req)"
+              smokeSpecHs <- TIO.readFile (targetDir </> "test/Feature/SmokeSpec.hs")
+              smokeSpecHs `shouldSatisfy` T.isInfixOf "/html/posts/create/"
               cliMainHs <- TIO.readFile (targetDir </> "cmd/CliMain.hs")
               cliMainHs `shouldSatisfy` T.isInfixOf "queueCommands"
               cliMainHs `shouldSatisfy` T.isInfixOf "scheduleCommands"

@@ -4,19 +4,20 @@ description: Enable and configure Haskavel's optional MIT production drivers for
 
 # Production drivers (S3 and SMTP)
 
-Haskavel keeps the default five-package workspace (`cabal.project` and `cabal.project.freeze`) lightweight, fast to compile, and completely free of cloud object-storage, SMTP, and Redis/Valkey libraries. When you are ready to run against S3-compatible object storage, a production SMTP relay, or Valkey 8 / Redis 7, opt in through `cabal.project.drivers`, which compiles three standalone MIT driver packages:
+Haskavel keeps the default native workspace (`cabal.project` and `cabal.project.freeze`: five MIT framework packages plus the reference `starter` application) lightweight, fast to compile, and completely free of cloud object-storage, SMTP, Redis/Valkey, and OAuth/OIDC client libraries. When you are ready to run against S3-compatible object storage, a production SMTP relay, Valkey 8 / Redis 7, or OAuth2/OIDC social login, opt in through `cabal.project.drivers`, which adds four standalone MIT packages (plus the repository's patched `vendor/smtp-mail-0.3.0.0/` transport):
 
-- **`packages/haskavel-driver-s3`** (`Haskavel.Driver.S3`, Cabal flag `+with-s3`): streaming S3 and MinIO `Storage` implementation over `minio-hs == 1.7.0` and `conduit`.
-- **`packages/haskavel-driver-smtp`** (`Haskavel.Driver.Smtp`, Cabal flag `+with-smtp`): production STARTTLS and implicit TLS `Mailer` implementation over `smtp-mail == 0.3.0.0` and `mime-mail == 0.5.2`.
+- **`packages/haskavel-driver-s3`** (`Haskavel.Driver.S3`, Cabal flag `+with-s3`): streaming S3 and MinIO `Storage` implementation over pinned upstream `minio-hs` and `conduit`.
+- **`packages/haskavel-driver-smtp`** (`Haskavel.Driver.Smtp`, Cabal flag `+with-smtp`): production STARTTLS and implicit TLS `Mailer` implementation over patched `smtp-mail == 0.3.0.0` (`crypton-connection`) and `mime-mail == 0.5.2`.
 - **`packages/haskavel-driver-redis`** (`Haskavel.Driver.Redis`, Cabal flag `+with-redis`): shared Valkey 8 / Redis 7 `CacheStore`, `SessionStore`, `RateLimiter`, and dedicated `RedisPubSubConn` implementation over `hedis == 0.16.4`. See [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) for full configuration, TLS `rediss://`, outage policies, and CLI probes.
+- **`packages/haskavel-oauth`** (`Haskavel.OAuth`, Cabal flag `+with-oauth`): PKCE OAuth2 and JWKS-verified OIDC social login integration. See [OAuth2 and OIDC social login](/guide/oauth-social-login) for provider setup, attempt storage, and linking policies.
 
 ## Build and audit the drivers overlay
 
 Keep daily development on the default plan and use a separate build directory (`dist-newstyle-drivers`) whenever you build with production drivers:
 
 ```sh
-# Build all seven workspace packages with +with-s3 and +with-smtp enabled
-cabal build haskavel-core haskavel-inertia haskavel-test haskavel-cli \
+# Build the default framework libraries, S3 and SMTP drivers, and starter
+cabal build haskavel-contract haskavel-core haskavel-inertia haskavel-test haskavel-cli \
   haskavel-driver-s3 haskavel-driver-smtp application \
   --project-file=cabal.project.drivers \
   --builddir=dist-newstyle-drivers \
