@@ -1050,7 +1050,7 @@ jobs:
             cd "$archive_dir"
             for archive in *.tar.gz; do tar -xzf "$archive"; done
             echo 'packages: haskavel-*/*.cabal' > cabal.project
-            cabal test haskavel-core-test --test-show-details=direct --test-option=--match=Notifications
+            cabal test haskavel-core-test --test-show-details=direct
             cabal test haskavel-oauth-test --test-show-details=direct
           )
           cabal build exe:starter-cli
