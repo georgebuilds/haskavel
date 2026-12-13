@@ -72,6 +72,7 @@ import Network.Mail.Mime hiding (filePart, htmlPart, simpleMail)
 import qualified Network.Connection as Conn
 
 import Data.ByteString (ByteString)
+import Data.Default (def)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.ByteString.Lazy as BL
@@ -96,7 +97,7 @@ connectSMTPSTARTTLS :: HostName     -- ^ name of the server
 connectSMTPSTARTTLS hostname = connectSMTPSTARTTLS' hostname 587
 
 defaultTlsSettings :: Conn.TLSSettings
-defaultTlsSettings =  Conn.TLSSettingsSimple False False False
+defaultTlsSettings = def
 
 -- | Connect to an SMTP server with the specified host via SMTPS on port (465).
 -- According to RFC 8314 this should be preferred over STARTTLS if the server

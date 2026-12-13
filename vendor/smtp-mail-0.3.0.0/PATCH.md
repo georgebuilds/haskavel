@@ -1,6 +1,6 @@
 # Local compatibility and hardening patches for `smtp-mail-0.3.0.0`
 
-Upstream `smtp-mail-0.3.0.0` (BSD-3-Clause) is vendored for `cabal.project.drivers`. Its Cabal dependencies use the maintained `crypton-connection` transport and `crypton` hash implementation with the frozen network library.
+Upstream `smtp-mail-0.3.0.0` (BSD-3-Clause) is vendored for `cabal.project.drivers`. Its Cabal dependencies use the maintained `crypton-connection` transport and `crypton` hash implementation with the frozen network library. SMTPS and STARTTLS use the transport library’s certificate-validating defaults and supported cipher list.
 
 Local modifications (preserving upstream `LICENSE`):
 
