@@ -46,11 +46,12 @@ sudo apt-get install -y --no-install-recommends \
 
 :::
 
-Install GHC, Cabal, and Haskell Language Server through [GHCup](https://www.haskell.org/ghcup/):
+Install GHC and Cabal through [GHCup](https://www.haskell.org/ghcup/):
 
 ```sh
 ghcup install ghc 9.10.3 --set
 ghcup install cabal 3.16.1.0 --set
+# Optional editor support
 ghcup install hls 2.14.0.0 --set
 ```
 
@@ -87,6 +88,8 @@ Run pending migrations, inspect migration status in machine-readable JSON, and v
 "$CLI_BIN" migrate:check-drift --json
 ```
 
+On a fresh v0.3.0.0 scaffold, the terminal prints `Created SQLite database file: database/database.sqlite` and reports 12 applied migrations in schema `main`. A second run has no pending migrations.
+
 On SQLite, `haskavel migrate` creates `database/database.sqlite` automatically, enforces the mandatory SQLite pragmas (`foreign_keys = ON`, `journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 5000`), and applies every pending companion SQL file with SHA-256 checksum tracking.
 
 ## 4. Save your first SQLite post
@@ -97,7 +100,7 @@ Tested with the [v0.3.0.0 source tag](https://github.com/georgebuilds/haskavel/t
 "$CLI_BIN" dev --port 3000 --no-vite
 ```
 
-In a second terminal, check that the page is ready.
+Wait for the dev terminal to print `Serving current code on http://127.0.0.1:3000`. In a second terminal, check that the page is ready.
 
 ```sh
 curl -fsS -o /dev/null -w 'Posts page: HTTP %{http_code}\n' http://127.0.0.1:3000/html/posts

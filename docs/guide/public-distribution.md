@@ -47,6 +47,8 @@ python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.js
 - `haskavel-inertia-{{ pins.releaseVersion }}.tar.gz` bundles all twenty-one `test/Fixtures/Conformance/ic-*.json` conformance fixtures so extracted tarball builds run `cabal test haskavel-inertia-test` offline.
 - None of the tarballs leak `.git/`, `.notes/`, `dist-newstyle/`, `node_modules/`, or `.env` files.
 
+Run the full integration suites from the source tag. For example, three OAuth tests apply SQL files from the reference app’s `starter/database/migrations` directory. The standalone OAuth archive builds the library, while the tagged checkout supplies those test fixtures.
+
 ## Distributing and installing the `haskavel` CLI
 
 Applications scaffolded with `haskavel new` consume the five default framework packages (`haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`) through a git `source-repository-package` stanza pinned to tag `{{ pins.releaseTag }}`:
