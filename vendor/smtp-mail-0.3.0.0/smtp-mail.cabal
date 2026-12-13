@@ -41,6 +41,6 @@ library
                , network-bsd
                , text
                , crypton >= 2.1.8 && < 2.4
-               , memory
+               , ram >= 0.22 && < 0.23
 
   ghc-options: -Wall -fwarn-tabs

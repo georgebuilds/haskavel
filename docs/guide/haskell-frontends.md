@@ -81,3 +81,5 @@ All measurements below were captured directly from this repository on Ubuntu 24.
 - Choose **Inertia v3 + Vue 3** or **Inertia v3 + React 19** when initial page-load latency, third-party UI component ecosystems, or mainstream frontend hiring matter most.
 - Choose **Hamlet + HTMX** when you want zero Node build tooling, minimal browser JavaScript, and direct server-rendered HTML fragments.
 - Choose **Miso / GHC WASM** when sharing non-trivial Haskell validation, domain types, and business rules directly in the browser outweighs the larger compressed `.wasm` payload (`712.33 KiB` gzipped with `wasm-opt -Oz` vs. `73.56 KiB` for Vue 3) and separate `ghc-wasm-meta` toolchain setup.
+
+The manual WASM release check extracts the Contract and Miso archives, builds the example and browser bridge, and uses Chromium to clear a note summary and reload it. Install Node 22 and Google Chrome for this check, or set `CHROME_BIN` to the installed Chromium executable.

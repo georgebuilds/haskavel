@@ -50,7 +50,7 @@ jobs:
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
 
-      - name: Check all nine Cabal package descriptions
+      - name: Check native Cabal package descriptions
         run: |
           for pkg in \
             packages/haskavel-contract \
@@ -105,6 +105,10 @@ jobs:
           flags: backend
           fail_ci_if_error: false
 
+      - name: Check the native release plan against Haskell advisories
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 scripts/audit-haskell-advisories.py --plan dist-newstyle/cache/plan.json --profile native
+
       - name: Audit default plan.json for cloud SDK isolation and MIT compatibility
         run: |
           python3 scripts/audit-plan.py \
@@ -151,6 +155,7 @@ jobs:
 
       - name: Audit drivers plan.json and freeze-file version parity
         run: |
+          python3 scripts/audit-haskell-advisories.py --plan dist-newstyle-drivers/cache/plan.json --profile source-drivers
           python3 scripts/audit-plan.py \
             --plan dist-newstyle-drivers/cache/plan.json \
             --store-dir "${{ steps.setup-haskell.outputs.cabal-store }}" \
@@ -483,6 +488,7 @@ jobs:
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
           restore-dist-cache: "false"
+          store-cache-profile: drivers
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -492,23 +498,31 @@ jobs:
           scratch="$(mktemp -d)"
           framework="$scratch/framework"
           mkdir -p "$scratch/archives" "$framework/packages"
-          packages=(haskavel-contract haskavel-core haskavel-inertia haskavel-test haskavel-cli)
-          cabal sdist "${packages[@]}" --output-directory="$scratch/archives"
+          packages=(haskavel-contract haskavel-core haskavel-inertia haskavel-test haskavel-cli haskavel-driver-redis haskavel-oauth)
+          cabal sdist --project-file=cabal.project.drivers "${packages[@]}" --output-directory="$scratch/archives"
           for package in "${packages[@]}"; do
             mkdir "$framework/packages/$package"
             tar -xf "$scratch/archives/$package"-*.tar.gz -C "$framework/packages/$package" --strip-components=1
           done
-          sed '/^  starter$/d' cabal.project > "$framework/cabal.project"
-          cp cabal.project.freeze "$framework/"
+          sed 's|^  starter$|  packages/haskavel-driver-redis\n  packages/haskavel-oauth|' cabal.project > "$framework/cabal.project"
+          cp cabal.project.drivers.freeze "$framework/cabal.project.freeze"
+          advisory_check="$PWD/scripts/audit-haskell-advisories.py"
           browser_check="$PWD/scripts/verify-scaffold-post.cjs"
           npm install --prefix "$scratch/browser" --no-audit --no-fund playwright-core@1.66.0
           export NODE_PATH="$scratch/browser/node_modules"
           export CHROME_BIN="$(command -v google-chrome)"
           test -x "$CHROME_BIN"
           cd "$framework"
-          cabal build -j2 exe:haskavel
+          cp cabal.project floating.project
+          cabal build -j2 --dry-run --disable-tests --project-file=floating.project --builddir=dist-floating all
+          python3 "$advisory_check" --plan dist-floating/cache/plan.json --profile registry-drivers
+          cabal build -j2 --disable-tests all
+          python3 "$advisory_check" --plan dist-newstyle/cache/plan.json --profile registry-drivers
           cabal test -j2 haskavel-cli-test --test-show-details=direct
-          cli="$(cabal list-bin exe:haskavel)"
+          mkdir "$scratch/bin"
+          cabal install -j2 exe:haskavel --installdir="$scratch/bin" --install-method=copy
+          cli="$scratch/bin/haskavel"
+          "$cli" version --json
           "$cli" new "$scratch/first-post" --framework-path "$framework"
           cd "$scratch/first-post"
           ln -s "$framework/dist-newstyle" dist-newstyle

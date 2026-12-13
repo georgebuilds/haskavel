@@ -61,14 +61,26 @@ if [[ "$RUN_WASM" == "true" ]]; then
     wasm32-wasi-cabal update
   fi
 
+  workspace="$PWD"
+  scratch="$(mktemp -d)"
+  trap 'rm -rf "$scratch"' EXIT
+  mkdir -p "$scratch/packages" "$scratch/examples"
+  cp -R examples/miso-notes "$scratch/examples/"
+  cp cabal.project.wasm cabal.project.wasm.freeze cabal.project.freeze "$scratch/"
+  wasm32-wasi-cabal sdist --project-file=cabal.project.wasm haskavel-contract haskavel-miso --output-directory="$scratch"
+  for package in haskavel-contract haskavel-miso; do
+    mkdir "$scratch/packages/$package"
+    tar -xzf "$scratch/$package"-*.tar.gz -C "$scratch/packages/$package" --strip-components=1
+  done
+  cd "$scratch"
   wasm32-wasi-cabal build all --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm --ghc-options="-Werror"
   wasm32-wasi-cabal build test:haskavel-miso-test --enable-tests --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm --ghc-options="-Werror"
   MISO_TEST="$(wasm32-wasi-cabal list-bin -v0 test:haskavel-miso-test --enable-tests --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm)"
   wasmtime run "$MISO_TEST"
-
+  python3 "$workspace/scripts/audit-haskell-advisories.py" --plan dist-newstyle-wasm/cache/plan.json --profile wasm
 
   WASM_STORE_DIR="${HOME}/.ghc-wasm/.cabal/store"
-  python3 scripts/audit-plan.py \
+  python3 "$workspace/scripts/audit-plan.py" \
     --plan dist-newstyle-wasm/cache/plan.json \
     --store-dir "$WASM_STORE_DIR" \
     --ghc-pkg wasm32-wasi-ghc-pkg \
@@ -76,6 +88,26 @@ if [[ "$RUN_WASM" == "true" ]]; then
     --allow-wasm
 
   WASM_BIN="$(wasm32-wasi-cabal list-bin -v0 exe:miso-notes-client --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm)"
+  mkdir assets
+  cp "$WASM_BIN" assets/miso-notes-client.wasm
+  node "$(wasm32-wasi-ghc --print-libdir)/post-link.mjs" -i "$WASM_BIN" -o assets/ghc_wasm_jsffi.js
+  cp examples/miso-notes/client/browser.mjs assets/
+  npm install --prefix assets --no-audit --no-fund @bjorn3/browser_wasi_shim@0.4.2 esbuild@0.25.12 playwright-core@1.66.0
+  assets/node_modules/.bin/esbuild assets/browser.mjs --bundle --format=esm --external:./ghc_wasm_jsffi.js --outfile=assets/miso-notes.js
+  (
+    cd examples/miso-notes
+    cabal build exe:miso-notes-server
+    server="$(cabal list-bin -v0 exe:miso-notes-server)"
+    MISO_NOTES_STATIC_DIR="$scratch/assets" "$server" &
+    server_pid=$!
+    trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+    for attempt in $(seq 1 30); do
+      curl -fsS http://127.0.0.1:8081/ -o /dev/null && break
+      kill -0 "$server_pid"
+      sleep 1
+    done
+    CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome)}" NODE_PATH="$scratch/assets/node_modules" node "$workspace/scripts/verify-miso-notes.cjs"
+  )
   touch examples/miso-notes/client/src/Main.hs
   WASM_REPORT_JSON="$(python3 - "$WASM_BIN" <<'PY'
 import gzip, json, pathlib, shutil, subprocess, tempfile, time, sys
@@ -107,6 +139,7 @@ print(json.dumps({
 }))
 PY
 )"
+  cd "$workspace"
   echo "WASM measurement: ${WASM_REPORT_JSON}"
 fi
 

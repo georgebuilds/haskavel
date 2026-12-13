@@ -248,7 +248,7 @@ test-suite application-test
     cpp-options:   -DWITH_S3_DRIVER
     build-depends:
       , haskavel-driver-s3 >= 0.3 && < 0.4
-      , http-client-tls    >= 0.3 && < 0.4
+      , http-client-tls    >= 0.4 && < 0.5
       , minio-hs           >= 1.7 && < 1.8
   if flag(with-smtp)
     cpp-options:   -DWITH_SMTP_DRIVER
