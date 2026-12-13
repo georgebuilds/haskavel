@@ -2,7 +2,7 @@
 
 ## 0.3.0.1 -- 2026-12-12
 
-* Aligned the package version with Haskavel 0.3.0.1.
+* Recorded the tested wasm32-wasi GHC 9.12.4.20261206 compiler in the package metadata.
 
 ## 0.3.0.0 -- 2026-12-11
 

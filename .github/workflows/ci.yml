@@ -741,7 +741,7 @@ jobs:
           python3 scripts/audit-plan.py --selftest
           python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 
-      - name: Verify Inertia conformance matrix, naming, disclaimers, and six-package release readiness
+      - name: Verify Inertia conformance matrix, naming, disclaimers, and native package release readiness
         run: |
           python3 scripts/verify-release-readiness.py --selftest
           python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.json
@@ -979,7 +979,15 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_realtime_ci
         run: |
-          cabal test haskavel-oauth-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct
+          archive_dir="$(mktemp -d)"
+          cabal sdist --project-file=cabal.project.drivers haskavel-contract haskavel-core haskavel-oauth --output-directory "$archive_dir"
+          cp cabal.project.drivers.freeze "$archive_dir/cabal.project.freeze"
+          (
+            cd "$archive_dir"
+            for archive in *.tar.gz; do tar -xzf "$archive"; done
+            echo 'packages: haskavel-*/*.cabal' > cabal.project
+            cabal test haskavel-oauth-test --test-show-details=direct
+          )
           cabal build exe:starter-cli
           cabal build exe:starter-cli --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
           DEFAULT_CLI="$(cabal list-bin -v0 exe:starter-cli)"

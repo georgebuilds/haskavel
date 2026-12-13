@@ -17,7 +17,8 @@ Every version in this table is read at docs build time from `cabal.project`, `ca
 | Component | Pinned version | Support tier | Authoritative source |
 | --- | --- | --- | --- |
 | Workspace version | `{{ pins.releaseVersion }}` (target tag `{{ pins.releaseTag }}`) | Tier 1 (CI) | `packages/haskavel-*/haskavel-*.cabal`, `CHANGELOG.md` |
-| GHC | `{{ pins.ghc }}` (`base == 4.20.2.0`) | Tier 1 (CI) | `cabal.project`, `.github/workflows/ci.yml`, `deploy/Dockerfile` |
+| Native GHC | `{{ pins.ghc }}` (`base == 4.20.2.0`) | Tier 1 (CI) | `cabal.project`, `.github/workflows/ci.yml`, `deploy/Dockerfile` |
+| WebAssembly GHC | `wasm32-wasi-ghc 9.12.4.20261206` (9.12 flavour) | Miso and shared contracts | `cabal.project.wasm`, `.github/workflows/ci.yml` |
 | `cabal-install` | `{{ pins.cabal }}` | Tier 1 (CI) | `.github/workflows/ci.yml`, `deploy/Dockerfile` |
 | Haskell Language Server (HLS) | `{{ pins.hls }}` | Tier 1 (Editor) | `docs/reference/pvp-manifest.json`, `docs/guide/getting-started.md` |
 | Fourmolu formatter | `{{ pins.fourmolu }}` | Tier 1 (CI) | `.github/workflows/ci.yml` (`format-check`, SHA-256 verified) |
@@ -32,7 +33,7 @@ Every version in this table is read at docs build time from `cabal.project`, `ca
 
 - **Tier 1 (CI-tested):** Built with `-Werror` and tested on every pull request across macOS `15` (`arm64`) and Ubuntu `24.04` (`x86_64`), plus `debian:bookworm-slim` multi-stage runtime containers. Regressions on Tier 1 targets block merge.
 - **Tier 2 (Best-effort community):** Other Linux distributions (Debian 12+, Fedora, Arch) and Linux `arm64` hosts running the exact pinned GHC `{{ pins.ghc }}`, Cabal `{{ pins.cabal }}`, PostgreSQL `{{ pins.postgres }}`, and Node.js `{{ pins.node }}` versions. Reproducible bug reports are accepted, although CI does not gate on those host distributions yet.
-- **Unsupported configurations:** GHC versions older than `9.10` (or newer major GHC series until explicitly added to the tested matrix), unpinned floating Hackage builds without `index-state` or freeze files, native Windows toolchains without WSL2, and SQLite in `APP_ENV=production` without an explicit `ALLOW_SQLITE_PRODUCTION=true` opt-in.
+- **Unsupported configurations:** Native GHC versions older than `9.10` (or newer major GHC series until explicitly added to the tested matrix), unpinned floating Hackage builds without `index-state` or freeze files, native Windows toolchains without WSL2, and SQLite in `APP_ENV=production` without an explicit `ALLOW_SQLITE_PRODUCTION=true` opt-in.
 
 ## Native system dependencies
 

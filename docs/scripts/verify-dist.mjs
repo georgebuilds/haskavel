@@ -593,6 +593,14 @@ for (const file of allHtmlFiles) {
   }
 }
 
+// README links open the deployed documentation, so check their fragments against this build.
+const readme = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8')
+for (const match of readme.matchAll(/\]\(https:\/\/georgebuilds\.github\.io\/haskavel\/([^#)]+)#([^)]+)\)/g)) {
+  if (!pageIds.get(join(DIST, match[1]))?.has(safeDecodeFragment(match[2]))) {
+    errors.push(`README.md: missing documentation target ${match[1]}#${match[2]}`)
+  }
+}
+
 // 5. Link, fragment, asset, and base-path compliance check across all scanned HTML files
 let rootRelativeBypassCount = 0
 let brokenLinkOrFragmentCount = 0

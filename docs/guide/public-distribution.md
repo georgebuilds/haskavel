@@ -26,9 +26,16 @@ haskavel version
 
 ## Package versions and build plans
 
-All ten framework packages share version `{{ pins.releaseVersion }}`. The [package map](/reference/packages) reads each version from its Cabal file. The default native plan contains contract, core, Inertia, test and CLI. The native drivers overlay adds S3, Redis, OAuth and SMTP. The WASM overlay builds Miso against the shared contract library.
+All ten framework packages share version `{{ pins.releaseVersion }}`. The [package map](/reference/packages) reads each version from its Cabal file.
 
-There are nine standalone release archives. SMTP is the tenth framework package and ships through the source tag with its patched dependency.
+| Build plan | Packages | Standalone release archives |
+| --- | --- | --- |
+| Default native (GHC {{ pins.ghc }}) | `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli` | Five |
+| Native drivers (GHC {{ pins.ghc }}) | `haskavel-driver-s3`, `haskavel-driver-redis`, `haskavel-oauth` | Three |
+| Native drivers (GHC {{ pins.ghc }}) | `haskavel-driver-smtp` | Source tag with patched `smtp-mail` |
+| WebAssembly (wasm32-wasi GHC 9.12.4.20261206) | `haskavel-miso`, using the shared `haskavel-contract` archive | One additional archive |
+
+The release contains nine standalone archives across these build plans. The WASM compiler and its separate freeze file are documented in [Miso and WebAssembly](/guide/haskell-frontends).
 
 ## Source tarballs (`cabal sdist`) and per-package changelogs
 
@@ -47,7 +54,7 @@ python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.js
 - `haskavel-inertia-{{ pins.releaseVersion }}.tar.gz` bundles all twenty-one `test/Fixtures/Conformance/ic-*.json` conformance fixtures so extracted tarball builds run `cabal test haskavel-inertia-test` offline.
 - None of the tarballs leak `.git/`, `.notes/`, `dist-newstyle/`, `node_modules/`, or `.env` files.
 
-Run the full integration suites from the source tag. For example, three OAuth tests apply SQL files from the reference app’s `starter/database/migrations` directory. The standalone OAuth archive builds the library, while the tagged checkout supplies those test fixtures.
+The v0.3.0.0 OAuth integration tests use the tagged repository’s `starter/database/migrations` directory. Starting with 0.3.0.1 the OAuth archive bundles those fixtures. Release CI extracts contract, core and OAuth into a temporary project and runs the OAuth suite there.
 
 ## Distributing and installing the `haskavel` CLI
 

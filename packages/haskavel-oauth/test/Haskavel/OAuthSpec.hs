@@ -135,7 +135,6 @@ import Network.Wai.Test (
   runSession,
   setPath,
  )
-import System.Directory (doesDirectoryExist)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -148,29 +147,18 @@ mkConfigSource pairs =
         { lookupConfigKey = \k -> fmap (SourceProcessEnv,) (Map.lookup k m)
         }
 
-findStarterMigrationsDir :: IO FilePath
-findStarterMigrationsDir =
-  go
-    [ "starter/database/migrations"
-    , "../starter/database/migrations"
-    , "../../starter/database/migrations"
-    ]
-  where
-    go [] = fail "Could not locate starter/database/migrations"
-    go (p : ps) = do
-      ok <- doesDirectoryExist p
-      if ok then pure p else go ps
+testMigrations :: MigrationSource
+testMigrations = MigrationDirectory "test/fixtures/migrations"
 
 withMigratedSqliteApp :: ((Pool SqlBackend, AppEnv, SessionStore) -> IO a) -> IO a
 withMigratedSqliteApp action =
   withSystemTempDirectory "haskavel-oauth-sqlite" $ \tmpDir -> do
-    migDir <- findStarterMigrationsDir
     let dbFile = tmpDir </> "oauth.sqlite"
         dbUrl = mkDatabaseUrl (TE.encodeUtf8 ("sqlite://" <> T.pack dbFile))
         migCfg =
           MigrationConfig
             { databaseUrl = dbUrl
-            , migrationSources = [MigrationDirectory migDir]
+            , migrationSources = [testMigrations]
             , targetSchema = "main"
             , lockTimeoutMs = 5000
             }
@@ -1370,12 +1358,11 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       case mPg of
         Nothing -> pure ()
         Just pgUrlStr -> do
-          migDir <- findStarterMigrationsDir
           let dbUrl = mkDatabaseUrl (TE.encodeUtf8 (T.pack pgUrlStr))
               migCfg =
                 MigrationConfig
                   { databaseUrl = dbUrl
-                  , migrationSources = [MigrationDirectory migDir]
+                  , migrationSources = [testMigrations]
                   , targetSchema = "public"
                   , lockTimeoutMs = 5000
                   }

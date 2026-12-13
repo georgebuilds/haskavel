@@ -10,6 +10,7 @@ license:         MIT
 license-file:    LICENSE
 author:          George Fernandez
 maintainer:      George Fernandez
+tested-with:     GHC == 9.12.4.20261206
 build-type:      Simple
 extra-doc-files: CHANGELOG.md
 
