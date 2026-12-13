@@ -83,7 +83,7 @@ library
     , time                 >= 1.12 && < 1.16
     , unix                 >= 2.8  && < 2.9
     , wai                  >= 3.2  && < 3.3
-    , warp                 >= 3.3  && < 3.6
+    , warp                 >= 3.4.17  && < 3.6
 
 executable haskavel
   import:         shared-opts

@@ -126,7 +126,7 @@ parseQualityParams [] = Just fullQuality
 parseQualityParams (param : rest) =
   case T.breakOn "=" param of
     (name, afterEq)
-      | T.toLower (T.strip name) == "q" && not (T.null afterEq) ->
+      | T.toLower (T.strip name) == "q" ->
           parseQualityValue (T.drop 1 afterEq)
     _ -> parseQualityParams rest
 

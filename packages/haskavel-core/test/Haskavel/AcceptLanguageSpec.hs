@@ -75,6 +75,7 @@ spec = describe "Haskavel.Web.AcceptLanguage (AL-01..AL-10)" $ do
 
   it "skips malformed ranges and quality values without rejecting sibling ranges" $ do
     negotiate defaultAcceptLanguageConfig "en--US, fr;q=0.5" `shouldBe` "fr"
+    negotiate defaultAcceptLanguageConfig "fr;q,es;q=0.5" `shouldBe` "es"
     negotiate defaultAcceptLanguageConfig "en;q=abc, es;q=0.4" `shouldBe` "es"
     negotiate defaultAcceptLanguageConfig "en;q=1.500, fr;q=0.5" `shouldBe` "fr"
     negotiate defaultAcceptLanguageConfig "de, nl" `shouldBe` "en_US"

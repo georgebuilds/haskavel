@@ -2,6 +2,8 @@
 
 ## 0.3.0.1 -- 2026-12-12
 
+- Skip locale ranges with bare quality parameters and require Warp 3.4.17 or newer.
+
 * Bundled the notification migration fixtures and compile-fail examples in the source archive.
 
 ## 0.3.0.0 -- 2026-12-11
