@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "latestVersion": "v0.3",
-  "recommendedVersion": "0.3.0.0",
+  "recommendedVersion": "0.3.0.1",
   "packageVersion": "0.3.0.1",
   "versions": [
     {
       "id": "latest",
-      "label": "Development (v0.3.0.1)",
+      "label": "v0.3 (0.3.0.1)",
       "base": "/haskavel/",
       "isLatest": true,
       "status": "current",

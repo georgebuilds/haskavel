@@ -14,7 +14,7 @@ const SECTIONS = [
         rel: 'guide/getting-started.md',
         title: 'Getting started',
         description:
-          'Install the pinned toolchain, scaffold a zero-Docker SQLite or PostgreSQL 16 app with haskavel new, run migrations, start haskavel dev, and run tests.',
+          'Install the pinned toolchain, consume the seven published 0.3.0.1 Hackage library packages, or build haskavel 0.3.0.1 from source with --framework-path to scaffold, migrate, and submit your first SQLite post.',
       },
     ],
   },
@@ -311,7 +311,7 @@ const SECTIONS = [
         rel: 'guide/public-distribution.md',
         title: 'Public distribution and packaging',
         description:
-          'MIT package boundaries across the native and WASM framework packages, cabal sdist tarball integrity, haskavel CLI installation workflows, Laravel trademark non-affiliation policy, isolated vendor/smtp-mail-0.3.0.0 rules, and scripts/verify-release-readiness.py.',
+          'Published 0.3.0.1 Hackage library packages, tested native and WASM consumer entry points, haskavel CLI source workflow prior to public v0.3.0.1 tagging, S3 source-pin and vendor/smtp-mail-0.3.0.0 overlay boundaries, and release verification.',
       },
       {
         rel: 'guide/stage-0-walkthrough.md',
@@ -717,7 +717,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Haskavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell. Start with the GitHub source prerelease v${ctx.recommendedVersion}. Hackage publication is pending. Pinned toolchain: GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, and Node ${ctx.nodeVersion}. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell (v${ctx.recommendedVersion}). Seven 0.3.0.1 library packages are published on Hackage: haskavel-contract-0.3.0.1, haskavel-core-0.3.0.1, haskavel-inertia-0.3.0.1, haskavel-test-0.3.0.1, haskavel-driver-redis-0.3.0.1, haskavel-oauth-0.3.0.1, and WebAssembly haskavel-miso-0.3.0.1. Build haskavel 0.3.0.1 from the GitHub repository with --framework-path until the public v0.3.0.1 Git tag and haskavel-cli Hackage upload are verified; haskavel-driver-s3 is held on a pinned upstream minio-hs Git commit and haskavel-driver-smtp is a repository overlay with patched vendor/smtp-mail-0.3.0.0/. Pinned toolchain: GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, and Node ${ctx.nodeVersion}. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',

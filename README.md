@@ -17,33 +17,86 @@ An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.
 
 Haskavel pairs familiar full-stack web ergonomics with static guarantees from GHC: cycle-free Servant named routes, one contract definition driving both Aeson JSON codecs and generated TypeScript declarations, single-connection database transactions, dual SQLite and PostgreSQL 16 support, durable background job workers, overlap-safe scheduling, typed caching, shared rate limiting, correlated observability and health probes, opt-in S3 and SMTP drivers, multi-stage non-root container deployment, and a supervised GHCi + Vite development server.
 
-> **Recommended prerelease:** [Haskavel v0.3.0.0](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.0) is the GitHub source prerelease for new projects. Hackage publication is pending. The [v0.1 Public Beta docs](https://georgebuilds.github.io/haskavel/v0.1/) remain available as a historical snapshot.
+> **Recommended prerelease (`v0.3.0.1`):** Seven `0.3.0.1` library packages are published on Hackage: [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1), [`haskavel-core-0.3.0.1`](https://hackage.haskell.org/package/haskavel-core-0.3.0.1), [`haskavel-inertia-0.3.0.1`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1), [`haskavel-test-0.3.0.1`](https://hackage.haskell.org/package/haskavel-test-0.3.0.1), [`haskavel-driver-redis-0.3.0.1`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1), [`haskavel-oauth-0.3.0.1`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1), and WebAssembly [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1). `haskavel-cli` (`0.3.0.1`) builds from this repository checkout with `--framework-path` until the matching public `v0.3.0.1` Git tag and `haskavel-cli` Hackage upload are verified; `haskavel-driver-s3` (`0.3.0.1`) is held on a pinned upstream `minio-hs` Git commit, and `haskavel-driver-smtp` (`0.3.0.1`) is a repository overlay with patched `vendor/smtp-mail-0.3.0.0/`. The earlier [v0.3.0.0 GitHub source prerelease](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.0) and [v0.1 Public Beta docs](https://georgebuilds.github.io/haskavel/v0.1/) remain available as historical snapshots.
 >
 > **Documentation:** [https://georgebuilds.github.io/haskavel/](https://georgebuilds.github.io/haskavel/)
 
-## Quick start (zero Docker)
+## Consume published `0.3.0.1` libraries from Hackage
 
-Install the pinned toolchain (GHC `9.10.3`, Cabal `3.16.1.0`, and native `libpq` / `zlib` / `openssl` headers), then build the CLI from the tagged source and scaffold a SQLite-backed app:
+Install the pinned native prerequisites (GHC `9.10.3`, Cabal `3.16.1.0`, and native `pkg-config` / `libpq` / `zlib` / `openssl` development headers), refresh the Hackage index with `cabal update`, and add the published `0.3.0.1` packages to a Cabal project (`haskavel-test == 0.3.0.1`, `haskavel-driver-redis == 0.3.0.1`, and `haskavel-oauth == 0.3.0.1` can be added to `build-depends` the same way):
 
 ```bash
-git clone --branch v0.3.0.0 https://github.com/georgebuilds/haskavel.git
+mkdir -p hello-hackage/app && cd hello-hackage
+cat > cabal.project <<'EOF'
+packages: .
+with-compiler: ghc-9.10.3
+EOF
+cat > hello-hackage.cabal <<'EOF'
+cabal-version: 3.4
+name:          hello-hackage
+version:       0.1.0.0
+license:       MIT
+build-type:    Simple
+
+executable hello-hackage
+  default-language: GHC2021
+  default-extensions: OverloadedStrings
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+    , base              >= 4.18 && < 4.22
+    , haskavel-contract == 0.3.0.1
+    , haskavel-core     == 0.3.0.1
+    , haskavel-inertia  == 0.3.0.1
+EOF
+cat > app/Main.hs <<'EOF'
+module Main (main) where
+
+import Haskavel.Contract (Patch (..), escapeJsonForScriptTag)
+import Haskavel.Inertia (emptyPageRegistry, pageRegistryComponentNames)
+
+main :: IO ()
+main =
+  putStrLn $
+    "Haskavel 0.3.0.1 ready: patch="
+      <> show (Set ("SQLite" :: String))
+      <> " escaped="
+      <> show (escapeJsonForScriptTag "</script>")
+      <> " pages="
+      <> show (length (pageRegistryComponentNames emptyPageRegistry))
+EOF
+cabal update
+cabal run -v0 hello-hackage
+# Haskavel 0.3.0.1 ready: patch=Set "SQLite" escaped="\\u003c/script\\u003e" pages=0
+```
+
+**Separate WebAssembly prerequisites (`haskavel-miso-0.3.0.1`):** [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1) targets `arch(wasm32)` alongside [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1) and does not compile under native GHC plans. Install the pinned `ghc-wasm-meta` compiler (`wasm32-wasi-ghc 9.12.4.20261206` and `wasm32-wasi-cabal`) and configure `constraints: miso +aeson -template-haskell, text -simdutf` as documented in [Haskell frontends (Miso & WASM)](https://georgebuilds.github.io/haskavel/guide/haskell-frontends.html).
+
+## Quick start: CLI and SQLite app (zero Docker)
+
+Until the matching public `v0.3.0.1` Git tag resolves on GitHub and `haskavel-cli-0.3.0.1` is uploaded to Hackage, build `exe:haskavel` (`haskavel 0.3.0.1`) from the repository source checkout and pass `--framework-path "$PWD"` when scaffolding a SQLite-backed application:
+
+```bash
+git clone https://github.com/georgebuilds/haskavel.git
 cd haskavel
 cabal update
 cabal build exe:haskavel
 CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
+"$CLI_BIN" version
+# haskavel 0.3.0.1
 "$CLI_BIN" new my-app --framework-path "$PWD"
 cd my-app
 "$CLI_BIN" migrate
 "$CLI_BIN" dev --port 3000 --no-vite
 ```
 
-Keep the v0.3.0.0 demo on loopback. Its post editor accepts anonymous writes. Open `http://127.0.0.1:3000/html/posts`. Follow [Save your first SQLite post](https://georgebuilds.github.io/haskavel/guide/getting-started.html#_4-save-your-first-sqlite-post) to submit the form and reload your saved draft.
+Open `http://127.0.0.1:3000/html/posts`. In `0.3.0.1`, opening the local post editor prompts for HTTP Basic authentication with username `editor` and the per-project `DEMO_EDITOR_PASSWORD` generated in `my-app/.env` (demo mutations are disabled in production). Follow [Save your first SQLite post](https://georgebuilds.github.io/haskavel/guide/getting-started.html#_4-save-your-first-sqlite-post) to submit the form, reload your saved draft, and verify the SQLite row.
 
 Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold from the start. Switching an existing SQLite app to PostgreSQL 16 only requires changing `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` and running `haskavel migrate`.
 
 ## What is included
 
-- **Multi-package architecture:** Ten MIT framework packages across three isolated Cabal plans plus the `starter` reference application: default native `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, and `haskavel-cli` (`cabal.project`); optional native `haskavel-driver-redis`, `haskavel-oauth`, `haskavel-driver-s3`, and `haskavel-driver-smtp` (`cabal.project.drivers`); and client-only WebAssembly `haskavel-miso` (`cabal.project.wasm`). Eight packages are independently eligible for Hackage (`contract`, `core`, `inertia`, `test`, `cli` after the matching public Git tag resolves, `driver-redis`, `oauth`, and WASM-only `miso`), while `haskavel-driver-s3` is held on a pinned upstream `minio-hs` Git commit and `haskavel-driver-smtp` remains a repository overlay with patched `vendor/smtp-mail-0.3.0.0/`. The default build plan does not pull in cloud SDKs, HTTP/TLS clients, SMTP libraries, WASM packages, or copyleft dependencies.
+- **Multi-package architecture:** Ten MIT framework packages across three isolated Cabal plans plus the `starter` reference application: default native `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, and `haskavel-cli` (`cabal.project`); optional native `haskavel-driver-redis`, `haskavel-oauth`, `haskavel-driver-s3`, and `haskavel-driver-smtp` (`cabal.project.drivers`); and client-only WebAssembly `haskavel-miso` (`cabal.project.wasm`). Seven `0.3.0.1` library packages are published on Hackage (`contract`, `core`, `inertia`, `test`, `driver-redis`, `oauth`, and WASM-only `miso`); `haskavel-cli` (`0.3.0.1`) follows once the matching public `v0.3.0.1` Git tag resolves, `haskavel-driver-s3` (`0.3.0.1`) is held on a pinned upstream `minio-hs` Git commit (`3e665784228cba7261560c104b8f1d928e7b5bd4`), and `haskavel-driver-smtp` (`0.3.0.1`) remains a repository overlay with patched `vendor/smtp-mail-0.3.0.0/`. The default build plan does not pull in cloud SDKs, HTTP/TLS clients, SMTP libraries, WASM packages, or copyleft dependencies.
 - **Typed configuration and lifecycle:** Applicative environment loading, redacted `Secret` and `DatabaseUrl` wrappers with compile-time serialization guards, LIFO `ResourceScope` cleanup, request timeouts, body size limits, and graceful `SIGTERM` draining.
 - **Routes and shared Haskell/TypeScript contracts:** Servant `NamedRoutes` decoupled from controllers, deterministic `contract:generate` emitting `scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json` with a CI `--check` mode, and `route:list --json`.
 - **Two complete frontend paths:** An Inertia v3 server adapter paired with Vite 6, Vue 3 (`<script setup lang="ts">`), and `usePatchForm`, alongside a server-rendered Hamlet + HTMX companion path.
@@ -65,14 +118,14 @@ Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold fr
 
 | Path | Description |
 | --- | --- |
-| `packages/haskavel-contract` | Pure zero-C shared contract and validation DSL reused across native GHC and `wasm32-wasi` (registry-eligible) |
-| `packages/haskavel-core` | Core runtime (`AppM`, `WebM`, `TxM`), config, sessions, auth primitives, validation, migrations, schema checks, queues, workflows, scheduler, cache, rate limiting, routing, and TypeScript contract codegen (registry-eligible) |
-| `packages/haskavel-inertia` | Framework-agnostic Inertia v3 server protocol adapter, SSR seam, and page registry (registry-eligible) |
-| `packages/haskavel-test` | SQLite and PostgreSQL test database fixtures, query-count assertions, fakes, and compile-fail test helpers (registry-eligible) |
-| `packages/haskavel-cli` | Standalone `haskavel` CLI (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `workflow:*`, `schedule:*`, `cache:prune`, `redis:*`, `storage:s3-*`, `mail:smtp-*`, `route:list`, `make:*`; registry-eligible once the matching public Git tag resolves) |
-| `packages/haskavel-driver-redis` | Optional Redis and Valkey 8 cache, session, rate-limit, and Pub/Sub broadcast driver isolated under `cabal.project.drivers` (registry-eligible) |
-| `packages/haskavel-oauth` | Optional PKCE OAuth2 and JWKS-verified OIDC social login package isolated under `cabal.project.drivers` (registry-eligible) |
-| `packages/haskavel-miso` | Opt-in `arch(wasm32)` client-only Miso 1.15 hydration, CSRF fetch, and `Patch` helpers isolated under `cabal.project.wasm` (registry-eligible, WASM plan) |
+| `packages/haskavel-contract` | Pure zero-C shared contract and validation DSL reused across native GHC and `wasm32-wasi` ([published on Hackage](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1)) |
+| `packages/haskavel-core` | Core runtime (`AppM`, `WebM`, `TxM`), config, sessions, auth primitives, validation, migrations, schema checks, queues, workflows, scheduler, cache, rate limiting, routing, and TypeScript contract codegen ([published on Hackage](https://hackage.haskell.org/package/haskavel-core-0.3.0.1)) |
+| `packages/haskavel-inertia` | Framework-agnostic Inertia v3 server protocol adapter, SSR seam, and page registry ([published on Hackage](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1)) |
+| `packages/haskavel-test` | SQLite and PostgreSQL test database fixtures, query-count assertions, fakes, and compile-fail test helpers ([published on Hackage](https://hackage.haskell.org/package/haskavel-test-0.3.0.1)) |
+| `packages/haskavel-cli` | Standalone `haskavel` CLI (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `workflow:*`, `schedule:*`, `cache:prune`, `redis:*`, `storage:s3-*`, `mail:smtp-*`, `route:list`, `make:*`; build from source until public tag `v0.3.0.1` resolves and `haskavel-cli` uploads to Hackage) |
+| `packages/haskavel-driver-redis` | Optional Redis and Valkey 8 cache, session, rate-limit, and Pub/Sub broadcast driver isolated under `cabal.project.drivers` ([published on Hackage](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1)) |
+| `packages/haskavel-oauth` | Optional PKCE OAuth2 and JWKS-verified OIDC social login package isolated under `cabal.project.drivers` ([published on Hackage](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1)) |
+| `packages/haskavel-miso` | Opt-in `arch(wasm32)` client-only Miso 1.15 hydration, CSRF fetch, and `Patch` helpers isolated under `cabal.project.wasm` ([published on Hackage](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1), WASM plan) |
 | `packages/haskavel-driver-s3` | Optional streaming S3/MinIO storage driver isolated under `cabal.project.drivers` (source release archive; Hackage upload held on pinned upstream `minio-hs` Git commit) |
 | `packages/haskavel-driver-smtp` | Optional MIT STARTTLS/TLS SMTP mail driver isolated under `cabal.project.drivers` (repository overlay only with patched `vendor/smtp-mail-0.3.0.0/`) |
 | `starter/` | Reference full-stack application (`app/`, `database/migrations/`, `resources/js/`, `resources/views/`, `test/`) |
@@ -120,7 +173,7 @@ npm --prefix docs run dev
 
 | Project | Language | Status | Links |
 | --- | --- | --- | --- |
-| **Haskavel** | Haskell | Recommended prerelease (v0.3.0.0) | [Docs](https://georgebuilds.github.io/haskavel/) · [GitHub](https://github.com/georgebuilds/haskavel) |
+| **Haskavel** | Haskell | Recommended prerelease (`v0.3.0.1`, 7 library packages on Hackage) | [Docs](https://georgebuilds.github.io/haskavel/) · [GitHub](https://github.com/georgebuilds/haskavel) · [Hackage](https://hackage.haskell.org/package/haskavel-core-0.3.0.1) |
 | **Camavel** | OCaml | In development | [More projects](https://georgebuilds.github.io/) |
 
 ## License
