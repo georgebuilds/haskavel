@@ -382,6 +382,7 @@ jobs:
         run: |
           cabal build exe:haskavel test:haskavel-cli-test exe:starter-cli
           cabal test haskavel-cli-test --test-show-details=direct
+          cabal exec -- runghc -XImportQualifiedPost -package=haskavel-cli scripts/verify-skill-modules.hs
 
       - name: Verify starter CLI JSON hygiene and skills
         run: |
@@ -506,6 +507,7 @@ jobs:
           test -x "$CHROME_BIN"
           cd "$framework"
           cabal build -j2 exe:haskavel
+          cabal test -j2 haskavel-cli-test --test-show-details=direct
           cli="$(cabal list-bin exe:haskavel)"
           "$cli" new "$scratch/first-post" --framework-path "$framework"
           cd "$scratch/first-post"

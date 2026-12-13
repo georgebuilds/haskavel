@@ -100,8 +100,6 @@ redisCacheStoreWithObs conn prefix logger metrics =
             case Aeson.eitherDecodeStrict' @Value rawBytes of
               Right val -> pure (Just val)
               Left decodeErr -> do
-                -- Self-heal corrupt JSON payloads identically to postgresCacheStore / cacheRememberWith.
-                _ <- trySync (void (runRedisWithTimeout conn (R.del (fullKey :| []))))
                 logWithLevel
                   logger
                   LogWarn
@@ -112,6 +110,11 @@ redisCacheStoreWithObs conn prefix logger metrics =
                       , ("reason", Aeson.toJSON (T.pack decodeErr))
                       ]
                   )
+                -- Compare and delete in one Redis operation so repair cannot erase a newer value.
+                let compareDelete =
+                      "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end"
+                    repair = R.eval compareDelete [fullKey] [rawBytes] :: R.Redis (Either R.Reply Integer)
+                _ <- trySync (void (runRedisWithTimeout conn repair))
                 pure Nothing
     , cachePut = \key val ttl -> do
         let ttlMs :: Integer

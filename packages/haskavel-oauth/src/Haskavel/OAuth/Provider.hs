@@ -17,6 +17,7 @@ module Haskavel.OAuth.Provider (
 ) where
 
 import Control.Exception (Exception, SomeAsyncException, SomeException, fromException, throwIO, try)
+import Control.Monad (when)
 import Crypto.Hash (SHA256 (..))
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Prim (isPointValid)
@@ -313,10 +314,15 @@ verifyRsaSignature jwk signingInput signature = do
   exponentRaw <- requiredJwkField "e" jwk.jwkRsaExponent
   modulusBytes <- decodeJwkInteger "n" modulus
   exponentBytes <- decodeJwkInteger "e" exponentRaw
+  let modulusInteger = bytesToInteger modulusBytes
+  when (modulusInteger < 2 ^ (2047 :: Int)) $
+    Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
+  when (BS.take 1 modulusBytes == BS.singleton 0) $
+    Left (OAuthInvalidIdTokenClaims "RSA modulus has a leading zero octet")
   let publicKey =
         PublicKey
           { public_size = BS.length modulusBytes
-          , public_n = bytesToInteger modulusBytes
+          , public_n = modulusInteger
           , public_e = bytesToInteger exponentBytes
           }
   if RSA.verify (Just SHA256) publicKey signingInput signature

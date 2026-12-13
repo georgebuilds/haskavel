@@ -43,6 +43,6 @@ executable miso-notes-client
     , containers         >= 0.6  && < 0.8
     , haskavel-contract  >= 0.3  && < 0.4
     , haskavel-miso      >= 0.3  && < 0.4
-    , miso               >= 1.9  && < 2
+    , miso               >= 1.15.0.0 && < 1.16
     , miso-notes-shared
     , text               >= 2.0  && < 2.2

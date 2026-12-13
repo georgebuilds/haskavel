@@ -2,6 +2,8 @@
 
 ## 0.3.0.1 -- 2026-12-12
 
+- Require at least 2048 significant modulus bits for RS256 verification.
+
 * Require the issued-at claim on provider-signed ID tokens.
 * Bundled the reference SQL migrations used by the PostgreSQL and SQLite integration tests in the source archive.
 

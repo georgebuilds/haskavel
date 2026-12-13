@@ -8,7 +8,9 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 # Compatibility and PVP policy
 
-Haskavel tests a single pinned compiler, build-tool, database, frontend, and operating-system matrix on every commit so applications do not drift into unverified transitive Hackage combinations. The ten MIT framework packages follow the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) starting from release `{{ pins.releaseVersion }}`.
+The native framework packages test a single pinned compiler, build-tool, database, frontend, and operating-system matrix on every commit so applications do not drift into unverified transitive Hackage combinations. The ten MIT framework packages follow the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) starting from release `{{ pins.releaseVersion }}`.
+
+Miso targets wasm32-wasi GHC 9.12.4.20261206. Its separate freeze selects Miso 1.15.0.0 with `+aeson -template-haskell` and `text -simdutf`. The patch supports the Miso 1.15 series. See [the source-archive build recipes](/guide/public-distribution#build-the-downloaded-archives-with-the-supported-freezes).
 
 ## Tested toolchain support matrix
 

@@ -16,13 +16,8 @@ module Haskavel.Miso.Client (
 ) where
 
 import Control.Exception (
-  SomeAsyncException,
-  SomeException,
-  catch,
   displayException,
-  fromException,
   onException,
-  throwIO,
  )
 import Data.Aeson (Value (..), eitherDecode)
 import Data.Aeson.Key qualified as Key
@@ -37,6 +32,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Haskavel.Contract (HasContract, decodeContract, encodeContract)
 import Haskavel.Contract.Validation (FieldErrors (..))
+import Haskavel.Miso.Internal.Exception (catchSync)
 import Miso.DSL (
   FromJSVal (..),
   Function (..),
@@ -147,9 +143,10 @@ sendBrowserFetch ::
   (Either Text (Int, Text) -> IO ()) ->
   IO ()
 sendBrowserFetch method url mCsrf mJsonBody onDone =
-  runFetch `catch` \(ex :: SomeException) ->
-    onDone (Left (T.pack (displayException ex)))
+  guardFetch runFetch
   where
+    guardFetch act = catchSync act (onDone . Left . T.pack . displayException)
+
     runFetch :: IO ()
     runFetch = do
       headersObj <- create
@@ -201,17 +198,12 @@ sendBrowserFetch method url mCsrf mJsonBody onDone =
             cbs <- readIORef cbsRef
             writeIORef cbsRef []
             for_ cbs freeFunction
-          guardCallback act =
-            act `catch` \(ex :: SomeException) ->
-              case fromException @SomeAsyncException ex of
-                Just _ -> throwIO ex
-                Nothing -> onDone (Left (T.pack (displayException ex)))
       fulfillCb <- asyncCallback1 $ \val -> do
         releaseBoth
-        guardCallback (onFulfill val)
+        guardFetch (onFulfill val)
       rejectCb <- asyncCallback1 $ \err -> do
         releaseBoth
-        guardCallback (onReject err)
+        guardFetch (onReject err)
       writeIORef cbsRef [Function fulfillCb, Function rejectCb]
       _ <- (promise # ("then" :: MisoString) $ [fulfillCb, rejectCb]) `onException` releaseBoth
       pure ()

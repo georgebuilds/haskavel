@@ -2,6 +2,8 @@
 
 ## 0.3.0.1 -- 2026-12-12
 
+- Support the verified Miso 1.15 series and propagate asynchronous fetch cancellation.
+
 * Recorded the tested wasm32-wasi GHC 9.12.4.20261206 compiler in the package metadata.
 
 ## 0.3.0.0 -- 2026-12-11

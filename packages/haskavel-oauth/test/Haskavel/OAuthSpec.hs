@@ -659,6 +659,12 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       claims.oidcEmail `shouldBe` Just "alice@example.test"
       claims.oidcEmailVerified `shouldBe` True
 
+      -- This modulus has 256 octets but only 2047 significant bits.
+      let shortModulus = base64Url (BS.cons 0x40 (BS.replicate 255 0xff))
+          shortKeys = JwkSet [key {jwkRsaModulus = Just shortModulus} | key <- jwks.unJwkSet]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 shortKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
+
       let missingIatJwt =
             mkSignedTestJwt signer $
               object

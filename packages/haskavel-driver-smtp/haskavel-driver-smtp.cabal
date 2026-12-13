@@ -4,7 +4,7 @@ version:         0.3.0.1
 synopsis:        Optional production SMTP mail driver for Haskavel
 description:
   Opt-in Mailer driver over smtp-mail and mime-mail isolated outside the default core and starter dependency graph.
-  During the 0.1.x series, this package is distributed via cabal.project.drivers or git source-repository-package alongside the BSD-3-Clause vendor/smtp-mail-0.3.0.0/ compatibility patch rather than as a standalone Hackage upload.
+  During the 0.3.x series, this package is distributed via cabal.project.drivers or git source-repository-package alongside the BSD-3-Clause vendor/smtp-mail-0.3.0.0/ compatibility patch rather than as a standalone Hackage upload.
 homepage:        https://georgebuilds.github.io/haskavel/
 bug-reports:     https://github.com/georgebuilds/haskavel/issues
 category:        Web

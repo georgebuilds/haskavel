@@ -6,6 +6,8 @@ description: Sharing pure zero-C Haskell contracts across native GHC servers and
 
 Haskavel ships three first-class frontend paths by default (Hamlet + HTMX, Inertia v3 + Vue 3, and Inertia v3 + React 19) plus an opt-in Haskell-to-WebAssembly path powered by `packages/haskavel-contract` and `packages/haskavel-miso` for teams that prefer sharing Haskell domain types and validation directly between server and browser without TypeScript code generation.
 
+The 0.3.0.1 client uses Miso 1.15. The fetch helpers report synchronous browser setup failures through the result callback and propagate asynchronous cancellation to the caller.
+
 ## Package boundary: pure zero-C `haskavel-contract`
 
 Browser WebAssembly cannot compile `haskavel-core` directly because `haskavel-core` links native C and server libraries (`postgresql-libpq`, `persistent-sqlite`, `crypton`, `warp`, `network`, `unix`). Haskavel separates the pure contract layer into `packages/haskavel-contract` (MIT, zero C dependencies):

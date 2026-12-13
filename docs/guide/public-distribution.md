@@ -24,6 +24,47 @@ cabal install exe:haskavel
 haskavel version
 ```
 
+### Build the downloaded archives with the supported freezes
+
+From the directory containing the v0.3.0.0 GitHub release assets, first run `sha256sum -c SHA256SUMS.txt`. For the native CLI, include contract, core, Inertia, test and CLI. The following project also includes all three downloadable native drivers. Install the [native toolchain and libpq headers](/guide/getting-started#_1-prerequisites) before building.
+
+```bash
+tag=v0.3.0.0
+version=${tag#v}
+mkdir native
+for package in contract core inertia test cli driver-s3 driver-redis oauth; do
+  tar -xzf "haskavel-$package-$version.tar.gz" -C native
+done
+curl -fsSL "https://raw.githubusercontent.com/georgebuilds/haskavel/$tag/cabal.project.drivers.freeze" -o native/cabal.project.freeze
+cat > native/cabal.project <<'PROJECT'
+packages: haskavel-*/*.cabal
+with-compiler: ghc-9.10.3
+index-state: 2026-12-04T01:29:38Z
+tests: False
+PROJECT
+(cd native && cabal build all && cabal run exe:haskavel -- version --json)
+```
+
+Miso uses a separate compiler, freeze and package closure. Install the [pinned WASM toolchain](/guide/haskell-frontends) and run the following from the same download directory.
+
+```bash
+tag=v0.3.0.0
+version=${tag#v}
+mkdir wasm
+for package in contract miso; do
+  tar -xzf "haskavel-$package-$version.tar.gz" -C wasm
+done
+curl -fsSL "https://raw.githubusercontent.com/georgebuilds/haskavel/$tag/cabal.project.wasm.freeze" -o wasm/cabal.project.freeze
+cat > wasm/cabal.project <<'PROJECT'
+packages: haskavel-*/*.cabal
+index-state: 2026-12-07T00:50:20Z
+constraints: miso +aeson -template-haskell, text -simdutf
+tests: False
+PROJECT
+source "$HOME/.ghc-wasm/env"
+(cd wasm && wasm32-wasi-cabal build all)
+```
+
 ## Package versions and build plans
 
 All ten framework packages share version `{{ pins.releaseVersion }}`. The [package map](/reference/packages) reads each version from its Cabal file.
@@ -54,7 +95,7 @@ python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.js
 - `haskavel-inertia-{{ pins.releaseVersion }}.tar.gz` bundles all twenty-one `test/Fixtures/Conformance/ic-*.json` conformance fixtures so extracted tarball builds run `cabal test haskavel-inertia-test` offline.
 - None of the tarballs leak `.git/`, `.notes/`, `dist-newstyle/`, `node_modules/`, or `.env` files.
 
-The v0.3.0.0 core notification and OAuth integration tests use the tagged repository’s `starter/database/migrations` directory. In 0.3.0.1 both archives carry the PostgreSQL and SQLite migration files, and core also includes its eight compile-failure examples. Release CI extracts contract, core and OAuth into a temporary project and runs the core notification tests and OAuth suite against those package-local fixtures.
+The v0.3.0.0 core notification and OAuth integration tests use the tagged repository’s `starter/database/migrations` directory. In 0.3.0.1 both archives carry the PostgreSQL and SQLite migration files, and core also includes its eight compile-failure examples. Release CI extracts contract, core and OAuth into a temporary project and runs the core notification tests and OAuth suite against those package-local fixtures. The v0.3.0.0 CLI tests also rely on workspace module manifests and an application for tinker. In 0.3.0.1 workspace parity runs in repository CI, the CLI tests create an isolated tinker application, and release CI tests the extracted CLI archive before generating the SQLite app.
 
 ## Distributing and installing the `haskavel` CLI
 
