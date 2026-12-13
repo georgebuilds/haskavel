@@ -80,6 +80,19 @@ All ten framework packages share version `{{ pins.releaseVersion }}`. The [packa
 
 The release contains nine standalone archives across these build plans. The WASM compiler and its separate freeze file are documented in [Miso and WebAssembly](/guide/haskell-frontends).
 
+### Registry publication order
+
+When the release decision permits registry publication, upload the independently eligible packages in this dependency order and wait for each dependency to appear before uploading its dependents:
+
+1. `haskavel-contract`
+2. `haskavel-core`
+3. `haskavel-inertia`
+4. `haskavel-test` and `haskavel-cli`
+5. `haskavel-driver-redis` and `haskavel-oauth`
+6. `haskavel-miso` in its separate WASM plan
+
+`haskavel-driver-s3` is held because its source overlay requires the exact unreleased MinIO commit, and `haskavel-driver-smtp` remains a repository-overlay-only package with its patched `smtp-mail`. Neither held package blocks the six steps above. Recheck Hackage package-name ownership immediately before the first upload; none of the Haskavel package names exists on Hackage as of the 0.3.0.1 candidate.
+
 ## Source tarballs (`cabal sdist`) and per-package changelogs
 
 Cabal forbids parent-directory traversal (`../CHANGELOG.md`) in `extra-doc-files` during `cabal sdist`. Each framework package therefore stores its own `CHANGELOG.md` and `LICENSE` inside its package directory (`packages/<pkg>/`).
