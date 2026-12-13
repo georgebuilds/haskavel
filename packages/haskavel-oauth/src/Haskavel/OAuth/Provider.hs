@@ -17,7 +17,8 @@ module Haskavel.OAuth.Provider (
 ) where
 
 import Control.Exception (Exception, SomeAsyncException, SomeException, fromException, throwIO, try)
-import Crypto.Hash (SHA256 (..))
+import Control.Monad (when)
+import Crypto.Hash (Digest, SHA256 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Prim (isPointValid)
 import Crypto.PubKey.ECC.Types (CurveName (..), Point (..), getCurveByName)
@@ -181,7 +182,7 @@ data RawOidcClaims = RawOidcClaims
   , rocAud :: !Value
   , rocAzp :: !(Maybe Text)
   , rocExp :: !Integer
-  , rocIat :: !(Maybe Integer)
+  , rocIat :: !Integer
   , rocNonce :: !(Maybe Text)
   , rocEmail :: !(Maybe Text)
   , rocEmailVerified :: !(Maybe Value)
@@ -196,7 +197,7 @@ instance FromJSON RawOidcClaims where
       <*> o .: "aud"
       <*> o .:? "azp"
       <*> o .: "exp"
-      <*> o .:? "iat"
+      <*> o .: "iat"
       <*> o .:? "nonce"
       <*> o .:? "email"
       <*> o .:? "email_verified"
@@ -311,15 +312,31 @@ verifyRsaSignature :: Jwk -> ByteString -> ByteString -> Either OAuthProviderErr
 verifyRsaSignature jwk signingInput signature = do
   modulus <- requiredJwkField "n" jwk.jwkRsaModulus
   exponentRaw <- requiredJwkField "e" jwk.jwkRsaExponent
-  modulusBytes <- decodeJwkInteger "n" modulus
-  exponentBytes <- decodeJwkInteger "e" exponentRaw
+  modulusBytes <- decodeJwkBase64Url "n" modulus
+  exponentBytes <- decodeJwkBase64Url "e" exponentRaw
+  when (BS.take 1 modulusBytes == BS.singleton 0) $
+    Left (OAuthInvalidIdTokenClaims "RSA modulus has a leading zero octet")
+  when (BS.take 1 exponentBytes == BS.singleton 0) $
+    Left (OAuthInvalidIdTokenClaims "RSA public exponent has a leading zero octet")
+  let modulusInteger = bytesToInteger modulusBytes
+      exponentInteger = bytesToInteger exponentBytes
+  when (modulusInteger < 2 ^ (2047 :: Int)) $
+    Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
+  when (even modulusInteger) $
+    Left (OAuthInvalidIdTokenClaims "RSA modulus must be odd")
+  when (exponentInteger < 3) $
+    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be at least 3")
+  when (even exponentInteger) $
+    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be odd")
+  when (exponentInteger >= modulusInteger) $
+    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be less than modulus")
   let publicKey =
         PublicKey
           { public_size = BS.length modulusBytes
-          , public_n = bytesToInteger modulusBytes
-          , public_e = bytesToInteger exponentBytes
+          , public_n = modulusInteger
+          , public_e = exponentInteger
           }
-  if RSA.verify (Just SHA256) publicKey signingInput signature
+  if RSA.verifyDigest publicKey (hash signingInput :: Digest SHA256) signature
     then Right ()
     else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
 
@@ -327,30 +344,33 @@ verifyEcdsaSignature :: Jwk -> ByteString -> ByteString -> Either OAuthProviderE
 verifyEcdsaSignature jwk signingInput signature = do
   xText <- requiredJwkField "x" jwk.jwkX
   yText <- requiredJwkField "y" jwk.jwkY
-  xBytes <- decodeJwkInteger "x" xText
-  yBytes <- decodeJwkInteger "y" yText
-  if BS.length signature /= 64
-    then Left (OAuthInvalidIdTokenClaims "ES256 signature must be 64 bytes")
-    else do
-      let curve = getCurveByName SEC_p256r1
-          point = Point (bytesToInteger xBytes) (bytesToInteger yBytes)
-          publicKey = ECDSA.PublicKey curve point
-          (rBytes, sBytes) = BS.splitAt 32 signature
-          ecdsaSignature =
-            ECDSA.Signature (bytesToInteger rBytes) (bytesToInteger sBytes)
-      if not (isPointValid curve point)
-        then Left (OAuthInvalidIdTokenClaims "ES256 public key point is invalid")
-        else
-          if ECDSA.verify SHA256 publicKey ecdsaSignature signingInput
-            then Right ()
-            else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
+  xBytes <- decodeJwkBase64Url "x" xText
+  yBytes <- decodeJwkBase64Url "y" yText
+  if BS.length xBytes /= 32 || BS.length yBytes /= 32
+    then Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
+    else
+      if BS.length signature /= 64
+        then Left (OAuthInvalidIdTokenClaims "ES256 signature must be 64 bytes")
+        else do
+          let curve = getCurveByName SEC_p256r1
+              point = Point (bytesToInteger xBytes) (bytesToInteger yBytes)
+              publicKey = ECDSA.PublicKey curve point
+              (rBytes, sBytes) = BS.splitAt 32 signature
+              ecdsaSignature =
+                ECDSA.Signature (bytesToInteger rBytes) (bytesToInteger sBytes)
+          if not (isPointValid curve point)
+            then Left (OAuthInvalidIdTokenClaims "ES256 public key point is invalid")
+            else
+              if ECDSA.verify SHA256 publicKey ecdsaSignature signingInput
+                then Right ()
+                else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
 
 requiredJwkField :: Text -> Maybe Text -> Either OAuthProviderError Text
 requiredJwkField label =
   maybe (Left (OAuthInvalidIdTokenClaims ("JWK is missing required " <> label))) Right
 
-decodeJwkInteger :: Text -> Text -> Either OAuthProviderError ByteString
-decodeJwkInteger label raw =
+decodeJwkBase64Url :: Text -> Text -> Either OAuthProviderError ByteString
+decodeJwkBase64Url label raw =
   case convertFromBase Base64URLUnpadded (TE.encodeUtf8 raw) of
     Left _ -> Left (OAuthInvalidIdTokenClaims ("Invalid base64url JWK " <> label))
     Right bytes
@@ -428,8 +448,7 @@ validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
                   Left (OAuthInvalidIdTokenClaims "azp claim does not match client_id")
               | raw.rocExp + skewSec <= nowSec ->
                   Left (OAuthInvalidIdTokenClaims "id_token is expired")
-              | Just iatVal <- raw.rocIat
-              , iatVal > nowSec + skewSec ->
+              | raw.rocIat > nowSec + skewSec ->
                   Left (OAuthInvalidIdTokenClaims "id_token iat is too far in the future")
               | otherwise -> do
                   case (mExpectedNonceHash, raw.rocNonce) of
@@ -445,7 +464,7 @@ validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
                       , oidcAudience = auds
                       , oidcAzp = raw.rocAzp
                       , oidcExp = raw.rocExp
-                      , oidcIat = raw.rocIat
+                      , oidcIat = Just raw.rocIat
                       , oidcNonce = raw.rocNonce
                       , oidcEmail = raw.rocEmail >>= normalizeEmailText
                       , oidcEmailVerified = parseStrictEmailVerified raw.rocEmailVerified
@@ -587,7 +606,7 @@ fetchProviderJwks mgr prov rawUrl =
                   { method = "GET"
                   , requestHeaders =
                       [ (hAccept, "application/json")
-                      , (hUserAgent, "haskavel-oauth/0.3.0.0")
+                      , (hUserAgent, "haskavel-oauth/0.3.0.1")
                       ]
                   }
           httpRes <- readBoundedResponse mgr req
@@ -647,7 +666,7 @@ exchangeAuthorizationCode mgr jwksCache cfg prov code verifier mExpectedNonceHas
                   , requestHeaders =
                       [ (hContentType, "application/x-www-form-urlencoded")
                       , (hAccept, "application/json")
-                      , (hUserAgent, "haskavel-oauth/0.3.0.0")
+                      , (hUserAgent, "haskavel-oauth/0.3.0.1")
                       ]
                   , requestBody = RequestBodyBS formBody
                   }
@@ -775,7 +794,7 @@ fetchGitHubJson mgr accessTok url = do
               , requestHeaders =
                   [ (hAuthorization, "Bearer " <> TE.encodeUtf8 accessTok)
                   , (hAccept, "application/vnd.github+json")
-                  , (hUserAgent, "haskavel-oauth/0.3.0.0")
+                  , (hUserAgent, "haskavel-oauth/0.3.0.1")
                   ]
               }
       res <- readBoundedResponse mgr req

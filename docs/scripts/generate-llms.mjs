@@ -311,7 +311,7 @@ const SECTIONS = [
         rel: 'guide/public-distribution.md',
         title: 'Public distribution and packaging',
         description:
-          'MIT package boundaries across all six framework packages, cabal sdist tarball integrity, haskavel CLI installation workflows, Laravel trademark non-affiliation policy, isolated vendor/smtp-mail-0.3.0.0 rules, and scripts/verify-release-readiness.py.',
+          'MIT package boundaries across the native and WASM framework packages, cabal sdist tarball integrity, haskavel CLI installation workflows, Laravel trademark non-affiliation policy, isolated vendor/smtp-mail-0.3.0.0 rules, and scripts/verify-release-readiness.py.',
       },
       {
         rel: 'guide/stage-0-walkthrough.md',
@@ -524,7 +524,9 @@ function readWorkspaceContext() {
 
   const defaultDirs = parsePackageDirs(cabalText)
   const driverDirs = parsePackageDirs(driversText).filter((d) => !d.startsWith('vendor/'))
-  const allDirs = [...defaultDirs, ...driverDirs.filter((d) => !defaultDirs.includes(d))]
+  const wasmText = readFileSync(join(REPO_ROOT, 'cabal.project.wasm'), 'utf8').replace(/\r\n/g, '\n')
+  const wasmDirs = parsePackageDirs(wasmText).filter((dir) => dir.startsWith('packages/'))
+  const allDirs = [...new Set([...defaultDirs, ...driverDirs, ...wasmDirs])]
 
   const field = (src, name) => src.match(new RegExp(`^${name}:[ \\t]*(.+)$`, 'm'))?.[1]?.trim()
   const exposedModules = (src) => {
@@ -545,10 +547,10 @@ function readWorkspaceContext() {
     return {
       name: field(src, 'name') ?? dir,
       path: dir,
-      version: field(src, 'version') ?? '0.1.0.0',
+      version: extractOrThrow(src, /^version:[ \t]*(\S+)/m, cabalName),
       license: field(src, 'license') ?? 'MIT',
       synopsis: field(src, 'synopsis') ?? '',
-      defaultPlan: defaultDirs.includes(dir),
+      plan: defaultDirs.includes(dir) ? 'Default' : driverDirs.includes(dir) ? 'Drivers overlay' : 'WASM overlay',
       modules: exposedModules(src),
       executables: stanzaNames(src, 'executable'),
       testSuites: stanzaNames(src, 'test-suite'),
@@ -574,6 +576,7 @@ function readWorkspaceContext() {
     inertiaVue3,
     typescript,
     vueTsc,
+    recommendedVersion: JSON.parse(readFileSync(join(DOCS_DIR, 'versions.json'), 'utf8')).recommendedVersion,
     releaseVersion,
     releaseTag: `v${releaseVersion}`,
     packages,
@@ -592,7 +595,7 @@ function renderPackagesTableMarkdown(ctx) {
     for (const exe of pkg.executables) parts.push(`\`exe:${exe}\``)
     for (const suite of pkg.testSuites) parts.push(`\`test:${suite}\``)
     return `| \`${pkg.name}\` | \`${pkg.path}\` | \`${pkg.version}\` | ${pkg.license} | ${
-      pkg.defaultPlan ? 'Default' : 'Drivers overlay'
+      pkg.plan
     } | ${parts.join(', ')} |`
   })
 
@@ -669,6 +672,7 @@ function cleanMarkdownForLlmsFull(rel, raw, ctx, siteUrl) {
     ['{{ pins.inertiaVue3 }}', ctx.inertiaVue3],
     ['{{ pins.typescript }}', ctx.typescript],
     ['{{ pins.vueTsc }}', ctx.vueTsc],
+    ['{{ versions.recommendedVersion }}', ctx.recommendedVersion],
     ['{{ pins.releaseVersion }}', ctx.releaseVersion],
     ['{{ pins.releaseTag }}', ctx.releaseTag],
     ['{{ workspace.indexState }}', ctx.indexState],
@@ -713,7 +717,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const indexLines = [
     '# Haskavel',
     '',
-    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell. Start with the GitHub source prerelease ${ctx.releaseTag}. Hackage publication is pending. Pinned toolchain: GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, and Node ${ctx.nodeVersion}. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
+    `> An MIT-licensed, Laravel-inspired full-stack web framework for Haskell. Start with the GitHub source prerelease v${ctx.recommendedVersion}. Hackage publication is pending. Pinned toolchain: GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, and Node ${ctx.nodeVersion}. Haskavel is an independent open-source project and is not affiliated with or endorsed by Laravel.`,
     '',
     `For the complete concatenated documentation in reading order, read [llms-full.txt](${llmsFullUrl}).`,
     '',
@@ -722,7 +726,7 @@ export function generateLlmsFiles({ outDir, siteUrl }) {
   const fullParts = [
     '# Haskavel Documentation (Full)',
     '',
-    `> Haskavel ${ctx.releaseTag} prerelease documentation (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.`,
+    `> Haskavel ${ctx.releaseTag} workspace documentation (GHC ${ctx.ghc}, Cabal ${ctx.cabalVersion}, PostgreSQL ${ctx.postgres}, Node ${ctx.nodeVersion}, MIT License). An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.`,
     `> Canonical index: ${new URL('llms.txt', siteUrl).href}`,
     '',
   ]

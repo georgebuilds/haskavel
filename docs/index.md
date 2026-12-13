@@ -18,7 +18,7 @@ const link = (path: string) => withBase(path)
 <main class="lh-home">
   <section class="lh-hero">
     <div class="lh-hero-copy">
-      <p class="lh-stage">Recommended prerelease · v{{ versions.packageVersion }}</p>
+      <p class="lh-stage">Recommended prerelease · v{{ versions.recommendedVersion }}</p>
       <div class="lh-hero-lockup">
         <img
           class="lh-hero-logo lh-logo-light"
@@ -41,9 +41,9 @@ const link = (path: string) => withBase(path)
         <h1>Hask<span>avel</span></h1>
       </div>
       <p class="lh-lede">An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.</p>
-      <p class="lh-intro">Typed Servant routes, shared JSON and TypeScript contracts, single-connection transactions, zero-Docker SQLite dev with PostgreSQL 16 parity, durable queues, scheduling, cache, shared rate limiting, correlated observability and health probes, opt-in S3/SMTP drivers, non-root container deployment, and a supervised GHCi + Vite 6 reload loop.</p>
+      <p class="lh-intro">Build a local publishing app, submit its first post, and reload the saved title. The walkthrough uses SQLite and a server-rendered Haskell form.</p>
       <div class="lh-actions">
-        <a class="lh-button" :href="link('/guide/getting-started.html')">Quickstart</a>
+        <a class="lh-button" :href="link('/guide/getting-started.html')">Save your first SQLite post</a>
         <a class="lh-button lh-button-secondary" :href="link('/tutorial/')">7-Chapter Tutorial</a>
         <a class="lh-button lh-button-secondary" :href="link('/reference/laravel-to-haskell.html')">Laravel to Haskavel Glossary</a>
         <a class="lh-button lh-button-secondary" href="/haskavel/api/index.html" target="_self">API Reference (Haddock)</a>
@@ -66,7 +66,7 @@ const link = (path: string) => withBase(path)
 
   <section class="lh-section" aria-labelledby="shipped">
     <div class="lh-section-head">
-      <h2 id="shipped">What ships in v{{ versions.packageVersion }}</h2>
+      <h2 id="shipped">What ships in v{{ versions.recommendedVersion }}</h2>
       <p>Every subsystem below is built, tested, and wired into the reference team publishing application on the pinned MIT-licensed toolchain.</p>
     </div>
     <ul class="lh-features">
@@ -101,7 +101,7 @@ const link = (path: string) => withBase(path)
         <p>Correlated 7-field JSON logs with W3C <code>traceparent</code>, vendor-neutral <code>Tracer</code> and <code>MetricsSink</code> hooks, redacted <code>500</code> <code>ErrorReferenceId</code> pages, <code>/healthz</code> and <code>/readyz</code> drain probes, and multi-stage non-root Debian containers with chaos and RSS/GC drills.</p>
       </li>
     </ul>
-    <p class="lh-note">Start with the <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/v' + versions.packageVersion">v{{ versions.packageVersion }} GitHub prerelease</a> and build from its source tag. <a :href="link('/guide/public-distribution.html')">Hackage publication</a> is pending. The <a href="/haskavel/v0.1/index.html" target="_self">v0.1 documentation snapshot</a> and <a :href="link('/reference/beta-readiness.html')">v0.1 readiness report</a> cover the historical Public Beta release.</p>
+    <p class="lh-note">Start with the <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/v' + versions.recommendedVersion">v{{ versions.recommendedVersion }} GitHub prerelease</a> and build from its source tag. <a :href="link('/guide/public-distribution.html')">Hackage publication</a> is pending. The <a href="/haskavel/v0.1/index.html" target="_self">v0.1 documentation snapshot</a> and <a :href="link('/reference/beta-readiness.html')">v0.1 readiness report</a> cover the historical Public Beta release.</p>
   </section>
 
   <section class="lh-section" aria-labelledby="proof">

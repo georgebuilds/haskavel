@@ -23,7 +23,7 @@ cabal build all \
   --builddir=dist-newstyle-drivers \
   --ghc-options="-Werror"
 
-# Verify zero Redis/hedis packages in default plan and 195/195 shared freeze parity
+# Verify zero Redis/hedis packages in default plan and shared freeze parity
 python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
 python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 
@@ -74,7 +74,7 @@ REDIS_MAX_CONNECTIONS=24
 - **Shared cache (`redisCacheStore` / `redisCacheStoreWithObs`):**
   - Tagged `SharedExternal "redis"` under `<prefix>cache:<cacheKey>` using millisecond `PSETEX`.
   - TTLs shorter than `1ms` raise `CacheInvalidTtl` deterministically.
-  - Corrupt JSON payloads self-heal by deleting the corrupt key, emitting a `cache.redis.corrupt_payload` warning, and returning `Nothing`.
+  - Corrupt JSON payloads self-heal by deleting the key only if its stored bytes still match the corrupt value, emitting a `cache.redis.corrupt_payload` warning, and returning `Nothing`.
 - **Hash-backed sessions (`redisSessionStore`):**
   - Stored at `<prefix>sess:<sha256(sessionId)>` as a Redis hash (`csrf`, `acct`, `flash`, `intended`, `ip`, `ua`, `createdAt`, `expiresAt`, `lastActivityAt`). Raw cookie IDs never appear in Redis keys.
   - Preserves exact `Clock` and `SessionConfig` parity with `postgresSessionStore` across idle expiry, hard absolute lifetime expiry despite continuous activity, and `touchInterval` throttling (`PEXPIRE` refreshed to `min(idleTimeout, expiresAt - now)`).

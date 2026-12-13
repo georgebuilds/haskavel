@@ -8,7 +8,9 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 # Compatibility and PVP policy
 
-Haskavel tests a single pinned compiler, build-tool, database, frontend, and operating-system matrix on every commit so applications do not drift into unverified transitive Hackage combinations. All six distributable MIT framework libraries (`haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, and `haskavel-driver-smtp`) follow the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) starting from release `{{ pins.releaseVersion }}`.
+The native framework packages test a single pinned compiler, build-tool, database, frontend, and operating-system matrix on every commit so applications do not drift into unverified transitive Hackage combinations. The ten MIT framework packages follow the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) starting from release `{{ pins.releaseVersion }}`.
+
+Miso targets wasm32-wasi GHC 9.12.4.20261206. Its separate freeze selects Miso 1.15.0.0 with `+aeson -template-haskell` and `text -simdutf`. The patch supports the Miso 1.15 series. See [the source-archive build recipes](/guide/public-distribution#build-the-downloaded-archives-with-the-supported-freezes).
 
 ## Tested toolchain support matrix
 
@@ -16,8 +18,9 @@ Every version in this table is read at docs build time from `cabal.project`, `ca
 
 | Component | Pinned version | Support tier | Authoritative source |
 | --- | --- | --- | --- |
-| Framework release | `{{ pins.releaseVersion }}` (tag `{{ pins.releaseTag }}`) | Tier 1 (CI) | `packages/haskavel-*/haskavel-*.cabal`, `CHANGELOG.md` |
-| GHC | `{{ pins.ghc }}` (`base == 4.20.2.0`) | Tier 1 (CI) | `cabal.project`, `.github/workflows/ci.yml`, `deploy/Dockerfile` |
+| Workspace version | `{{ pins.releaseVersion }}` (target tag `{{ pins.releaseTag }}`) | Tier 1 (CI) | `packages/haskavel-*/haskavel-*.cabal`, `CHANGELOG.md` |
+| Native GHC | `{{ pins.ghc }}` (`base == 4.20.2.0`) | Tier 1 (CI) | `cabal.project`, `.github/workflows/ci.yml`, `deploy/Dockerfile` |
+| WebAssembly GHC | `wasm32-wasi-ghc 9.12.4.20261206` (9.12 flavour) | Miso and shared contracts | `cabal.project.wasm`, `.github/workflows/ci.yml` |
 | `cabal-install` | `{{ pins.cabal }}` | Tier 1 (CI) | `.github/workflows/ci.yml`, `deploy/Dockerfile` |
 | Haskell Language Server (HLS) | `{{ pins.hls }}` | Tier 1 (Editor) | `docs/reference/pvp-manifest.json`, `docs/guide/getting-started.md` |
 | Fourmolu formatter | `{{ pins.fourmolu }}` | Tier 1 (CI) | `.github/workflows/ci.yml` (`format-check`, SHA-256 verified) |
@@ -32,7 +35,7 @@ Every version in this table is read at docs build time from `cabal.project`, `ca
 
 - **Tier 1 (CI-tested):** Built with `-Werror` and tested on every pull request across macOS `15` (`arm64`) and Ubuntu `24.04` (`x86_64`), plus `debian:bookworm-slim` multi-stage runtime containers. Regressions on Tier 1 targets block merge.
 - **Tier 2 (Best-effort community):** Other Linux distributions (Debian 12+, Fedora, Arch) and Linux `arm64` hosts running the exact pinned GHC `{{ pins.ghc }}`, Cabal `{{ pins.cabal }}`, PostgreSQL `{{ pins.postgres }}`, and Node.js `{{ pins.node }}` versions. Reproducible bug reports are accepted, although CI does not gate on those host distributions yet.
-- **Unsupported configurations:** GHC versions older than `9.10` (or newer major GHC series until explicitly added to the tested matrix), unpinned floating Hackage builds without `index-state` or freeze files, native Windows toolchains without WSL2, and SQLite in `APP_ENV=production` without an explicit `ALLOW_SQLITE_PRODUCTION=true` opt-in.
+- **Unsupported configurations:** Native GHC versions older than `9.10` (or newer major GHC series until explicitly added to the tested matrix), unpinned floating Hackage builds without `index-state` or freeze files, native Windows toolchains without WSL2, and SQLite in `APP_ENV=production` without an explicit `ALLOW_SQLITE_PRODUCTION=true` opt-in.
 
 ## Native system dependencies
 
@@ -44,7 +47,7 @@ Because `haskavel-core` compiles both `persistent-sqlite` (with bundled SQLite `
 
 ## Haskell Package Versioning Policy (PVP) guarantees
 
-All six MIT framework packages share an aligned four-component version `A.B.C.D` (`{{ pins.releaseVersion }}`) and declare explicit PVP lower and upper bounds on every dependency in every library, executable, and test-suite stanza.
+All ten MIT framework packages share an aligned four-component version `A.B.C.D` (`{{ pins.releaseVersion }}`) and declare explicit PVP lower and upper bounds on every dependency in every library, executable, and test-suite stanza.
 
 | Version bump | Permitted API changes | Required updates in the same PR |
 | --- | --- | --- |
@@ -58,13 +61,13 @@ All six MIT framework packages share an aligned four-component version `A.B.C.D`
 
 ### Automated PVP verification with `scripts/check-pvp.py`
 
-Every pull request runs `scripts/check-pvp.py` against all six framework packages:
+Every pull request runs `scripts/check-pvp.py` against the nine native framework packages:
 
 ```sh
 python3 scripts/check-pvp.py --json-out /tmp/pvp-report.json
 ```
 
-The checker verifies complete Hackage `.cabal` metadata (`homepage`, `bug-reports`, `tested-with: GHC == {{ pins.ghc }}`, `extra-doc-files: CHANGELOG.md`, `source-repository head` with `subdir:`, and byte-identical `LICENSE` files), validates strict PVP lower and upper bounds against `cabal.project.freeze` and `cabal.project.drivers.freeze`, compares all exposed module export lists plus constructor and record-field shapes for every exported `T (..)` type against `docs/reference/pvp-manifest.json` (verified with `python3 scripts/check-pvp.py --selftest`), runs `cabal check` with zero warnings across all seven workspace packages, and builds clean `cabal sdist` tarballs in a temporary directory.
+The checker verifies complete Hackage `.cabal` metadata (`homepage`, `bug-reports`, `tested-with: GHC == {{ pins.ghc }}`, `extra-doc-files: CHANGELOG.md`, `source-repository head` with `subdir:`, and byte-identical `LICENSE` files), validates strict PVP lower and upper bounds against `cabal.project.freeze` and `cabal.project.drivers.freeze`, compares all exposed module export lists plus constructor and record-field shapes for every exported `T (..)` type against `docs/reference/pvp-manifest.json` (verified with `python3 scripts/check-pvp.py --selftest`), runs `cabal check` with zero warnings across those packages and the starter application, and builds clean `cabal sdist` tarballs in a temporary directory.
 
 When intentionally updating the public API surface after bumping the appropriate PVP version component, refresh the baseline manifest with:
 
@@ -74,20 +77,20 @@ python3 scripts/check-pvp.py --write-baseline
 
 ## Distribution policy for `vendor/smtp-mail-0.3.0.0/`
 
-`haskavel-driver-smtp` depends on `smtp-mail >= 0.3 && < 0.4` and `mime-mail >= 0.5 && < 0.6`. Upstream Hackage `smtp-mail-0.3.0.0` (BSD-3-Clause) does not compile against frozen `network-3.2.16.0` (due to the `getHostName` export added in `network >= 3.2.10`) and contains socket-leak and partial response-parsing bugs fixed locally in `vendor/smtp-mail-0.3.0.0/PATCH.md`, while newer SMTP libraries conflict with `minio-hs-1.7.0`'s `connection-0.3.1` and `tls-1.6.0` transitive constraints.
+`haskavel-driver-smtp` uses the vendored BSD-3-Clause `smtp-mail-0.3.0.0`, adapted for the pinned network library and maintained TLS adapter. The S3 source overlay uses an unreleased upstream MinIO commit. See the [candidate transport dependencies](/guide/production-drivers#candidate-transport-dependencies).
 
 To keep the core framework cleanly MIT-licensed and isolated from optional driver trade-offs, Haskavel enforces three rules:
 
 1. **Strict overlay isolation:** `vendor/smtp-mail-0.3.0.0/` appears exclusively in `cabal.project.drivers` and is excluded from default `cabal.project`. `scripts/audit-plan.py` rejects `smtp-mail`, `mime-mail`, `minio-hs`, and `haskavel-driver-*` if any of them enter the default install plan.
-2. **Preserved upstream attribution:** `vendor/smtp-mail-0.3.0.0/LICENSE` (BSD-3-Clause) and `vendor/smtp-mail-0.3.0.0/PATCH.md` remain intact, and `cabal.project.drivers` scopes `ghc-options: -Wwarn` strictly to `package smtp-mail` while compiling all seven Haskavel packages with `-Werror`.
-3. **Distribution channel during `0.1.x`:** Applications enabling SMTP consume `haskavel-driver-smtp` via `cabal.project.drivers` or a git `source-repository-package` stanza referencing both `subdir: packages/haskavel-driver-smtp` and `subdir: vendor/smtp-mail-0.3.0.0` at tag `{{ pins.releaseTag }}`. `haskavel-driver-smtp` is not uploaded to Hackage as a standalone tarball until upstream `smtp-mail` (or a compatible permissive SMTP library) co-resolves cleanly on Hackage alongside `minio-hs` without local patches. Its `cabal check` and `cabal sdist` checks still run on every PR to catch packaging regressions immediately.
+2. **Preserved upstream attribution:** `vendor/smtp-mail-0.3.0.0/LICENSE` (BSD-3-Clause) and `vendor/smtp-mail-0.3.0.0/PATCH.md` remain intact, and `cabal.project.drivers` scopes `ghc-options: -Wwarn` strictly to `package smtp-mail` while CI builds the native framework packages with `-Werror`.
+3. **SMTP distribution channel:** Applications enabling SMTP consume `haskavel-driver-smtp` via `cabal.project.drivers` or a git `source-repository-package` stanza referencing both `subdir: packages/haskavel-driver-smtp` and `subdir: vendor/smtp-mail-0.3.0.0` at tag `{{ pins.releaseTag }}`. `haskavel-driver-smtp` is not uploaded to Hackage as a standalone tarball until upstream `smtp-mail` (or a compatible permissive SMTP library) co-resolves cleanly on Hackage alongside `minio-hs` without local patches. Its `cabal check` and `cabal sdist` checks still run on every PR to catch packaging regressions immediately.
 
 ## Pre-tag vs. post-tag `haskavel new` workflows
 
 `haskavel new <app>` generates a standalone `cabal.project` with a git `source-repository-package` block pointing to `https://github.com/georgebuilds/haskavel.git` at `tag: {{ pins.releaseTag }}` with the five core subdirectories (`packages/haskavel-contract`, `packages/haskavel-core`, `packages/haskavel-inertia`, `packages/haskavel-test`, `packages/haskavel-cli`).
 
 - **Before `{{ pins.releaseTag }}` is tagged on GitHub (or while testing local framework edits):** Pass `--framework-path /path/to/haskavel` to `haskavel new` so Cabal builds directly against your local checkout and copies `cabal.project.freeze`.
-- **After `{{ pins.releaseTag }}` is tagged on GitHub:** Run `haskavel new my-app` without `--framework-path`; Cabal fetches the tagged core packages cleanly without requiring a local monorepo checkout.
+- **After `{{ pins.releaseTag }}` is tagged on GitHub:** Run `haskavel new my-app` without `--framework-path`; Cabal fetches the tagged core packages cleanly without requiring a local monorepo checkout. Because this default scaffold fetches `tag: {{ pins.releaseTag }}` from GitHub even when the libraries are on Hackage, the public Git tag must exist and resolve before `haskavel-cli` is uploaded to Hackage.
 
 ### Release-plan verification with `scripts/check-release-plan.py`
 

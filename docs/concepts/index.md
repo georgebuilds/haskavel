@@ -12,7 +12,7 @@ The [Team Publishing Tutorial](/tutorial/) shows how to build and verify a full 
 2. [Routing, PageRegistry, and ViaContract](/concepts/routing-and-contracts): How cycle-free Servant `NamedRoutes` decouple route declarations from controllers, how `PageRegistry` checks Inertia page components at compile time, and how `HasContract` + `ViaContract` generate both Aeson codecs and TypeScript types including 3-state `Patch`.
 3. [Cohesive models and Esqueleto scopes](/concepts/models-and-queries): Why Persistent entities live in bounded-context modules (`Models.Accounts`, `Models.Publishing`, `Models.Attachments`), how `QueryScope` and batch loaders eliminate hidden N+1 queries, and why SQL-first migrations with catalog drift checks replace destructive auto-sync.
 4. [Inertia v3 and Hamlet/HTMX parity](/concepts/frontend-paths): How Inertia v3 + Vue 3 and server-rendered Hamlet + HTMX share identical domain actions, validation bags, CSRF guards, and flash messages, and how `haskavel dev` supervises GHCi and Vite 6 together.
-5. [Packages and optional driver isolation](/concepts/packages-and-drivers): How the five-package MIT workspace stays free of cloud SDKs via `cabal.project.drivers`, how `Haskavel.Extension` wires extensions deterministically, and how CI enforces dependency and license boundaries.
+5. [Packages and optional driver isolation](/concepts/packages-and-drivers): How the default MIT workspace (five framework packages plus the reference starter) stays free of cloud SDKs via `cabal.project.drivers`, how `Haskavel.Extension` wires extensions deterministically, and how CI enforces dependency and license boundaries.
 
 ## Deep-dive companion pages
 

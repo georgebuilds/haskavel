@@ -1,5 +1,5 @@
 ---
-description: Repeatable playbook for upgrading Haskavel applications across 0.1.x releases, bumping Hackage index-state while preserving 195/195 freeze parity, checking SQL migrations and drift, and verifying generated TypeScript contracts.
+description: Repeatable playbook for upgrading Haskavel applications across 0.3.x releases, bumping Hackage index-state while preserving shared freeze parity, checking SQL migrations and drift, and verifying generated TypeScript contracts.
 ---
 
 <script setup lang="ts">
@@ -10,21 +10,21 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 Haskavel separates dependency management into two explicit layers so upgrades stay predictable across developer laptops, CI runners, and production containers:
 
-1. **Workspace pins (`cabal.project`):** Pins `with-compiler: ghc-{{ pins.ghc }}`, Hackage `index-state: {{ pins.indexState }}`, and either the released framework git tag (`{{ pins.releaseTag }}`) or local `--framework-path` packages.
+1. **Workspace pins (`cabal.project`):** Pins `with-compiler: ghc-{{ pins.ghc }}`, Hackage `index-state: {{ pins.indexState }}`, and either the matching framework git tag after publication or local `--framework-path` packages.
 2. **Exact solve constraints (`cabal.project.freeze`):** Locks every transitive Hackage package version (`{{ pins.defaultFreezeCount }}` constraints in the default plan, and `{{ pins.driversFreezeCount }}` constraints in `cabal.project.drivers.freeze` when optional S3/SMTP drivers are enabled, sharing `{{ pins.defaultFreezeCount }}/{{ pins.defaultFreezeCount }}` exact versions).
 
 Review [Compatibility and PVP policy](/reference/compatibility) and root `CHANGELOG.md` before starting an upgrade.
 
 ## 1. Upgrading a Haskavel application and reviewing `CHANGELOG.md`
 
-Follow this sequence whenever you move an existing application to a newer `0.1.x` patch/minor release or across a major `A.B` release:
+Follow this sequence whenever you move an existing application to a newer `0.3.x` patch/minor release or across a major `A.B` release:
 
 1. **Inspect release notes:** Read root `CHANGELOG.md` and the per-package `packages/haskavel-*/CHANGELOG.md` files for any breaking changes (`A.B` bump), new environment variables, or schema updates.
 2. **Update the framework pin in `cabal.project`:**
    - For standalone apps using `source-repository-package`, update `tag:` to the target release tag (for example `{{ pins.releaseTag }}`) and align `index-state:` with the release's tested baseline (`{{ pins.indexState }}`).
    - For apps tracking a local checkout via `--framework-path`, pull the updated framework checkout and copy its `cabal.project.freeze`.
 3. **Update `.cabal` bounds if crossing a major `A.B` boundary:**
-   - Patch (`0.1.0.x`) and minor (`0.1.x.0`) releases remain compatible with `haskavel-* >= 0.1 && < 0.2`.
+   - Patch (`0.3.0.x`) and minor (`0.3.x.0`) releases remain compatible with `haskavel-* >= 0.3 && < 0.4`.
    - Major `A.B` releases require updating your application's `.cabal` bounds to `>= A.B && < A.(B+1)`.
 4. **Refresh the freeze file and run all verification gates:**
 
@@ -50,7 +50,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 
 ### Upgrading from `0.1.0.0` to `0.2.0.0`
 
-- Update internal `haskavel-*` bounds in your application `.cabal` file from `>= 0.1 && < 0.2` to `>= 0.2 && < 0.3` and update `tag: v0.2.0.0` in standalone `cabal.project` files.
+- Update internal `haskavel-*` bounds in your application `.cabal` file from `>= 0.3 && < 0.4` to `>= 0.2 && < 0.3` and update `tag: v0.2.0.0` in standalone `cabal.project` files.
 - If your code constructs `NewOptions` or `NewProjectResult` from `Haskavel.Cli.New`, set the new `newFrontend :: FrontendPreset` (`FrontendVue` or `FrontendReact`) and `resFrontend :: FrontendPreset` fields.
 - Existing `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-driver-s3`, and `haskavel-driver-smtp` application code compiles unchanged on `0.2.0.0`.
 
@@ -104,7 +104,7 @@ If `scripts/audit-plan.py --check-freeze-parity` reports version drift on one or
 1. Inspect the reported package name and the two conflicting versions printed on `stderr`.
 2. Pass the shared default constraints explicitly during the drivers freeze pass (or narrow the conflicting upper/lower bound in the driver `.cabal` file so both solvers agree on the same version).
 3. Re-run `cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers` and `python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze` until it prints `Freeze parity: OK (0 mismatches)`.
-4. Re-run `python3 scripts/check-pvp.py` to confirm every frozen package version still falls inside the declared PVP bounds of all six framework `.cabal` files.
+4. Re-run `python3 scripts/check-pvp.py` to confirm every frozen package version still falls inside the declared PVP bounds of the nine native framework `.cabal` files.
 
 ## 3. Verifying SQL migrations and schema drift after an upgrade
 
@@ -138,10 +138,12 @@ When upgrading frontend packages (`vite`, `vue`, `@inertiajs/vue3`, `typescript`
 
 Before tagging a new version (for example `{{ pins.releaseTag }}`):
 
-1. Ensure all six framework `.cabal` files, `starter/application.cabal`, `s3DriverVersion`, `smtpDriverVersion`, `CHANGELOG.md`, and all six `packages/haskavel-*/CHANGELOG.md` files list the exact target version.
-2. Run `python3 scripts/check-pvp.py --write-baseline` if the exposed API surface changed intentionally under a minor `C` or major `A.B` bump, then verify `python3 scripts/check-pvp.py` exits `0` with `7/7` clean `cabal check` results and `6/6` clean `cabal sdist` tarballs.
+1. Align the ten framework manifests and changelogs, the starter and examples, CLI runtime and generated project pins, and root changelog to the target version.
+2. Run `python3 scripts/check-pvp.py --write-baseline` if the exposed API changes intentionally under a minor `C` or major `A.B` bump. The native PVP check runs ten Cabal checks including the starter and builds nine native sdists including SMTP. The GitHub release supplies eight native archives and one Miso WASM archive. Test Miso with the separate WASM project and distribute SMTP through the repository overlay.
 3. Run `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)"` to confirm standalone `haskavel new`, `deploy/Dockerfile`, `docs/guide/getting-started.md`, and freeze parity all align.
 4. Create the annotated git tag (`git tag -a {{ pins.releaseTag }} -m "Release {{ pins.releaseTag }}"`) and confirm `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)" --require-git-tag` exits `0`.
+
+5. Download the nine release assets and `SHA256SUMS.txt` into an empty directory. Independently record the approved full source commit and run `python3 scripts/verify-release-assets.py --source-ref "$TAG" --expected-commit "$APPROVED_SHA" --archives "$DOWNLOAD_DIR"`. The verifier peels the tag, rebuilds native and WASM sdists from that Git object, and matches every asset to its declared and rebuilt SHA-256.
 
 ## Related pages
 

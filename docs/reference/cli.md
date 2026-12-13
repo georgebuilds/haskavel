@@ -4,7 +4,7 @@ description: Complete reference for the haskavel command-line tool, including ev
 
 # haskavel CLI
 
-`haskavel` is the Artisan-style command-line tool for Haskavel. It is built from `packages/haskavel-cli` as `exe:haskavel` and reports its version as `haskavel 0.3.0.0`. Until a packaged binary exists, run it through Cabal from the repository:
+`haskavel` is the Artisan-style command-line tool for Haskavel. It is built from `packages/haskavel-cli` as `exe:haskavel` and reports its version as `haskavel 0.3.0.1`. Until a packaged binary exists, run it through Cabal from the repository:
 
 ```sh
 cabal run -v0 exe:haskavel -- <command> [arguments]
@@ -128,8 +128,8 @@ The actual output is compact on one line. It is formatted here for readability. 
 ## `version`
 
 ```sh
-haskavel version          # haskavel 0.3.0.0
-haskavel version --json   # {"schemaVersion":1,"version":"haskavel 0.3.0.0"}
+haskavel version          # haskavel 0.3.0.1
+haskavel version --json   # {"schemaVersion":1,"version":"haskavel 0.3.0.1"}
 ```
 
 ## `route:list`
@@ -193,6 +193,8 @@ haskavel new <target-dir> [--name PKG] [--db sqlite|postgres] [--frontend vue|re
 ```
 
 Validates the Cabal package name (`^[a-z][a-z0-9-]{1,62}$`) and target directory safety (exiting `2` on invalid names, invalid `--db` or `--frontend` presets, or existing non-empty directories without `--force`), writes the full starter layout configured for SQLite (default) or PostgreSQL (`--db postgres`) with Vue 3 (default) or React 19 (`--frontend react`) plus `.agents/skills/`, and emits `{"createdCount", "createdFiles", "database", "frontend", "packageName", "profile", "schemaVersion": 1, "targetDir"}` when `--json` is passed.
+
+The full 0.3.0.1 scaffold protects its demo post editor with HTTP Basic authentication in development. Use the username `editor` and the private `DEMO_EDITOR_PASSWORD` generated in `.env`. Keep the server on loopback. Missing credentials and production mode disable demo writes. The minimal scaffold omits these routes.
 
 `--minimal` is orthogonal to `--db` and `--frontend`. It emits a clean application skeleton with a welcome route, `/api/status`, `/healthz` and `/readyz` probes, auth and session wiring, one baseline migration, the Vite + Inertia shell, and the six `.agents/skills/` guides, without the demo blog `Posts` and `Attachments` modules, pages, or the twelve demo migrations. `profile` is `"full"` when the flag is absent and `"minimal"` when it is present.
 
@@ -267,9 +269,9 @@ haskavel mail:smtp-check [--json]
 
 | Command | Canonical `--json` stdout (`schemaVersion: 1`) | Exit codes |
 | --- | --- | --- |
-| `storage:s3-status` | `{"bucket":"...","driverVersion":"haskavel-driver-s3/0.3.0.0","endpoint":"...","keyPrefix":...,"pathStyle":true,"region":"...","schemaVersion":1,"useSsl":false}` | `0` valid config, `2` invalid flags or `S3_*` config |
+| `storage:s3-status` | `{"bucket":"...","driverVersion":"haskavel-driver-s3/0.3.0.1","endpoint":"...","keyPrefix":...,"pathStyle":true,"region":"...","schemaVersion":1,"useSsl":false}` | `0` valid config, `2` invalid flags or `S3_*` config |
 | `storage:s3-check` | `{"bucket":"...","bucketExists":true,"endpoint":"...","ok":true,"region":"...","schemaVersion":1,"useSsl":false}` | `0` reachable and bucket exists, `1` unreachable/auth/missing bucket, `2` invalid flags or config |
-| `mail:smtp-status` | `{"defaultFrom":"...","driverVersion":"haskavel-driver-smtp/0.3.0.0","hasAuth":false,"heloDomain":"...","host":"...","port":587,"schemaVersion":1,"timeoutSeconds":15,"tlsMode":"starttls"}` | `0` valid config, `2` invalid flags or `SMTP_*` config |
+| `mail:smtp-status` | `{"defaultFrom":"...","driverVersion":"haskavel-driver-smtp/0.3.0.1","hasAuth":false,"heloDomain":"...","host":"...","port":587,"schemaVersion":1,"timeoutSeconds":15,"tlsMode":"starttls"}` | `0` valid config, `2` invalid flags or `SMTP_*` config |
 | `mail:smtp-check` | `{"authenticated":false,"heloDomain":"...","host":"...","ok":true,"port":587,"schemaVersion":1,"tlsMode":"starttls"}` | `0` EHLO + TLS/auth + NOOP 250 ok, `1` unreachable/TLS/auth/protocol error, `2` invalid flags or config |
 
 See [Production drivers (S3 and SMTP)](/guide/production-drivers) for setup and local MinIO/Mailpit drills.

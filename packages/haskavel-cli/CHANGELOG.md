@@ -1,5 +1,12 @@
 # Revision history for haskavel-cli
 
+## 0.3.0.1 -- 2026-12-12
+
+- Make tinker tests independent of the reference app and run framework module inventory parity in repository CI.
+
+* Protect full-scaffold demo mutations with a private per-project editor credential in development and disable them in production.
+* The generated Posts page now describes the available actions on both SQLite and PostgreSQL.
+
 ## 0.3.0.0 -- 2026-12-11
 
 * Added the `--minimal` scaffold profile and the `profile` field in scaffold JSON output.

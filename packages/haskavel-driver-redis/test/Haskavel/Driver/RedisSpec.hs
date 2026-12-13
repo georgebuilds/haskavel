@@ -289,6 +289,14 @@ spec = do
         logs <- readLogs
         any (\e -> e.logMessage == "cache.redis.corrupt_payload") logs `shouldBe` True
 
+        -- Complete a fresh write after the reader observes corruption and before repair.
+        let replacement = String "fresh"
+            writer = logger {writeLog = \_ -> store.cachePut kCorrupt replacement 5}
+            reader = redisCacheStoreWithObs conn prefix writer metrics
+        _ <- runRedisWithTimeout conn (R.psetex fullCorruptKey 10_000 "{not-valid-json")
+        reader.cacheGet kCorrupt `shouldReturn` Nothing
+        store.cacheGet kCorrupt `shouldReturn` Just replacement
+
   describe "Haskavel.Driver.Redis.Session (S5.2-07, S5.2-08, S5.2-09)" $ do
     it
       "stores hashed keys, rotates atomically, and matches PostgreSQL Clock idle/absolute/touch semantics"

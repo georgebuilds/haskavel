@@ -4,15 +4,16 @@ description: Go from a fresh checkout to a running, verified Haskavel applicatio
 
 <script setup lang="ts">
 import { data as pins } from '../.vitepress/toolchain.data'
+import { data as versions } from '../.vitepress/versions.data'
 import { data as workspace } from '../.vitepress/workspace.data'
 </script>
 
 # Getting started
 
-Haskavel is an MIT-licensed, Laravel-inspired full-stack web framework for Haskell. New applications created with `haskavel new` default to a zero-config local SQLite database (`database/database.sqlite`) backed by Hackage-pinned `persistent-sqlite`, so you can scaffold, migrate, run tests, and start the live reload loop without Docker or an external database server. PostgreSQL {{ pins.postgres }} remains first-class for staging, CI, and production via `--db postgres` or a `.env` change.
+Build a local publishing app, open its first page, and save a draft in SQLite. This walkthrough uses the full generated scaffold and its server-rendered Hamlet form. You can run it with GHC and Cabal before installing Node or starting a database server.
 
 ::: info Recommended prerelease
-Start with <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/' + pins.releaseTag">{{ pins.releaseTag }}</a>, a GitHub source prerelease. Hackage publication is pending. For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
+Start with <a :href="'https://github.com/georgebuilds/haskavel/releases/tag/v' + versions.recommendedVersion">v{{ versions.recommendedVersion }}</a>, a GitHub source prerelease. Hackage publication is pending. For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
 :::
 
 ## 1. Prerequisites
@@ -46,11 +47,12 @@ sudo apt-get install -y --no-install-recommends \
 
 :::
 
-Install GHC, Cabal, and Haskell Language Server through [GHCup](https://www.haskell.org/ghcup/):
+Install GHC and Cabal through [GHCup](https://www.haskell.org/ghcup/):
 
 ```sh
 ghcup install ghc 9.10.3 --set
 ghcup install cabal 3.16.1.0 --set
+# Optional editor support
 ghcup install hls 2.14.0.0 --set
 ```
 
@@ -69,37 +71,13 @@ cabal build exe:haskavel
 
 Resolve the built `haskavel` binary (or add it to your `PATH`) and scaffold a fresh application in a clean directory:
 
-::: code-group
-
-```sh [SQLite default (zero Docker)]
+```sh
 CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
 "$CLI_BIN" new ./my-publishing-app --framework-path "$PWD"
 cd ./my-publishing-app
-npm install
 ```
 
-```sh [PostgreSQL 16]
-CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
-"$CLI_BIN" new ./my-publishing-app --db postgres --framework-path "$PWD"
-cd ./my-publishing-app
-# Review DATABASE_URL in .env before running migrate
-npm install
-```
-
-```sh [Clean skeleton (SQLite)]
-CLI_BIN="$(cabal list-bin -v0 exe:haskavel)"
-"$CLI_BIN" new ./my-app --minimal --framework-path "$PWD"
-cd ./my-app
-npm install
-```
-
-:::
-
-The `--minimal` skeleton keeps the welcome route, health probes, auth and session wiring, one baseline migration, and the Vite + Inertia shell while omitting the demo blog modules, pages, and twelve demo migrations. It combines with `--db postgres` and `--frontend react`; replace the `/posts` checks below with `/` when you scaffold with it.
-
-`haskavel new` generates both `.env` (with a fresh 64-character CSPRNG `SESSION_SECRET`) and `.env.example`, copies `cabal.project.freeze` so dependency versions stay deterministic, and creates both PostgreSQL migrations (`database/migrations/`) and SQLite companions (`database/migrations/sqlite/`).
-
-See [Database backends (SQLite & PostgreSQL)](/guide/database-backends) for the SQLite 3 vs. PostgreSQL {{ pins.postgres }} feature matrix, production safety guards (`ALLOW_SQLITE_PRODUCTION=true`), and the upgrade path to PostgreSQL.
+The CLI generates a local SQLite configuration in `.env`, a fresh session secret, and a Cabal freeze file. For other scaffolds, see the [CLI reference](/reference/cli) and [database guide](/guide/database-backends).
 
 ## 3. Apply SQL migrations and check schema drift
 
@@ -111,23 +89,73 @@ Run pending migrations, inspect migration status in machine-readable JSON, and v
 "$CLI_BIN" migrate:check-drift --json
 ```
 
+On a fresh v0.3.0.0 scaffold, the first run prints the created database file and all twelve migrations (the lock wait varies):
+
+```text
+Created SQLite database file: database/database.sqlite
+Applied 12 migration(s) to schema "main" (lock wait 17 ms):
+  0001_create_accounts_and_posts.sql
+  0002_create_job_queue.sql
+  0003_add_post_subtitle_and_editor_fk.sql
+  0004_posts_published_idx_concurrent.sql
+  0005_create_auth_sessions_and_tokens.sql
+  0006_add_post_slug_and_version.sql
+  0007_create_post_attachments.sql
+  0008_add_job_queue_correlation_and_lease_idx.sql
+  0009_create_scheduler_cache_and_rate_limits.sql
+  0010_create_notifications.sql
+  0011_create_oauth_identities.sql
+  0012_create_workflows.sql
+```
+
+`migrate:status --json` reports `"appliedCount": 12`, `"pendingCount": 0`, and `"dirtyCount": 0`. `migrate:check-drift --json` reports `"findingCount": 0`. A second `migrate` run says `Nothing to migrate. Schema "main" is up to date.`
+
 On SQLite, `haskavel migrate` creates `database/database.sqlite` automatically, enforces the mandatory SQLite pragmas (`foreign_keys = ON`, `journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 5000`), and applies every pending companion SQL file with SHA-256 checksum tracking.
 
-## 4. Start the supervised dev loop and REPL
+## 4. Save your first SQLite post
 
-Launch the dual GHCi + Vite 6 supervisor from one terminal (pass `--no-vite` if you only want the Haskell backend and server-rendered Hamlet views):
+Tested with the [v0.3.0.0 source tag](https://github.com/georgebuilds/haskavel/tree/v0.3.0.0) on December 12, 2026. From the generated app directory, start the backend and leave it running.
 
 ```sh
+"$CLI_BIN" dev --port 3000 --no-vite
+```
+
+Wait for the first boot to end with a line like the following. The module count, timing, and generation number vary by machine:
+
+```text
+[dev] Reloaded gen #1 (initial boot, 16 modules, 12215.8 ms). Serving current code on http://127.0.0.1:3000
+```
+
+In a second terminal, check that the page is ready.
+
+```sh
+curl -fsS -o /dev/null -w 'Posts page: HTTP %{http_code}\n' http://127.0.0.1:3000/html/posts
+# Posts page: HTTP 200
+```
+
+The v0.3.0.0 full scaffold is an anonymous, single-user demo. Keep that server on your own loopback interface. In the 0.3.0.1 candidate, the local browser prompts for the username `editor` and the project’s randomly generated `DEMO_EDITOR_PASSWORD` from its private `.env` when you open the editor. Production mode disables demo mutations. For a multi-user application, follow the [accounts and authorization tutorial](/tutorial/02-accounts-and-auth).
+
+1. Open [the posts page](http://127.0.0.1:3000/html/posts). A fresh database shows **Posts**, **No posts yet**, and **Create post**.
+2. Choose **Create post**. Enter `My first SQLite post` for **Title**, `500` for **Word budget**, and `Saved from the browser.` for **Body markdown**. Leave the optional fields empty.
+3. Submit with **Create post**. The edit page shows **Edit post: My first SQLite post**. Reload that page, then choose **Back to all posts**. The list shows your title, draft status, and word budget of **500**.
+
+If you have the SQLite shell, run this read-only query from the generated app directory to see the row the browser saved.
+
+```sh
+sqlite3 -readonly database/database.sqlite "SELECT title, word_budget FROM post_record WHERE title = 'My first SQLite post';"
+# My first SQLite post|500
+```
+
+## 5. Try Vue and the REPL
+
+Stop the backend with Ctrl+C. To explore the Vue frontend, install the pinned Node version above, then run these commands in the original terminal.
+
+```sh
+npm install
 "$CLI_BIN" dev --port 3000 --vite-url http://127.0.0.1:5173
 ```
 
-In a second terminal, verify the live reload status header, inspect the Inertia + Vue 3 app at `http://127.0.0.1:3000/posts` and the Hamlet + HTMX companion at `http://127.0.0.1:3000/html/posts`, and inspect the declared routes:
-
-```sh
-curl -fsS http://127.0.0.1:3000/healthz
-curl -fsS http://127.0.0.1:3000/__dev/reload-status
-"$CLI_BIN" route:list
-```
+Open [the Vue posts page](http://127.0.0.1:3000/posts) to see the same draft. Stop the dev server before running the CLI in the same terminal.
 
 Open `haskavel tinker` to evaluate pure domain functions offline without touching the database, or run scoped database queries via `Dev.runTinker` and `Dev.runTinkerTx`:
 
@@ -136,9 +164,7 @@ Open `haskavel tinker` to evaluate pure domain functions offline without touchin
 # Right (PostTitle "Shipping Alpha")
 ```
 
-Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the `haskavel dev` terminal to drain in-flight requests and shut down both GHCi and Vite cleanly.
-
-## 5. Run tests, contract checks, and Vue type-checking
+## 6. Run tests, contract checks, and Vue type-checking
 
 Verify your scaffolded project end to end:
 

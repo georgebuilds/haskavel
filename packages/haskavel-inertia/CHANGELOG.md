@@ -1,5 +1,9 @@
 # Revision history for haskavel-inertia
 
+## 0.3.0.1 -- 2026-12-12
+
+* Aligned the package version with Haskavel 0.3.0.1.
+
 ## 0.3.0.0 -- 2026-12-11
 
 * Added typed, escaped `HeadNode` and `RootShellContext` rendering for dynamic initial-HTML titles, meta/link entries, JSON-LD, document language, and body class without adding template-engine dependencies.

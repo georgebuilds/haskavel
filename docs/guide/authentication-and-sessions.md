@@ -4,7 +4,7 @@ description: Authenticate users with Argon2id password hashing over crypton, opt
 
 # Authentication and sessions
 
-Haskavel ships an MIT-licensed account and session authentication foundation in `haskavel-core`, `haskavel-inertia`, and `starter/`. It builds directly on frozen `crypton == 1.1.5`, `ram == 0.22.1`, `cookie == 0.5.1`, and `base64-bytestring == 1.2.1.0`, so it does not add any new external Hackage dependencies to `cabal.project.freeze` or `cabal.project.drivers.freeze`.
+Haskavel ships an MIT-licensed account and session authentication foundation in `haskavel-core`, `haskavel-inertia`, and `starter/`. It builds directly on frozen `crypton == 2.3.3`, `ram == 0.22.1`, `cookie == 0.5.1`, and `base64-bytestring == 1.2.1.0`, so it does not add any new external Hackage dependencies to `cabal.project.freeze` or `cabal.project.drivers.freeze`.
 
 ## Core security invariants
 

@@ -1,7 +1,7 @@
 module Haskavel.OAuthSpec (spec) where
 
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
-import Crypto.Hash (SHA256 (..))
+import Crypto.Hash (Digest, SHA256 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECCGenerate
 import Crypto.PubKey.ECC.Types (CurveName (..), Point (..), getCurveByName)
@@ -135,7 +135,6 @@ import Network.Wai.Test (
   runSession,
   setPath,
  )
-import System.Directory (doesDirectoryExist)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -148,29 +147,18 @@ mkConfigSource pairs =
         { lookupConfigKey = \k -> fmap (SourceProcessEnv,) (Map.lookup k m)
         }
 
-findStarterMigrationsDir :: IO FilePath
-findStarterMigrationsDir =
-  go
-    [ "starter/database/migrations"
-    , "../starter/database/migrations"
-    , "../../starter/database/migrations"
-    ]
-  where
-    go [] = fail "Could not locate starter/database/migrations"
-    go (p : ps) = do
-      ok <- doesDirectoryExist p
-      if ok then pure p else go ps
+testMigrations :: MigrationSource
+testMigrations = MigrationDirectory "test/fixtures/migrations"
 
 withMigratedSqliteApp :: ((Pool SqlBackend, AppEnv, SessionStore) -> IO a) -> IO a
 withMigratedSqliteApp action =
   withSystemTempDirectory "haskavel-oauth-sqlite" $ \tmpDir -> do
-    migDir <- findStarterMigrationsDir
     let dbFile = tmpDir </> "oauth.sqlite"
         dbUrl = mkDatabaseUrl (TE.encodeUtf8 ("sqlite://" <> T.pack dbFile))
         migCfg =
           MigrationConfig
             { databaseUrl = dbUrl
-            , migrationSources = [MigrationDirectory migDir]
+            , migrationSources = [testMigrations]
             , targetSchema = "main"
             , lockTimeoutMs = 5000
             }
@@ -287,7 +275,11 @@ mkTestJwt signer keyId algorithm claims =
                 either
                   (error . show)
                   id
-                  (RSA15.sign Nothing (Just SHA256) signer.testSignerPrivate (TE.encodeUtf8 signingInput))
+                  ( RSA15.signDigest
+                      Nothing
+                      signer.testSignerPrivate
+                      (hash (TE.encodeUtf8 signingInput) :: Digest SHA256)
+                  )
            in signingInput <> "." <> base64Url signature
 
 tamperedJwt :: Text -> Text
@@ -671,6 +663,73 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       claims.oidcEmail `shouldBe` Just "alice@example.test"
       claims.oidcEmailVerified `shouldBe` True
 
+      -- This modulus has 256 octets but only 2047 significant bits.
+      let shortModulus = base64Url (BS.cons 0x40 (BS.replicate 255 0xff))
+          shortKeys = JwkSet [key {jwkRsaModulus = Just shortModulus} | key <- jwks.unJwkSet]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 shortKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
+
+      -- Non-canonical leading zero octets on RSA n or e are rejected.
+      let validModulusBytes = integerBytes signer.testSignerPublic.public_n
+          validExponentBytes = integerBytes signer.testSignerPublic.public_e
+          paddedModulusKeys =
+            JwkSet
+              [ key {jwkRsaModulus = Just (base64Url (BS.cons 0 validModulusBytes))}
+              | key <- jwks.unJwkSet
+              ]
+          paddedExponentKeys =
+            JwkSet
+              [ key {jwkRsaExponent = Just (base64Url (BS.cons 0 validExponentBytes))}
+              | key <- jwks.unJwkSet
+              ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 paddedModulusKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA modulus has a leading zero octet")
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 paddedExponentKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA public exponent has a leading zero octet")
+
+      -- Even RSA modulus and out-of-range or even RSA public exponents are rejected.
+      let evenModulus = signer.testSignerPublic.public_n - 1
+          evenModulusKeys =
+            JwkSet
+              [ key {jwkRsaModulus = Just (base64Url (integerBytes evenModulus))}
+              | key <- jwks.unJwkSet
+              ]
+          expOneKeys =
+            JwkSet
+              [ key {jwkRsaExponent = Just (base64Url (BS.singleton 1))}
+              | key <- jwks.unJwkSet
+              ]
+          evenExpKeys =
+            JwkSet
+              [ key {jwkRsaExponent = Just (base64Url (integerBytes 65536))}
+              | key <- jwks.unJwkSet
+              ]
+          oversizeExpKeys =
+            JwkSet
+              [ key {jwkRsaExponent = Just (base64Url (integerBytes signer.testSignerPublic.public_n))}
+              | key <- jwks.unJwkSet
+              ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 evenModulusKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA modulus must be odd")
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 expOneKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA public exponent must be at least 3")
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 evenExpKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA public exponent must be odd")
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 oversizeExpKeys goodJwt
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA public exponent must be less than modulus")
+
+      let missingIatJwt =
+            mkSignedTestJwt signer $
+              object
+                [ "iss" .= ("https://accounts.google.com" :: Text)
+                , "sub" .= ("sub-42" :: Text)
+                , "aud" .= ("client-123" :: Text)
+                , "exp" .= (nowSec + 300)
+                , "nonce" .= expectedNonce
+                ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks missingIatJwt
+        `shouldSatisfy` either (const True) (const False)
+
       -- Blank/whitespace email claim normalizes to Nothing
       let blankEmailJwt =
             mkSignedTestJwt signer $
@@ -699,6 +758,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "sub" .= ("sub-42" :: Text)
                 , "aud" .= ("client-123" :: Text)
                 , "exp" .= (nowSec + 300)
+                , "iat" .= nowSec
                 , "nonce" .= expectedNonce
                 ]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badIssJwt
@@ -713,6 +773,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "aud" .= (["client-123", "other-client"] :: [Text])
                 , "azp" .= ("other-client" :: Text)
                 , "exp" .= (nowSec + 300)
+                , "iat" .= nowSec
                 , "nonce" .= expectedNonce
                 ]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badAzpJwt
@@ -726,6 +787,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "sub" .= ("sub-42" :: Text)
                 , "aud" .= ("client-123" :: Text)
                 , "exp" .= (nowSec - 120)
+                , "iat" .= nowSec
                 , "nonce" .= expectedNonce
                 ]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks expiredJwt
@@ -753,6 +815,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "sub" .= ("sub-42" :: Text)
                 , "aud" .= ("client-123" :: Text)
                 , "exp" .= (nowSec + 300)
+                , "iat" .= nowSec
                 , "nonce" .= ("wrong-nonce" :: Text)
                 ]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badNonceJwt
@@ -770,6 +833,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
               , "sub" .= ("sub-42" :: Text)
               , "aud" .= ("client-123" :: Text)
               , "exp" .= (nowSec + 300)
+              , "iat" .= nowSec
               , "nonce" .= expectedNonce
               ]
           wrongKeyJwt = mkSignedTestJwt wrongSigner signatureClaims
@@ -818,6 +882,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
             , "sub" .= ("ec-subject" :: Text)
             , "aud" .= ("client-123" :: Text)
             , "exp" .= (floor (utcTimeToPOSIXSeconds now) + 300 :: Integer)
+            , "iat" .= (floor (utcTimeToPOSIXSeconds now) :: Integer)
             ]
         header =
           base64Url
@@ -861,6 +926,13 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       either (fail . show) pure (validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [jwk]) token)
     claimsResult.oidcSubject `shouldBe` "ec-subject"
 
+    let paddedXJwk = jwk {jwkX = Just (base64Url (BS.cons 0 (fixedIntegerBytes 32 x)))}
+        shortYJwk = jwk {jwkY = Just (base64Url (BS.drop 1 (fixedIntegerBytes 32 y)))}
+    validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [paddedXJwk]) token
+      `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
+    validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [shortYJwk]) token
+      `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
+
   it "refreshes the JWKS cache once when a rotated signing key appears" $ do
     now <- getCurrentTime
     signer1 <- newTestJwtSigner
@@ -872,6 +944,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
             , "sub" .= ("sub-1" :: Text)
             , "aud" .= ("google-client-id" :: Text)
             , "exp" .= (nowSec + 300)
+            , "iat" .= nowSec
             ]
     idpStateVar <-
       newTVarIO
@@ -1370,12 +1443,11 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       case mPg of
         Nothing -> pure ()
         Just pgUrlStr -> do
-          migDir <- findStarterMigrationsDir
           let dbUrl = mkDatabaseUrl (TE.encodeUtf8 (T.pack pgUrlStr))
               migCfg =
                 MigrationConfig
                   { databaseUrl = dbUrl
-                  , migrationSources = [MigrationDirectory migDir]
+                  , migrationSources = [testMigrations]
                   , targetSchema = "public"
                   , lockTimeoutMs = 5000
                   }

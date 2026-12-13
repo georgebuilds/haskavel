@@ -17,6 +17,7 @@ export interface DocsVersionEntry {
 export interface DocsVersionsData {
   schemaVersion: number
   latestVersion: string
+  recommendedVersion: string
   packageVersion: string
   versions: DocsVersionEntry[]
   currentVersionId: string
@@ -35,6 +36,7 @@ export default {
     const raw = JSON.parse(readFileSync(versionsPath, 'utf8')) as {
       schemaVersion: number
       latestVersion: string
+      recommendedVersion: string
       packageVersion: string
       versions: DocsVersionEntry[]
     }
@@ -53,6 +55,7 @@ export default {
     return {
       schemaVersion: raw.schemaVersion,
       latestVersion: raw.latestVersion,
+      recommendedVersion: raw.recommendedVersion,
       packageVersion: raw.packageVersion,
       versions: raw.versions,
       currentVersionId: currentVersion.id,

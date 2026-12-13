@@ -241,7 +241,7 @@ if (!existsSync(DIST)) {
   process.exit(1)
 }
 
-// 1. Validate docs/versions.json and 6-package version parity
+// 1. Validate docs/versions.json and framework package version parity
 let versionsManifest = null
 if (!existsSync(VERSIONS_PATH)) {
   errors.push('Missing docs/versions.json version manifest')
@@ -254,15 +254,15 @@ if (!existsSync(VERSIONS_PATH)) {
   if (!latestEntry || latestEntry.base !== BASE) {
     errors.push(`docs/versions.json: expected latest entry with base ${BASE}`)
   }
-  for (const pkg of MIT_API_PACKAGES) {
-    const cabalPath = join(REPO_ROOT, 'packages', pkg, `${pkg}.cabal`)
-    if (existsSync(cabalPath)) {
-      const m = readFileSync(cabalPath, 'utf8').match(/^version:[ \t]*(\S+)/m)
-      if (!m || m[1] !== versionsManifest.packageVersion) {
-        errors.push(
-          `docs/versions.json: packageVersion (${versionsManifest.packageVersion}) does not match ${pkg}.cabal (${m?.[1] ?? 'missing'})`,
-        )
-      }
+  if (latestEntry?.packageVersion !== versionsManifest.packageVersion) {
+    errors.push('docs/versions.json: latest entry must match packageVersion')
+  }
+  const frameworkRoot = join(REPO_ROOT, 'packages')
+  for (const pkg of readdirSync(frameworkRoot).filter((name) => name.startsWith('haskavel-'))) {
+    const cabalPath = join(frameworkRoot, pkg, `${pkg}.cabal`)
+    const version = readFileSync(cabalPath, 'utf8').match(/^version:[ \t]*(\S+)/m)?.[1]
+    if (version !== versionsManifest.packageVersion) {
+      errors.push(`${pkg}.cabal version (${version}) must match docs/versions.json (${versionsManifest.packageVersion})`)
     }
   }
 }
@@ -590,6 +590,14 @@ for (const file of allHtmlFiles) {
     if (!html.includes('Siblings')) {
       errors.push(`${relFile}: missing preserved Siblings dropdown in top navigation`)
     }
+  }
+}
+
+// README links open the deployed documentation, so check their fragments against this build.
+const readme = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8')
+for (const match of readme.matchAll(/\]\(https:\/\/georgebuilds\.github\.io\/haskavel\/([^#)]+)#([^)]+)\)/g)) {
+  if (!pageIds.get(join(DIST, match[1]))?.has(safeDecodeFragment(match[2]))) {
+    errors.push(`README.md: missing documentation target ${match[1]}#${match[2]}`)
   }
 }
 

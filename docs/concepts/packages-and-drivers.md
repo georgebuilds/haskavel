@@ -1,33 +1,38 @@
 ---
-description: Understand how Haskavel keeps the five-package MIT default workspace free of cloud SDKs via cabal.project.drivers, wires extensions deterministically through Haskavel.Extension, and audits plans and licenses in CI.
+description: Understand how Haskavel keeps the default MIT workspace (five framework packages plus the reference starter) free of cloud SDKs via cabal.project.drivers, wires extensions deterministically through Haskavel.Extension, and audits plans and licenses in CI.
 ---
 
 # Packages and optional driver isolation
 
 Full-stack web frameworks accumulate heavy optional integrations over time: S3 object stores, SMTP/HTTP mail providers, and external queue or cache clients. Pulling cloud SDKs into the default workspace inflates cold builds, adds dozens of transitive dependencies, and introduces non-MIT license complexity for developers who only need local disk storage and a SQL database.
 
-## Five-package MIT default workspace versus `cabal.project.drivers`
+## Default MIT workspace versus `cabal.project.drivers`
 
-The root `cabal.project` builds exactly five MIT-licensed packages with `flags: -with-s3`:
+The root `cabal.project` builds five MIT-licensed framework packages plus the reference starter application with `flags: -with-s3 -with-smtp -with-redis -with-oauth`:
 
 | Package | Path | Responsibility |
 | --- | --- | --- |
-| `haskavel-core` | `packages/haskavel-core` | Core runtime: config, lifecycle, `AppM`/`WebM`, contracts, routing, `TxM`/data, migrations, auth, policies, security, uploads, typed mail, dev reload runtime |
+| `haskavel-contract` | `packages/haskavel-contract` | Pure zero-C shared contract DSL (`Haskavel.Contract`, `Haskavel.Contract.Validation`) reused across native GHC and `wasm32-wasi` |
+| `haskavel-core` | `packages/haskavel-core` | Core runtime (depending on `haskavel-contract`): config, lifecycle, `AppM`/`WebM`, re-exported contracts, routing, `TxM`/data, migrations, auth, policies, security, uploads, typed mail, workflows, dev reload runtime |
 | `haskavel-inertia` | `packages/haskavel-inertia` | Frontend-agnostic Inertia v3 server adapter (`Page`, `PageRegistry`, `InertiaRuntime`, browser CSRF combinators) |
 | `haskavel-test` | `packages/haskavel-test` | Fakes (`FakeClock`, `InMemoryStorage`, `CapturingLogger`), `Haskavel.Test.Mail`, PostgreSQL/SQLite fixtures, factories, and `assertMaxQueries` |
-| `haskavel-cli` | `packages/haskavel-cli` | Unified `haskavel` CLI (`new`, `dev`, `tinker`, `make:*`, `route:list`, `contract:generate`, `migrate*`, `skills:check`) |
+| `haskavel-cli` | `packages/haskavel-cli` | Unified `haskavel` CLI (`new`, `dev`, `tinker`, `make:*`, `route:list`, `contract:generate`, `migrate*`, `workflow:*`, `skills:check`) |
 | `application` | `starter` | Reference multi-user team publishing application |
 
-Optional cloud or third-party drivers live outside the default graph in an explicit overlay file (`cabal.project.drivers`) guarded by manual Cabal flags:
+Optional native drivers and integrations live outside the default graph in an explicit overlay file (`cabal.project.drivers`, while client-only `haskavel-miso` lives in `cabal.project.wasm`) guarded by manual Cabal flags:
 
 ```text
 import: cabal.project
 
 packages:
   packages/haskavel-driver-s3
+  packages/haskavel-driver-smtp
+  packages/haskavel-driver-redis
+  packages/haskavel-oauth
+  vendor/smtp-mail-0.3.0.0
 
 package application
-  flags: +with-s3
+  flags: +with-s3 +with-smtp +with-redis +with-oauth
 ```
 
 Building the overlay uses a separate build directory (`--project-file=cabal.project.drivers --builddir=dist-newstyle-drivers`) so the default build cache stays untouched and lightweight.

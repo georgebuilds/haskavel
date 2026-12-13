@@ -1,5 +1,11 @@
 # Revision history for haskavel-driver-redis
 
+## 0.3.0.1 -- 2026-12-12
+
+- Compare the previously read bytes before removing a corrupt cache entry so a concurrent write survives.
+
+* Aligned the package version with Haskavel 0.3.0.1.
+
 ## 0.3.0.0 -- 2026-12-11
 
 * Aligned with the Haskavel `0.3.0.0` release.

@@ -50,7 +50,7 @@ jobs:
       - name: Install starter frontend dependencies
         run: npm --prefix starter ci
 
-      - name: Check all nine Cabal package descriptions
+      - name: Check native Cabal package descriptions
         run: |
           for pkg in \
             packages/haskavel-contract \
@@ -105,6 +105,10 @@ jobs:
           flags: backend
           fail_ci_if_error: false
 
+      - name: Check the native release plan against Haskell advisories
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 scripts/audit-haskell-advisories.py --plan dist-newstyle/cache/plan.json --profile native
+
       - name: Audit default plan.json for cloud SDK isolation and MIT compatibility
         run: |
           python3 scripts/audit-plan.py \
@@ -151,6 +155,7 @@ jobs:
 
       - name: Audit drivers plan.json and freeze-file version parity
         run: |
+          python3 scripts/audit-haskell-advisories.py --plan dist-newstyle-drivers/cache/plan.json --profile source-drivers
           python3 scripts/audit-plan.py \
             --plan dist-newstyle-drivers/cache/plan.json \
             --store-dir "${{ steps.setup-haskell.outputs.cabal-store }}" \
@@ -382,6 +387,7 @@ jobs:
         run: |
           cabal build exe:haskavel test:haskavel-cli-test exe:starter-cli
           cabal test haskavel-cli-test --test-show-details=direct
+          cabal exec -- runghc -XImportQualifiedPost -package=haskavel-cli scripts/verify-skill-modules.hs
 
       - name: Verify starter CLI JSON hygiene and skills
         run: |
@@ -440,23 +446,22 @@ jobs:
           p.write_text(txt)
           '
           FRONTEND_LOG="$(mktemp)"
-          (
-            set -euo pipefail
+          bash -euo pipefail -c '
             npm install --no-audit --no-fund --prefer-offline
             npm run typecheck
             npm run build
-          ) >"$FRONTEND_LOG" 2>&1 &
+          ' >"$FRONTEND_LOG" 2>&1 &
           FRONTEND_PID=$!
 
           CABAL_RC=0
-          (
-            set -euo pipefail
+          bash -euo pipefail -c '
+            cli_bin="$1"
             cabal build smoke-blog:libs smoke-blog:exes smoke-blog:tests
             cabal test smoke-blog-test --test-show-details=direct
-            "$CLI_BIN" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schemaVersion']==1 and any(r['uri']=='/readyz' for r in d['routes']) and all(r['access']!='undeclared' for r in d['routes'])"
-            "$CLI_BIN" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['upToDate'] is True"
-            "$CLI_BIN" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['findingCount']==0"
-          ) || CABAL_RC=$?
+            "$cli_bin" route:list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"schemaVersion\"]==1 and any(r[\"uri\"]==\"/readyz\" for r in d[\"routes\"]) and all(r[\"access\"]!=\"undeclared\" for r in d[\"routes\"])"
+            "$cli_bin" contract:generate --check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"upToDate\"] is True"
+            "$cli_bin" skills:check --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[\"findingCount\"]==0"
+          ' _ "$CLI_BIN" || CABAL_RC=$?
 
           FRONTEND_RC=0
           wait "$FRONTEND_PID" || FRONTEND_RC=$?
@@ -469,6 +474,78 @@ jobs:
             echo "smoke-blog verification failed (cabal_rc=$CABAL_RC, frontend_rc=$FRONTEND_RC)" >&2
             exit 1
           fi
+
+  packaged-scaffold-check:
+    name: Packaged CLI and SQLite form submit and reload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-haskell-ci
+        with:
+          os-label: ubuntu-24.04
+          ghc-version: "9.10.3"
+          cabal-version: "3.16.1.0"
+          restore-dist-cache: "false"
+          store-cache-profile: drivers
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Build the packaged CLI and submit the documented form from Chromium
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          framework="$scratch/framework"
+          mkdir -p "$scratch/archives" "$framework/packages"
+          packages=(haskavel-contract haskavel-core haskavel-inertia haskavel-test haskavel-cli haskavel-driver-redis haskavel-oauth)
+          cabal sdist --project-file=cabal.project.drivers "${packages[@]}" --output-directory="$scratch/archives"
+          for package in "${packages[@]}"; do
+            mkdir "$framework/packages/$package"
+            tar -xf "$scratch/archives/$package"-*.tar.gz -C "$framework/packages/$package" --strip-components=1
+          done
+          sed 's|^  starter$|  packages/haskavel-driver-redis\n  packages/haskavel-oauth|' cabal.project > "$framework/cabal.project"
+          cp cabal.project.drivers.freeze "$framework/cabal.project.freeze"
+          advisory_check="$PWD/scripts/audit-haskell-advisories.py"
+          browser_check="$PWD/scripts/verify-scaffold-post.cjs"
+          npm install --prefix "$scratch/browser" --no-audit --no-fund playwright-core@1.66.0
+          export NODE_PATH="$scratch/browser/node_modules"
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          cd "$framework"
+          cp cabal.project floating.project
+          cabal build -j2 --dry-run --disable-tests --project-file=floating.project --builddir=dist-floating all
+          python3 "$advisory_check" --plan dist-floating/cache/plan.json --profile registry-drivers
+          cabal build -j2 --disable-tests all
+          python3 "$advisory_check" --plan dist-newstyle/cache/plan.json --profile registry-drivers
+          cabal test -j2 haskavel-cli-test --test-show-details=direct
+          mkdir "$scratch/bin"
+          cabal install -j2 exe:haskavel --installdir="$scratch/bin" --install-method=copy
+          cli="$scratch/bin/haskavel"
+          "$cli" version --json
+          "$cli" new "$scratch/first-post" --framework-path "$framework"
+          cd "$scratch/first-post"
+          ln -s "$framework/dist-newstyle" dist-newstyle
+          echo 'jobs: 2' > cabal.project.local
+          "$cli" migrate
+          "$cli" migrate:status --json | python3 -c "import json,sys; s=json.load(sys.stdin)['summary']; assert s['appliedCount']==12 and s['pendingCount']==0"
+          "$cli" migrate:check-drift --json | python3 -c "import json,sys; assert json.load(sys.stdin)['findingCount']==0"
+          "$cli" dev --port 33218 --no-vite > "$scratch/dev.log" 2>&1 &
+          dev_pid=$!
+          trap 'kill -INT "$dev_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 180); do
+            grep -q 'Serving current code on http://127.0.0.1:33218' "$scratch/dev.log" && break
+            kill -0 "$dev_pid"
+            sleep 2
+          done
+          grep -F 'Serving current code on http://127.0.0.1:33218' "$scratch/dev.log"
+          node "$browser_check"
+          python3 - <<'PY'
+          import sqlite3
+          with sqlite3.connect("file:database/database.sqlite?mode=ro", uri=True) as db:
+              rows = db.execute("SELECT title, word_budget FROM post_record WHERE title = ?", ("My first SQLite post",)).fetchall()
+          assert rows == [("My first SQLite post", 500)], rows
+          print("SQLite readback: My first SQLite post|500")
+          PY
 
   container-image-check:
     name: Container image build and smoke check (ubuntu-24.04)
@@ -741,7 +818,7 @@ jobs:
           python3 scripts/audit-plan.py --selftest
           python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 
-      - name: Verify Inertia conformance matrix, naming, disclaimers, and six-package release readiness
+      - name: Verify Inertia conformance matrix, naming, disclaimers, and native package release readiness
         run: |
           python3 scripts/verify-release-readiness.py --selftest
           python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.json
@@ -934,7 +1011,7 @@ jobs:
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
           project-local-file: cabal.project.local
-          store-cache-profile: default
+          store-cache-profile: drivers
           store-cache-mode: restore
           save-toolchain-caches: "false"
           restore-dist-cache: "true"
@@ -962,24 +1039,23 @@ jobs:
           cabal test application-test --test-show-details=direct --test-option='--match=BroadcastNotificationsSpec'
           cabal test application-test --test-show-details=direct --test-option='--match=InertiaSsrAndHistorySpec'
 
-      - name: Setup drivers overlay and run Track 5.3b OAuth stub-IdP suite and routes.ts flavour parity
-        uses: ./.github/actions/setup-haskell-ci
-        with:
-          os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
-          project-local-file: cabal.project.drivers.local
-          store-cache-profile: drivers
-          store-cache-mode: restore
-          save-toolchain-caches: "false"
-          restore-dist-cache: "true"
-          save-dist-cache: "false"
+      - name: Use the same Cabal store for both build plans
+        run: cp cabal.project.local cabal.project.drivers.local
 
       - name: Verify haskavel-oauth-test (PG16 + SQLite) and byte-identical routes.ts across default and drivers builds
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/haskavel_realtime_ci
         run: |
-          cabal test haskavel-oauth-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct
+          archive_dir="$(mktemp -d)"
+          cabal sdist --project-file=cabal.project.drivers haskavel-contract haskavel-core haskavel-oauth --output-directory "$archive_dir"
+          cp cabal.project.drivers.freeze "$archive_dir/cabal.project.freeze"
+          (
+            cd "$archive_dir"
+            for archive in *.tar.gz; do tar -xzf "$archive"; done
+            echo 'packages: haskavel-*/*.cabal' > cabal.project
+            cabal test haskavel-core-test --test-show-details=direct
+            cabal test haskavel-oauth-test --test-show-details=direct
+          )
           cabal build exe:starter-cli
           cabal build exe:starter-cli --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
           DEFAULT_CLI="$(cabal list-bin -v0 exe:starter-cli)"

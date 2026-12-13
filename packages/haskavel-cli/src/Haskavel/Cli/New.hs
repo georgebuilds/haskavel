@@ -26,6 +26,7 @@ module Haskavel.Cli.New (
   runNewCommandWithProfile,
 ) where
 
+import Control.Exception (bracketOnError, finally)
 import Data.Aeson (ToJSON (..), Value (..), object, (.=))
 import Data.Aeson.KeyMap qualified as KM
 import Data.Char (isAsciiLower, isDigit, toLower)
@@ -65,10 +66,12 @@ import System.Directory (
   doesDirectoryExist,
   doesFileExist,
   listDirectory,
+  removeFile,
+  renameFile,
  )
 import System.Exit (ExitCode (..))
 import System.FilePath (dropTrailingPathSeparator, takeDirectory, takeFileName, (</>))
-import System.IO (hFlush, stderr)
+import System.IO (hClose, hFlush, openTempFile, stderr)
 
 data FrontendPreset
   = FrontendVue
@@ -346,6 +349,7 @@ runNewCommandWithProfile profile opts = do
                       createDirectoryIfMissing True rawTarget
                       absTarget <- canonicalizePath rawTarget
                       freshSecret <- generateRandomHexSecret 32
+                      demoPassword <- generateRandomHexSecret 32
                       let (cabalProjContent, mFreezeContent) =
                             case mFwInfo of
                               Nothing -> (renderCabalProjectStandalone pkgName, Nothing)
@@ -366,8 +370,8 @@ runNewCommandWithProfile profile opts = do
                                   , (cabalRelPath, renderCabalFileForFrontend opts.newFrontend pkgName)
                                   , ("hie.yaml", renderHieYaml pkgName)
                                   , (".gitignore", renderGitignore)
-                                  , (".env", renderDotEnv opts.newDbDialect pkgName freshSecret)
-                                  , (".env.example", renderDotEnv opts.newDbDialect pkgName placeholderSecret)
+                                  , (".env", renderDotEnv opts.newDbDialect pkgName freshSecret demoPassword)
+                                  , (".env.example", renderDotEnv opts.newDbDialect pkgName placeholderSecret "")
                                   , ("database/.gitkeep", "")
                                   , ("package.json", packageJsonContent)
                                   , ("app/Application.hs", renderApplicationHs)
@@ -406,7 +410,9 @@ runNewCommandWithProfile profile opts = do
                       for_ allFiles $ \(relPath, content) -> do
                         let destPath = absTarget </> relPath
                         createDirectoryIfMissing True (takeDirectory destPath)
-                        TIO.writeFile destPath content
+                        if relPath == ".env"
+                          then writePrivateEnv destPath content
+                          else TIO.writeFile destPath content
                       let createdSorted = sort (map (T.pack . fst) allFiles)
                           result =
                             NewProjectResult
@@ -540,7 +546,7 @@ renderCabalProjectWithFramework pkgName absFwRoot =
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-cli")
     , ""
     , "with-compiler: ghc-9.10.3"
-    , "index-state: 2026-12-04T01:29:38Z"
+    , "index-state: 2026-12-12T23:23:31Z"
     , ""
     , "tests: True"
     , "benchmarks: False"
@@ -572,7 +578,7 @@ renderCabalProjectStandalone pkgName =
     , "  ."
     , ""
     , "with-compiler: ghc-9.10.3"
-    , "index-state: 2026-12-04T01:29:38Z"
+    , "index-state: 2026-12-12T23:23:31Z"
     , ""
     , "tests: True"
     , "benchmarks: False"
@@ -581,7 +587,7 @@ renderCabalProjectStandalone pkgName =
     , "source-repository-package"
     , "  type: git"
     , "  location: https://github.com/georgebuilds/haskavel.git"
-    , "  tag: v0.3.0.0"
+    , "  tag: v0.3.0.1"
     , "  subdir:"
     , "    packages/haskavel-contract"
     , "    packages/haskavel-core"
@@ -605,7 +611,7 @@ renderCabalFileForFrontend frontend pkgName =
    in T.unlines
         [ "cabal-version: 3.4"
         , "name:          " <> pkgName
-        , "version:       0.3.0.0"
+        , "version:       0.3.0.1"
         , "synopsis:      Haskavel full-stack application"
         , "description:   Laravel-shaped Haskell application with typed Servant routes, Inertia v3 + "
             <> frontendLabel
@@ -690,6 +696,7 @@ renderCabalFileForFrontend frontend pkgName =
         , "    , text                  >= 2.0  && < 2.2"
         , "    , time                  >= 1.12 && < 1.16"
         , "    , wai                   >= 3.2  && < 3.3"
+        , "    , wai-extra             >= 3.1  && < 3.2"
         , ""
         , "executable " <> pkgName
         , "  import:         shared-opts"
@@ -771,8 +778,17 @@ renderGitignore =
     , ".DS_Store"
     ]
 
-renderDotEnv :: DbDialect -> Text -> Text -> Text
-renderDotEnv dialect pkgName secretHex =
+-- openTempFile creates an owner-only file. Rename it after writing so a
+-- forced scaffold also replaces an existing .env with those permissions.
+writePrivateEnv :: FilePath -> Text -> IO ()
+writePrivateEnv dest content =
+  bracketOnError
+    (openTempFile (takeDirectory dest) ".env.tmp")
+    (\(tmp, handle) -> hClose handle `finally` removeFile tmp)
+    (\(tmp, handle) -> TIO.hPutStr handle content >> hClose handle >> renameFile tmp dest)
+
+renderDotEnv :: DbDialect -> Text -> Text -> Text -> Text
+renderDotEnv dialect pkgName secretHex demoPassword =
   let dbSlug = T.replace "-" "_" pkgName
       pgUrl = "postgresql://postgres:postgres@127.0.0.1:5432/" <> dbSlug <> "_dev"
       dbSection =
@@ -818,6 +834,8 @@ renderDotEnv dialect pkgName secretHex =
           <> [ ""
              , "# Session secret (generated via CSPRNG in .env; replace in production)"
              , "SESSION_SECRET=" <> secretHex
+             , "# Private password for the single-user development Posts editor (username: editor)"
+             , "DEMO_EDITOR_PASSWORD=" <> demoPassword
              , "ASSET_VERSION=dev"
              , ""
              , "# Connection pool and logging"
@@ -883,6 +901,7 @@ renderApplicationHs =
     , "  buildStarterAppEnv,"
     , "  buildWaiApplication,"
     , "  buildWaiApplicationWithViews,"
+    , "  withDemoWriteAccess,"
     , "  mkStarterWaiApp,"
     , "  mkStarterWaiAppWithViews,"
     , "  mkStarterWaiAppFromConfig,"
@@ -904,6 +923,7 @@ renderApplicationHs =
     , " )"
     , "import Data.Aeson (Value, encode, object, (.=))"
     , "import Data.Aeson.KeyMap qualified as KM"
+    , "import Data.ByteString (ByteString)"
     , "import Data.ByteString.Lazy qualified as LBS"
     , "import Data.Maybe (maybeToList)"
     , "import Data.Pool (Pool)"
@@ -922,6 +942,7 @@ renderApplicationHs =
     , "  assertAllRoutesDeclareAccess,"
     , " )"
     , "import Haskavel.Config ("
+    , "  AppEnvMode (Development),"
     , "  CoreConfig (..),"
     , "  MailConfig (..),"
     , "  ObservabilityConfig (..),"
@@ -931,6 +952,7 @@ renderApplicationHs =
     , "  renderConfigErrors,"
     , "  renderRedactedSummary,"
     , " )"
+    , "import Haskavel.Config.Secret (Secret, eqSecretBytes, mkSecret)"
     , "import Haskavel.Core.App ("
     , "  AppEnv (..),"
     , "  AppM,"
@@ -1012,8 +1034,9 @@ renderApplicationHs =
     , "import Models.Accounts qualified as Accounts"
     , "import Models.Attachments qualified as Attachments"
     , "import Models.Publishing qualified as Publishing"
-    , "import Network.HTTP.Types (hContentType, methodGet, methodHead, status200)"
+    , "import Network.HTTP.Types (hContentType, methodGet, methodHead, status200, status403)"
     , "import Network.Wai qualified as Wai"
+    , "import Network.Wai.Middleware.HttpAuth (basicAuth)"
     , "import Routes.Api (ApiRoutes (..), PostsApiRoutes (..), apiRouteInventory)"
     , "import Routes.Web ("
     , "  HtmlPostsWebRoutes (..),"
@@ -1230,7 +1253,43 @@ renderApplicationHs =
     , "  [Extension] ->"
     , "  [MountedWai] ->"
     , "  IO Wai.Application"
-    , "buildWaiApplicationWithViews env viewRt extensions appMounts = do"
+    , "buildWaiApplicationWithViews = buildWithDemoPassword Nothing"
+    , ""
+    , "-- The generated publishing demo has one local editor. Deployed applications"
+    , "-- must supply their own account and ownership policies before enabling writes."
+    , "withDemoWriteAccess :: AppEnvMode -> Maybe (Secret ByteString) -> Wai.Middleware"
+    , "withDemoWriteAccess mode password app req respond ="
+    , "  let path = Wai.pathInfo req"
+    , "      postRoute = case path of"
+    , "        \"posts\" : _ -> True"
+    , "        \"html\" : \"posts\" : _ -> True"
+    , "        \"api\" : \"posts\" : _ -> True"
+    , "        _ -> False"
+    , "      safeRead = Wai.requestMethod req `elem` [methodGet, methodHead]"
+    , "      editorPage = case reverse path of"
+    , "        \"create\" : _ -> True"
+    , "        \"edit\" : _ -> True"
+    , "        _ -> False"
+    , "   in if postRoute && (editorPage || not safeRead)"
+    , "        then case (mode, password) of"
+    , "          (Development, Just expected) ->"
+    , "            basicAuth"
+    , "              (\\user supplied -> pure (user == \"editor\" && eqSecretBytes expected (mkSecret supplied)))"
+    , "              \"Haskavel local editor\""
+    , "              app"
+    , "              req"
+    , "              respond"
+    , "          _ -> respond (Wai.responseLBS status403 [] \"The demo editor is disabled.\")"
+    , "        else app req respond"
+    , ""
+    , "buildWithDemoPassword ::"
+    , "  Maybe (Secret ByteString) ->"
+    , "  AppEnv ->"
+    , "  StarterViewRuntime ->"
+    , "  [Extension] ->"
+    , "  [MountedWai] ->"
+    , "  IO Wai.Application"
+    , "buildWithDemoPassword demoPassword env viewRt extensions appMounts = do"
     , "  let extMounts = concatMap (.extRoutes) extensions"
     , "      hasBuildMount = any (\\m -> m.mountPrefix == [\"build\"]) (extMounts <> appMounts)"
     , "      viteMountList ="
@@ -1375,7 +1434,7 @@ renderApplicationHs =
     , "      . withRateLimitMiddleware env.rateLimiter env.clock env.logger rlRules"
     , "      . withBrowserCsrfAndBodyLimits secCfg"
     , "      . withRequestTimeout env.config.server.requestTimeout env.logger"
-    , "    $ mountSubApp allMounts primaryServantApp"
+    , "    $ mountSubApp allMounts (withDemoWriteAccess env.config.appEnv demoPassword primaryServantApp)"
     , ""
     , "mkStarterWaiApp :: AppEnv -> IO Wai.Application"
     , "mkStarterWaiApp env = buildWaiApplication env starterExtensionList starterAppMounts"
@@ -1401,7 +1460,8 @@ renderApplicationHs =
     , "          , runtimeEditTemplatePath = \"resources/views/posts/edit-runtime.hamlet\""
     , "          , postsPerPage = cfg.postsPerPage"
     , "          }"
-    , "  mkStarterWaiAppWithViews env viewRt"
+    , "  let nonBuildMounts = filter (\\m -> m.mountPrefix /= [\"build\"]) starterAppMounts"
+    , "  buildWithDemoPassword cfg.demoEditorPassword env viewRt starterExtensionList nonBuildMounts"
     , ""
     , "starterDevHooks :: DevHooks"
     , "starterDevHooks ="
@@ -1603,10 +1663,12 @@ renderSmokeSpecHs =
   T.unlines
     [ "module Feature.SmokeSpec (spec) where"
     , ""
-    , "import Application (buildWaiApplication, starterAppMounts)"
+    , "import Application (buildWaiApplication, starterAppMounts, withDemoWriteAccess)"
     , "import Data.Either (isRight)"
     , "import Database.Seeders.Starter (SeedSummary (..), seedStarterData)"
     , "import Domain.Posts (mkPostTitle, unPostTitle)"
+    , "import Haskavel.Config (AppEnvMode (..))"
+    , "import Haskavel.Config.Secret (mkSecret)"
     , "import Haskavel.Core.App (AppEnv (..))"
     , "import Haskavel.Data.Tx (runTxPool)"
     , "import Haskavel.Services (Clock (..))"
@@ -1616,7 +1678,7 @@ renderSmokeSpecHs =
     , "  mkTestAppEnv,"
     , "  withSqliteTestDb,"
     , " )"
-    , "import Network.HTTP.Types (methodGet, methodPost, mkStatus, status200)"
+    , "import Network.HTTP.Types (methodGet, methodPost, mkStatus, status200, status401, status403)"
     , "import Network.Wai qualified as Wai"
     , "import Network.Wai.Test ("
     , "  SRequest (..),"
@@ -1627,10 +1689,24 @@ renderSmokeSpecHs =
     , "  srequest,"
     , " )"
     , "import Routes.Web (starterPageRegistry)"
-    , "import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)"
+    , "import Test.Hspec (Spec, describe, it, shouldBe, shouldReturn, shouldSatisfy)"
     , ""
     , "spec :: Spec"
     , "spec = describe \"Scaffolded Application Smoke\" $ do"
+    , "  it \"requires the local editor credential for demo mutations and disables them outside development\" $ do"
+    , "    let next _ respond = respond (Wai.responseLBS status200 [] \"\")"
+    , "        probe mode credential headers path = do"
+    , "          let req = (setPath defaultRequest path) {Wai.requestMethod = methodPost, Wai.requestHeaders = headers}"
+    , "          simpleStatus <$> runSession (srequest (SRequest req \"\")) (withDemoWriteAccess mode credential next)"
+    , "        password = Just (mkSecret \"test\")"
+    , "        editor = [(\"Authorization\", \"Basic ZWRpdG9yOnRlc3Q=\")]"
+    , "        other = [(\"Authorization\", \"Basic b3RoZXI6dGVzdA==\")]"
+    , "    probe Development password [] \"/posts\" `shouldReturn` status401"
+    , "    probe Development password other \"/api/posts/1\" `shouldReturn` status401"
+    , "    probe Development password editor \"/html/posts\" `shouldReturn` status200"
+    , "    probe Production password editor \"/posts/1\" `shouldReturn` status403"
+    , "    probe Development Nothing [] \"/html/posts\" `shouldReturn` status403"
+    , ""
     , "  it \"validates domain post titles and Inertia page registry\" $ do"
     , "    fmap unPostTitle (mkPostTitle \"Hello Haskavel\") `shouldBe` Right \"Hello Haskavel\""
     , "    starterPageRegistry `shouldSatisfy` isRight"

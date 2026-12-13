@@ -126,7 +126,7 @@ renderMinimalCabalFile isReact pkgName =
    in T.unlines
         [ "cabal-version: 3.4"
         , "name:          " <> pkgName
-        , "version:       0.3.0.0"
+        , "version:       0.3.0.1"
         , "synopsis:      Haskavel minimal full-stack application"
         , "description:   Minimal Haskavel application with typed Servant routes, Inertia v3 + "
             <> frontendLabel

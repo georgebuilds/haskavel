@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-miso
-version:         0.3.0.0
+version:         0.3.0.1
 synopsis:        Opt-in client-only Miso/WASM hydration, CSRF fetch, and Patch helpers
 description:     Client-only MIT-licensed WebAssembly package (arch(wasm32) guarded) pairing Miso with Haskavel's pure zero-C haskavel-contract package. Built strictly under cabal.project.wasm and excluded from native server plans.
 homepage:        https://georgebuilds.github.io/haskavel/
@@ -10,6 +10,7 @@ license:         MIT
 license-file:    LICENSE
 author:          George Fernandez
 maintainer:      George Fernandez
+tested-with:     GHC == 9.12.4.20261206
 build-type:      Simple
 extra-doc-files: CHANGELOG.md
 
@@ -42,7 +43,8 @@ common shared-opts
 
 library
   import:          shared-opts
-  hs-source-dirs:  src
+  hs-source-dirs:  src internal
+  other-modules:   Haskavel.Miso.Internal.Exception
   if !arch(wasm32)
     buildable: False
   exposed-modules:
@@ -56,5 +58,18 @@ library
     , bytestring         >= 0.11 && < 0.13
     , containers         >= 0.6  && < 0.8
     , haskavel-contract  >= 0.3  && < 0.4
-    , miso               >= 1.9  && < 2
+    , miso               >= 1.15.0.0 && < 1.16
     , text               >= 2.0  && < 2.2
+
+test-suite haskavel-miso-test
+  import:          shared-opts
+  type:            exitcode-stdio-1.0
+  hs-source-dirs:  test internal
+  main-is:         Main.hs
+  other-modules:   Haskavel.Miso.Internal.Exception
+  if !arch(wasm32)
+    buildable: False
+  build-depends:
+    , base               >= 4.18 && < 4.22
+    , haskavel-contract  >= 0.3  && < 0.4
+    , haskavel-miso

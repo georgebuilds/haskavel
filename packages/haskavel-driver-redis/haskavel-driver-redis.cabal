@@ -1,6 +1,6 @@
 cabal-version:   3.4
 name:            haskavel-driver-redis
-version:         0.3.0.0
+version:         0.3.0.1
 synopsis:        Optional Redis and Valkey 8 driver for Haskavel
 description:     Opt-in MIT-licensed Redis and Valkey 8 driver over hedis isolated outside the default core and starter dependency graph.
 homepage:        https://georgebuilds.github.io/haskavel/
@@ -53,6 +53,7 @@ library
     Haskavel.Driver.Redis.RateLimit
     Haskavel.Driver.Redis.Session
   build-depends:
+    , crypton-x509-validation >= 1.9.1 && < 1.12
     , aeson              >= 2.2  && < 2.4
     , async              >= 2.2  && < 2.3
     , base               >= 4.18 && < 4.22
@@ -66,9 +67,9 @@ library
     , stm                >= 2.5  && < 2.6
     , text               >= 2.0  && < 2.2
     , time               >= 1.12 && < 1.16
-    , tls                >= 1.6  && < 2.2
-    , x509-store         >= 1.6  && < 1.7
-    , x509-system        >= 1.6  && < 1.7
+    , tls                >= 2.3 && < 2.7
+    , crypton-x509-store >= 1.9 && < 1.11
+    , crypton-x509-system >= 1.9 && < 1.11
 
 test-suite haskavel-driver-redis-test
   import:         shared-opts

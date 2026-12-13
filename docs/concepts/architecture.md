@@ -1,5 +1,5 @@
 ---
-description: How Haskavel is split into six MIT-licensed Cabal packages, why the core stays free of cloud SDKs, how modules inside haskavel-core import strictly downward, and how optional drivers join through an overlay project.
+description: How Haskavel organizes its ten MIT-licensed framework packages and reference starter application, why the default plan stays free of cloud SDKs, how modules inside haskavel-core import strictly downward, and how optional drivers join through an overlay project.
 ---
 
 # Architecture and package layers
@@ -35,20 +35,25 @@ Handlers ─────────────────── WebM (session
 
 The composition root is `starter/app/Application.hs`. It is the only module that imports both the route declarations and the controllers. It builds the Servant server, hoists `WebM` and `AppM` handlers into Servant's `Handler`, mounts WAI sub-applications, and wraps the result in the timeout and body-limit middleware.
 
-## Six packages, one repository
+## Ten framework packages and the reference starter
 
-The workspace is a single Git repository with a small number of Cabal packages. Each package exists because something needs to depend on it independently or because its build cost needs isolating:
+The workspace is a single Git repository with ten MIT-licensed framework packages and one reference starter application. Each package exists because something needs to depend on it independently or because its build cost or target toolchain needs isolating:
 
 | Package | Path | Depends on | Why it is separate |
 | --- | --- | --- | --- |
-| `haskavel-core` | `packages/haskavel-core` | Hackage only | The runtime every application needs: config, lifecycle, `AppM`, contracts, routing metadata, data layer, sessions, and the dev runtime. |
-| `haskavel-inertia` | `packages/haskavel-inertia` | `haskavel-core` | A server-side Inertia v3 adapter. It does not depend on Vue, React, or Node.js, so a future React starter can reuse it. |
-| `haskavel-test` | `packages/haskavel-test` | core, inertia | Fakes, PostgreSQL fixtures, factories, and compile-fail helpers. Applications depend on it only from test suites. |
-| `haskavel-cli` | `packages/haskavel-cli` | core, inertia | The `haskavel` executable and command library. It does not depend on the starter. |
-| `application` | `starter` | core, inertia, cli (and test for tests) | The reference Laravel-shaped application. It is the template for new projects. |
-| `haskavel-driver-s3` | `packages/haskavel-driver-s3` | core, `minio-hs` | An optional storage driver that proves cloud SDKs can stay out of the default plan. |
+| `haskavel-contract` | `packages/haskavel-contract` | Hackage only (zero C libraries) | Pure shared contract DSL (`Haskavel.Contract`, `Haskavel.Contract.Validation`) reused across native GHC and `wasm32-wasi`. |
+| `haskavel-core` | `packages/haskavel-core` | `haskavel-contract` | The runtime every native application needs: config, lifecycle, `AppM`, re-exported contracts, routing metadata, SQLite/PostgreSQL data layer, sessions, queues, workflows, and the dev runtime. |
+| `haskavel-inertia` | `packages/haskavel-inertia` | `haskavel-core` | A server-side Inertia v3 adapter without Vue, React, or Node.js dependencies, shared by Vue 3 and React 19 frontends. |
+| `haskavel-test` | `packages/haskavel-test` | `haskavel-core`, `haskavel-inertia` | Fakes, SQLite and PostgreSQL fixtures, query-count assertions, and compile-fail helpers. Applications depend on it only from test suites. |
+| `haskavel-cli` | `packages/haskavel-cli` | `haskavel-core`, `haskavel-inertia` | The `haskavel` executable and command library. It does not depend on the starter. |
+| `application` | `starter` | `haskavel-core`, `haskavel-inertia`, `haskavel-cli` (and `haskavel-test` for tests) | The reference Laravel-shaped application. It is the template baseline for new projects. |
+| `haskavel-driver-s3` | `packages/haskavel-driver-s3` | `haskavel-core`, `minio-hs` | Optional streaming S3 and MinIO storage driver isolated under `cabal.project.drivers`. |
+| `haskavel-driver-smtp` | `packages/haskavel-driver-smtp` | `haskavel-core`, `smtp-mail` (and `haskavel-test` for tests) | Optional STARTTLS/TLS SMTP mail driver isolated under `cabal.project.drivers`. |
+| `haskavel-driver-redis` | `packages/haskavel-driver-redis` | `haskavel-core`, `hedis` | Optional Redis and Valkey 8 cache, session, rate-limit, and Pub/Sub broadcast driver isolated under `cabal.project.drivers`. |
+| `haskavel-oauth` | `packages/haskavel-oauth` | `haskavel-core` | Optional PKCE OAuth2 and JWKS-verified OIDC social login integration isolated under `cabal.project.drivers`. |
+| `haskavel-miso` | `packages/haskavel-miso` | `haskavel-contract`, `miso` | Opt-in `arch(wasm32)` client-only Miso hydration, CSRF fetch, and `Patch` helpers built under `cabal.project.wasm`. |
 
-Five packages appear in the root `cabal.project`. The driver joins only through `cabal.project.drivers`. The [package map](/reference/packages) lists every exposed module, read live from the `.cabal` files.
+Five framework packages plus `starter` appear in the root `cabal.project`. The four optional native integrations join only through `cabal.project.drivers`, and `haskavel-miso` builds under `cabal.project.wasm`. The [package map](/reference/packages) lists every exposed module, read live from the `.cabal` files.
 
 ::: tip Dependencies point inward
 `haskavel-cli` can run `route:list` and `contract:generate` for any project because it never imports project code. The starter passes its route inventory, page registry, and contract declarations into `Haskavel.Cli.Command` values inside its own `exe:starter-cli`. `haskavel` then finds that executable and delegates to it. See [the CLI reference](/reference/cli#project-discovery-and-delegation).
@@ -60,8 +65,8 @@ Laravel's "batteries included" promise is easy to misread as "every application 
 
 The workspace enforces the boundary mechanically rather than by convention:
 
-- `cabal.project` lists five packages and sets `flags: -with-s3` on the starter.
-- `scripts/audit-plan.py --plan dist-newstyle/cache/plan.json` fails if the resolved plan contains a cloud SDK, any `haskavel-driver-*` package, or a license outside the permissive MIT-compatible set.
+- `cabal.project` lists the five default framework packages plus `starter` and sets `flags: -with-s3 -with-smtp -with-redis -with-oauth` on `application`.
+- `scripts/audit-plan.py --plan dist-newstyle/cache/plan.json` fails if the resolved plan contains a cloud SDK, HTTP/TLS/OAuth client stack, WASM library, any `haskavel-driver-*` or `haskavel-oauth` package, or a license outside the permissive MIT-compatible set.
 - CI runs that audit on macOS and Linux for every pull request and every push to `main`, and separately builds and audits the driver overlay with `--allow-cloud --allow-mpl`.
 - `--check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze` proves that adding a driver does not silently change the version of any shared dependency.
 
@@ -69,26 +74,30 @@ Every framework package, the starter, and these docs are MIT licensed, matching 
 
 ## The optional driver overlay
 
-`cabal.project.drivers` imports the default project and adds the driver package:
+`cabal.project.drivers` imports the default project and adds the four optional native packages plus the patched SMTP transport overlay:
 
 ```text
 import: cabal.project
 
 packages:
   packages/haskavel-driver-s3
+  packages/haskavel-driver-smtp
+  packages/haskavel-driver-redis
+  packages/haskavel-oauth
+  vendor/smtp-mail-0.3.0.0
 
 package application
-  flags: +with-s3
+  flags: +with-s3 +with-smtp +with-redis +with-oauth
 ```
 
-With the flag on, the starter compiles with `-DWITH_S3_DRIVER`, and `starterExtensionList` registers `s3Extension`. That one value contributes a config validator for the `S3_*` keys, a scoped acquisition hook, and a `storage:s3-status` CLI command. Nothing else in the application changes. Build the overlay into its own directory so the two plans never share a cache:
+With the manual flags enabled, `starter` registers the corresponding extensions (`s3Extension`, `smtpExtension`, Redis session/cache/rate-limit/broadcast wiring, and OAuth WAI mounts), contributing startup config validators, scoped resource acquisition hooks, and CLI probe commands (`storage:s3-status`, `storage:s3-check`, `mail:smtp-status`, `mail:smtp-check`, `redis:status`, and `redis:check`). Build the overlay into its own directory so the two plans do not share a build cache:
 
 ```sh
 cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
 ```
 
-::: warning The S3 driver is an isolation proof
-`Haskavel.Driver.S3` proves that a driver can be wired, configured, and audited in isolation. Its `newS3Storage` capability does not upload objects yet. Production storage operations are Stage 3 work on the [roadmap](/reference/roadmap).
+::: info Production storage and mail drivers
+`Haskavel.Driver.S3.newS3Storage` implements streaming `putObject`, `getObject`, `deleteObject`, and `existsObject` operations over S3 and MinIO (`cabal.project.drivers` pins upstream `minio-hs` via `source-repository-package`), and `Haskavel.Driver.Smtp.newSmtpMailer` implements STARTTLS/TLS mail delivery. See [Production drivers (S3 and SMTP)](/guide/production-drivers), [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers), and [OAuth2 and OIDC social login](/guide/oauth-social-login).
 :::
 
 ## Import layers inside `haskavel-core`

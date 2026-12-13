@@ -6,16 +6,17 @@ description: Explore the multi-package Cabal monorepo, optional cloud driver iso
 
 Haskavel is organized as an MIT-licensed multi-package Cabal monorepo at the repository root, targeting `ghc-9.10.3`, `cabal-install 3.16.1.0`, and `haskell-language-server 2.14.0.0` with a shared `hie.yaml` cradle and `fourmolu.yaml` formatter configuration.
 
-## Default five-package workspace
+## Default native workspace
 
-The root `cabal.project` builds five local packages with zero cloud SDKs and zero JavaScript frontend framework dependencies:
+The root `cabal.project` builds five MIT-licensed framework packages plus the reference starter application, with zero cloud SDKs and zero JavaScript frontend framework dependencies:
 
 | Package | Path | Responsibility |
 | --- | --- | --- |
-| `haskavel-core` | `packages/haskavel-core` | Core runtime types, `Haskavel.Prelude`, `Haskavel.Extension`, `Haskavel.Services`, lifecycle scopes, and subsystem seams. |
-| `haskavel-inertia` | `packages/haskavel-inertia` | Framework-agnostic Inertia v3 Servant and WAI server adapter without Vue or React dependencies. |
-| `haskavel-test` | `packages/haskavel-test` | Reusable controllable `FakeClock`, capturing `Logger` and `Mailer`, and in-memory `Storage` fakes. |
-| `haskavel-cli` | `packages/haskavel-cli` | `Haskavel.Cli.Command`, canonical sorted-key `Haskavel.Cli.Json`, `Haskavel.Cli.Project` delegation, and `exe:haskavel`. |
+| `haskavel-contract` | `packages/haskavel-contract` | Pure zero-C shared contract DSL (`Haskavel.Contract`, `Haskavel.Contract.Validation`, `escapeJsonForScriptTag`) reused across native GHC and `wasm32-wasi`. |
+| `haskavel-core` | `packages/haskavel-core` | Core runtime types (depending on and re-exporting `haskavel-contract`), `Haskavel.Prelude`, `Haskavel.Extension`, `Haskavel.Services`, lifecycle scopes, and subsystem seams. |
+| `haskavel-inertia` | `packages/haskavel-inertia` | Framework-agnostic Inertia v3 Servant and WAI server adapter (depending on `haskavel-core`) without Vue or React dependencies. |
+| `haskavel-test` | `packages/haskavel-test` | Reusable controllable `FakeClock`, capturing `Logger` and `Mailer`, in-memory `Storage` fakes, and SQLite/PostgreSQL fixtures (depending on `haskavel-core` and `haskavel-inertia`). |
+| `haskavel-cli` | `packages/haskavel-cli` | `Haskavel.Cli.Command`, canonical sorted-key `Haskavel.Cli.Json`, `Haskavel.Cli.Project` delegation, and `exe:haskavel` (depending on `haskavel-core` and `haskavel-inertia`). |
 | `application` | `starter` | Reference Laravel-shaped starter app rooted at `app/`, with `exe:application`, `exe:starter-cli`, and `application-test`. |
 
 External Hackage dependencies compile at `optimization: 1` while workspace packages compile at `optimization: False` (`-O0`) for fast edit-compile cycles. The preserved Stage 0 proof under `spike/stage-0/` stays outside the root `cabal.project`.
@@ -34,16 +35,17 @@ python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
 
 ## Optional production driver isolation (`cabal.project.drivers`)
 
-Optional service drivers live in separate MIT Cabal packages excluded from `cabal.project` and root `hie.yaml`. `packages/haskavel-driver-s3` wraps `minio-hs` for streaming S3/MinIO object storage and `packages/haskavel-driver-smtp` wraps `smtp-mail` and `mime-mail` for STARTTLS/TLS SMTP mail delivery. Both are enabled only through `cabal.project.drivers`, which activates the manual `with-s3` and `with-smtp` flags on `starter/application.cabal`:
+Optional native integrations live in separate MIT Cabal packages excluded from `cabal.project` and root `hie.yaml`: `packages/haskavel-driver-s3` (streaming S3/MinIO object storage over pinned upstream `minio-hs`), `packages/haskavel-driver-smtp` (STARTTLS/TLS SMTP mail delivery over patched `vendor/smtp-mail-0.3.0.0`), `packages/haskavel-driver-redis` (Redis and Valkey 8 cache, sessions, rate limiting, and Pub/Sub), and `packages/haskavel-oauth` (PKCE OAuth2 and JWKS-verified OIDC login). Client-only `packages/haskavel-miso` stays in `cabal.project.wasm`. The four native integrations are enabled through `cabal.project.drivers`, which activates the manual `with-s3`, `with-smtp`, `with-redis`, and `with-oauth` flags on `starter/application.cabal`:
 
 ```sh
-cabal build haskavel-core haskavel-inertia haskavel-test haskavel-cli \
-  haskavel-driver-s3 haskavel-driver-smtp application \
+cabal build haskavel-contract haskavel-core haskavel-inertia haskavel-test haskavel-cli \
+  haskavel-driver-s3 haskavel-driver-smtp haskavel-driver-redis haskavel-oauth application \
   --project-file=cabal.project.drivers \
   --builddir=dist-newstyle-drivers \
   --ghc-options="-Werror"
 
-cabal test haskavel-driver-s3-test haskavel-driver-smtp-test application-test \
+cabal test haskavel-driver-s3-test haskavel-driver-smtp-test \
+  haskavel-driver-redis-test haskavel-oauth-test application-test \
   --project-file=cabal.project.drivers \
   --builddir=dist-newstyle-drivers \
   --test-show-details=direct
