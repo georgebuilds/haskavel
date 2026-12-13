@@ -1,7 +1,7 @@
 module Haskavel.OAuthSpec (spec) where
 
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
-import Crypto.Hash (SHA256 (..))
+import Crypto.Hash (Digest, SHA256 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECCGenerate
 import Crypto.PubKey.ECC.Types (CurveName (..), Point (..), getCurveByName)
@@ -275,7 +275,11 @@ mkTestJwt signer keyId algorithm claims =
                 either
                   (error . show)
                   id
-                  (RSA15.sign Nothing (Just SHA256) signer.testSignerPrivate (TE.encodeUtf8 signingInput))
+                  ( RSA15.signDigest
+                      Nothing
+                      signer.testSignerPrivate
+                      (hash (TE.encodeUtf8 signingInput) :: Digest SHA256)
+                  )
            in signingInput <> "." <> base64Url signature
 
 tamperedJwt :: Text -> Text

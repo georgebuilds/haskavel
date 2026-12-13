@@ -18,7 +18,7 @@ module Haskavel.OAuth.Provider (
 
 import Control.Exception (Exception, SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad (when)
-import Crypto.Hash (SHA256 (..))
+import Crypto.Hash (Digest, SHA256 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Prim (isPointValid)
 import Crypto.PubKey.ECC.Types (CurveName (..), Point (..), getCurveByName)
@@ -325,7 +325,7 @@ verifyRsaSignature jwk signingInput signature = do
           , public_n = modulusInteger
           , public_e = bytesToInteger exponentBytes
           }
-  if RSA.verify (Just SHA256) publicKey signingInput signature
+  if RSA.verifyDigest publicKey (hash signingInput :: Digest SHA256) signature
     then Right ()
     else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
 
