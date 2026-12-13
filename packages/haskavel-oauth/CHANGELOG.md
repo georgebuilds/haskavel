@@ -2,6 +2,7 @@
 
 ## 0.3.0.1 -- 2026-12-12
 
+* Require the issued-at claim on provider-signed ID tokens.
 * Bundled the reference SQL migrations used by the PostgreSQL and SQLite integration tests in the source archive.
 
 ## 0.3.0.0 -- 2026-12-11

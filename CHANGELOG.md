@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.3.0.1] - 2026-12-12
 
+- Require a private per-project credential for single-user demo writes and disable the demo editor in production.
+- Require OIDC ID tokens to include a numeric issued-at claim. Bundle PostgreSQL and SQLite test fixtures in the core and OAuth archives.
 - Corrected the generated and reference Posts page subtitle for SQLite and PostgreSQL. The quickstart walks through creating a draft, reloading it and checking the saved database row.
 
 ## [0.3.0.0] - 2026-12-11

@@ -54,7 +54,7 @@ python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.js
 - `haskavel-inertia-{{ pins.releaseVersion }}.tar.gz` bundles all twenty-one `test/Fixtures/Conformance/ic-*.json` conformance fixtures so extracted tarball builds run `cabal test haskavel-inertia-test` offline.
 - None of the tarballs leak `.git/`, `.notes/`, `dist-newstyle/`, `node_modules/`, or `.env` files.
 
-The v0.3.0.0 OAuth integration tests use the tagged repository’s `starter/database/migrations` directory. Starting with 0.3.0.1 the OAuth archive bundles those fixtures. Release CI extracts contract, core and OAuth into a temporary project and runs the OAuth suite there.
+The v0.3.0.0 core notification and OAuth integration tests use the tagged repository’s `starter/database/migrations` directory. In 0.3.0.1 both archives carry the PostgreSQL and SQLite migration files, and core also includes its eight compile-failure examples. Release CI extracts contract, core and OAuth into a temporary project and runs the core notification tests and OAuth suite against those package-local fixtures.
 
 ## Distributing and installing the `haskavel` CLI
 

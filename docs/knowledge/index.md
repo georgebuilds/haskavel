@@ -16,7 +16,7 @@ x-knopher:
 
 For a fresh application, start with the [v0.3.0.0 source prerelease](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.0) and use the full SQLite scaffold to submit and reload a post in the [Quickstart](https://georgebuilds.github.io/haskavel/guide/getting-started.html). The [v0.1 documentation](https://georgebuilds.github.io/haskavel/v0.1/) is a historical snapshot.
 
-The workspace targets 0.3.0.1. Its generated Posts page uses the same instructions for SQLite and PostgreSQL. During release preparation, use `--framework-path` to scaffold from that checkout.
+The workspace targets 0.3.0.1. Its generated Posts editor uses a per-project credential in development and disables demo writes in production for both SQLite and PostgreSQL. During release preparation, use `--framework-path` to scaffold from that checkout.
 
 - [HTTP request handling](http-request-handling.md)
 - [Activity log](log.md)

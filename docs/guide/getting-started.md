@@ -108,6 +108,8 @@ curl -fsS -o /dev/null -w 'Posts page: HTTP %{http_code}\n' http://127.0.0.1:300
 # Posts page: HTTP 200
 ```
 
+The v0.3.0.0 full scaffold is an anonymous, single-user demo. Keep that server on your own loopback interface. In the 0.3.0.1 candidate, the local browser prompts for the username `editor` and the project’s randomly generated `DEMO_EDITOR_PASSWORD` from its private `.env` when you open the editor. Production mode disables demo mutations. For a multi-user application, follow the [accounts and authorization tutorial](/tutorial/02-accounts-and-auth).
+
 1. Open [the posts page](http://127.0.0.1:3000/html/posts). A fresh database shows **Posts**, **No posts yet**, and **Create post**.
 2. Choose **Create post**. Enter `My first SQLite post` for **Title**, `500` for **Word budget**, and `Saved from the browser.` for **Body markdown**. Leave the optional fields empty.
 3. Submit with **Create post**. The edit page shows **Edit post: My first SQLite post**. Reload that page, then choose **Back to all posts**. The list shows your title, draft status, and word budget of **500**.

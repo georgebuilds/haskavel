@@ -659,6 +659,18 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       claims.oidcEmail `shouldBe` Just "alice@example.test"
       claims.oidcEmailVerified `shouldBe` True
 
+      let missingIatJwt =
+            mkSignedTestJwt signer $
+              object
+                [ "iss" .= ("https://accounts.google.com" :: Text)
+                , "sub" .= ("sub-42" :: Text)
+                , "aud" .= ("client-123" :: Text)
+                , "exp" .= (nowSec + 300)
+                , "nonce" .= expectedNonce
+                ]
+      validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks missingIatJwt
+        `shouldSatisfy` either (const True) (const False)
+
       -- Blank/whitespace email claim normalizes to Nothing
       let blankEmailJwt =
             mkSignedTestJwt signer $
@@ -687,6 +699,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "sub" .= ("sub-42" :: Text)
                 , "aud" .= ("client-123" :: Text)
                 , "exp" .= (nowSec + 300)
+                , "iat" .= nowSec
                 , "nonce" .= expectedNonce
                 ]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badIssJwt
@@ -701,6 +714,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "aud" .= (["client-123", "other-client"] :: [Text])
                 , "azp" .= ("other-client" :: Text)
                 , "exp" .= (nowSec + 300)
+                , "iat" .= nowSec
                 , "nonce" .= expectedNonce
                 ]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badAzpJwt
@@ -714,6 +728,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "sub" .= ("sub-42" :: Text)
                 , "aud" .= ("client-123" :: Text)
                 , "exp" .= (nowSec - 120)
+                , "iat" .= nowSec
                 , "nonce" .= expectedNonce
                 ]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks expiredJwt
@@ -741,6 +756,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
                 , "sub" .= ("sub-42" :: Text)
                 , "aud" .= ("client-123" :: Text)
                 , "exp" .= (nowSec + 300)
+                , "iat" .= nowSec
                 , "nonce" .= ("wrong-nonce" :: Text)
                 ]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 jwks badNonceJwt
@@ -758,6 +774,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
               , "sub" .= ("sub-42" :: Text)
               , "aud" .= ("client-123" :: Text)
               , "exp" .= (nowSec + 300)
+              , "iat" .= nowSec
               , "nonce" .= expectedNonce
               ]
           wrongKeyJwt = mkSignedTestJwt wrongSigner signatureClaims
@@ -806,6 +823,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
             , "sub" .= ("ec-subject" :: Text)
             , "aud" .= ("client-123" :: Text)
             , "exp" .= (floor (utcTimeToPOSIXSeconds now) + 300 :: Integer)
+            , "iat" .= (floor (utcTimeToPOSIXSeconds now) :: Integer)
             ]
         header =
           base64Url
@@ -860,6 +878,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
             , "sub" .= ("sub-1" :: Text)
             , "aud" .= ("google-client-id" :: Text)
             , "exp" .= (nowSec + 300)
+            , "iat" .= nowSec
             ]
     idpStateVar <-
       newTVarIO

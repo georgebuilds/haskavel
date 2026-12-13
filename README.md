@@ -37,7 +37,7 @@ cd my-app
 "$CLI_BIN" dev --port 3000 --no-vite
 ```
 
-Open `http://127.0.0.1:3000/html/posts`. Follow [Save your first SQLite post](https://georgebuilds.github.io/haskavel/guide/getting-started.html#_4-save-your-first-sqlite-post) to submit the form and reload your saved draft.
+Keep the v0.3.0.0 demo on loopback. Its post editor accepts anonymous writes. Open `http://127.0.0.1:3000/html/posts`. Follow [Save your first SQLite post](https://georgebuilds.github.io/haskavel/guide/getting-started.html#_4-save-your-first-sqlite-post) to submit the form and reload your saved draft.
 
 Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold from the start. Switching an existing SQLite app to PostgreSQL 16 only requires changing `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` and running `haskavel migrate`.
 

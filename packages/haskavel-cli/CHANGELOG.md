@@ -2,6 +2,7 @@
 
 ## 0.3.0.1 -- 2026-12-12
 
+* Protect full-scaffold demo mutations with a private per-project editor credential in development and disable them in production.
 * The generated Posts page now describes the available actions on both SQLite and PostgreSQL.
 
 ## 0.3.0.0 -- 2026-12-11

@@ -80,7 +80,7 @@ python3 scripts/check-pvp.py --write-baseline
 To keep the core framework cleanly MIT-licensed and isolated from optional driver trade-offs, Haskavel enforces three rules:
 
 1. **Strict overlay isolation:** `vendor/smtp-mail-0.3.0.0/` appears exclusively in `cabal.project.drivers` and is excluded from default `cabal.project`. `scripts/audit-plan.py` rejects `smtp-mail`, `mime-mail`, `minio-hs`, and `haskavel-driver-*` if any of them enter the default install plan.
-2. **Preserved upstream attribution:** `vendor/smtp-mail-0.3.0.0/LICENSE` (BSD-3-Clause) and `vendor/smtp-mail-0.3.0.0/PATCH.md` remain intact, and `cabal.project.drivers` scopes `ghc-options: -Wwarn` strictly to `package smtp-mail` while compiling all seven Haskavel packages with `-Werror`.
+2. **Preserved upstream attribution:** `vendor/smtp-mail-0.3.0.0/LICENSE` (BSD-3-Clause) and `vendor/smtp-mail-0.3.0.0/PATCH.md` remain intact, and `cabal.project.drivers` scopes `ghc-options: -Wwarn` strictly to `package smtp-mail` while CI builds the native framework packages with `-Werror`.
 3. **SMTP distribution channel:** Applications enabling SMTP consume `haskavel-driver-smtp` via `cabal.project.drivers` or a git `source-repository-package` stanza referencing both `subdir: packages/haskavel-driver-smtp` and `subdir: vendor/smtp-mail-0.3.0.0` at tag `{{ pins.releaseTag }}`. `haskavel-driver-smtp` is not uploaded to Hackage as a standalone tarball until upstream `smtp-mail` (or a compatible permissive SMTP library) co-resolves cleanly on Hackage alongside `minio-hs` without local patches. Its `cabal check` and `cabal sdist` checks still run on every PR to catch packaging regressions immediately.
 
 ## Pre-tag vs. post-tag `haskavel new` workflows

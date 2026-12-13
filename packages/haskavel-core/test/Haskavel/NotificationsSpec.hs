@@ -67,36 +67,20 @@ import Haskavel.Services (
  )
 import Haskavel.Web.Session (newInMemorySessionStore)
 import Network.Wai.Test (defaultRequest)
-import System.Directory (doesDirectoryExist)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
 
-findSqliteMigrationsDir :: IO FilePath
-findSqliteMigrationsDir = do
-  let candidates =
-        [ "starter/database/migrations"
-        , "../starter/database/migrations"
-        , "../../starter/database/migrations"
-        ]
-  go candidates
-  where
-    go [] = fail "Could not locate starter/database/migrations"
-    go (p : ps) = do
-      ok <- doesDirectoryExist p
-      if ok then pure p else go ps
-
 withMigratedSqlitePool :: ((FilePath, AppEnv, IO [MailMessage]) -> IO a) -> IO a
 withMigratedSqlitePool action =
   withSystemTempDirectory "haskavel-notif-sqlite" $ \tmpDir -> do
-    migDir <- findSqliteMigrationsDir
     let dbFile = tmpDir </> "notif.sqlite"
         dbUrlTxt = "sqlite://" <> T.pack dbFile
         dbUrl = mkDatabaseUrl (TE.encodeUtf8 dbUrlTxt)
         migCfg =
           MigrationConfig
             { databaseUrl = dbUrl
-            , migrationSources = [MigrationDirectory migDir]
+            , migrationSources = [MigrationDirectory "test/fixtures/migrations"]
             , targetSchema = "main"
             , lockTimeoutMs = 5000
             }

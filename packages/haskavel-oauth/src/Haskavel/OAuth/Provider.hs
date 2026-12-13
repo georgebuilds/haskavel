@@ -181,7 +181,7 @@ data RawOidcClaims = RawOidcClaims
   , rocAud :: !Value
   , rocAzp :: !(Maybe Text)
   , rocExp :: !Integer
-  , rocIat :: !(Maybe Integer)
+  , rocIat :: !Integer
   , rocNonce :: !(Maybe Text)
   , rocEmail :: !(Maybe Text)
   , rocEmailVerified :: !(Maybe Value)
@@ -196,7 +196,7 @@ instance FromJSON RawOidcClaims where
       <*> o .: "aud"
       <*> o .:? "azp"
       <*> o .: "exp"
-      <*> o .:? "iat"
+      <*> o .: "iat"
       <*> o .:? "nonce"
       <*> o .:? "email"
       <*> o .:? "email_verified"
@@ -428,8 +428,7 @@ validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
                   Left (OAuthInvalidIdTokenClaims "azp claim does not match client_id")
               | raw.rocExp + skewSec <= nowSec ->
                   Left (OAuthInvalidIdTokenClaims "id_token is expired")
-              | Just iatVal <- raw.rocIat
-              , iatVal > nowSec + skewSec ->
+              | raw.rocIat > nowSec + skewSec ->
                   Left (OAuthInvalidIdTokenClaims "id_token iat is too far in the future")
               | otherwise -> do
                   case (mExpectedNonceHash, raw.rocNonce) of
@@ -445,7 +444,7 @@ validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
                       , oidcAudience = auds
                       , oidcAzp = raw.rocAzp
                       , oidcExp = raw.rocExp
-                      , oidcIat = raw.rocIat
+                      , oidcIat = Just raw.rocIat
                       , oidcNonce = raw.rocNonce
                       , oidcEmail = raw.rocEmail >>= normalizeEmailText
                       , oidcEmailVerified = parseStrictEmailVerified raw.rocEmailVerified
