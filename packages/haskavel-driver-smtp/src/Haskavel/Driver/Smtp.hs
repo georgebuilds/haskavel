@@ -38,8 +38,8 @@ import Data.Aeson.Encoding qualified as Encoding
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString.Base64 qualified as B64
 import Data.ByteString.Lazy qualified as LBS
-import Data.Default (def)
 import Data.Char (isAscii, isSpace, ord)
+import Data.Default (def)
 import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
