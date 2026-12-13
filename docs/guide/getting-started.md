@@ -89,7 +89,26 @@ Run pending migrations, inspect migration status in machine-readable JSON, and v
 "$CLI_BIN" migrate:check-drift --json
 ```
 
-On a fresh v0.3.0.0 scaffold, the terminal prints `Created SQLite database file: database/database.sqlite` and reports 12 applied migrations in schema `main`. A second run has no pending migrations.
+On a fresh v0.3.0.0 scaffold, the first run prints the created database file and all twelve migrations (the lock wait varies):
+
+```text
+Created SQLite database file: database/database.sqlite
+Applied 12 migration(s) to schema "main" (lock wait 17 ms):
+  0001_create_accounts_and_posts.sql
+  0002_create_job_queue.sql
+  0003_add_post_subtitle_and_editor_fk.sql
+  0004_posts_published_idx_concurrent.sql
+  0005_create_auth_sessions_and_tokens.sql
+  0006_add_post_slug_and_version.sql
+  0007_create_post_attachments.sql
+  0008_add_job_queue_correlation_and_lease_idx.sql
+  0009_create_scheduler_cache_and_rate_limits.sql
+  0010_create_notifications.sql
+  0011_create_oauth_identities.sql
+  0012_create_workflows.sql
+```
+
+`migrate:status --json` reports `"appliedCount": 12`, `"pendingCount": 0`, and `"dirtyCount": 0`. `migrate:check-drift --json` reports `"findingCount": 0`. A second `migrate` run says `Nothing to migrate. Schema "main" is up to date.`
 
 On SQLite, `haskavel migrate` creates `database/database.sqlite` automatically, enforces the mandatory SQLite pragmas (`foreign_keys = ON`, `journal_mode = WAL`, `synchronous = NORMAL`, `busy_timeout = 5000`), and applies every pending companion SQL file with SHA-256 checksum tracking.
 
@@ -101,7 +120,13 @@ Tested with the [v0.3.0.0 source tag](https://github.com/georgebuilds/haskavel/t
 "$CLI_BIN" dev --port 3000 --no-vite
 ```
 
-Wait for the dev terminal to print `Serving current code on http://127.0.0.1:3000`. In a second terminal, check that the page is ready.
+Wait for the first boot to end with a line like the following. The module count, timing, and generation number vary by machine:
+
+```text
+[dev] Reloaded gen #1 (initial boot, 16 modules, 12215.8 ms). Serving current code on http://127.0.0.1:3000
+```
+
+In a second terminal, check that the page is ready.
 
 ```sh
 curl -fsS -o /dev/null -w 'Posts page: HTTP %{http_code}\n' http://127.0.0.1:3000/html/posts
