@@ -430,6 +430,17 @@ def audit_plan(args: argparse.Namespace) -> int:
                     break
             if not lic:
                 lic = store_by_nv.get((name, ver))
+            if not lic and pkg_src.get("type") == "source-repo":
+                src_root = args.plan.parent.parent / "src"
+                if src_root.is_dir():
+                    subdir = pkg_src.get("source-repo", {}).get("subdir")
+                    for cand_dir in sorted(src_root.glob(f"{name}-*")):
+                        target_dir = (cand_dir / subdir) if subdir else cand_dir
+                        cabal_file = target_dir / f"{name}.cabal"
+                        if cabal_file.is_file():
+                            lic = parse_cabal_license(cabal_file.read_text(encoding="utf-8"))
+                            if lic:
+                                break
 
         entry["license"] = lic
         if not lic and pkg_src.get("type") == "repo-tar":
