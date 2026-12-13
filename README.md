@@ -43,7 +43,7 @@ Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold fr
 
 ## What is included
 
-- **Multi-package architecture:** `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, isolated optional `haskavel-driver-s3` and `haskavel-driver-smtp` overlays, and the `starter` reference application. The default build plan does not pull in cloud SDKs, SMTP libraries, or copyleft dependencies.
+- **Multi-package architecture:** Ten MIT framework packages across three isolated Cabal plans plus the `starter` reference application: default native `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, and `haskavel-cli` (`cabal.project`); optional native `haskavel-driver-redis`, `haskavel-oauth`, `haskavel-driver-s3`, and `haskavel-driver-smtp` (`cabal.project.drivers`); and client-only WebAssembly `haskavel-miso` (`cabal.project.wasm`). Eight packages are independently eligible for Hackage (`contract`, `core`, `inertia`, `test`, `cli` after the matching public Git tag resolves, `driver-redis`, `oauth`, and WASM-only `miso`), while `haskavel-driver-s3` is held on a pinned upstream `minio-hs` Git commit and `haskavel-driver-smtp` remains a repository overlay with patched `vendor/smtp-mail-0.3.0.0/`. The default build plan does not pull in cloud SDKs, HTTP/TLS clients, SMTP libraries, WASM packages, or copyleft dependencies.
 - **Typed configuration and lifecycle:** Applicative environment loading, redacted `Secret` and `DatabaseUrl` wrappers with compile-time serialization guards, LIFO `ResourceScope` cleanup, request timeouts, body size limits, and graceful `SIGTERM` draining.
 - **Routes and shared Haskell/TypeScript contracts:** Servant `NamedRoutes` decoupled from controllers, deterministic `contract:generate` emitting `scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json` with a CI `--check` mode, and `route:list --json`.
 - **Two complete frontend paths:** An Inertia v3 server adapter paired with Vite 6, Vue 3 (`<script setup lang="ts">`), and `usePatchForm`, alongside a server-rendered Hamlet + HTMX companion path.
@@ -56,7 +56,7 @@ Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold fr
 - **Typed mail and local capture:** Compile-time `Mailable` templates using Hamlet HTML and Shakespeare plain text, fail-closed CRLF and NUL header validation, atomic `storage/mail-capture/` output with query-token log redaction, a development-only sandboxed `/_dev/mail` inbox preview, transactional handoff via `job_queue` or post-commit dispatch (enforced outside `TxM` at compile time), and scoped `Haskavel.Test.Mail` assertions.
 - **Durable PostgreSQL 16 background queues:** Versioned `JobDefinition` contracts, atomic `TxM` `enqueueJobTx` with idempotency deduplication, `SKIP LOCKED` workers with heartbeat leases, crash recovery, graceful `SIGTERM` drain, `queue:work` / `queue:failed` / `queue:retry` CLI commands, and `Haskavel.Test.Jobs` assertions.
 - **Overlap-safe scheduler, typed cache, and shared rate limits:** 5-field POSIX cron scheduling (`Haskavel.Schedule`) coordinated over PostgreSQL 16 advisory locks with lease-expiry takeover and `schedule:list` / `schedule:run` / `schedule:work` CLI commands, a typed JSON cache (`Haskavel.Cache`) with `Clock`-driven TTLs and `cache:prune`, and shared atomic HTTP/API fixed-window rate limiting (`Haskavel.RateLimit`) emitting `429` with `Retry-After` and `X-RateLimit-*` headers.
-- **Opt-in production drivers (S3 and SMTP):** Streaming S3 and MinIO object storage (`packages/haskavel-driver-s3`) and MIT-licensed STARTTLS/TLS mail delivery (`packages/haskavel-driver-smtp`) isolated strictly under `cabal.project.drivers`, with fail-fast default-build guards and `storage:s3-status` / `storage:s3-check` and `mail:smtp-status` / `mail:smtp-check` CLI probes.
+- **Opt-in production drivers and integrations (Redis/Valkey, OAuth2/OIDC, S3, and SMTP):** Valkey 8 / Redis cache, session, rate-limit, and Pub/Sub backends (`packages/haskavel-driver-redis`), PKCE OAuth2 and JWKS-verified OIDC social login (`packages/haskavel-oauth`), streaming S3 and MinIO object storage (`packages/haskavel-driver-s3`), and MIT-licensed STARTTLS/TLS mail delivery (`packages/haskavel-driver-smtp`) isolated strictly under `cabal.project.drivers`, with fail-fast default-build guards and `redis:status` / `redis:check`, `storage:s3-status` / `storage:s3-check`, and `mail:smtp-status` / `mail:smtp-check` CLI probes.
 - **Observability, tracing hooks, and health probes:** Correlated 7-field JSON logging across HTTP requests and background workers (`requestId`, `jobId`, `traceId`), strict W3C `traceparent` parsing, vendor-neutral `Tracer` and `MetricsSink` hooks, redacted HTTP `500` responses with CSPRNG `X-Error-Reference` IDs, and `/healthz` + `/readyz` probes with graceful-shutdown bypass.
 - **Multi-stage non-root container deployment and chaos drills:** Reproducible `deploy/Dockerfile` (`ENABLE_DRIVERS=false|true`) shipping stripped GHC binaries, Vite 6 assets, SQL migrations, and verified `ldd` closure as UID `10001`, PID-1 role dispatch via `deploy/entrypoint.sh` (`web`, `worker`, `scheduler`, `migrate`, `cli`), `deploy/docker-compose.yml` over PostgreSQL 16, automated chaos drills (`scripts/stage3-chaos-drills.sh`), and sustained load RSS/GC profiling (`scripts/profile-rss-gc.py`).
 - **Unified CLI and developer loop:** `haskavel new`, `dev` (supervising GHCi reloads and Vite 6 with clean shutdown), `tinker` (`cabal repl`), `route:list`, `migrate*`, `queue:*`, `schedule:*`, `cache:prune`, `storage:s3-*`, `mail:smtp-*`, `contract:generate`, `skills:check`, and `make:*` generators.
@@ -65,15 +65,20 @@ Pass `--db postgres` to `haskavel new` when you want a PostgreSQL 16 scaffold fr
 
 | Path | Description |
 | --- | --- |
-| `packages/haskavel-core` | Core runtime (`AppM`, `WebM`, `TxM`), config, sessions, auth primitives, validation, migrations, schema checks, queues, scheduler, cache, rate limiting, routing, and TypeScript contract codegen |
-| `packages/haskavel-inertia` | Framework-agnostic Inertia v3 server protocol adapter and page registry |
-| `packages/haskavel-test` | SQLite and PostgreSQL test database fixtures, query-count assertions, fakes, and compile-fail test helpers |
-| `packages/haskavel-cli` | Standalone `haskavel` CLI (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `schedule:*`, `cache:prune`, `storage:s3-*`, `mail:smtp-*`, `route:list`, `make:*`) |
-| `packages/haskavel-driver-s3` | Optional streaming S3/MinIO storage driver isolated under `cabal.project.drivers` |
-| `packages/haskavel-driver-smtp` | Optional MIT STARTTLS/TLS SMTP mail driver isolated under `cabal.project.drivers` |
+| `packages/haskavel-contract` | Pure zero-C shared contract and validation DSL reused across native GHC and `wasm32-wasi` (registry-eligible) |
+| `packages/haskavel-core` | Core runtime (`AppM`, `WebM`, `TxM`), config, sessions, auth primitives, validation, migrations, schema checks, queues, workflows, scheduler, cache, rate limiting, routing, and TypeScript contract codegen (registry-eligible) |
+| `packages/haskavel-inertia` | Framework-agnostic Inertia v3 server protocol adapter, SSR seam, and page registry (registry-eligible) |
+| `packages/haskavel-test` | SQLite and PostgreSQL test database fixtures, query-count assertions, fakes, and compile-fail test helpers (registry-eligible) |
+| `packages/haskavel-cli` | Standalone `haskavel` CLI (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `workflow:*`, `schedule:*`, `cache:prune`, `redis:*`, `storage:s3-*`, `mail:smtp-*`, `route:list`, `make:*`; registry-eligible once the matching public Git tag resolves) |
+| `packages/haskavel-driver-redis` | Optional Redis and Valkey 8 cache, session, rate-limit, and Pub/Sub broadcast driver isolated under `cabal.project.drivers` (registry-eligible) |
+| `packages/haskavel-oauth` | Optional PKCE OAuth2 and JWKS-verified OIDC social login package isolated under `cabal.project.drivers` (registry-eligible) |
+| `packages/haskavel-miso` | Opt-in `arch(wasm32)` client-only Miso 1.15 hydration, CSRF fetch, and `Patch` helpers isolated under `cabal.project.wasm` (registry-eligible, WASM plan) |
+| `packages/haskavel-driver-s3` | Optional streaming S3/MinIO storage driver isolated under `cabal.project.drivers` (source release archive; Hackage upload held on pinned upstream `minio-hs` Git commit) |
+| `packages/haskavel-driver-smtp` | Optional MIT STARTTLS/TLS SMTP mail driver isolated under `cabal.project.drivers` (repository overlay only with patched `vendor/smtp-mail-0.3.0.0/`) |
 | `starter/` | Reference full-stack application (`app/`, `database/migrations/`, `resources/js/`, `resources/views/`, `test/`) |
+| `examples/miso-notes/` | Shared Haskell + Miso/WASM notes example (`shared/`, `server/`, `client/`) |
 | `deploy/` | Multi-stage `Dockerfile`, PID-1 `entrypoint.sh`, `docker-compose.yml`, and `.env.docker.example` |
-| `docs/` | VitePress documentation site |
+| `docs/` | VitePress documentation site and OKF v0.3 knowledge bundle (`docs/knowledge/`) |
 
 ## Working on this repository
 
