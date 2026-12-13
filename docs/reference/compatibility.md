@@ -8,7 +8,7 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 # Compatibility and PVP policy
 
-Haskavel tests a single pinned compiler, build-tool, database, frontend, and operating-system matrix on every commit so applications do not drift into unverified transitive Hackage combinations. All six distributable MIT framework libraries (`haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, and `haskavel-driver-smtp`) follow the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) starting from release `{{ pins.releaseVersion }}`.
+Haskavel tests a single pinned compiler, build-tool, database, frontend, and operating-system matrix on every commit so applications do not drift into unverified transitive Hackage combinations. The ten MIT framework packages follow the [Haskell Package Versioning Policy (PVP)](https://pvp.haskell.org/) starting from release `{{ pins.releaseVersion }}`.
 
 ## Tested toolchain support matrix
 
@@ -44,7 +44,7 @@ Because `haskavel-core` compiles both `persistent-sqlite` (with bundled SQLite `
 
 ## Haskell Package Versioning Policy (PVP) guarantees
 
-All six MIT framework packages share an aligned four-component version `A.B.C.D` (`{{ pins.releaseVersion }}`) and declare explicit PVP lower and upper bounds on every dependency in every library, executable, and test-suite stanza.
+All ten MIT framework packages share an aligned four-component version `A.B.C.D` (`{{ pins.releaseVersion }}`) and declare explicit PVP lower and upper bounds on every dependency in every library, executable, and test-suite stanza.
 
 | Version bump | Permitted API changes | Required updates in the same PR |
 | --- | --- | --- |
@@ -58,13 +58,13 @@ All six MIT framework packages share an aligned four-component version `A.B.C.D`
 
 ### Automated PVP verification with `scripts/check-pvp.py`
 
-Every pull request runs `scripts/check-pvp.py` against all six framework packages:
+Every pull request runs `scripts/check-pvp.py` against the nine native framework packages:
 
 ```sh
 python3 scripts/check-pvp.py --json-out /tmp/pvp-report.json
 ```
 
-The checker verifies complete Hackage `.cabal` metadata (`homepage`, `bug-reports`, `tested-with: GHC == {{ pins.ghc }}`, `extra-doc-files: CHANGELOG.md`, `source-repository head` with `subdir:`, and byte-identical `LICENSE` files), validates strict PVP lower and upper bounds against `cabal.project.freeze` and `cabal.project.drivers.freeze`, compares all exposed module export lists plus constructor and record-field shapes for every exported `T (..)` type against `docs/reference/pvp-manifest.json` (verified with `python3 scripts/check-pvp.py --selftest`), runs `cabal check` with zero warnings across all seven workspace packages, and builds clean `cabal sdist` tarballs in a temporary directory.
+The checker verifies complete Hackage `.cabal` metadata (`homepage`, `bug-reports`, `tested-with: GHC == {{ pins.ghc }}`, `extra-doc-files: CHANGELOG.md`, `source-repository head` with `subdir:`, and byte-identical `LICENSE` files), validates strict PVP lower and upper bounds against `cabal.project.freeze` and `cabal.project.drivers.freeze`, compares all exposed module export lists plus constructor and record-field shapes for every exported `T (..)` type against `docs/reference/pvp-manifest.json` (verified with `python3 scripts/check-pvp.py --selftest`), runs `cabal check` with zero warnings across those packages and the starter application, and builds clean `cabal sdist` tarballs in a temporary directory.
 
 When intentionally updating the public API surface after bumping the appropriate PVP version component, refresh the baseline manifest with:
 

@@ -14,7 +14,7 @@ x-knopher:
 
 # Haskavel Knowledge Bundle
 
-For a fresh application, start with the [v0.3.0.0 source prerelease](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.0) and follow the [Quickstart](https://georgebuilds.github.io/haskavel/guide/getting-started.html). The [v0.1 documentation](https://georgebuilds.github.io/haskavel/v0.1/) is a historical snapshot.
+For a fresh application, start with the [v0.3.0.0 source prerelease](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.0) and use the full SQLite scaffold to submit and reload a post in the [Quickstart](https://georgebuilds.github.io/haskavel/guide/getting-started.html). The [v0.1 documentation](https://georgebuilds.github.io/haskavel/v0.1/) is a historical snapshot.
 
 - [HTTP request handling](http-request-handling.md)
 - [Activity log](log.md)
