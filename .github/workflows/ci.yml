@@ -1012,7 +1012,7 @@ jobs:
           ghc-version: "9.10.3"
           cabal-version: "3.16.1.0"
           project-local-file: cabal.project.local
-          store-cache-profile: default
+          store-cache-profile: drivers
           store-cache-mode: restore
           save-toolchain-caches: "false"
           restore-dist-cache: "true"
@@ -1040,18 +1040,8 @@ jobs:
           cabal test application-test --test-show-details=direct --test-option='--match=BroadcastNotificationsSpec'
           cabal test application-test --test-show-details=direct --test-option='--match=InertiaSsrAndHistorySpec'
 
-      - name: Setup drivers overlay and run Track 5.3b OAuth stub-IdP suite and routes.ts flavour parity
-        uses: ./.github/actions/setup-haskell-ci
-        with:
-          os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
-          project-local-file: cabal.project.drivers.local
-          store-cache-profile: drivers
-          store-cache-mode: restore
-          save-toolchain-caches: "false"
-          restore-dist-cache: "true"
-          save-dist-cache: "false"
+      - name: Use the same Cabal store for both build plans
+        run: cp cabal.project.local cabal.project.drivers.local
 
       - name: Verify haskavel-oauth-test (PG16 + SQLite) and byte-identical routes.ts across default and drivers builds
         env:
