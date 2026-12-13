@@ -67,7 +67,9 @@ if [[ "$RUN_WASM" == "true" ]]; then
   mkdir -p "$scratch/packages" "$scratch/examples"
   cp -R examples/miso-notes "$scratch/examples/"
   cp cabal.project.wasm cabal.project.wasm.freeze cabal.project.freeze "$scratch/"
-  wasm32-wasi-cabal sdist --project-file=cabal.project.wasm haskavel-contract haskavel-miso --output-directory="$scratch"
+  # sdist is compiler-independent. Use native cabal so the wasm32 wrapper's
+  # compiler flags do not become unsupported sdist options.
+  cabal sdist --project-file=cabal.project.wasm haskavel-contract haskavel-miso --output-directory="$scratch"
   for package in haskavel-contract haskavel-miso; do
     mkdir "$scratch/packages/$package"
     tar -xzf "$scratch/$package"-*.tar.gz -C "$scratch/packages/$package" --strip-components=1
