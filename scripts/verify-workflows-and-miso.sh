@@ -62,6 +62,10 @@ if [[ "$RUN_WASM" == "true" ]]; then
   fi
 
   wasm32-wasi-cabal build all --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm --ghc-options="-Werror"
+  wasm32-wasi-cabal build test:haskavel-miso-test --enable-tests --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm --ghc-options="-Werror"
+  MISO_TEST="$(wasm32-wasi-cabal list-bin -v0 test:haskavel-miso-test --enable-tests --project-file=cabal.project.wasm --builddir=dist-newstyle-wasm)"
+  wasmtime run "$MISO_TEST"
+
 
   WASM_STORE_DIR="${HOME}/.ghc-wasm/.cabal/store"
   python3 scripts/audit-plan.py \
