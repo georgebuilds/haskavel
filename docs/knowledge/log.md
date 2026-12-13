@@ -1,5 +1,6 @@
 ## 2026-12-13
 
+- Updated [index.md](index.md) after `v0.3.0.1` public tagging and `haskavel-cli-0.3.0.1` Hackage publication so the primary onboarding path uses `cabal install -w ghc-9.10.3 haskavel-cli-0.3.0.1` and default tag-based `haskavel new` across the eight published `0.3.0.1` Hackage packages.
 - Recorded the seven published `0.3.0.1` Hackage library packages, pre-tag `haskavel 0.3.0.1` `--framework-path` CLI workflow, and S3 source-pin versus SMTP overlay distribution boundaries in [index.md](index.md).
 
 ## 2026-12-11
