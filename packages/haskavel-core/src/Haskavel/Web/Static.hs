@@ -105,7 +105,7 @@ import Numeric (showHex)
 import System.Directory (canonicalizePath, makeAbsolute)
 import System.FilePath (takeFileName, (</>))
 import System.IO (Handle, SeekMode (..), hClose, hSeek)
-import System.IO.Error (isDoesNotExistError, isPermissionError)
+import System.IO.Error (eofErrorType, isDoesNotExistError, isPermissionError, mkIOError)
 import System.Posix.Files (
   FileStatus,
   fileID,
@@ -943,13 +943,10 @@ streamStaticRange ::
   Int64 ->
   Wai.StreamingBody
 streamStaticRange server path start count sendChunk flush = do
-  result <- try @IOException $
-    withStaticHandle path $ \handle -> do
-      when (start > 0) (hSeek handle AbsoluteSeek (fromIntegral start))
-      copy handle count
-  case result of
-    Left _ -> flush
-    Right () -> flush
+  withStaticHandle path $ \handle -> do
+    when (start > 0) (hSeek handle AbsoluteSeek (fromIntegral start))
+    copy handle count
+  flush
   where
     chunkSize = server.serverConfig.staticChunkSize
     copy _ remaining | remaining <= 0 = pure ()
@@ -959,7 +956,14 @@ streamStaticRange server path start count sendChunk flush = do
           handle
           (fromIntegral (min remaining (fromIntegral chunkSize)))
       if BS.null chunk
-        then pure ()
+        then
+          ioError
+            ( mkIOError
+                eofErrorType
+                "Haskavel.Web.Static.streamStaticRange: unexpected EOF"
+                (Just handle)
+                (Just path)
+            )
         else do
           sendChunk (Builder.byteString chunk)
           flush

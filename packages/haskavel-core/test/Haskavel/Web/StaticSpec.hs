@@ -23,6 +23,7 @@ import Haskavel.Web.Static (
   staticHandler,
   staticMiddleware,
   staticMiddlewareWithFallthrough,
+  tryServeStatic,
   unsatisfiableContentRange,
  )
 import Network.HTTP.Types (
@@ -54,11 +55,12 @@ import Network.Wai.Test (
   setPath,
   srequest,
  )
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, removeFile)
 import System.FilePath ((</>))
+import System.IO.Error (isDoesNotExistError, isEOFError)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (createSymbolicLink)
-import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
+import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy, shouldThrow)
 
 serverFor :: StaticConfig -> IO StaticServer
 serverFor cfg = do
@@ -360,3 +362,38 @@ spec = describe "Haskavel.Web.Static (ST-01..ST-20)" $ do
     etagMatchesIfNoneMatch "\"b\"" "\"a\"" `shouldBe` False
     etagMatchesIfRange "\"a\"" "\"a\"" `shouldBe` True
     etagMatchesIfRange "W/\"a\"" "\"a\"" `shouldBe` False
+
+  it "propagates IOException and fails on unexpected early EOF during streaming" $
+    withSystemTempDirectory "haskavel-static-stream-err" $ \root -> do
+      setupPublic root
+      server <- serverFor (staticConfig root)
+      let target = root </> "public" </> "hello.txt"
+          drainResponse resp =
+            let (_, _, withBody) = Wai.responseToStream resp
+             in withBody (\body -> body (\_ -> pure ()) (pure ()))
+
+      -- File removed between stat and stream open propagates IOException
+      let reqFull = (setPath defaultRequest "/static/hello.txt") {Wai.requestMethod = methodGet}
+      mRespMissing <- tryServeStatic server reqFull
+      respMissing <- maybe (fail "expected 200 response") pure mRespMissing
+      removeFile target
+      drainResponse respMissing `shouldThrow` isDoesNotExistError
+
+      -- File truncated after stat on full 200 stream throws EOF IOException
+      writeFile target "hello world"
+      mRespTruncFull <- tryServeStatic server reqFull
+      respTruncFull <- maybe (fail "expected 200 response") pure mRespTruncFull
+      BS.writeFile target "hi"
+      drainResponse respTruncFull `shouldThrow` isEOFError
+
+      -- File truncated after stat on 206 range stream throws EOF IOException
+      writeFile target "hello world"
+      let reqRange =
+            (setPath defaultRequest "/static/hello.txt")
+              { Wai.requestMethod = methodGet
+              , Wai.requestHeaders = [(hRange, "bytes=0-4")]
+              }
+      mRespTruncRange <- tryServeStatic server reqRange
+      respTruncRange <- maybe (fail "expected 206 response") pure mRespTruncRange
+      BS.writeFile target "he"
+      drainResponse respTruncRange `shouldThrow` isEOFError
