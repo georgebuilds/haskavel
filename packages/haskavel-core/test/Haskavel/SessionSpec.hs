@@ -1,5 +1,6 @@
 module Haskavel.SessionSpec (spec) where
 
+import Control.Concurrent.Async (forConcurrently)
 import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Aeson.KeyMap qualified as KM
@@ -21,6 +22,8 @@ import Haskavel.Web.Session (
   ActiveSessionState (..),
   FlashBag (..),
   SessionConfig (..),
+  SessionRecord (..),
+  SessionStore (..),
   checkRequestCsrf,
   checkRequestOrFormCsrf,
   currentSessionState,
@@ -318,3 +321,33 @@ spec = describe "Haskavel.Web.Session (A-04, AU-08, AU-09)" $ do
     isSessionMaterialized sh >>= (`shouldBe` True)
     hdrs <- sessionSetCookieHeadersIfMaterialized False sh
     length hdrs `shouldBe` 2
+
+  it "filters revoked sessions across in-memory popFlash, rotateSession, and concurrent rotations" $ do
+    store <- newInMemorySessionStore systemClock defaultSessionConfig
+    (sid1, _) <- store.createSession Nothing (Just "127.0.0.1") (Just "SpecAgent")
+    store.saveFlash
+      sid1
+      (\b -> b {flashSuccess = Just "Private flash", intendedUrl = Just "/private/draft"})
+    store.revokeSession sid1
+
+    -- Revoked session must not leak flash or CSRF token via popFlash
+    store.popFlash sid1 >>= (`shouldBe` (emptyFlashBag, ""))
+
+    -- Revoked session must not transfer flash or intendedUrl during rotation
+    (_, recAfterRevoke) <- store.rotateSession sid1 (Just 42) (Just "127.0.0.1") (Just "SpecAgent")
+    recAfterRevoke.flashBag `shouldBe` emptyFlashBag
+
+    -- Concurrent rotations on one active pre-login session inherit flash at most once
+    (sidRace, _) <- store.createSession Nothing (Just "127.0.0.1") (Just "SpecAgent")
+    store.saveFlash
+      sidRace
+      (\b -> b {flashNotice = Just "One-shot", intendedUrl = Just "/secret"})
+    results <-
+      forConcurrently [1 :: Int .. 8] $ \_ ->
+        store.rotateSession sidRace (Just 77) (Just "127.0.0.1") (Just "SpecAgent")
+    let inheritedCount =
+          length [rec | (_, rec) <- results, rec.flashBag.intendedUrl == Just "/secret"]
+        emptyCount =
+          length [rec | (_, rec) <- results, rec.flashBag == emptyFlashBag]
+    inheritedCount `shouldBe` 1
+    emptyCount `shouldBe` 7

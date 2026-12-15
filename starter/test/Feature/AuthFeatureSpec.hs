@@ -1,7 +1,7 @@
 module Feature.AuthFeatureSpec (spec) where
 
 import Application (allStarterEntityDefs, mkStarterWaiAppWithViews)
-import Control.Concurrent.Async (concurrently, mapConcurrently_)
+import Control.Concurrent.Async (concurrently, forConcurrently, mapConcurrently_)
 import Control.Monad (replicateM_)
 import Data.Aeson (Value (..), eitherDecode, encode, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
@@ -67,6 +67,10 @@ import Haskavel.Test (
   withIsolatedTestDb,
  )
 import Haskavel.Web.Session (
+  FlashBag (..),
+  SessionRecord (..),
+  SessionStore (..),
+  emptyFlashBag,
   putIntendedUrl,
   resolveOrInitSession,
   sessionCookieName,
@@ -892,3 +896,34 @@ spec = do
           rInertiaPosts
         _ <- assertInertiaComponent "Posts/Index" rInertiaPosts
         pure ()
+
+    it "filters revoked sessions across PostgreSQL rotateSession and concurrent rotations" $
+      withIsolatedTestDb 4 $ \tenv -> do
+        let store = tenv.appEnv.sessionStore
+        (sid0, _) <- store.createSession Nothing (Just "127.0.0.1") (Just "PgSpecAgent")
+        store.saveFlash
+          sid0
+          (\b -> b {flashSuccess = Just "Pg flash", intendedUrl = Just "/private/pg"})
+
+        (_, rec1) <- store.rotateSession sid0 Nothing (Just "127.0.0.1") (Just "PgSpecAgent")
+        rec1.flashBag.intendedUrl `shouldBe` Just "/private/pg"
+        rec1.flashBag.flashSuccess `shouldBe` Just "Pg flash"
+
+        -- Rotating the already-revoked session does not inherit flash or intendedUrl
+        (_, rec2) <- store.rotateSession sid0 Nothing (Just "127.0.0.1") (Just "PgSpecAgent")
+        rec2.flashBag `shouldBe` emptyFlashBag
+
+        -- Concurrent rotations on one active pre-login session inherit flash strictly once
+        (sidRace, _) <- store.createSession Nothing (Just "127.0.0.1") (Just "PgSpecAgent")
+        store.saveFlash
+          sidRace
+          (\b -> b {flashNotice = Just "Pg race", intendedUrl = Just "/secret/pg"})
+        results <-
+          forConcurrently [1 :: Int .. 4] $ \_ ->
+            store.rotateSession sidRace Nothing (Just "127.0.0.1") (Just "PgSpecAgent")
+        let inheritedCount =
+              length [rec | (_, rec) <- results, rec.flashBag.intendedUrl == Just "/secret/pg"]
+            emptyCount =
+              length [rec | (_, rec) <- results, rec.flashBag == emptyFlashBag]
+        inheritedCount `shouldBe` 1
+        emptyCount `shouldBe` 3
