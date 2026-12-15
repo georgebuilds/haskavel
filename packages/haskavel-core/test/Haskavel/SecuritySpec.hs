@@ -537,7 +537,7 @@ spec = describe "Haskavel.Web.Security (S-02..S-08, R-01)" $ do
           rendered `shouldSatisfy` (not . T.isInfixOf "$argon2id$v=19$canary-hash")
 
   it
-    "withSecurityHeaders skips isAuthed on non-HTML/non-Inertia responses and calls it on HTML/Inertia"
+    "withSecurityHeaders skips isAuthed on explicitly cached non-HTML responses and emits no-store on authenticated unannotated JSON/HTML/Inertia"
     $ do
       callCountRef <- newIORef (0 :: Int)
       let countingIsAuthed _ = do
@@ -547,7 +547,23 @@ spec = describe "Haskavel.Web.Security (S-02..S-08, R-01)" $ do
           innerApp req respond =
             case Wai.pathInfo req of
               ["asset"] ->
-                respond (Wai.responseLBS status200 [(hContentType, "application/javascript")] "console.log(1)")
+                respond
+                  ( Wai.responseLBS
+                      status200
+                      [ (hContentType, "application/javascript")
+                      , ("Cache-Control", "public, max-age=31536000, immutable")
+                      ]
+                      "console.log(1)"
+                  )
+              ["public-api"] ->
+                respond
+                  ( Wai.responseLBS
+                      status200
+                      [ (hContentType, "application/json")
+                      , ("Cache-Control", "public, max-age=60")
+                      ]
+                      "{\"public\":true}"
+                  )
               ["api"] ->
                 respond (Wai.responseLBS status200 [(hContentType, "application/json")] "{}")
               ["html"] ->
@@ -555,22 +571,34 @@ spec = describe "Haskavel.Web.Security (S-02..S-08, R-01)" $ do
               _ ->
                 respond (Wai.responseLBS status200 [("X-Inertia", "true"), (hContentType, "application/json")] "{}")
           app = withSecurityHeaders defaultSecurityHeadersConfig countingIsAuthed innerApp
-          sendPath p =
+          anonApp = withSecurityHeaders defaultSecurityHeadersConfig (const (pure False)) innerApp
+          sendPath targetApp p =
             runSession
               (srequest SRequest {simpleRequest = setPath defaultRequest p, simpleRequestBody = ""})
-              app
+              targetApp
 
-      _ <- sendPath "/asset"
-      _ <- sendPath "/api"
+      rAsset <- sendPath app "/asset"
+      lookup "Cache-Control" (simpleHeaders rAsset)
+        `shouldBe` Just "public, max-age=31536000, immutable"
+      rPublicApi <- sendPath app "/public-api"
+      lookup "Cache-Control" (simpleHeaders rPublicApi)
+        `shouldBe` Just "public, max-age=60"
       readIORef callCountRef >>= (`shouldBe` 0)
 
-      rHtml <- sendPath "/html"
-      lookup "Cache-Control" (simpleHeaders rHtml) `shouldBe` Just "no-store, private"
+      rApi <- sendPath app "/api"
+      lookup "Cache-Control" (simpleHeaders rApi) `shouldBe` Just "no-store, private"
       readIORef callCountRef >>= (`shouldBe` 1)
 
-      rInertia <- sendPath "/inertia"
-      lookup "Cache-Control" (simpleHeaders rInertia) `shouldBe` Just "no-store, private"
+      rAnonApi <- sendPath anonApp "/api"
+      lookup "Cache-Control" (simpleHeaders rAnonApi) `shouldBe` Nothing
+
+      rHtml <- sendPath app "/html"
+      lookup "Cache-Control" (simpleHeaders rHtml) `shouldBe` Just "no-store, private"
       readIORef callCountRef >>= (`shouldBe` 2)
+
+      rInertia <- sendPath app "/inertia"
+      lookup "Cache-Control" (simpleHeaders rInertia) `shouldBe` Just "no-store, private"
+      readIORef callCountRef >>= (`shouldBe` 3)
 
   it
     "verifyBrowserCsrfMiddleware invokes csrfErrorResponseHook and forwards verified _token header downstream"

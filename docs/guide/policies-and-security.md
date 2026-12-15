@@ -118,7 +118,7 @@ Domain mutations (`Actions.Posts.createPostAction`, `updatePostAction`, `publish
   - `X-Content-Type-Options: nosniff`
   - `X-Frame-Options: DENY`
   - `Referrer-Policy: strict-origin-when-cross-origin`
-  - `Cache-Control: no-store, private` on authenticated HTML and Inertia responses, while preserving existing `Cache-Control` headers on immutable static assets under `/build/assets/`.
+  - `Cache-Control: no-store, private` on responses emitting `Set-Cookie`, authenticated HTML and Inertia responses, and authenticated non-5xx responses (including JSON API endpoints) that do not already carry a `Cache-Control` header, while preserving explicit `Cache-Control` headers on immutable static assets under `/build/assets/` and other non-HTML, non-Inertia responses.
 - **Per-route request body limits (`withRouteBodyLimits`)**:
   - Enforces `HTTP_MAX_BODY_BYTES` (default `1 MiB`) globally on both `Content-Length` and chunked request streams, returning `413 Payload Too Large` before downstream handlers run.
   - Accepts explicit per-route `RouteBodyLimitOverride` entries (for example `10 MiB` on `POST /posts/:post/attachments`) without raising the global cap for JSON and form endpoints.
