@@ -478,8 +478,11 @@ newInMemorySessionStore clock cfg = do
               sessionsVar
               ( Map.adjust
                   ( \e ->
-                      let rec = e.entryRecord
-                       in e {entryRecord = rec {flashBag = f rec.flashBag}}
+                      case e.entryRevokedAt of
+                        Just _ -> e
+                        Nothing ->
+                          let rec = e.entryRecord
+                           in e {entryRecord = rec {flashBag = f rec.flashBag}}
                   )
                   key
               )
@@ -487,11 +490,12 @@ newInMemorySessionStore clock cfg = do
           let key = hashTokenSha256 sid.unSessionId
           atomically $ stateTVar sessionsVar $ \m ->
             case Map.lookup key m of
-              Nothing -> ((emptyFlashBag, ""), m)
-              Just e ->
-                let rec = e.entryRecord
-                    clearedRec = rec {flashBag = clearOneShotFlashes rec.flashBag}
-                 in ((rec.flashBag, rec.csrfToken), Map.insert key e {entryRecord = clearedRec} m)
+              Just e
+                | e.entryRevokedAt == Nothing ->
+                    let rec = e.entryRecord
+                        clearedRec = rec {flashBag = clearOneShotFlashes rec.flashBag}
+                     in ((rec.flashBag, rec.csrfToken), Map.insert key e {entryRecord = clearedRec} m)
+              _ -> ((emptyFlashBag, ""), m)
       , rotateSession = \oldSid mAcct mIp mUa -> do
           now <- clock.nowUtc
           freshSid <- SessionId <$> randomTokenText
@@ -499,9 +503,14 @@ newInMemorySessionStore clock cfg = do
           let oldKey = hashTokenSha256 oldSid.unSessionId
               newKey = hashTokenSha256 freshSid.unSessionId
           atomically $ stateTVar sessionsVar $ \m ->
-            let inheritedFlash = maybe emptyFlashBag (\e -> e.entryRecord.flashBag) (Map.lookup oldKey m)
-                mRevoked =
-                  Map.adjust (\e -> e {entryRevokedAt = Just now}) oldKey m
+            let (inheritedFlash, mRevoked) =
+                  case Map.lookup oldKey m of
+                    Just e
+                      | e.entryRevokedAt == Nothing ->
+                          ( e.entryRecord.flashBag
+                          , Map.insert oldKey e {entryRevokedAt = Just now} m
+                          )
+                    _ -> (emptyFlashBag, m)
                 newRec =
                   SessionRecord
                     { sessionHash = newKey
@@ -525,14 +534,28 @@ newInMemorySessionStore clock cfg = do
           atomically $
             modifyTVar'
               sessionsVar
-              (Map.adjust (\e -> e {entryRecord = e.entryRecord {accountId = Just acctId}}) key)
+              ( Map.adjust
+                  ( \e ->
+                      case e.entryRevokedAt of
+                        Just _ -> e
+                        Nothing -> e {entryRecord = e.entryRecord {accountId = Just acctId}}
+                  )
+                  key
+              )
       , revokeSession = \sid -> do
           now <- clock.nowUtc
           let key = hashTokenSha256 sid.unSessionId
           atomically $
             modifyTVar'
               sessionsVar
-              (Map.adjust (\e -> e {entryRevokedAt = Just now}) key)
+              ( Map.adjust
+                  ( \e ->
+                      case e.entryRevokedAt of
+                        Just _ -> e
+                        Nothing -> e {entryRevokedAt = Just now}
+                  )
+                  key
+              )
       , revokeAccountSessions = \acctId mKeepSid -> do
           now <- clock.nowUtc
           let mKeepHash = fmap (hashTokenSha256 . (.unSessionId)) mKeepSid
@@ -789,18 +812,13 @@ postgresSessionStore pool clock cfg =
                 oldRows <-
                   PG.query
                     conn
-                    "SELECT flash_json::text FROM auth_session WHERE session_hash = ? FOR UPDATE"
-                    (PG.Only oldHash.unTokenHash) ::
+                    "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL RETURNING flash_json::text"
+                    (now, oldHash.unTokenHash) ::
                     IO [PG.Only Text]
                 let inheritedFlash =
                       case oldRows of
                         [PG.Only txt] -> decodeFlashBagText txt
                         _ -> emptyFlashBag
-                void $
-                  PG.execute
-                    conn
-                    "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
-                    (now, oldHash.unTokenHash)
                 void $
                   PG.execute
                     conn
@@ -835,21 +853,23 @@ postgresSessionStore pool clock cfg =
                 oldRows <-
                   runReaderT
                     ( rawSql
-                        "SELECT flash_json FROM auth_session WHERE session_hash = ?"
+                        "SELECT flash_json FROM auth_session WHERE session_hash = ? AND revoked_at IS NULL"
                         [toPersistValue oldHash.unTokenHash]
                     )
                     backend ::
                     IO [Single Text]
-                let inheritedFlash =
-                      case oldRows of
-                        [Single txt] -> decodeFlashBagText txt
-                        _ -> emptyFlashBag
-                runReaderT
-                  ( rawExecute
-                      "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
-                      [toPersistValue now, toPersistValue oldHash.unTokenHash]
-                  )
-                  backend
+                inheritedFlash <-
+                  case oldRows of
+                    [Single txt] -> do
+                      revokedCnt <-
+                        runReaderT
+                          ( rawExecuteCount
+                              "UPDATE auth_session SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL"
+                              [toPersistValue now, toPersistValue oldHash.unTokenHash]
+                          )
+                          backend
+                      pure (if revokedCnt > 0 then decodeFlashBagText txt else emptyFlashBag)
+                    _ -> pure emptyFlashBag
                 runReaderT
                   ( rawExecute
                       "INSERT INTO auth_session (session_hash, account_id, csrf_token, flash_json, ip_address, user_agent, last_activity_at, expires_at, created_at) \
@@ -1126,7 +1146,7 @@ rotateHandleSession :: SessionHandle -> Maybe Int64 -> IO ActiveSessionState
 rotateHandleSession sh mAcct = do
   prev <- readIORef sh.activeStateRef
   (newSid, newRec) <-
-    if prev.activeMaterialized
+    if prev.activeMaterialized && not prev.activeRevoked
       then sh.store.rotateSession prev.activeSessionId mAcct sh.requestIp sh.requestUserAgent
       else sh.store.createSession mAcct sh.requestIp sh.requestUserAgent
   let nextState =

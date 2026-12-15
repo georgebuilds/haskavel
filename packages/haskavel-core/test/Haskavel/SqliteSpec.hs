@@ -83,6 +83,7 @@ import Haskavel.Web.Session (
   SessionRecord (..),
   SessionStore (..),
   defaultSessionConfig,
+  emptyFlashBag,
   postgresSessionStore,
  )
 import Network.HTTP.Types (status200)
@@ -544,15 +545,22 @@ spec = describe "Haskavel.Data.Sqlite (SQ-01, SQ-04..SQ-07, SQ-09)" $ do
           -- Rotate revokes old session and inherits intendedUrl
           (sid2, rec2) <- sessStore.rotateSession sid1 (Just 42) (Just "127.0.0.1") (Just "TestAgent")
           rec2.accountId `shouldBe` Just 42
+          rec2.flashBag.intendedUrl `shouldBe` Just "/posts"
           sessStore.loadSession sid1 >>= (`shouldBe` Nothing)
           mLoaded2 <- sessStore.loadSession sid2
           fmap (.accountId) mLoaded2 `shouldBe` Just (Just 42)
+
+          -- Re-rotating or popping an already-revoked session does not inherit or leak flash
+          sessStore.popFlash sid1 >>= (`shouldBe` (emptyFlashBag, ""))
+          (sid3, rec3) <- sessStore.rotateSession sid1 (Just 42) (Just "127.0.0.1") (Just "TestAgent")
+          rec3.flashBag `shouldBe` emptyFlashBag
+          sessStore.revokeSession sid3
 
           -- Revoke account sessions and prune
           revokedCnt <- sessStore.revokeAccountSessions 42 Nothing
           revokedCnt `shouldBe` 1
           prunedCnt <- sessStore.pruneExpiredSessions
-          prunedCnt `shouldBe` 2
+          prunedCnt `shouldBe` 3
 
           -- Throttle lifecycle: 2 failures -> blocked -> clear -> allowed -> prune
           throttle.checkLoginThrottle "ada@example.test" (Just "10.0.0.1") >>= (`shouldBe` ThrottleAllowed)

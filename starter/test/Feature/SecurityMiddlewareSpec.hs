@@ -147,6 +147,11 @@ spec = do
         let untrustedCookies = [v | (k, v) <- simpleHeaders rUntrusted, k == "Set-Cookie"]
         all (not . BS.isInfixOf "Secure") untrustedCookies `shouldBe` True
 
+        -- Authenticated JSON API response receives Cache-Control: no-store, private
+        rApiMe <- sendReq app methodGet "/api/auth/me" [(hCookie, authCookie)] ""
+        simpleStatus rApiMe `shouldBe` status200
+        lookup "Cache-Control" (simpleHeaders rApiMe) `shouldBe` Just "no-store, private"
+
     it
       "S-05 & S-06: rejects forged CSRF and cross-site Origin/Sec-Fetch-Site with 419 across Inertia, HTML, and multipart"
       $ do

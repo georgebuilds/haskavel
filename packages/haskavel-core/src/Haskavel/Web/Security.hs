@@ -799,13 +799,15 @@ withSecurityHeaders secHdrs isAuthed app req respond =
             $ hdrs
     let respCode = statusCode (Wai.responseStatus resp)
         setsCookie = setsAnyCookie respHdrs
+        hasCacheControl = isJust (lookup hCacheControl respHdrs)
+        needsAuthCheck = isHtmlOrInertia respHdrs || not hasCacheControl
     mustNoStore <-
       if respCode < 500
         then
           if setsCookie
             then pure True
             else
-              if isHtmlOrInertia respHdrs
+              if needsAuthCheck
                 then either (const True) id <$> try @SessionStoreUnavailable (isAuthed req)
                 else pure False
         else pure False

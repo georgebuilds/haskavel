@@ -1,3 +1,7 @@
+## 2026-12-15
+
+- Updated [HTTP request handling](http-request-handling.md) to document authenticated unannotated response `Cache-Control: no-store, private` enforcement, static streaming `IOException`/early-EOF propagation, and revoked-session filtering across in-memory, PostgreSQL, and SQLite session stores.
+
 ## 2026-12-13
 
 - Updated [index.md](index.md) after `v0.3.0.1` public tagging and `haskavel-cli-0.3.0.1` Hackage publication so the primary onboarding path uses `cabal install -w ghc-9.10.3 haskavel-cli-0.3.0.1` and default tag-based `haskavel new` across the eight published `0.3.0.1` Hackage packages.

@@ -16,7 +16,7 @@ Haskavel ships five small core modules that cover the HTTP and media plumbing mo
 
 ## Confined static file serving
 
-`Haskavel.Web.Static` serves files from a canonical absolute root. The middleware never follows symlinks, rejects `..` segments after percent-decoding, blocks dotfiles by default, and only answers `GET` and `HEAD`. Responses use bounded chunked streaming.
+`Haskavel.Web.Static` serves files from a canonical absolute root. The middleware never follows symlinks, rejects `..` segments after percent-decoding, blocks dotfiles by default, and only answers `GET` and `HEAD`. Responses use bounded chunked streaming and propagate I/O errors or unexpected early EOF instead of truncating a `Content-Length`-framed stream.
 
 ```haskell
 import Haskavel.Web.Static
