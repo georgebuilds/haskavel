@@ -22,7 +22,7 @@ Every version in this table is read at docs build time from `cabal.project`, `ca
 | Native GHC | `{{ pins.ghc }}` (`base == 4.21.3.0`) | Tier 1 (CI) | `cabal.project`, `.github/workflows/ci.yml`, `deploy/Dockerfile` |
 | WebAssembly GHC | `wasm32-wasi-ghc 9.12.4.20261206` (9.12 flavour) | Miso and shared contracts | `cabal.project.wasm`, `.github/workflows/ci.yml` |
 | `cabal-install` | `{{ pins.cabal }}` | Tier 1 (CI) | `.github/workflows/ci.yml`, `deploy/Dockerfile` |
-| Haskell Language Server (HLS) | `{{ pins.hls }}` | Published 9.10.3 release | `docs/reference/pvp-manifest.json`, `docs/guide/getting-started.md` |
+| Haskell Language Server (HLS) | `{{ pins.hls }}` | v0.3.0.1 / GHC 9.10.3 | `docs/reference/pvp-manifest.json`, `docs/guide/getting-started.md` |
 | Fourmolu formatter | `{{ pins.fourmolu }}` | Tier 1 (CI) | `.github/workflows/ci.yml` (`format-check`, SHA-256 verified) |
 | Hackage `index-state` | `{{ pins.indexState }}` (`{{ pins.defaultFreezeCount }}` default / `{{ pins.driversFreezeCount }}` drivers pins) | Tier 1 (CI) | `cabal.project`, `cabal.project.freeze`, `cabal.project.drivers.freeze` |
 | PostgreSQL | `{{ pins.postgres }}` | Tier 1 (CI) | `postgres-integration` matrix. The production Compose database uses 16. |
@@ -35,7 +35,7 @@ Every version in this table is read at docs build time from `cabal.project`, `ca
 
 - **Tier 1 (CI-tested):** Built with `-Werror` and tested on every pull request across macOS `15` (`arm64`) and Ubuntu `24.04` (`x86_64`), plus `debian:trixie-slim` multi-stage runtime containers. Regressions on Tier 1 targets block merge.
 - **Tier 2 (Best-effort community):** Other Linux distributions (Debian 12+, Fedora, Arch) and Linux `arm64` hosts running the exact pinned GHC `{{ pins.ghc }}`, Cabal `{{ pins.cabal }}`, PostgreSQL `{{ pins.postgres }}`, and Node.js `{{ pins.node }}` versions. Reproducible bug reports are accepted, although CI does not gate on those host distributions yet.
-- **Compiler bounds:** The source freezes target GHC 9.12.5. The published `v0.3.0.1` release pins 9.10.3. GHC 9.14 ships `base` 4.22, while the package bounds require `base <4.22`.
+- **Compiler bounds:** The source freezes and `v0.3.0.2` release target GHC 9.12.5. The `v0.3.0.1` release pins 9.10.3. GHC 9.14 ships `base` 4.22, while the package bounds require `base <4.22`.
 - **Unsupported configurations:** Unpinned floating Hackage builds without `index-state` or freeze files, native Windows toolchains without WSL2, and SQLite in `APP_ENV=production` without an explicit `ALLOW_SQLITE_PRODUCTION=true` opt-in.
 
 ## Native system dependencies

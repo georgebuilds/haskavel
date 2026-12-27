@@ -10,36 +10,36 @@ import { data as pins } from '../.vitepress/toolchain.data'
 
 This workspace maintains the ten MIT-licensed framework packages at aligned version `{{ pins.releaseVersion }}`, alongside the `haskavel` CLI and the reference `starter/` application. CI verifies package metadata and release archives with `scripts/verify-release-readiness.py`, `scripts/check-pvp.py`, `scripts/check-release-plan.py`, and `scripts/audit-plan.py`.
 
-## Published `0.3.0.1` packages on Hackage
+## Published `0.3.0.2` packages on Hackage
 
-Eight `0.3.0.1` framework packages are live on Hackage:
+Eight `0.3.0.2` framework packages are live on Hackage:
 
-- **Native default, test, and CLI packages (GHC `9.10.3`):**
-  - [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1): pure zero-C shared contract, `Patch`, and validation DSL.
-  - [`haskavel-core-0.3.0.1`](https://hackage.haskell.org/package/haskavel-core-0.3.0.1): core runtime (`AppM`, `WebM`, `TxM`), configuration, sessions, auth, SQLite and PostgreSQL migrations, durable queues, workflows, scheduler, cache, rate limiting, Servant routing, and TypeScript codegen.
-  - [`haskavel-inertia-0.3.0.1`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1): framework-agnostic Inertia v3 Servant and WAI server adapter.
-  - [`haskavel-test-0.3.0.1`](https://hackage.haskell.org/package/haskavel-test-0.3.0.1): SQLite and PostgreSQL test database fixtures, query-count budgets, fakes, and compile-fail helpers.
-  - [`haskavel-cli-0.3.0.1`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.1): standalone `haskavel` CLI (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `workflow:*`, `schedule:*`, `cache:prune`, `redis:*`, `storage:s3-*`, `mail:smtp-*`, `route:list`, `make:*`).
-- **Native optional integrations (GHC `9.10.3`):**
-  - [`haskavel-driver-redis-0.3.0.1`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1): Valkey 8 and Redis 7 cache, session, rate-limit, and Pub/Sub broadcast driver.
-  - [`haskavel-oauth-0.3.0.1`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1): PKCE OAuth2 and JWKS-verified OIDC social login.
+- **Native default, test, and CLI packages (GHC `9.12.5`):**
+  - [`haskavel-contract-0.3.0.2`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.2): pure zero-C shared contract, `Patch`, and validation DSL.
+  - [`haskavel-core-0.3.0.2`](https://hackage.haskell.org/package/haskavel-core-0.3.0.2): core runtime (`AppM`, `WebM`, `TxM`), configuration, sessions, auth, SQLite and PostgreSQL migrations, durable queues, workflows, scheduler, cache, rate limiting, Servant routing, and TypeScript codegen.
+  - [`haskavel-inertia-0.3.0.2`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.2): framework-agnostic Inertia v3 Servant and WAI server adapter.
+  - [`haskavel-test-0.3.0.2`](https://hackage.haskell.org/package/haskavel-test-0.3.0.2): SQLite and PostgreSQL test database fixtures, query-count budgets, fakes, and compile-fail helpers.
+  - [`haskavel-cli-0.3.0.2`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.2): standalone `haskavel` CLI (`new`, `dev`, `tinker`, `migrate*`, `queue:*`, `workflow:*`, `schedule:*`, `cache:prune`, `redis:*`, `storage:s3-*`, `mail:smtp-*`, `route:list`, `make:*`).
+- **Native optional integrations (GHC `9.12.5`):**
+  - [`haskavel-driver-redis-0.3.0.2`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.2): Valkey 8 and Redis 7 cache, session, rate-limit, and Pub/Sub broadcast driver.
+  - [`haskavel-oauth-0.3.0.2`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.2): PKCE OAuth2 and JWKS-verified OIDC social login.
 - **WebAssembly client library (`wasm32-wasi` GHC `9.12.4.20261206`):**
-  - [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1): `arch(wasm32)` Miso 1.15 hydration, CSRF fetch, and `Patch` helpers consuming `haskavel-contract-0.3.0.1`.
+  - [`haskavel-miso-0.3.0.2`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.2): `arch(wasm32)` Miso 1.15 hydration, CSRF fetch, and `Patch` helpers consuming `haskavel-contract-0.3.0.2`.
 
-The remaining two `0.3.0.1` driver packages have separate distribution channels:
+The remaining two `0.3.0.2` driver packages have separate distribution channels:
 
-- **`haskavel-driver-s3` (`0.3.0.1`):** Distributed as a standalone GitHub release source archive and repository package, held from Hackage while `cabal.project.drivers` pins an unmerged upstream `minio-hs` Git commit (`3e665784228cba7261560c104b8f1d928e7b5bd4`).
-- **`haskavel-driver-smtp` (`0.3.0.1`):** Repository-overlay package under `cabal.project.drivers` paired with the patched BSD-3-Clause `vendor/smtp-mail-0.3.0.0/` transport.
+- **`haskavel-driver-s3` (`0.3.0.2`):** Distributed as a standalone GitHub release source archive and repository package, held from Hackage while `cabal.project.drivers` pins an unmerged upstream `minio-hs` Git commit (`3e665784228cba7261560c104b8f1d928e7b5bd4`).
+- **`haskavel-driver-smtp` (`0.3.0.2`):** Repository-overlay package under `cabal.project.drivers` paired with the patched BSD-3-Clause `vendor/smtp-mail-0.3.0.0/` transport.
 
 ### Tested native Hackage consumer entry point
 
-Install the [native toolchain and `libpq` / `zlib` / `openssl` headers](/guide/getting-started#_1-prerequisites), run `cabal update` so your local Hackage index includes `0.3.0.1` (`index-state` at or after `2026-12-13T16:16:24Z`), and build against the published native packages (`haskavel-test`, `haskavel-driver-redis`, and `haskavel-oauth` can be added directly to `build-depends` as needed):
+Install the [native toolchain and `libpq` / `zlib` / `openssl` headers](/guide/getting-started#_1-prerequisites), run `cabal update` so your local Hackage index includes `0.3.0.2` (`index-state` at or after `2026-12-27T21:52:03Z`), and build against the published native packages (`haskavel-test`, `haskavel-driver-redis`, and `haskavel-oauth` can be added directly to `build-depends` as needed):
 
 ```bash
 mkdir -p hello-hackage/app && cd hello-hackage
 cat > cabal.project <<'EOF'
 packages: .
-with-compiler: ghc-9.10.3
+with-compiler: ghc-9.12.5
 EOF
 cat > hello-hackage.cabal <<'EOF'
 cabal-version: 3.4
@@ -55,9 +55,9 @@ executable hello-hackage
   main-is: Main.hs
   build-depends:
     , base              >= 4.18 && < 4.22
-    , haskavel-contract == 0.3.0.1
-    , haskavel-core     == 0.3.0.1
-    , haskavel-inertia  == 0.3.0.1
+    , haskavel-contract == 0.3.0.2
+    , haskavel-core     == 0.3.0.2
+    , haskavel-inertia  == 0.3.0.2
 EOF
 cat > app/Main.hs <<'EOF'
 module Main (main) where
@@ -68,7 +68,7 @@ import Haskavel.Inertia (emptyPageRegistry, pageRegistryComponentNames)
 main :: IO ()
 main =
   putStrLn $
-    "Haskavel 0.3.0.1 ready: patch="
+    "Haskavel 0.3.0.2 ready: patch="
       <> show (Set ("SQLite" :: String))
       <> " escaped="
       <> show (escapeJsonForScriptTag "</script>")
@@ -77,25 +77,25 @@ main =
 EOF
 cabal update
 cabal run -v0 hello-hackage
-# Haskavel 0.3.0.1 ready: patch=Set "SQLite" escaped="\\u003c/script\\u003e" pages=0
+# Haskavel 0.3.0.2 ready: patch=Set "SQLite" escaped="\\u003c/script\\u003e" pages=0
 ```
 
-### Separate WebAssembly consumer prerequisites (`haskavel-miso-0.3.0.1`)
+### Separate WebAssembly consumer prerequisites (`haskavel-miso-0.3.0.2`)
 
-`haskavel-miso-0.3.0.1` uses a separate WebAssembly compiler and package closure and does not enter native GHC plans. Install the [pinned `ghc-wasm-meta` WASM toolchain](/guide/haskell-frontends) (`wasm32-wasi-ghc 9.12.4.20261206` and `wasm32-wasi-cabal`), run `wasm32-wasi-cabal update`, and include `constraints: miso +aeson -template-haskell, text -simdutf` in your WASM `cabal.project` when depending on `haskavel-contract == 0.3.0.1` and `haskavel-miso == 0.3.0.1`.
+`haskavel-miso-0.3.0.2` uses a separate WebAssembly compiler and package closure and does not enter native GHC plans. Install the [pinned `ghc-wasm-meta` WASM toolchain](/guide/haskell-frontends) (`wasm32-wasi-ghc 9.12.4.20261206` and `wasm32-wasi-cabal`), run `wasm32-wasi-cabal update`, and include `constraints: miso +aeson -template-haskell, text -simdutf` in your WASM `cabal.project` when depending on `haskavel-contract == 0.3.0.2` and `haskavel-miso == 0.3.0.2`.
 
 ## GitHub prerelease downloads and CLI installation
 
 The [v0.3.0.2 GitHub prerelease](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.2) provides standalone source archives for `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, `haskavel-driver-redis`, `haskavel-oauth`, and `haskavel-miso`. Download `SHA256SUMS.txt` alongside the archives and run `sha256sum -c SHA256SUMS.txt` from the download directory. To build from downloaded archives without Hackage, extract the packages you need and list them together under `packages:` in a Cabal project so Cabal resolves their Haskavel dependencies locally. The CLI uses the native toolchain and Miso uses the WASM overlay. The tagged repository provides the preconfigured build plans, including the SMTP driver and its patched dependency.
 
-For new full-stack applications, install [`haskavel-cli-0.3.0.1`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.1) directly from Hackage and follow the [Quickstart](/guide/getting-started):
+For new full-stack applications, install [`haskavel-cli-0.3.0.2`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.2) directly from Hackage and follow the [Quickstart](/guide/getting-started):
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 cabal update
-cabal install -w ghc-9.10.3 haskavel-cli-0.3.0.1
+cabal install -w ghc-9.12.5 haskavel-cli-0.3.0.2
 haskavel version
-# haskavel 0.3.0.1
+# haskavel 0.3.0.2
 haskavel new ./my-publishing-app
 ```
 
@@ -171,7 +171,7 @@ Registry publication follows this dependency and tag order. Wait for each predec
 5. Publish the reviewed GitHub prerelease tag and its nine archives with `SHA256SUMS.txt`. Verify that `git ls-remote --tags https://github.com/georgebuilds/haskavel.git refs/tags/{{ pins.releaseTag }}` resolves publicly.
 6. Publish `haskavel-cli` after the matching Git tag resolves. Standalone `haskavel new <app>` pins its `source-repository-package` block to that tag.
 
-`haskavel-driver-s3` is held because its source overlay requires the exact unreleased MinIO commit, and `haskavel-driver-smtp` remains a repository-overlay-only package with its patched `smtp-mail`. Neither held package blocks the steps above. Fresh registry consumers must use a Hackage `index-state` timestamp at or after `2026-12-13T16:16:24Z` so the uploaded `0.3.0.1` libraries are present in the index.
+`haskavel-driver-s3` is held because its source overlay requires the exact unreleased MinIO commit, and `haskavel-driver-smtp` remains a repository-overlay-only package with its patched `smtp-mail`. Neither held package blocks the steps above. When pinning a Hackage `index-state` for this registry release, use a timestamp at or after `2026-12-27T21:52:03Z` so the uploaded `0.3.0.2` libraries are present in the index.
 
 ## Source tarballs (`cabal sdist`) and per-package changelogs
 
@@ -190,7 +190,7 @@ python3 scripts/verify-release-readiness.py --json-out /tmp/release-readiness.js
 - `haskavel-inertia-{{ pins.releaseVersion }}.tar.gz` bundles all twenty-one `test/Fixtures/Conformance/ic-*.json` conformance fixtures so extracted tarball builds run `cabal test haskavel-inertia-test` offline.
 - None of the tarballs leak `.git/`, `.notes/`, `dist-newstyle/`, `node_modules/`, or `.env` files.
 
-The v0.3.0.0 core notification and OAuth integration tests use the tagged repository’s `starter/database/migrations` directory. In 0.3.0.1 both archives carry the PostgreSQL and SQLite migration files, and core also includes its eight compile-failure examples. Release CI extracts contract, core and OAuth into a temporary project and runs the full core and OAuth suites against those package-local fixtures with PostgreSQL configured. For the SQLite-only core suite, add `--test-option=--skip=Postgres` to `cabal test haskavel-core-test`. The PostgreSQL lifecycle tests require the test database described in the [database guide](/guide/database-backends). The v0.3.0.0 CLI tests also rely on workspace module manifests and an application for tinker. In 0.3.0.1 workspace parity runs in repository CI, the CLI tests create an isolated tinker application, and release CI tests the extracted CLI archive before generating the SQLite app.
+The v0.3.0.0 core notification and OAuth integration tests use the tagged repository’s `starter/database/migrations` directory. Starting in 0.3.0.1, both archives carry the PostgreSQL and SQLite migration files, and core also includes its eight compile-failure examples. Release CI extracts contract, core and OAuth into a temporary project and runs the full core and OAuth suites against those package-local fixtures with PostgreSQL configured. For the SQLite-only core suite, add `--test-option=--skip=Postgres` to `cabal test haskavel-core-test`. The PostgreSQL lifecycle tests require the test database described in the [database guide](/guide/database-backends). The v0.3.0.0 CLI tests also rely on workspace module manifests and an application for tinker. Starting in 0.3.0.1, workspace parity runs in repository CI, the CLI tests create an isolated tinker application, and release CI tests the extracted CLI archive before generating the SQLite app.
 
 ## Distributing and installing the `haskavel` CLI
 
