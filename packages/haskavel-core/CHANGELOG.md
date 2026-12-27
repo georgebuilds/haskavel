@@ -1,5 +1,9 @@
 # Revision history for haskavel-core
 
+## 0.3.0.2 -- 2026-12-27
+
+- Harden cache headers for authenticated responses, static stream error handling, and revoked session filtering.
+
 ## 0.3.0.1 -- 2026-12-12
 
 - Skip locale ranges with bare quality parameters and require Warp 3.4.17 or newer.

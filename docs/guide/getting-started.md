@@ -4,7 +4,6 @@ description: Go from a fresh checkout to a running, verified Haskavel applicatio
 
 <script setup lang="ts">
 import { data as pins } from '../.vitepress/toolchain.data'
-import { data as versions } from '../.vitepress/versions.data'
 import { data as workspace } from '../.vitepress/workspace.data'
 </script>
 
@@ -12,13 +11,15 @@ import { data as workspace } from '../.vitepress/workspace.data'
 
 Build a local publishing app, open its first page, and save a draft in SQLite. This walkthrough uses the full generated scaffold and its server-rendered Hamlet form. You can run it with GHC and Cabal before installing Node or starting a database server.
 
-::: info Recommended prerelease (`v0.3.0.1`)
+::: info Hackage install (`v0.3.0.1`)
 [Haskavel v0.3.0.1](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.1) is published on GitHub Releases and Hackage. Eight `0.3.0.1` packages are live on Hackage: [`haskavel-contract-0.3.0.1`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.1), [`haskavel-core-0.3.0.1`](https://hackage.haskell.org/package/haskavel-core-0.3.0.1), [`haskavel-inertia-0.3.0.1`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.1), [`haskavel-test-0.3.0.1`](https://hackage.haskell.org/package/haskavel-test-0.3.0.1), [`haskavel-cli-0.3.0.1`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.1), [`haskavel-driver-redis-0.3.0.1`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.1), [`haskavel-oauth-0.3.0.1`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.1), and WebAssembly [`haskavel-miso-0.3.0.1`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.1). `haskavel-driver-s3` is held on a pinned upstream `minio-hs` Git commit, and `haskavel-driver-smtp` is a repository overlay with patched `vendor/smtp-mail-0.3.0.0/` (see [Public distribution and packaging](/guide/public-distribution)). For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
 :::
 
+To use the `v0.3.0.2` prerelease, build and install the CLI from the [GitHub source archives](/guide/public-distribution#build-the-downloaded-archives-with-the-supported-freezes) and use GHC 9.12.5 throughout. The form walkthrough also works with that CLI.
+
 ## 1. Prerequisites
 
-The source checkout and the published `v0.3.0.1` starter use different toolchain pins. Follow the source pins below when contributing to Haskavel. For the published walkthrough, run `ghcup install ghc 9.10.3` and use the release's compiler as shown in the commands. These source pins are read from `cabal.project` and `.github/workflows/ci.yml` at docs build time.
+The source checkout and `v0.3.0.2` archives use the toolchain below. The `v0.3.0.1` Hackage CLI generates a project pinned to GHC 9.10.3. Follow the source pins below when contributing to Haskavel. For the published walkthrough, run `ghcup install ghc 9.10.3` and use the release's compiler as shown in the commands. These source pins are read from `cabal.project` and `.github/workflows/ci.yml` at docs build time.
 
 | Tool | Pinned version | Source of truth |
 | --- | --- | --- |
@@ -125,7 +126,9 @@ haskavel new ./my-publishing-app
 cd ./my-publishing-app
 ```
 
-The CLI generates a local SQLite configuration in `.env` (including a private per-project `DEMO_EDITOR_PASSWORD` with mode `0600`), a fresh session secret, and a `cabal.project` pinned to `https://github.com/georgebuilds/haskavel.git` at `tag: v0.3.0.1`. (When working against a local framework checkout, build `cabal build exe:haskavel` and pass `--framework-path /path/to/haskavel` to `haskavel new`.) For other scaffolds, see the [CLI reference](/reference/cli) and [database guide](/guide/database-backends).
+If you installed the `0.3.0.2` CLI from source, start with `haskavel new ./my-publishing-app` in the block above. That CLI pins the project to `v0.3.0.2`.
+
+The CLI generates a local SQLite configuration in `.env` (including a private per-project `DEMO_EDITOR_PASSWORD` with mode `0600`), a fresh session secret, and a `cabal.project` pinned to `https://github.com/georgebuilds/haskavel.git` at the matching release tag. (When working against a local framework checkout, build `cabal build exe:haskavel` and pass `--framework-path /path/to/haskavel` to `haskavel new`.) For other scaffolds, see the [CLI reference](/reference/cli) and [database guide](/guide/database-backends).
 
 ## 3. Apply SQL migrations and check schema drift
 

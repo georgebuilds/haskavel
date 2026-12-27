@@ -1,5 +1,9 @@
 # Revision history for haskavel-driver-redis
 
+## 0.3.0.2 -- 2026-12-27
+
+- Verify opt-in cache, session, rate limiting, and Pub/Sub behavior on Valkey 8 and 9.
+
 ## 0.3.0.1 -- 2026-12-12
 
 - Compare the previously read bytes before removing a corrupt cache entry so a concurrent write survives.

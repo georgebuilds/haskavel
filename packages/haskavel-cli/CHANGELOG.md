@@ -1,5 +1,9 @@
 # Revision history for haskavel-cli
 
+## 0.3.0.2 -- 2026-12-27
+
+- Scaffold Vue and React with Vite 8, initialize React Refresh from the entry module, and fix generated SQLite Posts filtering.
+
 ## 0.3.0.1 -- 2026-12-12
 
 - Make tinker tests independent of the reference app and run framework module inventory parity in repository CI.
