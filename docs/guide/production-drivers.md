@@ -46,7 +46,7 @@ python3 scripts/audit-plan.py \
 
 ### Candidate transport dependencies
 
-The v0.3.0.0 optional-driver freeze includes the legacy `connection`, `x509` and `x509-validation` packages covered by [HSEC-2026-0008](https://haskell.github.io/security-advisories/advisory/HSEC-2026-0008.html). For the 0.3.0.1 candidate, the drivers overlay selects `tls 2.6.5`, `crypton-connection 0.4.6`, `http-client-tls 0.4.0`, `crypton-x509 1.11.1` and `crypton-x509-validation 1.11.0`. S3 and SMTP keep their existing TLS verification and production configuration checks. Redis uses the maintained certificate store and system trust packages.
+The v0.3.0.0 optional-driver freeze includes the legacy `connection`, `x509` and `x509-validation` packages covered by [HSEC-2026-0008](https://haskell.github.io/security-advisories/advisory/HSEC-2026-0008.html). Since 0.3.0.1, the drivers overlay selects `tls 2.6.5`, `crypton-connection 0.4.6`, `http-client-tls 0.4.0`, `crypton-x509 1.11.1` and `crypton-x509-validation 1.11.0`. S3 and SMTP keep their existing TLS verification and production configuration checks. Redis uses the maintained certificate store and system trust packages.
 
 The S3 driver’s public `buildConnectInfo` returns the upstream MinIO type. The source overlay pins [minio-hs commit 3e665784](https://github.com/minio/minio-hs/commit/3e665784228cba7261560c104b8f1d928e7b5bd4) to acquire its maintained TLS connection adapter. Hackage’s released `minio-hs 1.7.0` still requires the legacy adapter. Standalone S3 registry publication is on hold pending a compatible upstream release. SMTP uses the repository’s patched BSD-licensed source.
 

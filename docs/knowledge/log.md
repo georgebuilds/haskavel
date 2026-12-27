@@ -1,5 +1,6 @@
 ## 2026-12-27
 
+- Recorded the eight Hackage packages and verified registry install alongside the GitHub release in [index.md](index.md).
 - Recorded the `v0.3.0.2` source prerequisites and corresponding GitHub release archives in [source-toolchain.md](source-toolchain.md) and [index.md](index.md).
 
 ## 2026-12-15
