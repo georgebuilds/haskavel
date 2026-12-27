@@ -14,7 +14,7 @@ async function verify() {
     assert.equal((await page.goto(`${origin}/posts`)).status(), 200);
     await page.locator("#app").getByRole("heading", { name: heading, exact: true }).waitFor();
     const search = page.getByRole("searchbox", { name: "Search posts" });
-    const term = "no match & no match";
+    const term = "no match & 100%_\\ title";
     await page.evaluate(() => { window.haskavelBrowserProbe = true; });
     await search.fill(term);
     const visit = page.waitForResponse((response) =>
@@ -22,7 +22,7 @@ async function verify() {
       response.request().headers()["x-inertia"] === "true"
     );
     await page.getByRole("button", { name: "Filter", exact: true }).click();
-    assert.equal((await visit).status(), 200);
+    assert.equal((await visit).status(), 200, "The Inertia search must accept the literal filter");
     await page.waitForURL((url) => url.searchParams.get("search") === term);
     await page.getByRole("button", { name: resetLabel, exact: true }).click();
     await page.waitForURL((url) => url.pathname === "/posts" && !url.search);

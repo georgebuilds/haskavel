@@ -9,7 +9,7 @@ Haskavel ships two supported Stage 1 browser presentation paths from one Haskell
 1. **Inertia v3 with Vue 3 and TypeScript** under `/posts`, driven by the framework-agnostic server adapter in `packages/haskavel-inertia/` and Vite 8 in `starter/`.
 2. **Server-rendered Hamlet (`shakespeare`) and `blaze-html` with optional HTMX partials** under `/html/posts`, built on `Haskavel.Views` in `packages/haskavel-core/` without importing the Yesod web framework.
 
-Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Haskavel.Web.Session`), and PostgreSQL `TxM` queries (`Models.Publishing`).
+Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Haskavel.Web.Session`), and `TxM` queries (`Models.Publishing`) on SQLite and PostgreSQL. In full generated apps, the Posts title filter matches case-insensitive substrings and treats `%`, `_`, and backslash literally.
 
 ## Package boundaries
 
