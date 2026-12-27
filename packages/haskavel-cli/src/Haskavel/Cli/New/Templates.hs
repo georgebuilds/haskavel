@@ -169,7 +169,7 @@ tpl_04 =
     , "    outDir: \"public/build\","
     , "    manifest: \"manifest.json\","
     , "    emptyOutDir: true,"
-    , "    rollupOptions: {"
+    , "    rolldownOptions: {"
     , "      input: \"resources/js/app.ts\","
     , "    },"
     , "  },"

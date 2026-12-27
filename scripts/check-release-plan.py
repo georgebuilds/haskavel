@@ -330,7 +330,7 @@ def main() -> int:
         dockerfile, r"^ARG CABAL_VERSION=(\S+)", "Dockerfile CABAL_VERSION"
     )
     docker_node = extract_or_fail(
-        dockerfile, r"^FROM node:(\d+)-bookworm-slim", "Dockerfile node base image"
+        dockerfile, r"^FROM node:(\d+)-trixie-slim", "Dockerfile node base image"
     )
     if docker_ghc != ghc_ver:
         errors.append(f"deploy/Dockerfile GHC_VERSION={docker_ghc} differs from cabal.project ({ghc_ver})")

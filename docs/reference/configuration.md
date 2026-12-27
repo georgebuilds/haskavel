@@ -162,7 +162,7 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 | --- | --- | --- |
 | `APP_ENV` | `production` | Enables strict production config guards and 500 redaction |
 | `HTTP_HOST` / `PORT` | `0.0.0.0` / `3000` | Binds the container listener on port `3000` |
-| `VITE_MANIFEST_PATH` / `VITE_BUILD_DIR` | `/app/public/build/manifest.json` / `/app/public/build` | Serves compiled Vite 6 assets bundled from the frontend builder stage |
+| `VITE_MANIFEST_PATH` / `VITE_BUILD_DIR` | `/app/public/build/manifest.json` / `/app/public/build` | Serves compiled Vite 8 assets bundled from the frontend builder stage |
 | `STORAGE_LOCAL_ROOT` | `/app/storage/app` | Writable non-root local storage root owned by UID `10001` |
 | `GHCRTS` | `-N -T -Iw60 -A32m` | Container-aware capabilities, RTS stats, 60 s idle GC, and 32 MiB nursery |
 
@@ -174,7 +174,7 @@ Changing a key in the right-hand column takes effect on the next compatible relo
 | --- | --- | --- | --- |
 | `PORT` | `--port` | `3000` | Outer HTTP gate port |
 | `DEV_ON_COMPILE_ERROR` | `--on-error` | `pause` | `pause` returns `503` with a diagnostic, `serve-stale` keeps serving the last good generation with a banner |
-| `VITE_DEV_SERVER_URL` | `--vite-url` | `http://127.0.0.1:5173` | Vite 6 HMR origin supervised by `haskavel dev` in its own POSIX process group (use `--no-vite` to disable) |
+| `VITE_DEV_SERVER_URL` | `--vite-url` | `http://127.0.0.1:5173` | Vite 8 HMR origin supervised by `haskavel dev` in its own POSIX process group (use `--no-vite` to disable) |
 | `DEV_RUNTIME_TEMPLATES` | | off | `1` lets Hamlet edits advance the generation without recompiling, in development only |
 
 ## CLI and test keys

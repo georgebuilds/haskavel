@@ -192,7 +192,7 @@ if command -v cabal >/dev/null 2>&1; then
         cabal update
     fi
 else
-    echo "worktree-setup: cabal not found on PATH; install GHC 9.10.3 and Cabal 3.16.1.0 before building" >&2
+    echo "worktree-setup: cabal not found on PATH; install GHC 9.12.5 and Cabal 3.18.2.0 before building" >&2
 fi
 
 if [ "${HASKAVEL_SKIP_NPM_SETUP:-0}" != "1" ]; then

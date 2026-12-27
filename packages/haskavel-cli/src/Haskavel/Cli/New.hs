@@ -452,7 +452,7 @@ runNewCommandWithProfile profile opts = do
                               TIO.hPutStrLn stderr "  haskavel dev"
                               TIO.hPutStrLn
                                 stderr
-                                "  # Run 'npm install' for Vite 6 HMR, or pass 'haskavel dev --no-vite' for backend-only dev."
+                                "  # Run 'npm install' for Vite HMR, or pass 'haskavel dev --no-vite' for backend-only dev."
                             DbPostgres -> do
                               TIO.hPutStrLn stderr "  # Ensure PostgreSQL 16 is running and matches DATABASE_URL in .env"
                               TIO.hPutStrLn stderr "  haskavel migrate"
@@ -545,7 +545,7 @@ renderCabalProjectWithFramework pkgName absFwRoot =
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-test")
     , "  " <> T.pack (absFwRoot </> "packages" </> "haskavel-cli")
     , ""
-    , "with-compiler: ghc-9.10.3"
+    , "with-compiler: ghc-9.12.5"
     , "index-state: 2026-12-12T23:23:31Z"
     , ""
     , "tests: True"
@@ -577,7 +577,7 @@ renderCabalProjectStandalone pkgName =
     [ "packages:"
     , "  ."
     , ""
-    , "with-compiler: ghc-9.10.3"
+    , "with-compiler: ghc-9.12.5"
     , "index-state: 2026-12-12T23:23:31Z"
     , ""
     , "tests: True"
@@ -860,6 +860,7 @@ renderPackageJson pkgName =
     [ "{"
     , "  \"name\": \"" <> pkgName <> "\","
     , "  \"private\": true,"
+    , "  \"engines\": { \"node\": \"^20.19.0 || >=22.12.0\" },"
     , "  \"license\": \"MIT\","
     , "  \"type\": \"module\","
     , "  \"scripts\": {"
@@ -868,14 +869,14 @@ renderPackageJson pkgName =
     , "    \"typecheck\": \"vue-tsc --noEmit\""
     , "  },"
     , "  \"dependencies\": {"
-    , "    \"@inertiajs/vue3\": \"^3.11.0\","
-    , "    \"vue\": \"^3.5.13\""
+    , "    \"@inertiajs/vue3\": \"^3.12.0\","
+    , "    \"vue\": \"^3.5.48\""
     , "  },"
     , "  \"devDependencies\": {"
-    , "    \"@vitejs/plugin-vue\": \"^5.2.1\","
-    , "    \"typescript\": \"^5.7.2\","
-    , "    \"vite\": \"^6.0.5\","
-    , "    \"vue-tsc\": \"^3.4.0\""
+    , "    \"@vitejs/plugin-vue\": \"^6.1.2\","
+    , "    \"typescript\": \"^6.0.3\","
+    , "    \"vite\": \"^8.4.6\","
+    , "    \"vue-tsc\": \"^3.4.4\""
     , "  }"
     , "}"
     ]

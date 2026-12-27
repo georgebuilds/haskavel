@@ -36,6 +36,7 @@ renderReactPackageJson pkgName =
     [ "{"
     , "  \"name\": \"" <> pkgName <> "\","
     , "  \"private\": true,"
+    , "  \"engines\": { \"node\": \"^20.19.0 || >=22.12.0\" },"
     , "  \"license\": \"MIT\","
     , "  \"type\": \"module\","
     , "  \"scripts\": {"
@@ -51,19 +52,18 @@ renderReactPackageJson pkgName =
     , "  \"devDependencies\": {"
     , "    \"@types/react\": \"^19.1.0\","
     , "    \"@types/react-dom\": \"^19.1.0\","
-    , "    \"@vitejs/plugin-react\": \"^4.5.0\","
+    , "    \"@vitejs/plugin-react\": \"^6.0.0\","
     , "    \"typescript\": \"^5.9.3\","
-    , "    \"vite\": \"^6.0.5\""
+    , "    \"vite\": \"^8.4.6\""
     , "  }"
     , "}"
     ]
 
--- | Static React 19 + TypeScript + Vite 6 overrides for @haskavel new --frontend react@.
+-- | Static React 19 + TypeScript + Vite 8 overrides for @haskavel new --frontend react@.
 reactStaticOverrides :: [(FilePath, Text)]
 reactStaticOverrides =
   [ ("tsconfig.json", reactTsconfigJson)
   , ("vite.config.ts", reactViteConfigTs)
-  , ("app/Views/InertiaRoot.hs", reactInertiaRootHs)
   , ("resources/js/app.tsx", reactAppTsx)
   , ("resources/js/vite-env.d.ts", reactViteEnvDts)
   , ("resources/js/layouts/AppLayout.tsx", reactAppLayoutTsx)
@@ -121,7 +121,7 @@ reactViteConfigTs =
     , "    outDir: \"public/build\","
     , "    manifest: \"manifest.json\","
     , "    emptyOutDir: true,"
-    , "    rollupOptions: {"
+    , "    rolldownOptions: {"
     , "      input: \"resources/js/app.tsx\","
     , "    },"
     , "  },"
@@ -137,73 +137,6 @@ reactViteConfigTs =
     , "}));"
     ]
 
-reactInertiaRootHs :: Text
-reactInertiaRootHs =
-  T.unlines
-    [ "{-# LANGUAGE TemplateHaskell #-}"
-    , ""
-    , "module Views.InertiaRoot ("
-    , "  InertiaRootViewModel (..),"
-    , "  renderInertiaRoot,"
-    , ") where"
-    , ""
-    , "import Data.Aeson (encode)"
-    , "import Data.ByteString.Lazy (LazyByteString)"
-    , "import Data.ByteString.Lazy qualified as LBS"
-    , "import Data.Text (Text)"
-    , "import Data.Text qualified as T"
-    , "import Data.Text.Encoding qualified as TE"
-    , "import Haskavel.Inertia (escapeJsonForScriptTag)"
-    , "import Haskavel.Views (ViteConfig (..), ViteManifest, ViteMode (..), renderViteTags)"
-    , "import Text.Blaze.Html (Html, preEscapedToHtml)"
-    , "import Text.Blaze.Html.Renderer.Utf8 (renderHtml)"
-    , "import Text.Blaze.Html5 qualified as H"
-    , "import Text.Blaze.Html5.Attributes qualified as A"
-    , "import Text.Hamlet (hamletFile)"
-    , "import Views.Routes (renderStarterRoute)"
-    , ""
-    , "data InertiaRootViewModel = InertiaRootViewModel"
-    , "  { pageTitle :: !Text"
-    , "  , viteConfig :: !ViteConfig"
-    , "  , viteManifest :: !(Maybe ViteManifest)"
-    , "  , encodedPageJson :: !LazyByteString"
-    , "  , companionHtml :: !(Maybe LazyByteString)"
-    , "  }"
-    , "  deriving stock (Eq, Show)"
-    , ""
-    , "renderReactRefreshPreamble :: ViteConfig -> Html"
-    , "renderReactRefreshPreamble cfg ="
-    , "  case cfg.viteMode of"
-    , "    ViteProd _ -> mempty"
-    , "    ViteDev rawOrigin ->"
-    , "      let refreshUrlJson ="
-    , "            TE.decodeUtf8Lenient"
-    , "              ( LBS.toStrict"
-    , "                  (escapeJsonForScriptTag (encode (T.dropWhileEnd (== '/') rawOrigin <> \"/@react-refresh\")))"
-    , "              )"
-    , "          preambleJs ="
-    , "            T.unlines"
-    , "              [ \"import RefreshRuntime from \" <> refreshUrlJson <> \";\""
-    , "              , \"RefreshRuntime.injectIntoGlobalHook(window);\""
-    , "              , \"window.$RefreshReg$ = () => {};\""
-    , "              , \"window.$RefreshSig$ = () => (type) => type;\""
-    , "              , \"window.__vite_plugin_react_preamble_installed__ = true;\""
-    , "              ]"
-    , "       in H.script H.! A.type_ \"module\" $ preEscapedToHtml preambleJs"
-    , ""
-    , "renderInertiaRoot :: InertiaRootViewModel -> LazyByteString"
-    , "renderInertiaRoot vm ="
-    , "  let assetsHtml ="
-    , "        renderReactRefreshPreamble vm.viteConfig"
-    , "          <> renderViteTags vm.viteConfig vm.viteManifest"
-    , "      companionHtmlMarkup ="
-    , "        preEscapedToHtml . TE.decodeUtf8Lenient . LBS.toStrict <$> vm.companionHtml"
-    , "      safeJsonHtml ="
-    , "        preEscapedToHtml"
-    , "          (TE.decodeUtf8Lenient (LBS.toStrict (escapeJsonForScriptTag vm.encodedPageJson)))"
-    , "   in renderHtml ($(hamletFile \"resources/views/layouts/inertia-root.hamlet\") renderStarterRoute)"
-    ]
-
 reactViteEnvDts :: Text
 reactViteEnvDts =
   T.unlines
@@ -213,7 +146,8 @@ reactViteEnvDts =
 reactAppTsx :: Text
 reactAppTsx =
   T.unlines
-    [ "import \"../css/app.css\";"
+    [ "import \"@vitejs/plugin-react/preamble\";"
+    , "import \"../css/app.css\";"
     , "import { createInertiaApp } from \"@inertiajs/react\";"
     , "import type { ComponentType, ReactNode } from \"react\";"
     , "import { createRoot } from \"react-dom/client\";"
@@ -227,16 +161,17 @@ reactAppTsx =
     , "  readonly default: InertiaPageComponent;"
     , "};"
     , ""
-    , "const pages = import.meta.glob<InertiaPageModule>(\"./pages/**/*.tsx\", { eager: true });"
+    , "const pages = import.meta.glob<InertiaPageModule>(\"./pages/**/*.tsx\");"
     , ""
     , "if (document.getElementById(\"app\")) {"
     , "  void createInertiaApp({"
     , "    title: (title) => (title ? `${title} - Haskavel` : \"Haskavel\"),"
-    , "    resolve: (name) => {"
-    , "      const mod = pages[`./pages/${name}.tsx`];"
-    , "      if (!mod) {"
+    , "    resolve: async (name) => {"
+    , "      const loadPage = pages[`./pages/${name}.tsx`];"
+    , "      if (!loadPage) {"
     , "        throw new Error(`Unknown Inertia page component: ${name}`);"
     , "      }"
+    , "      const mod = await loadPage();"
     , "      const Page = mod.default;"
     , "      if (!Page.layout) {"
     , "        Page.layout = (page: ReactNode) => <AppLayout>{page}</AppLayout>;"
@@ -1167,7 +1102,7 @@ reactRoutesAndPagesSkill =
     , "- Return typed `Page \"<Component>\" <Props>` values from `WebM` handlers and render TSX pages under `resources/js/pages/`."
     , "- Never hand-code application URLs in React components; import generated helpers from `resources/js/generated/routes.ts`."
     , "- Use `resources/js/hooks/usePatchForm.ts` over `resources/js/generated/patch.ts` for 3-state `Patch` forms and verify TSX with `npm run typecheck` (`tsc --noEmit`)."
-    , "- Keep the `ViteDev`-only `/@react-refresh` preamble in `app/Views/InertiaRoot.hs` (`Views.InertiaRoot`) and CSRF / session / `X-Inertia-Version` handling wired through `InertiaRuntime`."
+    , "- Import `@vitejs/plugin-react/preamble` in `resources/js/app.tsx` before loading page modules. Keep CSRF, session, and `X-Inertia-Version` handling wired through `InertiaRuntime`."
     , ""
     , "## Hamlet + HTMX companion views (`Haskavel.Views`)"
     , "- Reuse the same domain and validation functions behind `app/Views/Posts.hs` (`Views.Posts`) and `resources/views/`."

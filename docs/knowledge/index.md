@@ -19,4 +19,5 @@ Eight `0.3.0.1` packages are published on Hackage: [`haskavel-contract-0.3.0.1`]
 The `0.3.0.1` generated Posts editor uses a per-project `DEMO_EDITOR_PASSWORD` credential in development and disables demo writes in production for both SQLite and PostgreSQL. Create and verify the matching public GitHub tag before uploading `haskavel-cli` to Hackage so standalone `haskavel new` resolves its tagged framework source. The [public distribution guide](https://georgebuilds.github.io/haskavel/guide/public-distribution.html) documents native and WASM consumer setups and package boundaries: `haskavel-driver-s3` is held from Hackage while `cabal.project.drivers` pins an unmerged upstream `minio-hs` Git commit, and `haskavel-driver-smtp` remains a repository-only overlay with patched `vendor/smtp-mail-0.3.0.0/`.
 
 - [HTTP request handling](http-request-handling.md)
+- [Source toolchain and service compatibility](source-toolchain.md)
 - [Activity log](log.md)

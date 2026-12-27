@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:22-bookworm-slim AS frontend-builder
+FROM node:22-trixie-slim AS frontend-builder
 WORKDIR /build/starter
 COPY starter/package.json starter/package-lock.json ./
 RUN npm ci
@@ -8,9 +8,9 @@ COPY starter/tsconfig.json starter/vite.config.ts ./
 COPY starter/resources ./resources
 RUN npm run typecheck && npm run build && test -f public/build/manifest.json
 
-FROM debian:bookworm-slim AS haskell-builder
-ARG GHC_VERSION=9.10.3
-ARG CABAL_VERSION=3.16.1.0
+FROM debian:trixie-slim AS haskell-builder
+ARG GHC_VERSION=9.12.5
+ARG CABAL_VERSION=3.18.2.0
 ARG ENABLE_DRIVERS=false
 ARG CABAL_JOBS=2
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -160,7 +160,7 @@ RUN if [ "${ENABLE_DRIVERS}" = "true" ]; then \
     cp "${CLI_BIN}" /out/bin/starter-cli && \
     strip --strip-unneeded /out/bin/application /out/bin/starter-cli
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 ENV DEBIAN_FRONTEND=noninteractive \
     APP_ENV=production \
     HTTP_HOST=0.0.0.0 \
@@ -177,7 +177,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libgmp10 \
       libnuma1 \
       libpq5 \
-      libssl3 \
+      libssl3t64 \
       zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 --system app \
@@ -193,8 +193,11 @@ COPY deploy/entrypoint.sh /app/deploy/entrypoint.sh
 RUN mkdir -p /app/storage/app /app/storage/tmp && \
     chmod 0555 /app/bin/application /app/bin/starter-cli /app/deploy/entrypoint.sh && \
     chown -R 10001:10001 /app/storage && \
-    ! ldd /app/bin/application | grep -q "not found" && \
-    ! ldd /app/bin/starter-cli | grep -q "not found"
+    for bin in /app/bin/application /app/bin/starter-cli; do \
+      libs="$(ldd "$bin")" || exit 1; \
+      printf '%s\n' "$libs"; \
+      if printf '%s\n' "$libs" | grep -q 'not found'; then exit 1; fi; \
+    done
 
 USER 10001:10001
 EXPOSE 3000

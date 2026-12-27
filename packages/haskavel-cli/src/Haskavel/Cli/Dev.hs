@@ -793,7 +793,7 @@ runDevCommand ctx opts = do
             )
         else
           logInfo
-            ( "Starting Vite 6 HMR child process (target "
+            ( "Starting Vite HMR child process (target "
                 <> rtCfg.rtViteUrl
                 <> ") in "
                 <> T.pack ctx.projRoot
@@ -995,7 +995,7 @@ monitorViteChild vc rtCfg viteReadyVar stateVar exitCodeVar shutdownSignal = do
       pollReadiness attemptsLeft
         | attemptsLeft <= 0 = do
             failVite
-              ( "Vite 6 child failed to bind "
+              ( "Vite child failed to bind "
                   <> rtCfg.rtViteUrl
                   <> " within 15.0s; shutting down dev server."
               )
@@ -1007,7 +1007,7 @@ monitorViteChild vc rtCfg viteReadyVar stateVar exitCodeVar shutdownSignal = do
                 st <- readTVarIO stateVar
                 unless (st.reloadStatus == ShuttingDown) $
                   failVite
-                    ( "Vite 6 child exited prematurely with "
+                    ( "Vite child exited prematurely with "
                         <> renderExitCode rc
                         <> " before becoming ready on "
                         <> rtCfg.rtViteUrl
@@ -1019,7 +1019,7 @@ monitorViteChild vc rtCfg viteReadyVar stateVar exitCodeVar shutdownSignal = do
                 if ready
                   then do
                     atomically (writeTVar viteReadyVar True)
-                    logInfo ("Vite 6 HMR ready on " <> rtCfg.rtViteUrl)
+                    logInfo ("Vite HMR ready on " <> rtCfg.rtViteUrl)
                     pure True
                   else do
                     threadDelay 100_000
@@ -1031,7 +1031,7 @@ monitorViteChild vc rtCfg viteReadyVar stateVar exitCodeVar shutdownSignal = do
     atomically (writeTVar viteReadyVar False)
     unless (st.reloadStatus == ShuttingDown) $
       failVite
-        ( "Vite 6 child exited unexpectedly with "
+        ( "Vite child exited unexpectedly with "
             <> renderExitCode rc
             <> "; shutting down dev server."
         )

@@ -17,7 +17,7 @@ jobs:
   build-and-test:
     name: Build, test, and audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -32,8 +32,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ${{ matrix.os }}
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           store-cache-profile: default
           store-cache-mode: read-write
           save-toolchain-caches: "true"
@@ -79,7 +79,7 @@ jobs:
           cabal build all --enable-coverage --builddir=dist-newstyle-coverage
           cabal test haskavel-contract-test haskavel-inertia-test haskavel-cli-test application-test \
             --enable-coverage --builddir=dist-newstyle-coverage --test-show-details=direct --test-option='--skip=Postgres'
-          # Run haskavel-core-test with HPCTIXFILE directly to avoid Cabal 3.16's hpc markup
+          # Run haskavel-core-test with HPCTIXFILE directly to avoid a Cabal hpc markup
           # failure on reexported-modules (Haskavel.Contract from haskavel-contract); hpc-to-lcov.py
           # collects coverage for both packages from the generated .tix and .mix artifacts.
           CORE_TEST_BIN="$(cabal list-bin -v0 --enable-coverage --builddir=dist-newstyle-coverage test:haskavel-core-test)"
@@ -118,7 +118,7 @@ jobs:
   drivers-check:
     name: Optional drivers overlay (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -129,8 +129,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           project-local-file: cabal.project.drivers.local
           store-cache-profile: drivers
           store-cache-mode: read-write
@@ -205,12 +205,16 @@ jobs:
               --test-show-details=direct
 
   postgres-integration:
-    name: PostgreSQL 16 data and migration safety (ubuntu-24.04)
+    name: PostgreSQL ${{ matrix.postgres }} data and migration safety (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [16, 19]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -235,8 +239,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           extra-apt-packages: postgresql-client
           store-cache-profile: default
           store-cache-mode: restore
@@ -283,10 +287,14 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "DROP TABLE ci_drift_canary"
           rm -f drift.json
 
+      - name: Rehearse a disposable PostgreSQL 16 to 19 backup and restore
+        if: matrix.postgres == 19
+        run: bash scripts/rehearse-postgres-upgrade.sh
+
   frontend-check:
     name: Frontend Contracts, Vue Typecheck, and Vite Build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -297,8 +305,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           store-cache-profile: default
           store-cache-mode: restore
           save-toolchain-caches: "false"
@@ -349,7 +357,7 @@ jobs:
   cli-and-skills-check:
     name: CLI, Scaffold, Generators, and Starter Skills
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -360,8 +368,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           store-cache-profile: default
           store-cache-mode: restore
           save-toolchain-caches: "false"
@@ -478,19 +486,30 @@ jobs:
   packaged-scaffold-check:
     name: Packaged CLI and SQLite form submit and reload
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           restore-dist-cache: "false"
           store-cache-profile: drivers
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+      - name: Install the published CLI from Hackage in an empty directory
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          cd "$scratch"
+          mkdir bin
+          # The CLI was uploaded after the workspace's pinned source index state.
+          cabal install -j2 -w "ghc-$(ghc --numeric-version)" --index-state=2026-12-13T17:41:00Z \
+            haskavel-cli-0.3.0.1 --installdir="$scratch/bin" --install-method=copy
+          test "$("$scratch/bin/haskavel" version)" = 'haskavel 0.3.0.1'
       - name: Build the packaged CLI and submit the documented form from Chromium
         run: |
           set -euo pipefail
@@ -507,6 +526,7 @@ jobs:
           cp cabal.project.drivers.freeze "$framework/cabal.project.freeze"
           advisory_check="$PWD/scripts/audit-haskell-advisories.py"
           browser_check="$PWD/scripts/verify-scaffold-post.cjs"
+          inertia_check="$PWD/scripts/verify-inertia-starter.cjs"
           npm install --prefix "$scratch/browser" --no-audit --no-fund playwright-core@1.66.0
           export NODE_PATH="$scratch/browser/node_modules"
           export CHROME_BIN="$(command -v google-chrome)"
@@ -526,10 +546,12 @@ jobs:
           cd "$scratch/first-post"
           ln -s "$framework/dist-newstyle" dist-newstyle
           echo 'jobs: 2' > cabal.project.local
+          npm install --strict-peer-deps
+          npm run typecheck
           "$cli" migrate
           "$cli" migrate:status --json | python3 -c "import json,sys; s=json.load(sys.stdin)['summary']; assert s['appliedCount']==12 and s['pendingCount']==0"
           "$cli" migrate:check-drift --json | python3 -c "import json,sys; assert json.load(sys.stdin)['findingCount']==0"
-          "$cli" dev --port 33218 --no-vite > "$scratch/dev.log" 2>&1 &
+          "$cli" dev --port 33218 > "$scratch/dev.log" 2>&1 &
           dev_pid=$!
           trap 'kill -INT "$dev_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 180); do
@@ -538,6 +560,7 @@ jobs:
             sleep 2
           done
           grep -F 'Serving current code on http://127.0.0.1:33218' "$scratch/dev.log"
+          node "$inertia_check" http://127.0.0.1:33218 vue
           node "$browser_check"
           python3 - <<'PY'
           import sqlite3
@@ -685,9 +708,8 @@ jobs:
 
   container-drivers-image-check:
     name: Optional drivers container image check (ubuntu-24.04)
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:16
@@ -783,7 +805,7 @@ jobs:
   release-pvp-check:
     name: PVP metadata, sdist, and release plan check (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -794,8 +816,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           store-cache-profile: default
           store-cache-mode: restore
           save-toolchain-caches: "false"
@@ -854,8 +876,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           extra-apt-packages: postgresql-client
           store-cache-profile: default
           store-cache-mode: restore
@@ -909,8 +931,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           store-cache-profile: default
           store-cache-mode: restore
           save-toolchain-caches: "false"
@@ -943,7 +965,7 @@ jobs:
           bash scripts/verify-react-starter.sh --cli-bin "$CLI_BIN" --json-out /tmp/react-starter-report.json
 
   redis-valkey-driver-check:
-    name: Redis and Valkey 8 driver verification (ubuntu-24.04)
+    name: Redis and Valkey 8/9 driver verification (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -956,8 +978,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           project-local-file: cabal.project.drivers.local
           store-cache-profile: drivers
           store-cache-mode: restore
@@ -979,7 +1001,10 @@ jobs:
 
       - name: Run live plaintext, TLS, cluster, outage, and CLI Valkey 8 verification
         run: |
-          bash scripts/verify-valkey-driver.sh --json-out /tmp/valkey-driver-report.json
+          bash scripts/verify-valkey-driver.sh --json-out /tmp/valkey-8-driver-report.json
+
+      - name: Check the same opt-in driver contract against Valkey 9
+        run: bash scripts/verify-valkey-driver.sh --valkey-image valkey/valkey:9.2.2-alpine --json-out /tmp/valkey-9-driver-report.json
 
   realtime-oauth-inertia-v3-check:
     name: Realtime SSE, notifications, OAuth, and Inertia v3 (ubuntu-24.04)
@@ -1008,8 +1033,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           project-local-file: cabal.project.local
           store-cache-profile: drivers
           store-cache-mode: restore
@@ -1066,7 +1091,7 @@ jobs:
   workflows-and-miso-check:
     name: Durable workflows and Miso/WASM (ubuntu-24.04)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:16
@@ -1090,8 +1115,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           project-local-file: cabal.project.local
           store-cache-profile: default
           store-cache-mode: restore
@@ -1114,15 +1139,13 @@ jobs:
           (cd packages/haskavel-miso && cabal check)
           (cd examples/miso-notes && cabal build --builddir=../../dist-newstyle-miso-native miso-notes-shared miso-notes-server --ghc-options="-Werror")
 
-      - name: Build pinned Miso/WASM client, audit WASM plan licenses, and measure bundle (main and manual dispatch)
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+      - name: Build pinned Miso/WASM client, audit WASM plan licenses, and measure bundle
         run: |
+          set -euo pipefail
           GHC_WASM_META_COMMIT=6900cbe85411a6ee8a0b39b6696f224356b1f134
           TMPD="$(mktemp -d)"
           trap 'rm -rf "$TMPD"' EXIT
-          curl -fsSL --retry 5 "https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta/-/archive/${GHC_WASM_META_COMMIT}/ghc-wasm-meta-${GHC_WASM_META_COMMIT}.tar.gz" \
+          curl -fsSL --retry 5 "https://codeload.github.com/haskell-wasm/ghc-wasm-meta/tar.gz/${GHC_WASM_META_COMMIT}" \
             | tar xz -C "$TMPD" --strip-components=1
           (cd "$TMPD" && FLAVOUR=9.12 SKIP_GHC_CHECK=1 ./setup.sh)
-          source "$HOME/.ghc-wasm/env"
-          wasm32-wasi-cabal update
           bash scripts/verify-workflows-and-miso.sh --wasm --json-out /tmp/workflows-and-miso-report.json

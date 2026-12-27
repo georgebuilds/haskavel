@@ -756,9 +756,9 @@ spec = describe "Pilot B: External Ops Desk (PostgreSQL 16 + Hamlet/HTMX + Ops)"
 PILOT_B_DOCKERFILE = """\
 # syntax=docker/dockerfile:1.7
 
-FROM debian:bookworm-slim AS haskell-builder
-ARG GHC_VERSION=9.10.3
-ARG CABAL_VERSION=3.16.1.0
+FROM debian:trixie-slim AS haskell-builder
+ARG GHC_VERSION=9.12.5
+ARG CABAL_VERSION=3.18.2.0
 ARG CABAL_JOBS=2
 ENV DEBIAN_FRONTEND=noninteractive \\
     GHCUP_INSTALL_BASE_PREFIX=/opt \\
@@ -817,7 +817,7 @@ packages:
   packages/haskavel-test
   packages/haskavel-cli
 
-with-compiler: ghc-9.10.3
+with-compiler: ghc-9.12.5
 index-state: 2026-12-12T23:23:31Z
 
 tests: False
@@ -863,7 +863,7 @@ RUN cabal build --jobs="${CABAL_JOBS}" exe:pilot-ops-desk exe:pilot-ops-desk-cli
     cp "${CLI_BIN}" /out/bin/pilot-ops-desk-cli && \\
     strip --strip-unneeded /out/bin/pilot-ops-desk /out/bin/pilot-ops-desk-cli
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 ENV DEBIAN_FRONTEND=noninteractive \\
     APP_ENV=production \\
     HTTP_HOST=0.0.0.0 \\
@@ -880,7 +880,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
       libgmp10 \\
       libnuma1 \\
       libpq5 \\
-      libssl3 \\
+      libssl3t64 \\
       zlib1g \\
     && rm -rf /var/lib/apt/lists/* \\
     && groupadd --gid 10001 --system app \\

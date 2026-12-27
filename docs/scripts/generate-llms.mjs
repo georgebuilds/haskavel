@@ -243,9 +243,9 @@ const SECTIONS = [
       },
       {
         rel: 'guide/redis-valkey-drivers.md',
-        title: 'Redis and Valkey 8 drivers',
+        title: 'Redis and Valkey 8/9 drivers',
         description:
-          'Opt-in MIT Redis and Valkey 8 driver (haskavel-driver-redis) isolated in cabal.project.drivers (+with-redis) for shared cache, hash-backed sessions with CAS saveFlash and ZSET account index, atomic Lua fixed-window rate limits, rediss:// TLS validation, outage policies, readyzWaiAppWithProbes, dedicated Pub/Sub, and redis:status/redis:check CLI probes.',
+          'Opt-in MIT Redis and Valkey 8/9 driver (haskavel-driver-redis) isolated in cabal.project.drivers (+with-redis) for shared cache, hash-backed sessions with CAS saveFlash and ZSET account index, atomic Lua fixed-window rate limits, rediss:// TLS validation, outage policies, readyzWaiAppWithProbes, dedicated Pub/Sub, and redis:status/redis:check CLI probes.',
       },
       {
         rel: 'guide/realtime-and-notifications.md',
@@ -281,13 +281,13 @@ const SECTIONS = [
         rel: 'guide/frontend-and-views.md',
         title: 'Frontend, Inertia, and views',
         description:
-          'Inertia v3 protocol, Vite 6 dev and manifest asset loading, Vue 3 starter pages, and Hamlet + HTMX companion views.',
+          'Inertia v3 protocol, Vite 8 dev and manifest asset loading, Vue 3 starter pages, and Hamlet + HTMX companion views.',
       },
       {
         rel: 'guide/react-inertia.md',
         title: 'React 19 and Inertia v3',
         description:
-          'Scaffold and build a React 19 and TypeScript Inertia v3 application with haskavel new --frontend react, shared contracts, usePatchForm, and Vite 6 React Refresh.',
+          'Scaffold and build a React 19 and TypeScript Inertia v3 application with haskavel new --frontend react, shared contracts, usePatchForm, and Vite 8 React Refresh.',
       },
       {
         rel: 'guide/haskell-frontends.md',
@@ -476,7 +476,7 @@ function readWorkspaceContext() {
     /cabal-version:[ \t]*["']?([^"'\s]+)["']?/m,
     'cabal-version',
   )
-  const postgres = extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image')
+  const postgres = extractOrThrow(ciText, /^\s*postgres:\s*\[([^\]]+)\]/m, 'PostgreSQL matrix')
   const nodeVersion = extractOrThrow(
     ciText,
     /node-version:[ \t]*["']?([^"'\s]+)["']?/m,

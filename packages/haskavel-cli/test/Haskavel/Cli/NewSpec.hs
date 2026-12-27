@@ -261,7 +261,7 @@ spec = describe "Haskavel.Cli.New" $ do
               doesFileExist (targetDir </> ".agents/skills/testing-and-cli/SKILL.md") >>= (`shouldBe` True)
               cabalProj <- TIO.readFile (targetDir </> "cabal.project")
               cabalProj `shouldSatisfy` T.isInfixOf "source-repository-package"
-              cabalProj `shouldSatisfy` T.isInfixOf "with-compiler: ghc-9.10.3"
+              cabalProj `shouldSatisfy` T.isInfixOf "with-compiler: ghc-9.12.5"
               cabalFile <- TIO.readFile (targetDir </> "smoke-blog.cabal")
               cabalFile `shouldSatisfy` T.isInfixOf "database/migrations/sqlite/*.sql"
               gitignore <- TIO.readFile (targetDir </> ".gitignore")
@@ -346,7 +346,10 @@ spec = describe "Haskavel.Cli.New" $ do
               cfgHs <- TIO.readFile (reactDir </> "app/Config.hs")
               cfgHs `shouldSatisfy` T.isInfixOf "viteEntry = \"resources/js/app.tsx\""
               rootHs <- TIO.readFile (reactDir </> "app/Views/InertiaRoot.hs")
-              rootHs `shouldSatisfy` T.isInfixOf "/@react-refresh"
+              rootHs `shouldSatisfy` (not . T.isInfixOf "/@react-refresh")
+              entryTsx <- TIO.readFile (reactDir </> "resources/js/app.tsx")
+              entryTsx `shouldSatisfy` T.isInfixOf "import \"@vitejs/plugin-react/preamble\";"
+              entryTsx `shouldSatisfy` T.isInfixOf "await loadPage()"
               editTsx <- TIO.readFile (reactDir </> "resources/js/pages/Posts/Edit.tsx")
               editTsx `shouldSatisfy` T.isInfixOf "usePatchForm"
               editTsx `shouldSatisfy` T.isInfixOf "resetFromServer"

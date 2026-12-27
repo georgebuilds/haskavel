@@ -91,7 +91,7 @@ openssl x509 -req -in "${TLS_DIR}/server.csr" -CA "${TLS_DIR}/ca.crt" -CAkey "${
   -CAcreateserial -out "${TLS_DIR}/server.crt" -days 2 -sha256 -extfile "${TLS_DIR}/server.ext" >/dev/null 2>&1
 chmod 644 "${TLS_DIR}/ca.crt" "${TLS_DIR}/server.crt" "${TLS_DIR}/server.key"
 
-echo "==> [3/9] Starting plaintext, TLS (rediss://), and cluster-enabled Valkey 8 containers"
+echo "==> [3/9] Starting plaintext, TLS (rediss://), and cluster-enabled containers using $VALKEY_IMAGE"
 docker run -d --name "$PLAIN_CTR" -p "127.0.0.1:${PLAIN_PORT}:6379" "$VALKEY_IMAGE" \
   valkey-server --requirepass "$VALKEY_PASS" --save "" --appendonly no >/dev/null
 
@@ -124,7 +124,7 @@ wait_valkey() {
 wait_valkey "$PLAIN_CTR" -a "$VALKEY_PASS"
 wait_valkey "$TLS_CTR" --tls --cacert /tls/ca.crt -p 6380 -a "$VALKEY_PASS"
 wait_valkey "$CLUSTER_CTR" -a "$VALKEY_PASS"
-echo "All 3 Valkey 8 containers ready (plain=${PLAIN_PORT}, tls=${TLS_PORT}, cluster=${CLUSTER_PORT})"
+echo "All 3 Valkey containers ready (plain=${PLAIN_PORT}, tls=${TLS_PORT}, cluster=${CLUSTER_PORT})"
 
 PLAIN_URL="redis://:${VALKEY_PASS}@127.0.0.1:${PLAIN_PORT}/0"
 TLS_URL="rediss://:${VALKEY_PASS}@localhost:${TLS_PORT}/0"
@@ -342,11 +342,11 @@ PY
 
 echo "==> [9/9] Writing summary report"
 if [[ -n "$JSON_OUT" ]]; then
-  python3 - "$JSON_OUT" "$RECOVER_ELAPSED" <<'PY'
+  python3 - "$JSON_OUT" "$RECOVER_ELAPSED" "$VALKEY_IMAGE" <<'PY'
 import json, sys
 report = {
     "schemaVersion": 1,
-    "valkeyImage": "valkey/valkey:8-alpine",
+    "valkeyImage": sys.argv[3],
     "tlsVerified": True,
     "clusterRejectedExit2": True,
     "outageRecoverySeconds": float(sys.argv[2]),
@@ -358,4 +358,4 @@ with open(sys.argv[1], "w", encoding="utf-8") as fh:
 PY
 fi
 
-echo "Valkey 8 driver verification: ALL 9 STAGES PASSED"
+echo "Valkey driver verification with $VALKEY_IMAGE: ALL 9 STAGES PASSED"

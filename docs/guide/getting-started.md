@@ -18,13 +18,13 @@ Build a local publishing app, open its first page, and save a draft in SQLite. T
 
 ## 1. Prerequisites
 
-The workspace pins its toolchain so every developer machine and CI runner resolves the exact same package plan. These values are read from root `cabal.project` and `.github/workflows/ci.yml` at docs build time:
+The source checkout and the published `v0.3.0.1` starter use different toolchain pins. Follow the source pins below when contributing to Haskavel. For the published walkthrough, run `ghcup install ghc 9.10.3` and use the release's compiler as shown in the commands. These source pins are read from `cabal.project` and `.github/workflows/ci.yml` at docs build time.
 
 | Tool | Pinned version | Source of truth |
 | --- | --- | --- |
 | GHC | <code>{{ pins.ghc }}</code> | `with-compiler` in `cabal.project` |
 | `cabal-install` | <code>{{ pins.cabal }}</code> | `.github/workflows/ci.yml` |
-| PostgreSQL | <code>{{ pins.postgres }}</code> | `postgres-integration` service in `.github/workflows/ci.yml` |
+| PostgreSQL | <code>{{ pins.postgres }}</code> | `postgres-integration` matrix in `.github/workflows/ci.yml` |
 | Node.js | <code>{{ pins.node }}</code> | `.github/workflows/ci.yml` |
 | Hackage index | <code>{{ workspace.indexState }}</code> | `index-state` in `cabal.project` |
 | Fourmolu | <code>{{ workspace.fourmoluVersion }}</code> | `format-check` job in `.github/workflows/ci.yml` |
@@ -50,11 +50,13 @@ sudo apt-get install -y --no-install-recommends \
 Install GHC and Cabal through [GHCup](https://www.haskell.org/ghcup/):
 
 ```sh
-ghcup install ghc 9.10.3 --set
-ghcup install cabal 3.16.1.0 --set
-# Optional editor support
-ghcup install hls 2.14.0.0 --set
+ghcup install ghc 9.12.5 --set
+ghcup install cabal 3.18.2.0 --set
 ```
+
+For the published GHC 9.10.3 walkthrough, `ghcup install hls 2.14.0.0` provides optional editor tooling. The pinned native source compiler, 9.12.5, is outside the published HLS bindist matrix.
+
+Source-generated Vue and React apps use Vite 8. Use Node.js 22.12.0 or later, or Node 20.19+ on the 20.x line. The Vite defaults target Chrome and Edge 111, Firefox 114, and Safari 16.4 or newer.
 
 If a native library or port check fails, see [Troubleshooting](/reference/troubleshooting).
 
@@ -226,7 +228,7 @@ npm run build
 
 Running `contract:generate` once on a freshly scaffolded project writes the full generated contract set (`scalars.ts`, `patch.ts`, `types.ts`, `routes.ts`, and `manifest.json`) so subsequent `contract:generate --check --json` gates exit `0` with `"upToDate": true`.
 
-When working inside the Haskavel monorepo itself, run the zero-Docker suite (unit, contract, CLI, compile-fail, and SQLite tests) or point `TEST_DATABASE_URL` at PostgreSQL {{ pins.postgres }} for the full PostgreSQL integration suite:
+When working inside the Haskavel monorepo, run the zero-Docker suite (unit, contract, CLI, compile-fail, and SQLite tests) or point `TEST_DATABASE_URL` at PostgreSQL 16 or 19 for the full PostgreSQL integration suite:
 
 ```sh
 # Zero-Docker monorepo suite (unit, contract, CLI, compile-fail, and SQLite tests)

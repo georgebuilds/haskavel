@@ -10,14 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     name: Build and verify docs
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
     steps:
@@ -30,8 +30,8 @@ jobs:
         uses: ./.github/actions/setup-haskell-ci
         with:
           os-label: ubuntu-24.04
-          ghc-version: "9.10.3"
-          cabal-version: "3.16.1.0"
+          ghc-version: "9.12.5"
+          cabal-version: "3.18.2.0"
           project-local-file: cabal.project.drivers.local
           store-cache-profile: drivers
           store-cache-mode: restore
