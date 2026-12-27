@@ -445,7 +445,6 @@ def compile_frontend_snippets(
             tsconfig = {
                 "extends": "../../../starter/tsconfig.json",
                 "compilerOptions": {
-                    "baseUrl": ".",
                     "rootDirs": [".", "../../../starter/resources/js"],
                     "paths": {
                         "@/generated/scalars": ["../../../starter/resources/js/generated/scalars.ts"],
@@ -502,7 +501,6 @@ def compile_frontend_snippets(
                     "isolatedModules": True,
                     "skipLibCheck": True,
                     "noEmit": True,
-                    "baseUrl": ".",
                     "paths": {
                         "@/generated/scalars": ["../../../starter/resources/js/generated/scalars.ts"],
                         "@/generated/patch": ["../../../starter/resources/js/generated/patch.ts"],
