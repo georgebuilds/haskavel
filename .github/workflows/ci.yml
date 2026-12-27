@@ -507,7 +507,7 @@ jobs:
           cd "$scratch"
           mkdir bin
           # The CLI was uploaded after the workspace's pinned source index state.
-          cabal install -j2 -w "ghc-$(ghc --numeric-version)" --index-state=2026-12-13T17:41:00Z \
+          cabal install -j2 -w "ghc-$(ghc --numeric-version)" --index-state=2026-12-13T17:38:27Z \
             haskavel-cli-0.3.0.1 --installdir="$scratch/bin" --install-method=copy
           test "$("$scratch/bin/haskavel" version)" = 'haskavel 0.3.0.1'
       - name: Build the packaged CLI and submit the documented form from Chromium

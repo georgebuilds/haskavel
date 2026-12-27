@@ -176,7 +176,7 @@ reactAppTsx =
     , "      if (!Page.layout) {"
     , "        Page.layout = (page: ReactNode) => <AppLayout>{page}</AppLayout>;"
     , "      }"
-    , "      return mod;"
+    , "      return Page;"
     , "    },"
     , "    setup({ el, App, props }) {"
     , "      createRoot(el).render(<App {...props} />);"
