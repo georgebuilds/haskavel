@@ -16,7 +16,7 @@ Every Haskell chapter of the [Team Publishing Tutorial](/tutorial/) (migrations,
    haskavel migrate
    haskavel dev
    ```
-   Verify `resources/js/app.tsx`, `resources/js/pages/Posts/{Index,Create,Edit}.tsx`, and the `ViteDev` `/@react-refresh` preamble in `app/Views/InertiaRoot.hs`.
+   Verify `resources/js/app.tsx` and `resources/js/pages/Posts/{Index,Create,Edit}.tsx`. With a source-generated Vite 8 starter, check the React Refresh preamble import in `resources/js/app.tsx`.
 
 2. **Chapter 2 (Accounts and session auth):** Add your `Login.tsx`, `Register.tsx`, `ForgotPassword.tsx`, `ResetPassword.tsx`, and `VerifyEmail.tsx` pages under `resources/js/pages/Auth/` using `useForm` from `@inertiajs/react` and the generated `routes.auth.*` helpers. Session cookies, CSRF tokens, and privilege-change session rotation work unchanged.
 
