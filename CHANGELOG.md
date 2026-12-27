@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Pin source builds to GHC 9.12.5 and cabal-install 3.18.2.0 with reproducible native and driver freezes. Keep the separate pinned Miso/WASM toolchain.
 - Build and run the standard and optional-driver images on Debian 13. Rehearse backup, restore, and rollback between PostgreSQL 16 and 19, and exercise opt-in Valkey 8 and 9. Production Compose uses PostgreSQL 16 and optional Valkey 8.
+- Retry transient GHCup download failures during cold container builds.
 - Generate Vue and React starters with Vite 8. Use TypeScript 6 for Vue and initialize React Fast Refresh before loading page modules. Fix SQLite Posts search and cover the generated form and filter flows in Chromium.
 - Harden authenticated response caching, static stream error handling, and revoked session filtering.
 

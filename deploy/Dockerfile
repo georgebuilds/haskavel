@@ -44,11 +44,12 @@ RUN set -eu; \
       *) echo "Unsupported architecture: ${arch}" >&2; exit 1 ;; \
     esac; \
     mkdir -p /opt/.ghcup/bin; \
-    curl --proto '=https' --tlsv1.2 -fsSL \
+    curl --proto '=https' --tlsv1.2 --retry 3 --retry-max-time 90 -fsSL \
       "https://downloads.haskell.org/~ghcup/${GHCUP_VERSION}/${ghcup_arch}-linux-ghcup-${GHCUP_VERSION}" \
       -o /opt/.ghcup/bin/ghcup; \
     echo "${ghcup_sha}  /opt/.ghcup/bin/ghcup" | sha256sum -c -; \
     chmod 0755 /opt/.ghcup/bin/ghcup; \
+    export GHCUP_CURL_OPTS='--retry 3 --retry-max-time 90'; \
     ghcup --no-verbose install ghc "${GHC_VERSION}" --set; \
     ghcup --no-verbose install cabal "${CABAL_VERSION}" --set
 
