@@ -23,7 +23,7 @@ body:
     attributes:
       label: Environment
       description: OS, architecture, GHC/Cabal versions, database backend (SQLite or PostgreSQL 16), and Node version.
-      placeholder: macOS arm64, GHC 9.10.3, Cabal 3.16.1.0, SQLite 3, Node 22
+      placeholder: macOS arm64, GHC 9.12.5, Cabal 3.18.2.0, SQLite 3, Node 22
     validations:
       required: true
   - type: textarea

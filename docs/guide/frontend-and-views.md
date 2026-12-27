@@ -1,15 +1,15 @@
 ---
-description: Ship interactive Vue 3 screens with Inertia v3 and server-rendered Hamlet plus HTMX companion pages from one Haskell source of truth, wired to Vite 6 manifests and verified for cross-path parity.
+description: Ship interactive Vue 3 screens with Inertia v3 and server-rendered Hamlet plus HTMX companion pages from one Haskell source of truth, wired to Vite 8 manifests and verified for cross-path parity.
 ---
 
 # Frontend, Inertia, and views
 
 Haskavel ships two supported Stage 1 browser presentation paths from one Haskell source of truth:
 
-1. **Inertia v3 with Vue 3 and TypeScript** under `/posts`, driven by the framework-agnostic server adapter in `packages/haskavel-inertia/` and Vite 6 in `starter/`.
+1. **Inertia v3 with Vue 3 and TypeScript** under `/posts`, driven by the framework-agnostic server adapter in `packages/haskavel-inertia/` and Vite 8 in `starter/`.
 2. **Server-rendered Hamlet (`shakespeare`) and `blaze-html` with optional HTMX partials** under `/html/posts`, built on `Haskavel.Views` in `packages/haskavel-core/` without importing the Yesod web framework.
 
-Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Haskavel.Web.Session`), and PostgreSQL `TxM` queries (`Models.Publishing`).
+Both paths share the same Servant named routes (`Routes.Web`), `HasContract` request validators (`Http.Requests.StorePost`), domain types (`Domain.Posts`), session and CSRF middleware (`Haskavel.Web.Session`), and `TxM` queries (`Models.Publishing`) on SQLite and PostgreSQL. In full generated apps, the Posts title filter matches case-insensitive substrings and treats `%`, `_`, and backslash literally.
 
 ## Package boundaries
 
@@ -145,7 +145,7 @@ npm --prefix starter run build
 
 Because `vite build` transpiles TypeScript without type-checking Vue templates, CI runs `contract:generate --check`, `npm --prefix starter run typecheck` (`vue-tsc --noEmit`), and `npm --prefix starter run build` as separate required steps in the `frontend-check` job.
 
-## Vite 6 dev and production manifest wiring
+## Vite 8 dev and production manifest wiring
 
 `Haskavel.Views.Vite` (re-exported from `Haskavel.Views`) manages both local Vite HMR and production manifest bundles:
 

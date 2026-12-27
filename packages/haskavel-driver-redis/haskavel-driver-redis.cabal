@@ -1,8 +1,8 @@
 cabal-version:   3.4
 name:            haskavel-driver-redis
 version:         0.3.0.1
-synopsis:        Optional Redis and Valkey 8 driver for Haskavel
-description:     Opt-in MIT-licensed Redis and Valkey 8 driver over hedis isolated outside the default core and starter dependency graph.
+synopsis:        Optional Redis and Valkey 8 and 9 driver for Haskavel
+description:     Opt-in MIT-licensed Redis and Valkey 8 and 9 driver over hedis isolated outside the default core and starter dependency graph.
 homepage:        https://georgebuilds.github.io/haskavel/
 bug-reports:     https://github.com/georgebuilds/haskavel/issues
 category:        Web
@@ -10,7 +10,7 @@ license:         MIT
 license-file:    LICENSE
 author:          George Fernandez
 maintainer:      George Fernandez
-tested-with:     GHC == 9.10.3
+tested-with:     GHC == 9.12.5
 build-type:      Simple
 extra-doc-files: CHANGELOG.md
 

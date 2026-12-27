@@ -147,7 +147,7 @@ runs:
           ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.tar.idx
           ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.timestamp
           ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/*.json
-        key: hackage-index-v1-${{ runner.os }}-${{ steps.cabal-paths.outputs.index-state }}
+        key: hackage-index-v2-${{ runner.os }}-cabal-${{ inputs.cabal-version }}-${{ steps.cabal-paths.outputs.index-state }}
 
     - name: Restore pinned Hackage index
       if: inputs.save-toolchain-caches != 'true'
@@ -159,7 +159,7 @@ runs:
           ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.tar.idx
           ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/01-index.timestamp
           ${{ steps.cabal-paths.outputs.remote-repo-cache }}/hackage.haskell.org/*.json
-        key: hackage-index-v1-${{ runner.os }}-${{ steps.cabal-paths.outputs.index-state }}
+        key: hackage-index-v2-${{ runner.os }}-cabal-${{ inputs.cabal-version }}-${{ steps.cabal-paths.outputs.index-state }}
 
     - name: Populate Hackage index on cache miss
       shell: bash

@@ -88,6 +88,7 @@ export default {
 
     const vite = lockVersion(lock, 'node_modules/vite')
     const matrixRaw = extractOrThrow(ciText, /^\s*os:\s*\[([^\]]+)\]/m, 'build-and-test matrix os')
+    const postgres = extractOrThrow(ciText, /^\s*postgres:\s*\[([^\]]+)\]/m, 'PostgreSQL matrix')
     const ciPlatforms = matrixRaw
       .split(',')
       .map((s) => s.trim().replace(/^['"]|['"]$/g, ''))
@@ -106,7 +107,7 @@ export default {
       indexState,
       defaultFreezeCount: (freezeText.match(/any\.[\w-]+ ==/g) ?? []).length,
       driversFreezeCount: (driversFreezeText.match(/any\.[\w-]+ ==/g) ?? []).length,
-      postgres: extractOrThrow(ciText, /image:[ \t]*postgres:([^\s]+)/m, 'postgres image'),
+      postgres,
       sqlite: '3',
       persistentSqlite: extractOrThrow(
         freezeText,

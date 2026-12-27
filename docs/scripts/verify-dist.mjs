@@ -163,7 +163,7 @@ const REQUIRED_SEARCH_TERMS = [
   'pilot-ops-desk',
   'OB-TIME',
   'usePatchForm',
-  'renderReactRefreshPreamble',
+  'React Refresh dev preamble',
   'redisSessionStore',
   'readyzWaiAppWithProbes',
   'broadcastStreamWaiApp',

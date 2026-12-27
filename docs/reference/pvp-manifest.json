@@ -3,8 +3,8 @@
   "releaseVersion": "0.3.0.1",
   "releaseTag": "v0.3.0.1",
   "toolchain": {
-    "ghc": "9.10.3",
-    "cabal": "3.16.1.0",
+    "ghc": "9.12.5",
+    "cabal": "3.18.2.0",
     "hls": "2.14.0.0",
     "fourmolu": "0.17.0.0",
     "indexState": "2026-12-12T23:23:31Z"

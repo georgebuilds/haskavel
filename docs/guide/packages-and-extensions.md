@@ -4,7 +4,7 @@ description: Explore the multi-package Cabal monorepo, optional cloud driver iso
 
 # Packages and extensions
 
-Haskavel is organized as an MIT-licensed multi-package Cabal monorepo at the repository root, targeting `ghc-9.10.3`, `cabal-install 3.16.1.0`, and `haskell-language-server 2.14.0.0` with a shared `hie.yaml` cradle and `fourmolu.yaml` formatter configuration.
+Haskavel is organized as an MIT-licensed multi-package Cabal monorepo at the repository root, targeting `ghc-9.12.5` and `cabal-install 3.18.2.0` with a shared `hie.yaml` cradle and `fourmolu.yaml` formatter configuration.
 
 ## Default native workspace
 
@@ -35,7 +35,7 @@ python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
 
 ## Optional production driver isolation (`cabal.project.drivers`)
 
-Optional native integrations live in separate MIT Cabal packages excluded from `cabal.project` and root `hie.yaml`: `packages/haskavel-driver-s3` (streaming S3/MinIO object storage over pinned upstream `minio-hs`), `packages/haskavel-driver-smtp` (STARTTLS/TLS SMTP mail delivery over patched `vendor/smtp-mail-0.3.0.0`), `packages/haskavel-driver-redis` (Redis and Valkey 8 cache, sessions, rate limiting, and Pub/Sub), and `packages/haskavel-oauth` (PKCE OAuth2 and JWKS-verified OIDC login). Client-only `packages/haskavel-miso` stays in `cabal.project.wasm`. The four native integrations are enabled through `cabal.project.drivers`, which activates the manual `with-s3`, `with-smtp`, `with-redis`, and `with-oauth` flags on `starter/application.cabal`:
+Optional native integrations live in separate MIT Cabal packages excluded from `cabal.project` and root `hie.yaml`: `packages/haskavel-driver-s3` (streaming S3/MinIO object storage over pinned upstream `minio-hs`), `packages/haskavel-driver-smtp` (STARTTLS/TLS SMTP mail delivery over patched `vendor/smtp-mail-0.3.0.0`), `packages/haskavel-driver-redis` (Redis and Valkey 8/9 cache, sessions, rate limiting, and Pub/Sub), and `packages/haskavel-oauth` (PKCE OAuth2 and JWKS-verified OIDC login). Client-only `packages/haskavel-miso` stays in `cabal.project.wasm`. The four native integrations are enabled through `cabal.project.drivers`, which activates the manual `with-s3`, `with-smtp`, `with-redis`, and `with-oauth` flags on `starter/application.cabal`:
 
 ```sh
 cabal build haskavel-contract haskavel-core haskavel-inertia haskavel-test haskavel-cli \

@@ -1,10 +1,10 @@
 ---
-description: Build a React 19 and TypeScript Inertia v3 application on Haskavel using haskavel new --frontend react, shared generated contracts, usePatchForm, and Vite 6 React Refresh.
+description: Build a React 19 and TypeScript Inertia v3 application on Haskavel using haskavel new --frontend react, shared generated contracts, usePatchForm, and Vite 8 React Refresh.
 ---
 
 # React 19 and Inertia v3
 
-Haskavel's server adapter (`haskavel-inertia`) and single-source TypeScript contract generator (`Haskavel.Contract.TypeScript`) are completely frontend-framework agnostic. While Vue 3 (`--frontend vue`) remains the default starter, you can scaffold a React 19 + TypeScript + Vite 6 application over the exact same Haskell controllers, routes, and generated contracts with `--frontend react`.
+Haskavel's server adapter (`haskavel-inertia`) and single-source TypeScript contract generator (`Haskavel.Contract.TypeScript`) are completely frontend-framework agnostic. While Vue 3 (`--frontend vue`) remains the default starter, you can scaffold a React 19 + TypeScript + Vite 8 application over the exact same Haskell controllers, routes, and generated contracts with `--frontend react`.
 
 ## Scaffold a React 19 application
 
@@ -77,9 +77,9 @@ export function EditPostPatchForm(props: PostEditProps) {
 }
 ```
 
-## Vite 6 React Refresh dev preamble
+## Vite 8 React Refresh dev preamble
 
-During development (`ViteDev`), `@vitejs/plugin-react` requires the React Refresh runtime preamble to load before `resources/js/app.tsx`. The React scaffold generates `app/Views/InertiaRoot.hs` with a `renderReactRefreshPreamble` helper that emits the inline `<script type="module">` preamble exclusively in `ViteDev` mode (pointing at `<VITE_DEV_SERVER_URL>/@react-refresh`) and omits it completely in `ViteProd` manifest mode.
+Source-generated starters use Vite 8 with Node.js 22.12+ or 20.19+ on the Node 20 line. The React entry imports `@vitejs/plugin-react/preamble` and loads page modules on demand so React Refresh is ready before they execute. Production uses the standard manifest and excludes the development refresh runtime. The verification script uses Chromium for the Inertia search and reset form and verifies that a page edit hot-reloads without a document reload. Set `CHROME_BIN` if your Chromium executable is outside `PATH` or is named differently from `google-chrome`.
 
 ## CSRF and security hygiene in React pages
 

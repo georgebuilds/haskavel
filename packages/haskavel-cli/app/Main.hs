@@ -75,7 +75,7 @@ workspaceEntries =
   [ CommandListEntry
       { entryName = "dev"
       , entryScope = ScopeWorkspace
-      , entrySummary = "Run supervised GHCi reload server and Vite 6 HMR"
+      , entrySummary = "Run supervised GHCi reload server and Vite HMR"
       }
   , CommandListEntry
       { entryName = "list"

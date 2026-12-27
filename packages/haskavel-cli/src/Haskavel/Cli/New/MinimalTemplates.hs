@@ -78,14 +78,14 @@ minimalStaticFiles isReact =
         if isReact
           then
             [ ("tsconfig.json", minimalReactTsconfigJson)
-            , ("app/Views/InertiaRoot.hs", minimalReactInertiaRootHs)
+            , ("app/Views/InertiaRoot.hs", minimalInertiaRootHs)
             , ("resources/js/layouts/AppLayout.tsx", minimalReactAppLayoutTsx)
             , ("resources/js/pages/Welcome.tsx", minimalReactWelcomeTsx)
             , ("resources/js/pages/Errors/Status.tsx", minimalReactErrorsStatusTsx)
             ]
           else
             [ ("tsconfig.json", minimalVueTsconfigJson)
-            , ("app/Views/InertiaRoot.hs", minimalVueInertiaRootHs)
+            , ("app/Views/InertiaRoot.hs", minimalInertiaRootHs)
             , ("resources/js/layouts/AppLayout.vue", minimalVueAppLayoutVue)
             , ("resources/js/pages/Welcome.vue", minimalVueWelcomeVue)
             , ("resources/js/pages/Errors/Status.vue", minimalVueErrorsStatusVue)
@@ -856,8 +856,8 @@ minimalViewsRoutesHs =
     , "renderAbsoluteAppRoute baseOrigin = renderAbsoluteRouteWithQuery baseOrigin appRoutePath"
     ]
 
-minimalVueInertiaRootHs :: Text
-minimalVueInertiaRootHs =
+minimalInertiaRootHs :: Text
+minimalInertiaRootHs =
   T.unlines
     [ "{-# LANGUAGE TemplateHaskell #-}"
     , ""
@@ -889,73 +889,6 @@ minimalVueInertiaRootHs =
     , "renderInertiaRoot :: InertiaRootViewModel -> LazyByteString"
     , "renderInertiaRoot vm ="
     , "  let assetsHtml = renderViteTags vm.viteConfig vm.viteManifest"
-    , "      companionHtmlMarkup ="
-    , "        preEscapedToHtml . TE.decodeUtf8Lenient . LBS.toStrict <$> vm.companionHtml"
-    , "      safeJsonHtml ="
-    , "        preEscapedToHtml"
-    , "          (TE.decodeUtf8Lenient (LBS.toStrict (escapeJsonForScriptTag vm.encodedPageJson)))"
-    , "   in renderHtml ($(hamletFile \"resources/views/layouts/inertia-root.hamlet\") renderAppRoute)"
-    ]
-
-minimalReactInertiaRootHs :: Text
-minimalReactInertiaRootHs =
-  T.unlines
-    [ "{-# LANGUAGE TemplateHaskell #-}"
-    , ""
-    , "module Views.InertiaRoot ("
-    , "  InertiaRootViewModel (..),"
-    , "  renderInertiaRoot,"
-    , ") where"
-    , ""
-    , "import Data.Aeson (encode)"
-    , "import Data.ByteString.Lazy (LazyByteString)"
-    , "import Data.ByteString.Lazy qualified as LBS"
-    , "import Data.Text (Text)"
-    , "import Data.Text qualified as T"
-    , "import Data.Text.Encoding qualified as TE"
-    , "import Haskavel.Inertia (escapeJsonForScriptTag)"
-    , "import Haskavel.Views (ViteConfig (..), ViteManifest, ViteMode (..), renderViteTags)"
-    , "import Text.Blaze.Html (Html, preEscapedToHtml)"
-    , "import Text.Blaze.Html.Renderer.Utf8 (renderHtml)"
-    , "import Text.Blaze.Html5 qualified as H"
-    , "import Text.Blaze.Html5.Attributes qualified as A"
-    , "import Text.Hamlet (hamletFile)"
-    , "import Views.Routes (renderAppRoute)"
-    , ""
-    , "data InertiaRootViewModel = InertiaRootViewModel"
-    , "  { pageTitle :: !Text"
-    , "  , viteConfig :: !ViteConfig"
-    , "  , viteManifest :: !(Maybe ViteManifest)"
-    , "  , encodedPageJson :: !LazyByteString"
-    , "  , companionHtml :: !(Maybe LazyByteString)"
-    , "  }"
-    , "  deriving stock (Eq, Show)"
-    , ""
-    , "renderReactRefreshPreamble :: ViteConfig -> Html"
-    , "renderReactRefreshPreamble cfg ="
-    , "  case cfg.viteMode of"
-    , "    ViteProd _ -> mempty"
-    , "    ViteDev rawOrigin ->"
-    , "      let refreshUrlJson ="
-    , "            TE.decodeUtf8Lenient"
-    , "              ( LBS.toStrict"
-    , "                  (escapeJsonForScriptTag (encode (T.dropWhileEnd (== '/') rawOrigin <> \"/@react-refresh\")))"
-    , "              )"
-    , "          preambleJs ="
-    , "            T.unlines"
-    , "              [ \"import RefreshRuntime from \" <> refreshUrlJson <> \";\""
-    , "              , \"RefreshRuntime.injectIntoGlobalHook(window);\""
-    , "              , \"window.$RefreshReg$ = () => {};\""
-    , "              , \"window.$RefreshSig$ = () => (type) => type;\""
-    , "              , \"window.__vite_plugin_react_preamble_installed__ = true;\""
-    , "              ]"
-    , "       in H.script H.! A.type_ \"module\" $ preEscapedToHtml preambleJs"
-    , ""
-    , "renderInertiaRoot :: InertiaRootViewModel -> LazyByteString"
-    , "renderInertiaRoot vm ="
-    , "  let assetsHtml ="
-    , "        renderReactRefreshPreamble vm.viteConfig"
-    , "          <> renderViteTags vm.viteConfig vm.viteManifest"
     , "      companionHtmlMarkup ="
     , "        preEscapedToHtml . TE.decodeUtf8Lenient . LBS.toStrict <$> vm.companionHtml"
     , "      safeJsonHtml ="
@@ -2702,7 +2635,7 @@ minimalTestingAndCliSkill =
     , "- Guard hot query paths against regressions with `assertMaxQueries`."
     , ""
     , "## Daily CLI workflow"
-    , "- Start supervised GHCi hot reload and Vite 6 HMR together with `haskavel dev` (or `haskavel dev --no-vite` for backend-only work)."
+    , "- Start supervised GHCi hot reload and Vite HMR together with `haskavel dev` (or `haskavel dev --no-vite` for backend-only work)."
     , "- Evaluate pure domain logic offline or run bracket-scoped database queries in `app/Dev.hs` via `haskavel tinker`."
     , "- Scaffold new code cleanly with `haskavel make:controller`, `haskavel make:request`, `haskavel make:model`, and `haskavel make:job`."
     , "- Inspect registered commands with `haskavel list --json`, routes with `haskavel route:list --json`, and skills with `haskavel skills:check --json`."

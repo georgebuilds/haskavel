@@ -17,7 +17,7 @@ The `-v0` flag silences Cabal's own build messages, which matters when you pipe 
 | Command | Scope | Status | Summary |
 | --- | --- | --- | --- |
 | `new <dir> [OPTIONS]` | workspace | Shipped | Scaffold a new Haskavel full-stack project |
-| `dev [OPTIONS]` | workspace | Shipped | Run supervised GHCi reload server and Vite 6 HMR |
+| `dev [OPTIONS]` | workspace | Shipped | Run supervised GHCi reload server and Vite 8 HMR |
 | `tinker [OPTIONS]` | workspace | Shipped | Open `cabal repl` over the project library, or evaluate one expression |
 | `make:controller <Name> [--resource] [--html]` | workspace | Shipped | Generate a typed controller module under `app/Http/Controllers/` |
 | `make:request <Name>` | workspace | Shipped | Generate a `ViaContract` request DTO and validation stub under `app/Http/Requests/` |
@@ -111,7 +111,7 @@ The human form prints the CLI version, the detected project package, and a table
 {
   "commands": [
     {"name": "contract:generate", "scope": "project", "summary": "..."},
-    {"name": "dev", "scope": "workspace", "summary": "Run supervised GHCi reload server and Vite 6 HMR"},
+    {"name": "dev", "scope": "workspace", "summary": "Run supervised GHCi reload server and Vite 8 HMR"},
     {"name": "list", "scope": "workspace", "summary": "List available workspace, project, and extension commands"},
     {"name": "route:list", "scope": "project", "summary": "..."},
     {"name": "tinker", "scope": "workspace", "summary": "Start cabal repl over the project library with scoped DB helpers"},
@@ -287,7 +287,7 @@ haskavel dev [--host ADDR] [--port PORT] [--vite-url URL] [--on-error pause|serv
 | --- | --- | --- |
 | `--host ADDR` | `127.0.0.1` | Outer HTTP gate bind address |
 | `--port PORT` | `PORT` or `3000` | Outer HTTP gate port |
-| `--vite-url URL` | `VITE_DEV_SERVER_URL` or `http://127.0.0.1:5173` | Vite 6 HMR origin supervised in its own POSIX process group |
+| `--vite-url URL` | `VITE_DEV_SERVER_URL` or `http://127.0.0.1:5173` | Vite 8 HMR origin supervised in its own POSIX process group |
 | `--on-error POLICY` | `DEV_ON_COMPILE_ERROR` or `pause` | Behavior while the last reload has a compile error |
 | `--no-vite` | off | Run only the GHCi reload supervisor |
 | `--drain-timeout-ms MS` | `5000` | In-flight request drain budget during rebuilds and shutdown |

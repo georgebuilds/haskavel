@@ -130,7 +130,7 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | `Haskavel.Storage.Upload` | Streaming multipart parsing, magic-byte MIME verification, filename sanitization, and `UploadPolicy` | [File uploads and local storage](/guide/uploads-and-storage) |
 | `Haskavel.Validation` | Applicative `Validation`, `FieldErrors`, and constraint-to-field error mapping | [Validation, smart constructors, and Patch](/guide/validation-and-patches) |
 | `Haskavel.Views` | `HtmlResponse`, `FlashBanner`, `FieldSpec`, Hamlet/HTMX helpers, and custom Servant `HTML` server instance | [Frontend, Inertia, and views](/guide/frontend-and-views) |
-| `Haskavel.Views.Vite` | Vite 6 dev-server tags, production manifest loading, and safe `/build` static asset mounting | [Frontend, Inertia, and views](/guide/frontend-and-views) |
+| `Haskavel.Views.Vite` | Vite 8 dev-server tags, production manifest loading, and safe `/build` static asset mounting | [Frontend, Inertia, and views](/guide/frontend-and-views) |
 | `Haskavel.Web.AcceptLanguage` | Deterministic `Accept-Language` negotiation with exact, same-language, wildcard, and `q=0` handling | [HTTP foundations and media](/guide/http-foundations) |
 | `Haskavel.Web.Security` | CIDR trusted-proxy resolution, CSRF/Origin middleware, default security headers, route body limits, and secret audits | [Policies and browser security defaults](/guide/policies-and-security) |
 | `Haskavel.Web.Session` | Server-backed SQL and in-memory sessions, signed cookies, rotation, revocation, CSRF verification, and flash bags | [Authentication and sessions](/guide/authentication-and-sessions) |
@@ -216,13 +216,13 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 
 | Module | Responsibility | Learn more |
 | --- | --- | --- |
-| `Haskavel.Driver.Redis` | Umbrella re-export module for Redis/Valkey configuration, cache, session, rate-limit, Pub/Sub, and extension helpers | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
-| `Haskavel.Driver.Redis.Config` | Redacted `RedisUrl`, trailing-colon `RedisKeyPrefix`, strict `rediss://` TLS `ClientParams` + `REDIS_CA_FILE`, single-shard topology check, and `ResourceScope` pool lifecycle | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
-| `Haskavel.Driver.Redis.Cache` | `redisCacheStore` / `redisCacheStoreWithObs` (`SharedExternal "redis"`, `PSETEX`, `CacheInvalidTtl`, corrupt-JSON self-heal, outage miss degradation) | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
-| `Haskavel.Driver.Redis.Session` | `redisSessionStore` (Redis hash + `Clock` parity, `WATCH`/`MULTI`/`EXEC` CAS `saveFlash`, lossless Lua `popFlash`, atomic rotation, `ZSET` account index) | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
-| `Haskavel.Driver.Redis.RateLimit` | `redisRateLimiter` (atomic fixed-window Lua `INCR` + `PTTL < 0` `PEXPIRE` self-heal over hashed keys) | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
-| `Haskavel.Driver.Redis.PubSub` | Dedicated `RedisPubSubConn` outside the command pool with prefixed `PSUBSCRIBE <prefix>bc:*` and automatic reconnect backoff | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
-| `Haskavel.Driver.Redis.Extension` | `redisExtension`, bounded `checkRedisReadiness` probe for `readyzWaiAppWithProbes`, and `redis:status` / `redis:check` CLI commands | [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis` | Umbrella re-export module for Redis/Valkey configuration, cache, session, rate-limit, Pub/Sub, and extension helpers | [Redis and Valkey 8/9 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.Config` | Redacted `RedisUrl`, trailing-colon `RedisKeyPrefix`, strict `rediss://` TLS `ClientParams` + `REDIS_CA_FILE`, single-shard topology check, and `ResourceScope` pool lifecycle | [Redis and Valkey 8/9 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.Cache` | `redisCacheStore` / `redisCacheStoreWithObs` (`SharedExternal "redis"`, `PSETEX`, `CacheInvalidTtl`, corrupt-JSON self-heal, outage miss degradation) | [Redis and Valkey 8/9 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.Session` | `redisSessionStore` (Redis hash + `Clock` parity, `WATCH`/`MULTI`/`EXEC` CAS `saveFlash`, lossless Lua `popFlash`, atomic rotation, `ZSET` account index) | [Redis and Valkey 8/9 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.RateLimit` | `redisRateLimiter` (atomic fixed-window Lua `INCR` + `PTTL < 0` `PEXPIRE` self-heal over hashed keys) | [Redis and Valkey 8/9 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.PubSub` | Dedicated `RedisPubSubConn` outside the command pool with prefixed `PSUBSCRIBE <prefix>bc:*` and automatic reconnect backoff | [Redis and Valkey 8/9 drivers](/guide/redis-valkey-drivers) |
+| `Haskavel.Driver.Redis.Extension` | `redisExtension`, bounded `checkRedisReadiness` probe for `readyzWaiAppWithProbes`, and `redis:status` / `redis:check` CLI commands | [Redis and Valkey 8/9 drivers](/guide/redis-valkey-drivers) |
 
 ### `haskavel-oauth` (drivers overlay only)
 

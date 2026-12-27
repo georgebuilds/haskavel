@@ -10,7 +10,7 @@ Haskavel provides stream-safe Server-Sent Events (SSE) broadcasting aligned with
 - **Pluggable transports:**
   - `BroadcastInMemory`: process-local fan-out for development, tests, and single-node SQLite.
   - `BroadcastPgNotify`: dedicated PostgreSQL 16 `LISTEN/NOTIFY` connection outside `Pool SqlBackend` with automatic reconnect backoff, re-`LISTEN`, and client resync events.
-  - `BroadcastExternal "redis"`: thin Valkey 8 / Redis 7 Pub/Sub adapter in `Haskavel.Driver.Redis.Broadcast` (`cabal.project.drivers`, `+with-redis`).
+  - `BroadcastExternal "redis"`: thin Valkey 8/9 / Redis 7 Pub/Sub adapter in `Haskavel.Driver.Redis.Broadcast` (`cabal.project.drivers`, `+with-redis`).
 
 ## Configuring broadcasting
 

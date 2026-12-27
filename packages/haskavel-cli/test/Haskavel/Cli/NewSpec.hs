@@ -18,10 +18,11 @@ import Haskavel.Cli.New (
  )
 import Haskavel.Config.Secret (DbDialect (..))
 import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable)
+import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process (readProcessWithExitCode)
+import System.Process (CreateProcess (env), proc, readCreateProcessWithExitCode)
 import Test.Hspec (
   Spec,
   describe,
@@ -186,7 +187,7 @@ spec = describe "Haskavel.Cli.New" $ do
             withSystemTempDirectory "lh-new-ok" $ \tmpDir -> do
               let targetDir = tmpDir </> "smoke-blog"
               (rc, outStr, errStr) <-
-                readProcessWithExitCode cliBin ["new", targetDir, "--json"] ""
+                runCli cliBin ["new", targetDir, "--json"]
               rc `shouldBe` ExitSuccess
               errStr `shouldBe` ""
               case eitherDecode @Value (BL8.pack outStr) of
@@ -261,7 +262,7 @@ spec = describe "Haskavel.Cli.New" $ do
               doesFileExist (targetDir </> ".agents/skills/testing-and-cli/SKILL.md") >>= (`shouldBe` True)
               cabalProj <- TIO.readFile (targetDir </> "cabal.project")
               cabalProj `shouldSatisfy` T.isInfixOf "source-repository-package"
-              cabalProj `shouldSatisfy` T.isInfixOf "with-compiler: ghc-9.10.3"
+              cabalProj `shouldSatisfy` T.isInfixOf "with-compiler: ghc-9.12.5"
               cabalFile <- TIO.readFile (targetDir </> "smoke-blog.cabal")
               cabalFile `shouldSatisfy` T.isInfixOf "database/migrations/sqlite/*.sql"
               gitignore <- TIO.readFile (targetDir </> ".gitignore")
@@ -286,7 +287,7 @@ spec = describe "Haskavel.Cli.New" $ do
           withSystemTempDirectory "lh-new-sq10" $ \tmpDir -> do
             let pgDir = tmpDir </> "pg-blog"
             (rcPg, outPg, errPg) <-
-              readProcessWithExitCode cliBin ["new", pgDir, "--db", "postgres", "--json"] ""
+              runCli cliBin ["new", pgDir, "--db", "postgres", "--json"]
             rcPg `shouldBe` ExitSuccess
             errPg `shouldBe` ""
             case eitherDecode @Value (BL8.pack outPg) of
@@ -303,7 +304,7 @@ spec = describe "Haskavel.Cli.New" $ do
 
             let badDir = tmpDir </> "mysql-blog"
             (rcBad, _, _) <-
-              readProcessWithExitCode cliBin ["new", badDir, "--db", "mysql"] ""
+              runCli cliBin ["new", badDir, "--db", "mysql"]
             rcBad `shouldBe` ExitFailure 2
 
     it
@@ -316,7 +317,7 @@ spec = describe "Haskavel.Cli.New" $ do
             withSystemTempDirectory "lh-new-react" $ \tmpDir -> do
               let reactDir = tmpDir </> "react-blog"
               (rcReact, outReact, errReact) <-
-                readProcessWithExitCode cliBin ["new", reactDir, "--frontend", "react", "--json"] ""
+                runCli cliBin ["new", reactDir, "--frontend", "react", "--json"]
               rcReact `shouldBe` ExitSuccess
               errReact `shouldBe` ""
               case eitherDecode @Value (BL8.pack outReact) of
@@ -346,7 +347,10 @@ spec = describe "Haskavel.Cli.New" $ do
               cfgHs <- TIO.readFile (reactDir </> "app/Config.hs")
               cfgHs `shouldSatisfy` T.isInfixOf "viteEntry = \"resources/js/app.tsx\""
               rootHs <- TIO.readFile (reactDir </> "app/Views/InertiaRoot.hs")
-              rootHs `shouldSatisfy` T.isInfixOf "/@react-refresh"
+              rootHs `shouldSatisfy` (not . T.isInfixOf "/@react-refresh")
+              entryTsx <- TIO.readFile (reactDir </> "resources/js/app.tsx")
+              entryTsx `shouldSatisfy` T.isInfixOf "import \"@vitejs/plugin-react/preamble\";"
+              entryTsx `shouldSatisfy` T.isInfixOf "await loadPage()"
               editTsx <- TIO.readFile (reactDir </> "resources/js/pages/Posts/Edit.tsx")
               editTsx `shouldSatisfy` T.isInfixOf "usePatchForm"
               editTsx `shouldSatisfy` T.isInfixOf "resetFromServer"
@@ -359,7 +363,7 @@ spec = describe "Haskavel.Cli.New" $ do
               contractsSkill `shouldSatisfy` (not . T.isInfixOf "Vue SFC")
               let badFeDir = tmpDir </> "angular-blog"
               (rcBadFe, _, _) <-
-                readProcessWithExitCode cliBin ["new", badFeDir, "--frontend", "angular"] ""
+                runCli cliBin ["new", badFeDir, "--frontend", "angular"]
               rcBadFe `shouldBe` ExitFailure 2
 
   describe "parseNewOptionsWithProfile and --minimal" $ do
@@ -439,7 +443,7 @@ spec = describe "Haskavel.Cli.New" $ do
             withSystemTempDirectory "lh-new-minimal-vue" $ \tmpDir -> do
               let targetDir = tmpDir </> "mini-app"
               (rc, outStr, errStr) <-
-                readProcessWithExitCode cliBin ["new", targetDir, "--minimal", "--json"] ""
+                runCli cliBin ["new", targetDir, "--minimal", "--json"]
               rc `shouldBe` ExitSuccess
               errStr `shouldBe` ""
               case eitherDecode @Value (BL8.pack outStr) of
@@ -506,10 +510,7 @@ spec = describe "Haskavel.Cli.New" $ do
           withSystemTempDirectory "lh-new-minimal-react" $ \tmpDir -> do
             let targetDir = tmpDir </> "mini-react"
             (rc, outStr, errStr) <-
-              readProcessWithExitCode
-                cliBin
-                ["new", targetDir, "--minimal", "--db", "postgres", "--frontend", "react", "--json"]
-                ""
+              runCli cliBin ["new", targetDir, "--minimal", "--db", "postgres", "--frontend", "react", "--json"]
             rc `shouldBe` ExitSuccess
             errStr `shouldBe` ""
             case eitherDecode @Value (BL8.pack outStr) of
@@ -591,3 +592,12 @@ minimalVueFileList =
   , "tsconfig.json"
   , "vite.config.ts"
   ]
+
+-- Coverage of a child CLI process belongs in a fresh trace. Inheriting the
+-- test runner's trace path or reusing the default file contaminates later runs.
+runCli :: FilePath -> [String] -> IO (ExitCode, String, String)
+runCli cliBin args =
+  withSystemTempDirectory "haskavel-cli-trace" $ \traceDir -> do
+    processEnv <- getEnvironment
+    let traceEnv = ("HPCTIXFILE", traceDir </> "haskavel.tix") : filter ((/= "HPCTIXFILE") . fst) processEnv
+    readCreateProcessWithExitCode ((proc cliBin args) {env = Just traceEnv}) ""

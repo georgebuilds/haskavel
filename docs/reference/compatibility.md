@@ -19,31 +19,32 @@ Every version in this table is read at docs build time from `cabal.project`, `ca
 | Component | Pinned version | Support tier | Authoritative source |
 | --- | --- | --- | --- |
 | Workspace version | `{{ pins.releaseVersion }}` (target tag `{{ pins.releaseTag }}`) | Tier 1 (CI) | `packages/haskavel-*/haskavel-*.cabal`, `CHANGELOG.md` |
-| Native GHC | `{{ pins.ghc }}` (`base == 4.20.2.0`) | Tier 1 (CI) | `cabal.project`, `.github/workflows/ci.yml`, `deploy/Dockerfile` |
+| Native GHC | `{{ pins.ghc }}` (`base == 4.21.3.0`) | Tier 1 (CI) | `cabal.project`, `.github/workflows/ci.yml`, `deploy/Dockerfile` |
 | WebAssembly GHC | `wasm32-wasi-ghc 9.12.4.20261206` (9.12 flavour) | Miso and shared contracts | `cabal.project.wasm`, `.github/workflows/ci.yml` |
 | `cabal-install` | `{{ pins.cabal }}` | Tier 1 (CI) | `.github/workflows/ci.yml`, `deploy/Dockerfile` |
-| Haskell Language Server (HLS) | `{{ pins.hls }}` | Tier 1 (Editor) | `docs/reference/pvp-manifest.json`, `docs/guide/getting-started.md` |
+| Haskell Language Server (HLS) | `{{ pins.hls }}` | Published 9.10.3 release | `docs/reference/pvp-manifest.json`, `docs/guide/getting-started.md` |
 | Fourmolu formatter | `{{ pins.fourmolu }}` | Tier 1 (CI) | `.github/workflows/ci.yml` (`format-check`, SHA-256 verified) |
 | Hackage `index-state` | `{{ pins.indexState }}` (`{{ pins.defaultFreezeCount }}` default / `{{ pins.driversFreezeCount }}` drivers pins) | Tier 1 (CI) | `cabal.project`, `cabal.project.freeze`, `cabal.project.drivers.freeze` |
-| PostgreSQL | `{{ pins.postgres }}` (`postgres:{{ pins.postgres }}`) | Tier 1 (CI) | `.github/workflows/ci.yml`, `deploy/docker-compose.yml` |
+| PostgreSQL | `{{ pins.postgres }}` | Tier 1 (CI) | `postgres-integration` matrix. The production Compose database uses 16. |
 | SQLite (dev default) | `{{ pins.sqlite }}` (bundled via `persistent-sqlite == {{ pins.persistentSqlite }}`) | Tier 1 (Dev) | `cabal.project.freeze` (bundled SQLite amalgamation, `-systemlib`) |
 | Node.js | `{{ pins.node }}` (LTS) | Tier 1 (CI) | `.github/workflows/ci.yml`, `.github/workflows/docs.yml`, `deploy/Dockerfile` |
 | Frontend stack | Vite `{{ pins.viteMajor }}` (`{{ pins.vite }}`), Vue `{{ pins.vue }}`, `@inertiajs/vue3` `{{ pins.inertiaVue3 }}`, TypeScript `{{ pins.typescript }}`, `vue-tsc` `{{ pins.vueTsc }}` | Tier 1 (CI) | `starter/package.json`, `starter/package-lock.json` |
-| Operating systems | macOS `15` (`arm64`), Ubuntu `24.04` (`x86_64`), Debian `bookworm-slim` runtime container | Tier 1 (CI) | `.github/workflows/ci.yml`, `deploy/Dockerfile` |
+| Operating systems | macOS `15` (`arm64`), Ubuntu `24.04` (`x86_64`), Debian `trixie-slim` runtime container | Tier 1 (CI) | `.github/workflows/ci.yml`, `deploy/Dockerfile` |
 
 ## Platform support tiers
 
-- **Tier 1 (CI-tested):** Built with `-Werror` and tested on every pull request across macOS `15` (`arm64`) and Ubuntu `24.04` (`x86_64`), plus `debian:bookworm-slim` multi-stage runtime containers. Regressions on Tier 1 targets block merge.
+- **Tier 1 (CI-tested):** Built with `-Werror` and tested on every pull request across macOS `15` (`arm64`) and Ubuntu `24.04` (`x86_64`), plus `debian:trixie-slim` multi-stage runtime containers. Regressions on Tier 1 targets block merge.
 - **Tier 2 (Best-effort community):** Other Linux distributions (Debian 12+, Fedora, Arch) and Linux `arm64` hosts running the exact pinned GHC `{{ pins.ghc }}`, Cabal `{{ pins.cabal }}`, PostgreSQL `{{ pins.postgres }}`, and Node.js `{{ pins.node }}` versions. Reproducible bug reports are accepted, although CI does not gate on those host distributions yet.
-- **Unsupported configurations:** Native GHC versions older than `9.10` (or newer major GHC series until explicitly added to the tested matrix), unpinned floating Hackage builds without `index-state` or freeze files, native Windows toolchains without WSL2, and SQLite in `APP_ENV=production` without an explicit `ALLOW_SQLITE_PRODUCTION=true` opt-in.
+- **Compiler bounds:** The source freezes target GHC 9.12.5. The published `v0.3.0.1` release pins 9.10.3. GHC 9.14 ships `base` 4.22, while the package bounds require `base <4.22`.
+- **Unsupported configurations:** Unpinned floating Hackage builds without `index-state` or freeze files, native Windows toolchains without WSL2, and SQLite in `APP_ENV=production` without an explicit `ALLOW_SQLITE_PRODUCTION=true` opt-in.
 
 ## Native system dependencies
 
-Because `haskavel-core` compiles both `persistent-sqlite` (with bundled SQLite `{{ pins.sqlite }}`) and `persistent-postgresql`, `libpq` development headers and `pkg-config` are required at compile time so applications can switch from SQLite development to PostgreSQL `{{ pins.postgres }}` production through `.env` alone:
+Because `haskavel-core` compiles both `persistent-sqlite` (with bundled SQLite `{{ pins.sqlite }}`) and `persistent-postgresql`, `libpq` development headers and `pkg-config` are required at compile time so applications can switch from SQLite development to PostgreSQL through `.env` alone:
 
 - **macOS (Homebrew):** `pkgconf`, `libpq`, `zlib`, `openssl@3` (export `PKG_CONFIG_PATH` and `PATH` for keg-only `libpq`).
 - **Ubuntu 24.04 / Debian:** `pkg-config`, `libpq-dev`, `zlib1g-dev`, `libssl-dev`, `libgmp-dev`, `libffi-dev`, `libnuma-dev`.
-- **Runtime container (`debian:bookworm-slim`):** `ca-certificates`, `curl`, `libffi8`, `libgmp10`, `libnuma1`, `libpq5`, `libssl3`, `zlib1g` (without compilers, Node.js, or build headers).
+- **Runtime container (`debian:trixie-slim`):** `ca-certificates`, `curl`, `libffi8`, `libgmp10`, `libnuma1`, `libpq5`, `libssl3t64`, `zlib1g` (without compilers, Node.js, or build headers).
 
 ## Haskell Package Versioning Policy (PVP) guarantees
 

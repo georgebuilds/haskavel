@@ -1,5 +1,5 @@
 ---
-description: Use the haskavel CLI to scaffold projects, run dual GHCi and Vite 6 supervision, generate modules, evaluate expressions in tinker, and verify starter skills.
+description: Use the haskavel CLI to scaffold projects, run dual GHCi and Vite 8 supervision, generate modules, evaluate expressions in tinker, and verify starter skills.
 ---
 
 # CLI and dev workflow
@@ -12,8 +12,8 @@ Run `cabal run -v0 exe:haskavel -- list` (or `haskavel list --json`) from the re
 
 | Command | Scope | Description |
 | --- | --- | --- |
-| `haskavel new <dir> [OPTIONS]` | Workspace | Scaffolds a complete MIT-licensed full-stack project with Haskell, Vue 3 + Vite 6, Hamlet views, SQL migrations, tests, and `.agents/skills/`, or a clean skeleton with `--minimal`. |
-| `haskavel dev [OPTIONS]` | Workspace | Supervises the GHCi reload server and Vite 6 HMR together behind one persistent outer HTTP gate. |
+| `haskavel new <dir> [OPTIONS]` | Workspace | Scaffolds a complete MIT-licensed full-stack project with Haskell, Vue 3 + Vite 8, Hamlet views, SQL migrations, tests, and `.agents/skills/`, or a clean skeleton with `--minimal`. |
+| `haskavel dev [OPTIONS]` | Workspace | Supervises the GHCi reload server and Vite 8 HMR together behind one persistent outer HTTP gate. |
 | `haskavel tinker [OPTIONS]` | Workspace | Opens an interactive `cabal repl` session over the project library or evaluates a single expression with `--eval`. |
 | `haskavel make:controller <Name> [--resource] [--html]` | Workspace | Generates a typed `WebM`/`AppM` controller under `app/Http/Controllers/`. |
 | `haskavel make:request <Name>` | Workspace | Generates a `HasContract`/`ViaContract` request DTO (with `Patch Text`) under `app/Http/Requests/`. |
@@ -52,9 +52,9 @@ cabal run -v0 exe:haskavel -- new ./my-app --minimal
 
 `--minimal` is orthogonal to `--db` and `--frontend`. The clean skeleton keeps the welcome route, `/api/status`, `/healthz` and `/readyz` probes, auth and session wiring, one baseline migration, the Vite + Inertia shell, and the six `.agents/skills/` guides, while omitting the demo `Posts` and `Attachments` modules, pages, and the twelve demo migrations. The `--json` manifest reports `"profile": "full"` or `"profile": "minimal"` alongside the existing fields.
 
-## Dual GHCi + Vite 6 supervisor (`haskavel dev`)
+## Dual GHCi + Vite 8 supervisor (`haskavel dev`)
 
-`haskavel dev` pairs the reusable `Haskavel.Core.Dev` and `Haskavel.Core.Dev.BootStore` runtime in `packages/haskavel-core` with an outer Warp HTTP gate, an `fsnotify` watcher, a piped GHCi supervisor, and a Vite 6 child process (`npm run dev`), each running in its own POSIX process group.
+`haskavel dev` pairs the reusable `Haskavel.Core.Dev` and `Haskavel.Core.Dev.BootStore` runtime in `packages/haskavel-core` with an outer Warp HTTP gate, an `fsnotify` watcher, a piped GHCi supervisor, and a Vite 8 child process (`npm run dev`), each running in its own POSIX process group.
 
 ```sh
 export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/haskavel_test"
@@ -67,7 +67,7 @@ cabal run -v0 exe:haskavel -- dev --port 3000 --vite-url http://127.0.0.1:5173
 | --- | --- | --- |
 | `--host <addr>` | `127.0.0.1` | Outer HTTP gate bind address. |
 | `--port <port>` | `PORT` or `3000` | Outer HTTP gate TCP port. |
-| `--vite-url <url>` | `VITE_DEV_SERVER_URL` or `http://127.0.0.1:5173` | Vite 6 HMR origin passed to both Vite and the Haskell server. |
+| `--vite-url <url>` | `VITE_DEV_SERVER_URL` or `http://127.0.0.1:5173` | Vite 8 HMR origin passed to both Vite and the Haskell server. |
 | `--on-error <pause\|serve-stale>` | `DEV_ON_COMPILE_ERROR` or `pause` | Controls HTTP behavior when a reload fails to compile. |
 | `--no-vite` | `false` | Skips Vite child supervision and runs the GHCi reload supervisor alone. |
 | `--drain-timeout-ms <ms>` | `5000` | In-flight request drain budget during rebuilds and shutdown. |
@@ -83,7 +83,7 @@ When `--no-vite` is passed or the project directory does not contain `package.js
 - **`resources/views/**/*.hamlet`**: triggers `:reload` by default so GHC recompiles only the affected `Views.*` module. When `DEV_RUNTIME_TEMPLATES=1` is set in `Development`, Hamlet edits advance generation directly without recompiling Haskell modules (`0` modules recompiled). Startup in `Production` rejects `DEV_RUNTIME_TEMPLATES=1` with `UnsafeProductionDefault`.
 - **`.env`**: invokes `Dev.devReloadJson` without recompiling Haskell modules. When `ConfigFingerprint` changes (for example, changing `DB_POOL_MAX`), the runtime performs a `DrainedRebuild` and increments `poolRevision`.
 - **`*.cabal` or `BootStore` recompilation**: shuts down the child GHCi session cleanly (`Dev.devShutdown` and `:quit`) and starts a fresh GHCi child so `Foreign.Store` layouts do not drift.
-- **`resources/js/**`, `resources/css/**`, `dist-newstyle/**`, `.git/**`, and editor swap files (`.swp`, `~`, `.tmp`, `.bak`)**: ignored by the GHCi watcher; Vite 6 handles frontend HMR directly.
+- **`resources/js/**`, `resources/css/**`, `dist-newstyle/**`, `.git/**`, and editor swap files (`.swp`, `~`, `.tmp`, `.bak`)**: ignored by the GHCi watcher; Vite 8 handles frontend HMR directly.
 
 ### Inspection endpoints and `X-Haskavel-Reload` headers
 

@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Haskavel.
 
 This repository pins:
 
-- GHC `9.10.3` and Cabal `3.16.1.0`
+- GHC `9.12.5` and Cabal `3.18.2.0`
 - Fourmolu `0.17.0.0` (configured via `fourmolu.yaml`)
 - Node `22+`
 - Native `libpq`, `zlib`, and `openssl` headers

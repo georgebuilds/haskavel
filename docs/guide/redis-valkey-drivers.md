@@ -1,15 +1,15 @@
 ---
-description: Configure Haskavel's optional MIT Redis and Valkey 8 driver (haskavel-driver-redis) for shared cache, sessions, atomic Lua rate limits, TLS rediss:// verification, outage policies, and Pub/Sub.
+description: Configure Haskavel's optional MIT Redis and Valkey 8/9 driver (haskavel-driver-redis) for shared cache, sessions, atomic Lua rate limits, TLS rediss:// verification, outage policies, and Pub/Sub.
 ---
 
-# Redis and Valkey 8 drivers
+# Redis and Valkey 8/9 drivers
 
-PostgreSQL 16 handles shared caching, server-backed sessions, and atomic fixed-window rate limiting out of the box with zero extra infrastructure. When a multi-node deployment needs dedicated in-memory shared state backed by standalone, Sentinel, or managed single-shard **Valkey 8** or **Redis 7**, opt in through `cabal.project.drivers` (`+with-redis`), which adds the standalone MIT package **`packages/haskavel-driver-redis`** over BSD-3-Clause `hedis == 0.16.4`.
+PostgreSQL 16 handles shared caching, server-backed sessions, and atomic fixed-window rate limiting out of the box with zero extra infrastructure. When a multi-node deployment needs dedicated in-memory shared state backed by standalone, Sentinel, or managed single-shard **Valkey 8/9** or **Redis 7**, opt in through `cabal.project.drivers` (`+with-redis`), which adds the standalone MIT package **`packages/haskavel-driver-redis`** over BSD-3-Clause `hedis == 0.16.4`.
 
 Default `cabal.project` and `cabal.project.freeze` never pull in `hedis` or any Redis client library.
 
 ::: warning Single-shard topology scope (v1)
-`haskavel-driver-redis` targets standalone, Sentinel, and managed single-shard Valkey 8 / Redis 7 primaries. Multi-slot Redis Cluster deployments (`cluster_enabled:1`) are rejected cleanly at startup with exit code `2` so multi-key Lua session scripts cannot fail at runtime with `CROSSSLOT`.
+`haskavel-driver-redis` targets standalone, Sentinel, and managed single-shard Valkey 8/9 / Redis 7 primaries. Multi-slot Redis Cluster deployments (`cluster_enabled:1`) are rejected cleanly at startup with exit code `2` so multi-key Lua session scripts cannot fail at runtime with `CROSSSLOT`.
 :::
 
 ## Build and verify with `+with-redis`
@@ -27,7 +27,7 @@ cabal build all \
 python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
 python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
 
-# Run the live plaintext + rediss:// TLS + cluster + outage Valkey 8 harness
+# Run the live plaintext + rediss:// TLS + cluster + outage Valkey 8/9 harness
 bash scripts/verify-valkey-driver.sh
 ```
 
@@ -110,7 +110,7 @@ haskavel redis:status --json
 haskavel redis:check --json
 ```
 
-Start an optional Valkey 8 service alongside PostgreSQL in `deploy/docker-compose.yml` using the `valkey` profile (default `docker compose up` does not launch Valkey):
+Start an optional Valkey 8/9 service alongside PostgreSQL in `deploy/docker-compose.yml` using the `valkey` profile (default `docker compose up` does not launch Valkey):
 
 ```sh
 docker compose -f deploy/docker-compose.yml --profile valkey up -d valkey

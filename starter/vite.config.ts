@@ -12,7 +12,7 @@ export default defineConfig(({ command }) => ({
     outDir: "public/build",
     manifest: "manifest.json",
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       input: "resources/js/app.ts",
     },
   },

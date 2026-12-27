@@ -42,7 +42,7 @@ Actions.* (Policy rechecks via Policies.Post / Policies.Attachment)
 
 ## Prerequisites
 
-Complete [Getting started](/guide/getting-started) so you have the pinned toolchain (`GHC 9.10.3`, `Cabal 3.16.1.0`, `Node 22`, native `libpq`/`zlib`/`openssl@3` headers, and optional `PostgreSQL 16`) installed and `cabal build all --ghc-options="-Werror"` succeeding from the repository root.
+Complete [Getting started](/guide/getting-started) so you have the pinned toolchain (`GHC 9.12.5`, `Cabal 3.18.2.0`, `Node 22`, native `libpq`/`zlib`/`openssl@3` headers, and optional `PostgreSQL 16`) installed and `cabal build all --ghc-options="-Werror"` succeeding from the repository root.
 
 ::: tip Fresh scaffold versus reference `starter/`
 `haskavel new` scaffolds a clean starting project with migrations `0001..0005` so you can build out features cleanly. The repository's `starter/` directory contains the full completed team publishing application with migrations `0001..0007`, accounts, validation, policies, attachments, and typed mail already wired. Chapter 1 walks through scaffolding a fresh project, and Chapters 2 through 7 let you inspect and exercise the complete reference implementation directly in `starter/` (or copy each layer into your scaffolded app).

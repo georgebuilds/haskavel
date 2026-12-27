@@ -33,8 +33,8 @@ Scaffolds an isolated React 19 + TypeScript Inertia v3 project via
   - npm install, strict tsc --noEmit, tsc --listFilesOnly TSX coverage
   - Negative branded-ID (plain string, UserId -> PostId) and route-param TSX fixtures
   - Vue vs. React usePatchForm 1:1 JSON payload parity
-  - ViteDev /@react-refresh preamble + Vite dev server /@react-refresh 200
-  - Vite 6 production build & manifest + measured gzipped bundle bytes
+  - Chromium Inertia form and live Vite React Refresh
+  - Vite 8 production build & manifest + measured gzipped bundle bytes
   - Live HTTP + Inertia v3 + built asset + /healthz + /readyz smoke
   - haskavel skills:check --json (0 findings)
 EOF
@@ -47,7 +47,7 @@ EOF
   esac
 done
 
-export PATH="$HOME/.ghcup/bin:$PATH"
+export PATH="$PATH:$HOME/.ghcup/bin"
 
 if [[ -z "$CLI_BIN" ]]; then
   CLI_BIN="$(cd "$REPO_ROOT" && cabal list-bin -v0 exe:haskavel | tail -n 1)"
@@ -356,6 +356,9 @@ for (const sc of scenarios) {
 NODE
 
 echo "==> [8/11] ViteDev /@react-refresh preamble and live Vite dev server check"
+CHROME_BIN="${CHROME_BIN:-$(command -v google-chrome)}"
+test -x "$CHROME_BIN"
+npm install --prefix "$TMP_DIR/browser" --no-audit --no-fund playwright-core@1.66.0
 DEV_PORTS="$(python3 - <<'PY'
 import socket
 with socket.socket() as s1, socket.socket() as s2:
@@ -373,7 +376,7 @@ VITE_DEV_PORT="$(echo "$DEV_PORTS" | awk '{print $2}')"
   cd "$APP_DIR"
   VITE_DEV_SERVER_URL="http://127.0.0.1:${VITE_DEV_PORT}" \
   APP_BASE_URL="http://127.0.0.1:${APP_DEV_PORT}" \
-  npx vite --host 127.0.0.1 --port "$VITE_DEV_PORT" --strictPort > "$TMP_DIR/vite-dev.log" 2>&1
+  exec ./node_modules/.bin/vite --host 127.0.0.1 --port "$VITE_DEV_PORT" --strictPort > "$TMP_DIR/vite-dev.log" 2>&1
 ) &
 VITE_PID=$!
 
@@ -384,7 +387,7 @@ VITE_PID=$!
   PORT="$APP_DEV_PORT" \
   APP_BASE_URL="http://127.0.0.1:${APP_DEV_PORT}" \
   VITE_DEV_SERVER_URL="http://127.0.0.1:${VITE_DEV_PORT}" \
-  "$APP_WEB_BIN" > "$TMP_DIR/app-dev.log" 2>&1
+  exec "$APP_WEB_BIN" > "$TMP_DIR/app-dev.log" 2>&1
 ) &
 SERVER_PID=$!
 
@@ -412,14 +415,12 @@ assert st_refresh == 200 and "injectIntoGlobalHook" in refresh_js, "Vite /@react
 
 st_posts, html = wait_url(f"http://127.0.0.1:{app_port}/posts")
 assert st_posts == 200, st_posts
-refresh_idx = html.find(f"http://127.0.0.1:{vite_port}/@react-refresh")
-entry_idx = html.find(f"http://127.0.0.1:{vite_port}/resources/js/app.tsx")
-assert refresh_idx != -1, "Missing /@react-refresh preamble in ViteDev HTML"
-assert entry_idx != -1, "Missing resources/js/app.tsx script in ViteDev HTML"
-assert refresh_idx < entry_idx, "/@react-refresh preamble must precede app.tsx entry"
-assert "__vite_plugin_react_preamble_installed__" in html, "Missing preamble install marker"
-print("ViteDev preamble & /@react-refresh live check OK")
+assert f"http://127.0.0.1:{vite_port}/resources/js/app.tsx" in html, "Missing app.tsx in ViteDev HTML"
+assert "/@react-refresh" not in html, "Refresh preamble must load through the Vite entry module"
+print("ViteDev entry and /@react-refresh runtime are available")
 PY
+
+CHROME_BIN="$CHROME_BIN" NODE_PATH="$TMP_DIR/browser/node_modules" node "$REPO_ROOT/scripts/verify-inertia-starter.cjs" "http://127.0.0.1:$APP_DEV_PORT" react "$APP_DIR/resources/js/pages/Posts/Index.tsx"
 
 kill "$SERVER_PID" "$VITE_PID" 2>/dev/null || true
 wait "$SERVER_PID" 2>/dev/null || true
@@ -427,7 +428,7 @@ wait "$VITE_PID" 2>/dev/null || true
 SERVER_PID=""
 VITE_PID=""
 
-echo "==> [9/11] Vite 6 production build & manifest"
+echo "==> [9/11] Vite 8 production build & manifest"
 (
   cd "$APP_DIR"
   npm run build
@@ -519,6 +520,8 @@ assert page.get("component") == "Posts/Index", page
 assert "props" in page and "url" in page and "version" in page, page
 print(f"Live prod-manifest HTTP + Inertia v3 smoke OK (component={page['component']}, asset=/build/{entry_file})")
 PY
+
+CHROME_BIN="$CHROME_BIN" NODE_PATH="$TMP_DIR/browser/node_modules" node "$REPO_ROOT/scripts/verify-inertia-starter.cjs" "http://127.0.0.1:$PROD_PORT" react
 
 kill "$SERVER_PID" 2>/dev/null || true
 wait "$SERVER_PID" 2>/dev/null || true

@@ -1150,6 +1150,14 @@ def main() -> int:
         cabal_path = pkg_dir / f"{pkg_name}.cabal"
         plan = pkg_cfg["plan"]
         freeze_pins = default_pins if plan == "default" else drivers_pins
+        vendored_pins = {}
+        # Cabal 3.18 omits local packages from generated freezes. Their Cabal
+        # files at the checked-in paths supply the versions for bound checks.
+        for directory in pkg_cfg.get("vendoredDependencies", []):
+            for descriptor in (repo_root / directory).glob("*.cabal"):
+                fields = parse_cabal_file(descriptor).top_fields
+                if fields.get("name") and fields.get("version"):
+                    vendored_pins[fields["name"]] = fields["version"]
 
         if not cabal_path.is_file():
             errors.append(f"{pkg_name}: missing {cabal_path}")
@@ -1229,7 +1237,7 @@ def main() -> int:
                         dep_name, dep_bounds, version if version else None, major_tuple
                     )
                 else:
-                    pin = freeze_pins.get(dep_name)
+                    pin = vendored_pins.get(dep_name, freeze_pins.get(dep_name))
                     if pin is None:
                         dep_errs = [
                             f"dependency '{dep_name}' not found in {'cabal.project.freeze' if plan == 'default' else 'cabal.project.drivers.freeze'}"

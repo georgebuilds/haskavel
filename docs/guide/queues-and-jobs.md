@@ -11,7 +11,7 @@ description: Author versioned background jobs in Haskavel.Jobs, enqueue atomical
 Background job persistence lives in the `job_queue` table introduced in migration `0002_create_job_queue.sql` and extended by additive migration `0008_add_job_queue_correlation_and_lease_idx.sql` (`correlation_id`, `timeout_seconds`, and `idx_job_queue_expired_leases`).
 
 - **Atomic enqueueing (`enqueueJobTx`) works on both PostgreSQL 16 and SQLite 3.** You can write domain records and enqueue background jobs inside the same single-connection `TxM` transaction in zero-Docker local development and Hspec tests. If `TxM` returns `Left` or throws, both the domain write and the job row roll back together.
-- **Multi-worker claiming, heartbeats, reclaim sweeps, and `queue:work` strictly require PostgreSQL 16.** Running worker operations against SQLite fails closed with `PostgresOnlyOperationInSqlite` (CLI exit code `1`), and setting `QUEUE_WORKERS_ENABLED=true` on SQLite fails configuration decoding with `UnsafeProductionDefault`.
+- **Multi-worker claiming, heartbeats, reclaim sweeps, and `queue:work` require PostgreSQL.** CI covers versions 16 and 19. Running worker operations against SQLite fails closed with `PostgresOnlyOperationInSqlite` (CLI exit code `1`), and setting `QUEUE_WORKERS_ENABLED=true` on SQLite fails configuration decoding with `UnsafeProductionDefault`.
 
 ## Authoring a versioned job (`make:job`)
 

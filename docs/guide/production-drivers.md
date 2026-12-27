@@ -4,11 +4,11 @@ description: Enable and configure Haskavel's optional MIT production drivers for
 
 # Production drivers (S3 and SMTP)
 
-Haskavel keeps the default native workspace (`cabal.project` and `cabal.project.freeze`: five MIT framework packages plus the reference `starter` application) lightweight, fast to compile, and completely free of cloud object-storage, SMTP, Redis/Valkey, and OAuth/OIDC client libraries. When you are ready to run against S3-compatible object storage, a production SMTP relay, Valkey 8 / Redis 7, or OAuth2/OIDC social login, opt in through `cabal.project.drivers`, which adds four standalone MIT packages (plus the repository's patched `vendor/smtp-mail-0.3.0.0/` transport):
+Haskavel keeps the default native workspace (`cabal.project` and `cabal.project.freeze`: five MIT framework packages plus the reference `starter` application) lightweight, fast to compile, and completely free of cloud object-storage, SMTP, Redis/Valkey, and OAuth/OIDC client libraries. When you are ready to run against S3-compatible object storage, a production SMTP relay, Valkey 8/9 / Redis 7, or OAuth2/OIDC social login, opt in through `cabal.project.drivers`, which adds four standalone MIT packages (plus the repository's patched `vendor/smtp-mail-0.3.0.0/` transport):
 
 - **`packages/haskavel-driver-s3`** (`Haskavel.Driver.S3`, Cabal flag `+with-s3`): streaming S3 and MinIO `Storage` implementation over pinned upstream `minio-hs` and `conduit`.
 - **`packages/haskavel-driver-smtp`** (`Haskavel.Driver.Smtp`, Cabal flag `+with-smtp`): production STARTTLS and implicit TLS `Mailer` implementation over patched `smtp-mail == 0.3.0.0` (`crypton-connection`) and `mime-mail == 0.5.2`.
-- **`packages/haskavel-driver-redis`** (`Haskavel.Driver.Redis`, Cabal flag `+with-redis`): shared Valkey 8 / Redis 7 `CacheStore`, `SessionStore`, `RateLimiter`, and dedicated `RedisPubSubConn` implementation over `hedis == 0.16.4`. See [Redis and Valkey 8 drivers](/guide/redis-valkey-drivers) for full configuration, TLS `rediss://`, outage policies, and CLI probes.
+- **`packages/haskavel-driver-redis`** (`Haskavel.Driver.Redis`, Cabal flag `+with-redis`): shared Valkey 8/9 / Redis 7 `CacheStore`, `SessionStore`, `RateLimiter`, and dedicated `RedisPubSubConn` implementation over `hedis == 0.16.4`. See [Redis and Valkey 8/9 drivers](/guide/redis-valkey-drivers) for full configuration, TLS `rediss://`, outage policies, and CLI probes.
 - **`packages/haskavel-oauth`** (`Haskavel.OAuth`, Cabal flag `+with-oauth`): PKCE OAuth2 and JWKS-verified OIDC social login integration. See [OAuth2 and OIDC social login](/guide/oauth-social-login) for provider setup, attempt storage, and linking policies.
 
 ## Build and audit the drivers overlay

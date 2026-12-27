@@ -46,19 +46,19 @@ Haskavel never attempts fragile regex or AST transpilation of PostgreSQL DDL int
 - **No orphan files on read-only commands:** `haskavel migrate` and `haskavel dev` auto-create `database/database.sqlite` when missing, while `migrate:status`, `migrate:check-drift`, and `migrate:draft` never create empty database files on disk.
 - **Drafting for SQLite:** Running `haskavel migrate:draft --write` while configured for SQLite generates single-column `ALTER TABLE ... ADD COLUMN` statements, `CREATE UNIQUE INDEX`, and manual review warnings for existing-table foreign keys, writing directly into `database/migrations/sqlite/`.
 
-## SQLite 3 vs. PostgreSQL 16 feature matrix
+## SQLite 3 and PostgreSQL feature matrix
 
-| Capability | SQLite 3 (dev & single-node) | PostgreSQL 16 (production default) | Behavior notes |
+| Capability | SQLite 3 (dev & single-node) | PostgreSQL (16 and 19 in CI) | Behavior notes |
 | --- | --- | --- | --- |
 | Persistent models & Esqueleto scopes | Full parity | Full parity | Same `Models.*`, `QueryScope`, cursor/offset pagination, and `batchLoadEntitiesByKey`. |
 | `TxM` transactions & nested `withSavepoint` | Full parity | Full parity | SQLite uses `BEGIN IMMEDIATE` + WAL + `busy_timeout`; `withTxPgConn` throws `PostgresOnlyOperationInSqlite`. |
 | `tryConstraint` & `DbConstraintError` mapping | Full parity | Full parity | Maps SQLite `2067`/`1555`/`787`/`275`/`1299` alongside PostgreSQL `23505`/`23503`/`23514`/`23502` with savepoint rollback. |
 | Foreign key cascades & constraints | Full parity | Full parity | Enforced via mandatory `PRAGMA foreign_keys = ON` on every connection. |
-| Auth sessions, tokens, & login throttling | Single-node parity | Multi-node parity | Works identically on SQLite for local dev and single-node apps; multi-instance shared state requires PostgreSQL 16. |
+| Auth sessions, tokens, & login throttling | Single-node parity | Multi-node parity | Works identically on SQLite for local dev and single-node apps. Multi-instance shared state uses PostgreSQL. |
 | SQL migrations, SHA-256 history, & `schemaFingerprint` | Full parity | Full parity | SQLite reads `database/migrations/sqlite/` (or `-- migrate:dialect=portable`) and drives `DrainedRebuild` in `haskavel dev`. |
 | `migrate:check-drift` & `migrate:draft` | Full parity | Full parity | SQLite inspects `sqlite_master` and PRAGMAs (`table_info`, `index_list`, `index_info`, `foreign_key_list`). |
-| `CREATE INDEX CONCURRENTLY` | Not supported | Supported | SQLite companions use transactional `CREATE INDEX`; online non-blocking index builds require PostgreSQL 16. |
-| Distributed advisory locks (`pg_try_advisory_lock`) | Local file lock only | Supported | SQLite uses `BEGIN IMMEDIATE` and `.migrate.lock` on the local filesystem; cross-host locking requires PostgreSQL 16. |
+| `CREATE INDEX CONCURRENTLY` | Not supported | Supported | SQLite companions use transactional `CREATE INDEX`. PostgreSQL supports online non-blocking index builds. |
+| Distributed advisory locks (`pg_try_advisory_lock`) | Local file lock only | Supported | SQLite uses `BEGIN IMMEDIATE` and `.migrate.lock` on the local filesystem. PostgreSQL supports cross-host locking. |
 | Stage 3 multi-worker queues (`FOR UPDATE SKIP LOCKED`) | Not supported | Required | SQLite allows inserting `job_queue` rows in dev; enabling multi-worker queues or distributed scheduler locks refuses to boot on SQLite. |
 | Full-text search | FTS5 (dialect-specific) | `tsvector` / GIN (dialect-specific) | Portable `lower_ ... like` scopes work on both; dialect-specific indexes belong in dialect migration files. |
 | Production deployment guard | Opt-in only | Default | SQLite in `APP_ENV=production` requires `ALLOW_SQLITE_PRODUCTION=true` plus a persistent file path and logs `LogWarn`. |
@@ -68,9 +68,9 @@ Haskavel never attempts fragile regex or AST transpilation of PostgreSQL DDL int
 `Haskavel.Test.Database` exposes parallel fixtures sharing the exact same `TestDbEnv`, `MigratedTestSchema`, `RollbackTestEnv`, and `QueryCounter` types:
 
 - **Zero-Docker SQLite tests:** `defaultSqliteTestConfig`, `withSqliteTestDb` (supporting `SqliteTempFile` for WAL multi-connection tests and `SqliteInMemory` for single-connection in-memory tests), `withMigratedSqliteSchema`, and `withSqliteRollbackTest`. `PRAGMA` statements are filtered out of `QueryCounter` so `assertMaxQueries` and `assertQueryCount` stay exact.
-- **PostgreSQL 16 tests:** `defaultTestDbConfig`, `withIsolatedDbTest`, `withMigratedSchema`, and `withRollbackTxTest` remain unchanged and run in the CI `postgres-integration` job.
+- **PostgreSQL tests:** `defaultTestDbConfig`, `withIsolatedDbTest`, `withMigratedSchema`, and `withRollbackTxTest` run on PostgreSQL 16 and 19 in the CI `postgres-integration` job.
 
-Keep `"Postgres"` out of Hspec `describe` titles for SQLite specs so they run automatically in `cabal test all --test-option='--skip=Postgres'`, and include `"Postgres"` in `describe` titles for tests that require a live PostgreSQL 16 server.
+Keep `"Postgres"` out of Hspec `describe` titles for SQLite specs so they run automatically in `cabal test all --test-option='--skip=Postgres'`, and include `"Postgres"` in `describe` titles for tests that require a live PostgreSQL server.
 
 ## Upgrading from SQLite dev to PostgreSQL 16 production
 
