@@ -1,5 +1,9 @@
 # Revision history for haskavel-miso
 
+## 0.3.0.2 -- 2026-12-27
+
+- Align with the patch release and keep the separate Miso 1.15 WebAssembly build plan.
+
 ## 0.3.0.1 -- 2026-12-12
 
 - Support the verified Miso 1.15 series and propagate asynchronous fetch cancellation.

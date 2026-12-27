@@ -39,6 +39,8 @@ The final runtime stage installs only the native libraries required by the compi
 - `zlib1g`, `libgmp10`, `libffi8`, and `libnuma1` (GHC runtime and compression)
 - `curl` (Docker `HEALTHCHECK` against `/healthz`)
 
+The builder retries transient GHCup download failures and verifies the pinned installer checksum.
+
 The runtime image does not contain `ghc`, `cabal`, `gcc`, `node`, `npm`, or Haskell source files. During the build, the runtime stage verifies that `ldd /app/bin/application` and `ldd /app/bin/starter-cli` report zero `not found` libraries, marks binaries and `entrypoint.sh` read-only (`0555`), and grants write access only to `/app/storage`.
 
 ## PostgreSQL compatibility and volume rehearsal

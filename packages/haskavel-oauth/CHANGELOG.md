@@ -1,5 +1,9 @@
 # Changelog for `haskavel-oauth`
 
+## 0.3.0.2 -- 2026-12-27
+
+- Align with the Haskavel patch release and verify the package on GHC 9.12.5.
+
 ## 0.3.0.1 -- 2026-12-12
 
 - Require at least 2048 significant modulus bits, an odd modulus, an odd public exponent in `[3, n - 1]`, canonical `Base64urlUInt` RSA integers, and 32-octet P-256 coordinates when verifying JWKS-signed ID tokens.
