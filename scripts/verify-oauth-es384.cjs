@@ -115,9 +115,12 @@ async function freePort() {
   return port;
 }
 
+/** A process killed by a signal keeps exitCode null and sets signalCode. */
+const isRunning = (child) => child.exitCode === null && child.signalCode === null;
+
 async function waitUntilReady(origin, child) {
   for (let attempt = 0; attempt < 120; attempt += 1) {
-    assert.equal(child.exitCode, null, "The application stopped before it was ready");
+    assert.ok(isRunning(child), `The application stopped before it was ready (${child.signalCode ?? child.exitCode})`);
     const ready = await fetch(`${origin}/healthz`).then((res) => res.ok, () => false);
     if (ready) return;
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -195,11 +198,12 @@ async function verify() {
     assert.notEqual(after.value, before.value, "Sign-in must rotate the session");
     assert.equal(provider.counts.tokens, 2);
     assert.equal(provider.counts.jwks, 1, "The second sign-in must use the cached JWKS");
+    assert.ok(isRunning(child), `The application stopped during the check (${child.signalCode ?? child.exitCode})`);
     console.log("Chromium signed in with an ES384 ID token, and a forged token was refused.");
   } finally {
     await browser?.close();
     provider.close();
-    if (child && child.exitCode === null) {
+    if (child && isRunning(child)) {
       child.kill("SIGTERM");
       const timer = setTimeout(() => child.kill("SIGKILL"), 10000);
       await once(child, "exit");
@@ -209,7 +213,11 @@ async function verify() {
   }
 }
 
-verify().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+// Fail closed: only a completed check may exit with status 0.
+process.exitCode = 1;
+verify().then(
+  () => {
+    process.exitCode = 0;
+  },
+  (error) => console.error(error),
+);

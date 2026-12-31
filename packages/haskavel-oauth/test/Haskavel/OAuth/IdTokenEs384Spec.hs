@@ -38,7 +38,7 @@ import Haskavel.OAuth (
   validateOidcIdTokenClaims,
  )
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..), verifyJwsEcdsa)
-import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatisfy)
+import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe)
 
 -- | One published case: test ID, message, signature, and expected result.
 data Vector = Vector !Int !ByteString !ByteString !Bool
@@ -210,11 +210,20 @@ spec = describe "ES384 ID tokens" $ do
         [jwk {jwkAlgorithm = Nothing}]
         (signingInputFor algorithm "ec-key" "subject-1" <> "." <> signature)
         `shouldBe` noKey
-    for_ ["none", "HS256", "HS384", "ES512", "es384"] $ \algorithm ->
-      validate
-        [jwk {jwkAlgorithm = Nothing}]
-        (signingInputFor algorithm "ec-key" "subject-1" <> "." <> signature)
-        `shouldSatisfy` isClaimsError
+    -- Each header is signed with the P-384 key, so only the name is at fault.
+    for_
+      [ ("none", "Unsigned id_token algorithm is not allowed")
+      , ("HS256", "Unsupported id_token algorithm: HS256")
+      , ("HS384", "Unsupported id_token algorithm: HS384")
+      , ("ES512", "Unsupported id_token algorithm: ES512")
+      , ("es384", "Unsupported id_token algorithm: es384")
+      ]
+      $ \(algorithm, message) -> do
+        let refusedInput = signingInputFor algorithm "ec-key" "subject-1"
+        (refusedR, refusedS) <- signWith384 privateKey refusedInput
+        let refusedSignature = base64Url (integerBytes 48 refusedR <> integerBytes 48 refusedS)
+        validate [jwk {jwkAlgorithm = Nothing}] (refusedInput <> "." <> refusedSignature)
+          `shouldBe` claimsError message
     -- A P-256 key relabelled as P-384 has coordinates of the wrong width.
     validate [p256Jwk {jwkCurve = Just "P-384", jwkAlgorithm = Just "ES384"}] token
       `shouldBe` claimsError "ES384 public key coordinates must be 48 bytes"
@@ -261,5 +270,3 @@ spec = describe "ES384 ID tokens" $ do
       `shouldBe` Right "subject-1"
   where
     claimsError = Left . OAuthInvalidIdTokenClaims
-    isClaimsError (Left (OAuthInvalidIdTokenClaims _)) = True
-    isClaimsError _ = False

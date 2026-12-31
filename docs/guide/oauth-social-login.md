@@ -78,7 +78,7 @@ The provider chooses the algorithm that signs an ID token. Haskavel accepts:
 
 | Algorithm | Key | Available from |
 | --- | --- | --- |
-| `RS256` | RSA with a modulus of at least 2048 bits | 0.3.0.0 |
+| `RS256` | RSA, with a modulus of at least 2048 bits from 0.3.0.1 | 0.3.0.0 |
 | `ES256` | EC `P-256` | 0.3.0.0 |
 | `ES384` | EC `P-384` | 0.4.0.0 |
 

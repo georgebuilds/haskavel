@@ -14,6 +14,7 @@ tested-with:     GHC == 9.12.5
 build-type:      Simple
 extra-doc-files: CHANGELOG.md
 extra-source-files:
+  test/fixtures/es384_wycheproof.LICENSE
   test/fixtures/es384_wycheproof.json
   test/fixtures/migrations/*.sql
   test/fixtures/migrations/sqlite/*.sql
