@@ -70,7 +70,21 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 ## Provider verification and OIDC Core Section 3.1.3.7 trust
 
 - **GitHub (OAuth2):** Exchanges the authorization code + PKCE `code_verifier`, fetches `/user`, and calls `GET /user/emails`. An email is marked `provider_email_verified = True` only when an entry has `primary == true && verified == true`.
-- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `validateOidcIdTokenClaims` verifies the compact JWT signature against the provider's `jwks_uri` before trusting claims: it accepts `RS256` with an RSA modulus of at least 2048 significant bits and `ES256`, selects the key by `kid` and `alg`, rejects `alg: none` and unsupported algorithms, fetches the JWKS with a bounded timeout, caches it for five minutes, and refreshes once when a token carries an unknown `kid`. It then enforces exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
+- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `validateOidcIdTokenClaims` verifies the compact JWT signature against the provider's `jwks_uri` before trusting claims: it accepts the [algorithms listed below](#id-token-algorithms), selects the key by `kid` and `alg`, rejects `alg: none` and unsupported algorithms, fetches the JWKS with a bounded timeout, caches it for five minutes, and refreshes once when a token carries an unknown `kid`. It then enforces exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
+
+### ID token algorithms
+
+The provider chooses the algorithm that signs an ID token. Haskavel accepts:
+
+| Algorithm | Key | Available from |
+| --- | --- | --- |
+| `RS256` | RSA with a modulus of at least 2048 bits | 0.3.0.0 |
+| `ES256` | EC `P-256` | 0.3.0.0 |
+| `ES384` | EC `P-384` | 0.4.0.0 |
+
+The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused. An unknown key ID, or a key that does not match the algorithm, causes one JWKS refresh before the sign-in fails.
+
+You do not need to configure anything when a provider moves to `ES384`. NIST [disallows new P-256 signatures after 2027](https://csrc.nist.gov/projects/crypto-transitions/timelines) and deprecates P-384 after 2028, so `ES384` is an interim step.
 
 ## Link, unlink, and `routes.ts` parity
 

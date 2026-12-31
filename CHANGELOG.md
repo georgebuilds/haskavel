@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- **ES384 ID tokens (`haskavel-oauth`):** OIDC sign-in now verifies `ES384` signatures with P-384 keys, so it keeps working when a provider moves off P-256. `RS256` and `ES256` behave as before, and applications do not need to change their configuration.
+
 ## [0.3.0.2] - 2026-12-27
 
 - Pin source builds to GHC 9.12.5 and cabal-install 3.18.2.0 with reproducible native and driver freezes. Keep the separate pinned Miso/WASM toolchain.

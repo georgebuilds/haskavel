@@ -18,10 +18,7 @@ module Haskavel.OAuth.Provider (
 
 import Control.Exception (Exception, SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad (when)
-import Crypto.Hash (Digest, SHA256 (..), hash)
-import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
-import Crypto.PubKey.ECC.Prim (isPointValid)
-import Crypto.PubKey.ECC.Types (CurveName (..), Point (..), getCurveByName)
+import Crypto.Hash (Digest, SHA256, hash)
 import Crypto.PubKey.RSA.PKCS15 qualified as RSA
 import Crypto.PubKey.RSA.Types (PublicKey (..))
 import Data.Aeson (
@@ -32,6 +29,7 @@ import Data.Aeson (
   (.:),
   (.:?),
  )
+import Data.Bifunctor (first)
 import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertFromBase, convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -59,6 +57,13 @@ import Haskavel.OAuth.Jwks (
   JwksCache,
   lookupJwksCache,
   storeJwksCache,
+ )
+import Haskavel.OAuth.JwsEcdsa (
+  JwsEcdsa (..),
+  bytesToInteger,
+  jwsEcdsaCurve,
+  jwsEcdsaName,
+  verifyJwsEcdsa,
  )
 import Haskavel.OAuth.Pkce (
   OAuthNonce (..),
@@ -242,13 +247,14 @@ instance FromJSON IdTokenHeader where
 
 data IdTokenAlgorithm
   = IdTokenRs256
-  | IdTokenEs256
+  | IdTokenEcdsa !JwsEcdsa
 
 parseIdTokenAlgorithm :: Text -> Either OAuthProviderError IdTokenAlgorithm
 parseIdTokenAlgorithm raw =
   case raw of
     "RS256" -> Right IdTokenRs256
-    "ES256" -> Right IdTokenEs256
+    "ES256" -> Right (IdTokenEcdsa JwsEs256)
+    "ES384" -> Right (IdTokenEcdsa JwsEs384)
     "none" -> Left (OAuthInvalidIdTokenClaims "Unsigned id_token algorithm is not allowed")
     other ->
       Left
@@ -277,7 +283,7 @@ selectJwk algorithm keyId (JwkSet keys) =
     algorithmText =
       case algorithm of
         IdTokenRs256 -> "RS256"
-        IdTokenEs256 -> "ES256"
+        IdTokenEcdsa ecdsa -> jwsEcdsaName ecdsa
     matches jwk =
       jwk.jwkKeyId == Just keyId
         && maybe True (== algorithmText) jwk.jwkAlgorithm
@@ -291,9 +297,9 @@ keyTypeMatches algorithm jwk =
       jwk.jwkKeyType == "RSA"
         && jwk.jwkRsaModulus /= Nothing
         && jwk.jwkRsaExponent /= Nothing
-    IdTokenEs256 ->
+    IdTokenEcdsa ecdsa ->
       jwk.jwkKeyType == "EC"
-        && jwk.jwkCurve == Just "P-256"
+        && jwk.jwkCurve == Just (jwsEcdsaCurve ecdsa)
         && jwk.jwkX /= Nothing
         && jwk.jwkY /= Nothing
 
@@ -306,7 +312,7 @@ verifyJwtSignature ::
 verifyJwtSignature algorithm jwk signingInput signature =
   case algorithm of
     IdTokenRs256 -> verifyRsaSignature jwk signingInput signature
-    IdTokenEs256 -> verifyEcdsaSignature jwk signingInput signature
+    IdTokenEcdsa ecdsa -> verifyEcdsaSignature ecdsa jwk signingInput signature
 
 verifyRsaSignature :: Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
 verifyRsaSignature jwk signingInput signature = do
@@ -340,30 +346,12 @@ verifyRsaSignature jwk signingInput signature = do
     then Right ()
     else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
 
-verifyEcdsaSignature :: Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
-verifyEcdsaSignature jwk signingInput signature = do
-  xText <- requiredJwkField "x" jwk.jwkX
-  yText <- requiredJwkField "y" jwk.jwkY
-  xBytes <- decodeJwkBase64Url "x" xText
-  yBytes <- decodeJwkBase64Url "y" yText
-  if BS.length xBytes /= 32 || BS.length yBytes /= 32
-    then Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
-    else
-      if BS.length signature /= 64
-        then Left (OAuthInvalidIdTokenClaims "ES256 signature must be 64 bytes")
-        else do
-          let curve = getCurveByName SEC_p256r1
-              point = Point (bytesToInteger xBytes) (bytesToInteger yBytes)
-              publicKey = ECDSA.PublicKey curve point
-              (rBytes, sBytes) = BS.splitAt 32 signature
-              ecdsaSignature =
-                ECDSA.Signature (bytesToInteger rBytes) (bytesToInteger sBytes)
-          if not (isPointValid curve point)
-            then Left (OAuthInvalidIdTokenClaims "ES256 public key point is invalid")
-            else
-              if ECDSA.verify SHA256 publicKey ecdsaSignature signingInput
-                then Right ()
-                else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
+verifyEcdsaSignature ::
+  JwsEcdsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
+verifyEcdsaSignature ecdsa jwk signingInput signature = do
+  xBytes <- requiredJwkField "x" jwk.jwkX >>= decodeJwkBase64Url "x"
+  yBytes <- requiredJwkField "y" jwk.jwkY >>= decodeJwkBase64Url "y"
+  first OAuthInvalidIdTokenClaims (verifyJwsEcdsa ecdsa xBytes yBytes signingInput signature)
 
 requiredJwkField :: Text -> Maybe Text -> Either OAuthProviderError Text
 requiredJwkField label =
@@ -378,10 +366,6 @@ decodeJwkBase64Url label raw =
       | convertToBase Base64URLUnpadded (bytes :: ByteString) == TE.encodeUtf8 raw ->
           Right bytes
       | otherwise -> Left (OAuthInvalidIdTokenClaims ("Non-canonical base64url JWK " <> label))
-
-bytesToInteger :: ByteString -> Integer
-bytesToInteger =
-  BS.foldl' (\acc byte -> acc * 256 + fromIntegral byte) 0
 
 {- | Validates a signed OIDC ID token received directly from the provider's
 back-channel TLS token endpoint per OIDC Core Section 3.1.3.7 (no

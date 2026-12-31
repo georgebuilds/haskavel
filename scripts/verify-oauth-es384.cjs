@@ -1,0 +1,215 @@
+// Signs in to the starter application through Chromium with an ES384 ID token.
+//
+// The application runs on localhost and the test provider on 127.0.0.1, so the
+// session cookie must survive a real cross-site redirect. The provider signs with
+// Node's crypto module, which is independent of the Haskell verifier.
+//
+// Usage: node scripts/verify-oauth-es384.cjs <application> <starter-cli>
+// CHROME_BIN selects the browser. NODE_PATH must resolve playwright-core.
+const assert = require("node:assert/strict");
+const { spawn, execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const { once } = require("node:events");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium } = require("playwright-core");
+
+const [application, cli] = process.argv.slice(2).map((file) => path.resolve(file));
+const starter = path.resolve(__dirname, "../starter");
+const CLIENT_ID = "browser-client";
+const EMAIL = "browser@haskavel.test";
+
+const newKey = () => crypto.generateKeyPairSync("ec", { namedCurve: "P-384" });
+const base64Url = (value) => Buffer.from(value).toString("base64url");
+
+function signIdToken(privateKey, claims) {
+  const input = [{ alg: "ES384", kid: "p384" }, claims].map((part) => base64Url(JSON.stringify(part))).join(".");
+  const signature = crypto.sign("sha384", Buffer.from(input), { key: privateKey, dsaEncoding: "ieee-p1363" });
+  assert.equal(signature.length, 96);
+  return `${input}.${base64Url(signature)}`;
+}
+
+/** Authorization, token, and JWKS endpoints. A code records which key signs its token. */
+async function startProvider() {
+  const published = newKey();
+  const forger = newKey();
+  const codes = new Map();
+  const counts = { jwks: 0, tokens: 0 };
+  let issuer;
+
+  async function handle(req, res) {
+    const url = new URL(req.url, issuer);
+    const json = (status, body) => {
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    };
+    if (url.pathname === "/jwks") {
+      counts.jwks += 1;
+      const jwk = published.publicKey.export({ format: "jwk" });
+      return json(200, { keys: [{ ...jwk, kid: "p384", alg: "ES384", use: "sig" }] });
+    }
+    if (url.pathname === "/authorize") {
+      const query = url.searchParams;
+      assert.equal(query.get("client_id"), CLIENT_ID);
+      assert.equal(query.get("code_challenge_method"), "S256");
+      const link = (label, key) => {
+        const code = crypto.randomUUID();
+        codes.set(code, { key, nonce: query.get("nonce"), challenge: query.get("code_challenge") });
+        const callback = new URL(query.get("redirect_uri"));
+        callback.searchParams.set("code", code);
+        callback.searchParams.set("state", query.get("state"));
+        return `<p><a href="${callback.href.replaceAll("&", "&amp;")}">${label}</a></p>`;
+      };
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(
+        `<h1>Test provider</h1>${link("Approve", published.privateKey)}` +
+          link("Approve with a forged token", forger.privateKey),
+      );
+    }
+    if (url.pathname === "/token" && req.method === "POST") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const form = new URLSearchParams(body);
+      const grant = codes.get(form.get("code"));
+      codes.delete(form.get("code"));
+      const challenge = crypto.createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
+      if (!grant || challenge !== grant.challenge) return json(400, { error: "invalid_grant" });
+      counts.tokens += 1;
+      const now = Math.floor(Date.now() / 1000);
+      const claims = {
+        iss: issuer,
+        sub: "browser-subject",
+        aud: CLIENT_ID,
+        iat: now,
+        exp: now + 300,
+        nonce: grant.nonce,
+        email: EMAIL,
+        email_verified: true,
+        name: "Browser User",
+      };
+      return json(200, { access_token: "unused", id_token: signIdToken(grant.key, claims) });
+    }
+    return json(404, { error: "not_found" });
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((error) => {
+      console.error(error);
+      res.writeHead(500).end();
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  issuer = `http://127.0.0.1:${server.address().port}`;
+  return { issuer, counts, close: () => server.close() };
+}
+
+async function freePort() {
+  const server = net.createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
+async function waitUntilReady(origin, child) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    assert.equal(child.exitCode, null, "The application stopped before it was ready");
+    const ready = await fetch(`${origin}/healthz`).then((res) => res.ok, () => false);
+    if (ready) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("The application did not start");
+}
+
+const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
+const signedIn = (page) => page.getByText(`Signed in as Browser User (${EMAIL}).`).waitFor();
+
+async function reachProvider(page, origin, issuer) {
+  await page.goto(`${origin}/auth/oauth/oidc/redirect?return_to=/html/verify-email`);
+  await heading(page, "Test provider");
+  assert.equal(new URL(page.url()).origin, issuer);
+}
+
+async function verify() {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "haskavel-oauth-es384-"));
+  const provider = await startProvider();
+  const port = await freePort();
+  const origin = `http://localhost:${port}`;
+  const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    LANG: "C.UTF-8",
+    APP_ENV: "development",
+    LOG_LEVEL: "warn",
+    APP_BASE_URL: origin,
+    HTTP_HOST: "127.0.0.1",
+    PORT: String(port),
+    DB_CONNECTION: "sqlite",
+    DATABASE_URL: `sqlite:${path.join(scratch, "app.sqlite")}`,
+    SESSION_SECRET: crypto.randomBytes(32).toString("hex"),
+    MAIL_CAPTURE_DIR: path.join(scratch, "mail"),
+    OAUTH_ENABLED: "true",
+    OAUTH_OIDC_CLIENT_ID: CLIENT_ID,
+    OAUTH_OIDC_CLIENT_SECRET: "browser-secret",
+    OAUTH_OIDC_AUTH_URL: `${provider.issuer}/authorize`,
+    OAUTH_OIDC_TOKEN_URL: `${provider.issuer}/token`,
+    OAUTH_OIDC_JWKS_URL: `${provider.issuer}/jwks`,
+    OAUTH_OIDC_ISSUER: provider.issuer,
+  };
+  let child;
+  let browser;
+  try {
+    execFileSync(cli, ["migrate"], { cwd: starter, env, stdio: ["ignore", "ignore", "inherit"] });
+    child = spawn(application, [], { cwd: starter, env, stdio: ["ignore", "ignore", "inherit"] });
+    await waitUntilReady(origin, child);
+    browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+
+    // A token signed by a key the provider does not publish is refused.
+    const attacker = await browser.newContext();
+    const forged = await attacker.newPage();
+    await reachProvider(forged, origin, provider.issuer);
+    const refusal = forged.waitForResponse((res) => new URL(res.url()).pathname === "/auth/oauth/oidc/callback");
+    await forged.getByRole("link", { name: "Approve with a forged token", exact: true }).click();
+    assert.equal((await refusal).status(), 400);
+    await forged.goto(`${origin}/html/verify-email`);
+    assert.equal(new URL(forged.url()).pathname, "/html/login");
+    await attacker.close();
+
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await reachProvider(page, origin, provider.issuer);
+    const session = async () => (await context.cookies(origin)).find((cookie) => cookie.httpOnly);
+    const before = await session();
+    await page.getByRole("link", { name: "Approve", exact: true }).click();
+    await page.waitForURL(`${origin}/html/verify-email`);
+    await signedIn(page);
+    await page.reload();
+    await signedIn(page);
+    const after = await session();
+    assert.ok(before && after, "The session cookie must be HttpOnly");
+    assert.equal(after.sameSite, "Lax");
+    assert.notEqual(after.value, before.value, "Sign-in must rotate the session");
+    assert.equal(provider.counts.tokens, 2);
+    assert.equal(provider.counts.jwks, 1, "The second sign-in must use the cached JWKS");
+    console.log("Chromium signed in with an ES384 ID token, and a forged token was refused.");
+  } finally {
+    await browser?.close();
+    provider.close();
+    if (child && child.exitCode === null) {
+      child.kill("SIGTERM");
+      const timer = setTimeout(() => child.kill("SIGKILL"), 10000);
+      await once(child, "exit");
+      clearTimeout(timer);
+    }
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+verify().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

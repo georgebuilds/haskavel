@@ -1,3 +1,7 @@
+## 2026-12-31
+
+- Recorded the accepted ID token algorithms, the key matching rules, and their tests in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+
 ## 2026-12-27
 
 - Recorded the eight Hackage packages and verified registry install alongside the GitHub release in [index.md](index.md).
