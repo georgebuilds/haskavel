@@ -1,3 +1,5 @@
+{-# OPTIONS_HADDOCK hide #-}
+
 {- |
 Module      : Haskavel.OAuth.JwsEcdsa
 Description : Fixed-length JWS ECDSA signature verification for P-256 and P-384.

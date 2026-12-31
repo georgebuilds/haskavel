@@ -228,6 +228,9 @@ with tempfile.TemporaryDirectory(prefix="haskavel-haddock-") as tmp_str:
                 cmd.append(f"--optghc=-package-db={db}")
             cmd.append(f"--optghc=-package-db={local_pkgdb}")
             cmd.append(f"--optghc=-i{pkg_dir / 'src'}")
+            # Unexposed modules that a test suite also compiles live here.
+            if (pkg_dir / "internal").is_dir():
+                cmd.append(f"--optghc=-i{pkg_dir / 'internal'}")
             for dep in deps:
                 cmd.append(f"--optghc=-package-id={dep}")
             cmd.extend(src_files)
