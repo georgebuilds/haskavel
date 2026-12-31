@@ -50,6 +50,12 @@ The v0.3.0.0 optional-driver freeze includes the legacy `connection`, `x509` and
 
 The S3 driver’s public `buildConnectInfo` returns the upstream MinIO type. The source overlay pins [minio-hs commit 3e665784](https://github.com/minio/minio-hs/commit/3e665784228cba7261560c104b8f1d928e7b5bd4) to acquire its maintained TLS connection adapter. Hackage’s released `minio-hs 1.7.0` still requires the legacy adapter. Standalone S3 registry publication is on hold pending a compatible upstream release. SMTP uses the repository’s patched BSD-licensed source.
 
+### Post-quantum key exchange
+
+With the versions pinned in the 0.3.0.2 driver freeze, the S3, SMTP, Redis and OAuth packages can offer hybrid post-quantum key exchange (X25519MLKEM768) on their outbound TLS connections. It is used only when the server they connect to supports it too.
+
+Other dependency versions may not offer it. This covers the key exchange only. Certificates still use classical signatures.
+
 ## Runtime selection and fail-fast behavior
 
 Driver selection is controlled at runtime by `STORAGE_DRIVER` (`local` or `s3`) and `MAIL_DRIVER` (`capture`, `log`, or `smtp`):
