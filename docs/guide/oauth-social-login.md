@@ -77,15 +77,16 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 
 ### ID token algorithms
 
-The provider chooses the algorithm that signs an ID token. Haskavel accepts these algorithms by default:
+The provider chooses the algorithm that signs an ID token. Haskavel verifies these algorithms:
 
-| Algorithm | Key | Available from |
-| --- | --- | --- |
-| `RS256` | RSA, with a modulus of at least 2048 bits from 0.3.0.1 | 0.3.0.0 |
-| `ES256` | EC `P-256` | 0.3.0.0 |
-| `ES384` | EC `P-384` | 0.4.0.0 |
+| Algorithm | Key | Available from | Accepted by default |
+| --- | --- | --- | --- |
+| `RS256` | RSA, with a modulus of at least 2048 bits from 0.3.0.1 | 0.3.0.0 | Yes |
+| `ES256` | EC `P-256` | 0.3.0.0 | Yes |
+| `ES384` | EC `P-384` | 0.4.0.0 | Yes |
+| `PS256` | RSA, with a modulus of at least 2048 bits | 0.4.0.0 | No, [a policy must list it](#accept-ps256) |
 
-The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused.
+The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused. `PS256` signatures must use SHA-256 for the message and for MGF1, and a salt of exactly 32 bytes, as RFC 7518 section 3.5 requires.
 
 From 0.4.0.0, a token is also refused when its header or its claims contain the same member twice at any depth, or when it has any `crit` header. Haskavel does not implement any critical header extension.
 
@@ -107,7 +108,9 @@ From 0.4.0.0, Haskavel skips a single key that it cannot use, and the other keys
 - `key_ops` does not contain `verify`, contains an operation twice, or contradicts `"use": "sig"`, for example with `encrypt`.
 - The key could not verify an ID token: it does not have a `kid`, it has another `use`, `alg`, key type, or curve, or its public key values are not valid. An RSA modulus can have at most 16384 bits.
 
-A token that names a skipped key can cause the same refresh, which helps when the provider corrects the key. If that does not help, the token is refused and the log gives the reason. If the set does not have any usable key, or contains `keys` twice, the sign-in fails with an `Invalid JWKS` error that gives the reasons. Haskavel does not look for duplicate members inside other top-level members of the key set, because it does not use them.
+A provider whose allowlist has both `RS256` and `PS256` also [needs one algorithm for each RSA key](#move-a-provider-from-rs256-to-ps256).
+
+A token that names a key that cannot be used can cause the same refresh, which helps when the provider corrects the key. If that does not help, the token is refused and the log gives the reason. If the set does not have any usable key, or contains `keys` twice, the sign-in fails with an `Invalid JWKS` error that gives the reasons. Haskavel does not look for duplicate members inside other top-level members of the key set, because it does not use them.
 
 `defaultOAuthRuntime` closes its key cache when Haskavel's server shuts down, after it has tried to drain the open requests. This also happens when the drain times out, and sign-ins that still wait for keys then get an error. In every other case, your code must call `closeJwksCache` after the last sign-in that uses the cache:
 
@@ -153,6 +156,38 @@ onlyEs384 provider = provider {idTokenPolicy = allowOnly (es384 :| [])}
 ```
 
 An algorithm that a later version adds does not join the default policy automatically.
+
+### Accept PS256
+
+`PS256` is not in the default policy. A provider that signs with it needs an allowlist that contains it, from 0.4.0.0:
+
+```ini
+OAUTH_OIDC_ID_TOKEN_ALGORITHMS=PS256
+```
+
+In code, the same policy is `allowOnly (ps256 :| [])`.
+
+`PS256` and `RS256` use the same type of RSA key, but a signature for one is refused for the other. A key that declares an `alg` is used for that algorithm only. `PS384` and `PS512` are not supported.
+
+#### Move a provider from RS256 to PS256
+
+[RFC 8725 section 3.1](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When an allowlist has both `RS256` and `PS256`, Haskavel therefore does not use:
+
+- An RSA key that does not declare an `alg`.
+- An RSA key that the provider publishes for both algorithms, also when the two entries have different key IDs.
+
+If this leaves no usable key with the key ID of the token, the sign-in is refused, and the log says that the key is not usable and why. Other keys in the set stay usable.
+
+To move a provider:
+
+1. Check the key set of the provider. The `RS256` key must declare `"alg": "RS256"`. For `PS256`, the provider must publish a separate RSA key with its own `kid` and `"alg": "PS256"`. If the `RS256` key does not declare its `alg`, the next step stops the sign-ins that work now.
+2. Set the allowlist to both algorithms, for example `OAUTH_OIDC_ID_TOKEN_ALGORITHMS=RS256,PS256`, and deploy it before the provider signs with `PS256`. Add the other algorithms that the provider uses.
+3. Let the provider sign with the `PS256` key.
+4. Remove `RS256` from the allowlist when the provider does not sign with it any more.
+
+If the provider cannot declare the algorithm of each key, do not list both. Change the allowlist from `RS256` to `PS256` at the same time as the provider changes, and expect refused sign-ins until both changes are complete.
+
+An allowlist with only one of the two algorithms does not have these requirements. The default policy is such a list, because it does not contain `PS256`.
 
 ## Link, unlink, and `routes.ts` parity
 

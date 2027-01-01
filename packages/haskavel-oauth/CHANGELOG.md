@@ -13,6 +13,9 @@
   ```
 
 - Add `Haskavel.OAuth.IdTokenPolicy`, a per-provider allowlist of ID token algorithms. `OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS` and `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` set it from the environment. The default accepts `RS256`, `ES256`, and `ES384`.
+- Add `ps256`, which verifies `PS256` ID tokens with SHA-256 for the message and for MGF1, and a salt of 32 bytes. It is not in `defaultIdTokenPolicy`. Providers opt in with `allowOnly` or the environment variables.
+- When a policy allows both `RS256` and `PS256`, do not use an RSA key without an `alg`, or an RSA key that is published for both algorithms, also under different key IDs. A token that names such a key is refused with the reason. A policy with one of the two algorithms does not change.
+- Keep a provider key that declares `PS256` when the key set is decoded. Without `PS256` in the policy it is still not used, and a token that names it is refused with `OAuthUnknownIdTokenKey`.
 - Refuse a blank allowlist variable, an unknown name, an empty entry, and a repeated name at startup, when that provider is configured.
 - Skip a provider key that cannot be used instead of refusing the whole key set: one with a wrongly typed field, duplicate members, a `null` in `kid`, `alg`, `use`, or `key_ops`, a `key_ops` that does not allow verification, another use, type, curve, or algorithm, or public key values that are not valid. An RSA modulus of more than 16384 bits is not valid. A token that names a skipped key is refused with the reason.
 - Report a key set without any usable key as an `Invalid JWKS` error with the reasons.

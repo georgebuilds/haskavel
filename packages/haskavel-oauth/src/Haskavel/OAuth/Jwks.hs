@@ -31,6 +31,7 @@ import Data.Time (NominalDiffTime, UTCTime)
 import Haskavel.OAuth.IdTokenAlgorithm (IdTokenAlgorithm (..))
 import Haskavel.OAuth.IdTokenPolicy (idTokenAlgorithmName)
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..), jwsEcdsaCurve)
+import Haskavel.OAuth.JwsRsa (JwsRsa (..))
 import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, rsaPublicKey)
 import Haskavel.OAuth.KeySet (
   CachedKeySet (..),
@@ -45,8 +46,8 @@ import Haskavel.OAuth.KeySet (
  )
 import Haskavel.Services (Clock, systemClock)
 
-{- | One JSON Web Key with the fields needed for RSA (RS256), P-256 ECDSA
-(ES256), and P-384 ECDSA (ES384) signature verification. Unsupported key types
+{- | One JSON Web Key with the fields needed for RSA (RS256 and PS256),
+P-256 ECDSA (ES256), and P-384 ECDSA (ES384) signature verification. Unsupported key types
 remain parseable so an unrelated key in a provider's set does not invalidate
 the whole document.
 -}
@@ -105,19 +106,19 @@ instance VerificationKey Jwk where
     unless (maybe True (== "sig") jwk.jwkUse) $ refuse "use" jwk.jwkUse
     case (jwk.jwkKeyType, jwk.jwkCurve) of
       ("RSA", _) -> do
-        checkAlgorithm IdTokenRs256
+        checkAlgorithm [IdTokenRsa JwsRs256, IdTokenRsa JwsPs256]
         void (rsaPublicKey jwk.jwkRsaModulus jwk.jwkRsaExponent)
       ("EC", Just curve)
         | Just ecdsa <- find ((== curve) . jwsEcdsaCurve) [JwsEs256, JwsEs384] -> do
-            checkAlgorithm (IdTokenEcdsa ecdsa)
+            checkAlgorithm [IdTokenEcdsa ecdsa]
             void (ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY)
       ("EC", curve) -> refuse "crv" curve
       (keyType, _) -> refuse "kty" (Just keyType)
     where
       refuse member value =
         Left (member <> " " <> maybe "(absent)" (T.pack . show) value <> " is not supported")
-      checkAlgorithm algorithm =
-        unless (maybe True (== idTokenAlgorithmName algorithm) jwk.jwkAlgorithm) $
+      checkAlgorithm algorithms =
+        unless (maybe True (`elem` map idTokenAlgorithmName algorithms) jwk.jwkAlgorithm) $
           refuse "alg" jwk.jwkAlgorithm
 
 {- | RFC 7517 @{ "keys": [...] }@ document. The 'FromJSON' instance checks only the

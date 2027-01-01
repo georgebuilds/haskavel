@@ -12,6 +12,7 @@ module Haskavel.OAuth.IdTokenPolicy (
   -- * Algorithms
   IdTokenAlgorithm,
   rs256,
+  ps256,
   es256,
   es384,
   idTokenAlgorithmName,
@@ -35,10 +36,21 @@ import Haskavel.OAuth.IdTokenAlgorithm (
   supportedIdTokenAlgorithms,
  )
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..))
+import Haskavel.OAuth.JwsRsa (JwsRsa (..))
 
 -- | RSA PKCS #1 v1.5 with SHA-256.
 rs256 :: IdTokenAlgorithm
-rs256 = IdTokenRs256
+rs256 = IdTokenRsa JwsRs256
+
+{- | RSASSA-PSS with SHA-256 for the message and for MGF1, and a salt of 32 bytes.
+It is not in 'defaultIdTokenPolicy'.
+
+A policy that allows both 'rs256' and 'ps256' needs to know which algorithm each RSA
+key is for. With such a policy, Haskavel does not use an RSA key without an @alg@, or
+an RSA key that the provider publishes for both algorithms, also under two key IDs.
+-}
+ps256 :: IdTokenAlgorithm
+ps256 = IdTokenRsa JwsPs256
 
 -- | ECDSA on P-256 with SHA-256.
 es256 :: IdTokenAlgorithm
@@ -63,8 +75,8 @@ newtype IdTokenPolicy = IdTokenPolicy (Set IdTokenAlgorithm)
 instance Show IdTokenPolicy where
   show (IdTokenPolicy allowed) = show (Set.toList allowed)
 
-{- | Allows @RS256@, @ES256@, and @ES384@. An algorithm that a later version
-adds does not join this policy automatically.
+{- | Allows @RS256@, @ES256@, and @ES384@, and not @PS256@. An algorithm that a later
+version adds does not join this policy automatically.
 -}
 defaultIdTokenPolicy :: IdTokenPolicy
 defaultIdTokenPolicy = allowOnly (rs256 :| [es256, es384])

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **ES384 ID tokens (`haskavel-oauth`):** OIDC sign-in now verifies `ES384` signatures with P-384 keys, so it keeps working when a provider moves off P-256. `RS256` and `ES256` behave as before, and applications do not need to change their configuration.
 - **ID token allowlists (`haskavel-oauth`):** Each OIDC provider has a policy that lists the signature algorithms it may use. The default accepts `RS256`, `ES256`, and `ES384`, so applications that use `parseOAuthConfig` do not need changes. Set `OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS` or `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` to narrow it, for example to `ES384`. When that provider is configured, a blank value, an unknown name, or a repeated name stops the application at startup.
+- **PS256 ID tokens (`haskavel-oauth`):** OIDC sign-in can verify `PS256` signatures. It is not in the default policy, so add `PS256` to the allowlist of a provider that uses it. When an allowlist has both `RS256` and `PS256`, each RSA key must declare its `alg`, and a key that the provider publishes for both is not used. A provider that moves needs a separate key for `PS256`. See the [steps in the guide](docs/guide/oauth-social-login.md#move-a-provider-from-rs256-to-ps256).
 - **Breaking (`haskavel-oauth`):** `OAuthProviderConfig` has a new field, `idTokenPolicy`. Code that builds the record directly must set it:
 
   ```haskell

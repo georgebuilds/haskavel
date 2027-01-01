@@ -17,12 +17,13 @@ module Haskavel.OAuth.IdTokenAlgorithm (
 import Data.Text (Text)
 import Data.Text qualified as T
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..), jwsEcdsaName)
+import Haskavel.OAuth.JwsRsa (JwsRsa (..), jwsRsaName)
 
 {- | A signature algorithm that Haskavel can verify on an ID token. @none@ and
 the @HS*@ family do not have a value of this type, so a policy cannot allow them.
 -}
 data IdTokenAlgorithm
-  = IdTokenRs256
+  = IdTokenRsa !JwsRsa
   | IdTokenEcdsa !JwsEcdsa
   deriving stock (Eq, Ord)
 
@@ -32,9 +33,10 @@ instance Show IdTokenAlgorithm where
 
 -- | The JOSE @alg@ value, for example @ES384@.
 idTokenAlgorithmName :: IdTokenAlgorithm -> Text
-idTokenAlgorithmName IdTokenRs256 = "RS256"
+idTokenAlgorithmName (IdTokenRsa rsa) = jwsRsaName rsa
 idTokenAlgorithmName (IdTokenEcdsa ecdsa) = jwsEcdsaName ecdsa
 
 -- | Every algorithm that a policy can name. This is not the default policy.
 supportedIdTokenAlgorithms :: [IdTokenAlgorithm]
-supportedIdTokenAlgorithms = [IdTokenRs256, IdTokenEcdsa JwsEs256, IdTokenEcdsa JwsEs384]
+supportedIdTokenAlgorithms =
+  [IdTokenRsa JwsRs256, IdTokenRsa JwsPs256, IdTokenEcdsa JwsEs256, IdTokenEcdsa JwsEs384]
