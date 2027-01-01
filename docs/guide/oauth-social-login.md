@@ -97,6 +97,7 @@ An unknown key ID, or a key that does not match the algorithm, causes a refresh 
 - Callbacks that need keys at the same time share one key request and its result, including a failure.
 - Each HTTP request to a provider has its own limit of 10 seconds, which includes the response body. A DNS lookup cannot be interrupted, so a request with a slow lookup can take longer.
 - The age of the keys is the larger of the elapsed time and the system clock time, and both are read when the age is checked. Keys therefore expire after the computer was suspended, and also after the system clock was set back. If both happen, and the clock goes back by about the time of the suspend, neither clock shows that time, and the keys can stay in use longer.
+- The age counts from the start of the key request, and keys older than five minutes are not used. If a response arrives too late, for example because the computer was suspended during the request, the sign-in asks the provider once more. If that response is also too late, the sign-in fails.
 
 If the provider signs with a new key before it publishes that key, sign-ins can fail until the next refresh.
 
@@ -108,7 +109,7 @@ From 0.4.0.0, Haskavel skips a single key that it cannot use, and the other keys
 
 A token that names a skipped key can cause the same refresh, which helps when the provider corrects the key. If that does not help, the token is refused and the log gives the reason. If the set does not have any usable key, or contains `keys` twice, the sign-in fails with an `Invalid JWKS` error that gives the reasons. Haskavel does not look for duplicate members inside other top-level members of the key set, because it does not use them.
 
-`defaultOAuthRuntime` closes its key cache when Haskavel's server shuts down, after the open requests have finished. In every other case, your code must call `closeJwksCache` after the last sign-in that uses the cache:
+`defaultOAuthRuntime` closes its key cache when Haskavel's server shuts down, after it has tried to drain the open requests. This also happens when the drain times out, and sign-ins that still wait for keys then get an error. In every other case, your code must call `closeJwksCache` after the last sign-in that uses the cache:
 
 - You build an `OAuthRuntime` yourself, with a cache from `newJwksCache`. The code that creates the cache closes it.
 - You run the application in a server of your own, without Haskavel's graceful shutdown. Close `oauthRuntimeJwksCache` after your server has stopped.

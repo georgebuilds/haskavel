@@ -13,22 +13,23 @@ import Control.Concurrent (
   takeMVar,
   threadDelay,
   throwTo,
-  tryPutMVar,
   yield,
  )
 import Control.Exception (
   AsyncException (ThreadKilled),
   Exception,
+  MaskingState (MaskedInterruptible),
   SomeException,
   bracket_,
   finally,
   fromException,
+  getMaskingState,
   onException,
   throwIO,
   try,
   uninterruptibleMask_,
  )
-import Control.Monad (forever, replicateM_, unless, void, when)
+import Control.Monad (forever, replicateM, replicateM_, unless, void, when, (>=>))
 import Data.Bits (shiftR, xor)
 import Data.Either (isLeft, isRight)
 import Data.Foldable (for_, traverse_)
@@ -83,66 +84,168 @@ keysOf :: Answer keys -> Maybe keys
 keysOf (Cached keySet) = Just keySet.cachedKeys
 keysOf (Requested result) = either (const Nothing) (Just . (.cachedKeys)) result
 
+isTooOld :: Answer keys -> Bool
+isTooOld (Requested (Left err)) = fromException err == Just KeysTooOld
+isTooOld _ = False
+
+requestedSet :: IO (Answer keys) -> IO (CachedKeySet keys)
+requestedSet action =
+  action >>= \answer -> case answer of
+    Requested (Right keySet) -> pure keySet
+    _ -> fail "expected the result of a request"
+
+requestB :: KeySetCache keys -> IO (keys, [UnusableKey]) -> IO (Answer keys)
+requestB cache = fresh cache "b"
+
+-- | Runs an action while a change is being made, so that every other change waits.
+holdingState :: KeySetCache keys -> IO a -> IO a
+holdingState cache action = changeState cache (\state -> (state,) <$> action)
+
 isClosed :: Answer keys -> Bool
 isClosed (Requested (Left err)) = fromException err == Just ThreadKilled
 isClosed _ = False
 
 spec :: Spec
 spec = describe "key set cache" $ do
-  it "finishes the registration of a request when its caller is cancelled during it" $ do
-    inClock <- newEmptyMVar
-    leaveClock <- newEmptyMVar
+  it "masks exceptions during a change, and keeps the state when the wait for it is cancelled" $ do
+    cache <- newCache
+    changeState cache (\state -> (state,) <$> getMaskingState) `shouldReturn` MaskedInterruptible
     started <- newEmptyMVar
-    answer <- newEmptyMVar
-    -- The cancellation arrives while the change is being made, before the thread starts.
-    let pausing = uninterruptibleMask_ $ do
-          first <- tryPutMVar inClock ()
-          when first (readMVar leaveClock)
-          pure 0
-    cache <- newKeySetCache (clockFrom pausing)
-    let held = putMVar started () >> readMVar answer
-    (caller, cancelled) <- inBackground (fresh cache "a" held)
-    readMVar inClock
-    _ <- forkIO (killThread caller)
-    threadDelay 20_000
-    putMVar leaveClock ()
+    (caller, cancelled) <- holdingState cache $ do
+      waiting@(caller, _) <- inBackground (fresh cache "a" (putMVar started () >> pure (1, [])))
+      threadDelay 20_000
+      killThread caller
+      pure waiting
     soon "the cancelled caller" (readMVar cancelled) >>= (`shouldSatisfy` isLeft) . void
-    soon "the request" (takeMVar started)
-    -- The next caller joins that request. Its own fetch does not run.
-    (_, joined) <- inBackground (fresh cache "a" (fail "a second request"))
-    putMVar answer (7 :: Int, [])
-    soon "the next caller" (readMVar joined) >>= (`shouldBe` Right (Just 7)) . mapRight keysOf
+    killThread caller
+    timeout 20_000 (takeMVar started) `shouldReturn` Nothing
+    fresh cache "a" (pure (2, [])) >>= (`shouldBe` Just 2) . keysOf
 
   it "gives the result to its callers when the thread of the request is interrupted after the fetch" $ do
+    cache <- newCache
+    fetched <- newEmptyMVar
+    answer <- newEmptyMVar
+    (_, waiting) <- inBackground (fresh cache "a" (myThreadId >>= putMVar fetched >> readMVar answer))
+    worker <- takeMVar fetched
+    -- The finished request has to wait for another change.
+    holdingState cache $ do
+      putMVar answer (7 :: Int, [])
+      threadDelay 20_000
+      _ <- forkIO (throwTo worker ThreadKilled)
+      threadDelay 20_000
+    soon "the caller" (readMVar waiting) >>= (`shouldBe` Right (Just 7)) . mapRight keysOf
+    -- The request is gone from the state, so the keys come from the cache.
+    fresh cache "a" (fail "a second request") >>= (`shouldBe` Just 7) . keysOf
+
+  it "does not let a clock that waits hold up other URLs, their callers, a store, or close" $ do
     paused <- newIORef False
     inClock <- newEmptyMVar
     leaveClock <- newEmptyMVar
     fetched <- newEmptyMVar
     answer <- newEmptyMVar
+    -- After the flag is set, the first reading waits.
     let pausing = do
-          held <- readIORef paused
-          when held (putMVar inClock () >> readMVar leaveClock)
+          first <- atomicModifyIORef' paused (False,)
+          when first (putMVar inClock () >> readMVar leaveClock)
           pure 0
-    cache <- newKeySetCache (clockFrom pausing)
-    (_, waiting) <-
-      inBackground . fresh cache "a" $ do
-        myThreadId >>= putMVar fetched
-        readMVar answer
-    worker <- takeMVar fetched
-    -- Another caller is in the middle of a change, so the finished request has to wait.
+        promptly what = timeout 500_000 >=> maybe (fail ("held up: " <> what)) pure
+    for_ [void . (`requestB` pure (2, [])), \cache -> storeKeySet cache "b" epoch 2] $ \stuckCall -> do
+      cache <- newKeySetCache (clockFrom pausing)
+      (_, waiting) <- inBackground (fresh cache "a" (putMVar fetched () >> takeMVar answer))
+      takeMVar fetched
+      (_, running) <-
+        inBackground (fresh cache "d" (putMVar fetched () >> forever (threadDelay 1_000_000)))
+      takeMVar fetched
+      writeIORef paused True
+      (_, stuck) <- inBackground (stuckCall cache)
+      takeMVar inClock
+      putMVar answer (1 :: Int, [])
+      promptly "the waiting caller" (readMVar waiting) >>= (`shouldBe` Right (Just 1)) . mapRight keysOf
+      promptly "another URL" (fresh cache "c" (pure (3, []))) >>= (`shouldBe` Just 3) . keysOf
+      promptly "a store" (storeKeySet cache "c" epoch 4)
+      promptly "close" (closeKeySetCache cache)
+      promptly "a caller at close" (readMVar running) >>= (`shouldBe` Right True) . mapRight isClosed
+      putMVar leaveClock ()
+      soon "the stuck caller" (readMVar stuck) >>= (`shouldSatisfy` isRight)
+      cachedUris cache `shouldReturn` []
+      takeMVar leaveClock
+
+  it "reads the clock again when the keys changed after the first reading" $ do
+    seconds <- newIORef 0
+    paused <- newIORef False
+    inClock <- newEmptyMVar
+    leaveClock <- newEmptyMVar
+    let reading = do
+          time <- readIORef seconds
+          first <- atomicModifyIORef' paused (False,)
+          when first (putMVar inClock () >> takeMVar leaveClock)
+          pure (time * 1_000_000_000)
+    -- The system time is the second of the two readings, so both are from before the pause.
+    cache <-
+      newKeySetCache
+        (clockFrom reading) {monotonicNsec = (* 1_000_000_000) <$> readIORef seconds}
     writeIORef paused True
-    (_, other) <- inBackground (fresh cache "b" (pure (8, [])))
+    -- This caller reads 0 seconds, and continues at 500 seconds.
+    (_, slow) <- inBackground (fresh cache "a" (pure (2, [])))
     takeMVar inClock
-    writeIORef paused False
-    putMVar answer (7 :: Int, [])
-    threadDelay 20_000
-    _ <- forkIO (throwTo worker ThreadKilled)
-    threadDelay 20_000
+    writeIORef seconds 100
+    soon "the quick caller" (fresh cache "a" (pure (1 :: Int, []))) >>= (`shouldBe` Just 1) . keysOf
+    writeIORef seconds 500
     putMVar leaveClock ()
-    soon "the caller" (readMVar waiting) >>= (`shouldBe` Right (Just 7)) . mapRight keysOf
-    soon "the other caller" (readMVar other) >>= (`shouldBe` Right (Just 8)) . mapRight keysOf
-    -- The request is gone from the state, so the keys come from the cache.
-    fresh cache "a" (fail "a second request") >>= (`shouldBe` Just 7) . keysOf
+    soon "the slow caller" (readMVar slow) >>= (`shouldBe` Right (Just 2)) . mapRight keysOf
+
+  it "applies the age limit to a newer set from another caller, and to the caller's own set" $ do
+    seconds <- newIORef 0
+    let newTimedCache = newKeySetCache (clockFrom ((* 1_000_000_000) <$> readIORef seconds))
+        first cache = writeIORef seconds 0 >> requestedSet (fresh cache "a" (pure (1 :: Int, [])))
+        newer cache used = requestKeySet cache "a" (NewerThan used 10 300) (pure (3, []))
+    for_ [(300, 2), (301, 3)] $ \(age, expected) -> do
+      cache <- newTimedCache
+      used <- first cache
+      storeKeySet cache "a" epoch 2
+      writeIORef seconds age
+      newer cache used >>= (`shouldBe` Just expected) . keysOf
+    -- A refresh fails at 299 seconds, so the interval does not allow another one yet.
+    for_ [(300, 1), (301, 3)] $ \(age, expected) -> do
+      cache <- newTimedCache
+      used <- first cache
+      writeIORef seconds 299
+      requestKeySet cache "a" (NewerThan used 10 300) (throwIO FetchFailed)
+        >>= (`shouldBe` Nothing) . keysOf
+      writeIORef seconds age
+      newer cache used >>= (`shouldBe` Just expected) . keysOf
+
+  it "asks once more when a result arrives too late, and then gives an error" $ do
+    seconds <- newIORef 0
+    let clock = clockFrom ((* 1_000_000_000) <$> readIORef seconds)
+        later time = atomicModifyIORef' seconds (\old -> (old + time, ()))
+    for_ [(1, 300, Just 1, 1), (1, 301, Just 2, 2), (9, 301, Nothing, 2)] $ \(late, delay, expected, count) ->
+      for_ [False, True] $ \refreshing -> do
+        cache <- newKeySetCache clock
+        used <- requestedSet (fresh cache "a" (pure (0 :: Int, [])))
+        fetches <- newIORef 0
+        uri <- newIORef "b"
+        when refreshing (writeIORef uri "a")
+        name <- readIORef uri
+        held <- newEmptyMVar
+        let need = if refreshing then NewerThan used 10 300 else FreshWithin 300
+            fetchLate = do
+              number <- atomicModifyIORef' fetches (\old -> (old + 1, old + 1))
+              readMVar held
+              when (number <= late) (later delay)
+              pure (number, [])
+        callers <- replicateM 3 (snd <$> inBackground (requestKeySet cache name need fetchLate))
+        threadDelay 20_000
+        putMVar held ()
+        for_ callers $ \caller -> do
+          answer <- soon "a caller" (readMVar caller)
+          mapRight keysOf answer `shouldBe` Right expected
+          when (expected == Nothing) (mapRight isTooOld answer `shouldBe` Right True)
+        -- The callers share each request. Each one can ask again once.
+        total <- readIORef fetches
+        if expected == Nothing
+          then total `shouldSatisfy` (\n -> n >= count && n <= 6)
+          else total `shouldBe` count
 
   it "answers every caller at once on close, although one thread cannot end" $ do
     cache <- newCache
@@ -243,7 +346,7 @@ stressRound seed = do
   running <- newIORef (Map.empty :: Map Text Int)
   workers <- newIORef ([] :: [ThreadId])
   starts <- newIORef (0 :: Int)
-  cache <- newKeySetCache (clockFrom (readIORef nanoseconds)) :: IO StressCache
+  cache <- newKeySetCache (clockFrom (readIORef nanoseconds <* yield)) :: IO StressCache
   let report fault = atomicModifyIORef' faults (\found -> (fault : found, ()))
       actor = stressActor cache nanoseconds workers report (fetch running workers starts report)
   finished <- for [1 .. 8] $ \number -> do
@@ -316,13 +419,27 @@ stressActor cache nanoseconds workers report fetchKeys generator = do
     uri <- (["a", "b", "c"] !!) <$> pick generator 3
     choice <- pick generator 1_000
     action <- pick generator 10
-    let request need = requestKeySet cache uri need (fetchKeys choice uri)
+    let request need = do
+          earlier <- readIORef nanoseconds
+          answer <- requestKeySet cache uri need (fetchKeys choice uri)
+          -- The set was at least this old when the caller got it.
+          for_ (setOf answer) $ \keySet ->
+            when (timeBetween keySet.cachedSince (instantAt earlier) > 300) $
+              report ("keys that were too old for " <> uri)
+          pure answer
+        setOf answer = case answer of
+          Cached keySet -> Just keySet
+          Requested result -> either (const Nothing) Just result
         check answer = case answer of
           Cached keySet -> remember keySet
           Requested (Right keySet) -> remember keySet
           Requested (Left err) ->
-            unless (fromException err `elem` [Just ThreadKilled] || fromException err == Just FetchFailed) $
-              report ("unexpected failure: " <> shown err)
+            unless
+              ( fromException err == Just ThreadKilled
+                  || fromException err == Just FetchFailed
+                  || fromException err == Just KeysTooOld
+              )
+              $ report ("unexpected failure: " <> shown err)
         -- A caller must not get keys of another URL, or older keys than before.
         remember keySet = do
           previous <- Map.lookup uri <$> readIORef seen
@@ -332,7 +449,7 @@ stressActor cache nanoseconds workers report fetchKeys generator = do
           atomicModifyIORef' seen (\known -> (Map.insert uri keySet known, ()))
         refresh = do
           previous <- Map.lookup uri <$> readIORef seen
-          request (maybe (FreshWithin 300) (`NewerThan` 10) previous)
+          request (maybe (FreshWithin 300) (\keySet -> NewerThan keySet 10 300) previous)
     case action of
       0 -> storeKeySet cache uri epoch uri
       1 -> lookupKeySet cache uri epoch 300 >>= traverse_ remember
@@ -348,6 +465,9 @@ stressActor cache nanoseconds workers report fetchKeys generator = do
             killThread caller
         | action < 9 -> refresh >>= check
         | otherwise -> request (FreshWithin 300) >>= check
+
+instantAt :: Word64 -> Instant
+instantAt nanoseconds = Instant nanoseconds (addUTCTime (fromIntegral nanoseconds / 1_000_000_000) epoch)
 
 -- | A random number below the limit.
 pick :: IORef Word64 -> Int -> IO Int

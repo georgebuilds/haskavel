@@ -193,7 +193,8 @@ data OAuthRuntime = OAuthRuntime
 
 {- | Builds a default 'OAuthRuntime' backed by the standard SQL account/identity store
 and validated TLS HTTP manager. Its key cache closes when Haskavel's server shuts
-down, after the requests that are in flight have drained. If you run the
+down, after it has tried to drain the open requests. If the drain times out, sign-ins
+that still wait for keys get an error. If you run the
 application in another server, or replace the runtime, call 'closeJwksCache' on
 @oauthRuntimeJwksCache@ yourself.
 -}

@@ -158,7 +158,7 @@ newJwksCache = newJwksCacheWithClock systemClock
 {- | Creates an empty cache with another clock, such as the clock of a test.
 'Haskavel.OAuth.Provider.exchangeAuthorizationCode' reads this clock when it checks
 the age of the keys and when it starts a key request. The @monotonicNsec@ of the
-clock must not go backwards, and neither action may wait for this cache.
+clock must not go backwards. A slow clock action delays only the sign-in that runs it.
 -}
 newJwksCacheWithClock :: Clock -> IO JwksCache
 newJwksCacheWithClock clock = JwksCache <$> newKeySetCache clock
@@ -169,7 +169,7 @@ end. A request that is in a DNS lookup can end later, and its result is ignored.
 You can call this more than once.
 
 'Haskavel.OAuth.Routes.defaultOAuthRuntime' closes its cache when Haskavel's server
-shuts down. In every other case, the code that created the cache must close it after
+shuts down, after it has tried to drain the open requests. In every other case, the code that created the cache must close it after
 its last sign-in: when you build an 'Haskavel.OAuth.Routes.OAuthRuntime' yourself,
 when you replace a runtime, or when you run the application in a server of your own.
 -}

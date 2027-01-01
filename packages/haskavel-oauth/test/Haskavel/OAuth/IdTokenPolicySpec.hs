@@ -621,6 +621,20 @@ spec = describe "ID token policy" $ do
         signIn stub unknown seconds >>= (`shouldBe` Left (OAuthUnknownIdTokenKey "other"))
       fetchesShouldBe stub 2
 
+  it "does not use keys that are too old when they arrive, and asks the provider at most twice" $ do
+    signer <- p384Signer
+    token <- tokenWith signer "key-1" []
+    for_ [(1, Right "subject-1"), (9, Left tooOld)] $ \(late, expected) ->
+      withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+        atomically $ do
+          writeTVar stub.stubToken token
+          -- The computer is suspended during the first key requests.
+          writeTVar stub.stubOnKeys . atomically $ do
+            count <- readTVar stub.stubFetches
+            if count <= late then modifyTVar' stub.stubSystemTime (+ 301) else pure ()
+        stub.stubSignIn 0 id >>= (`shouldBe` expected)
+        readTVarIO stub.stubFetches >>= (`shouldBe` 2)
+
   it "uses the same key for a URL with surrounding whitespace in the cache functions and the sign-in" $ do
     signer <- p384Signer
     keys <- decodeKeys [jwkWith "key-1" signer []]
@@ -782,6 +796,9 @@ spec = describe "ID token policy" $ do
           err.errMessage `shouldSatisfy` T.isInfixOf "GitHub sign-in does not verify an ID token"
         other -> fail ("expected one error for " <> show key <> ", got " <> show other)
 
+tooOld :: OAuthProviderError
+tooOld = OAuthHttpExchangeFailed "The provider's keys were too old when they arrived"
+
 padded :: Text -> Text
 padded uri = " " <> uri <> "\n"
 
@@ -815,6 +832,8 @@ data StubProvider = StubProvider
   -- ^ The number of token requests.
   , stubOnToken :: !(TVar (IO ()))
   -- ^ Runs during a token request, before the response.
+  , stubOnKeys :: !(TVar (IO ()))
+  -- ^ Runs during a key request, before the response.
   , stubElapsed :: !(TVar Word64)
   , stubCache :: !JwksCache
   , stubKeysUri :: !Text
@@ -837,6 +856,7 @@ withStubProvider initialKeys action = do
   stall <- newTVarIO False
   tokens <- newTVarIO 0
   onToken <- newTVarIO (pure ())
+  onKeys <- newTVarIO (pure ())
   address <- newTVarIO 0
   elapsed <- newTVarIO 0
   systemTime <- newTVarIO 0
@@ -850,6 +870,7 @@ withStubProvider initialKeys action = do
         body <- case Wai.pathInfo request of
           ["jwks"] -> do
             atomically (modifyTVar' fetches (+ 1))
+            join (readTVarIO onKeys)
             atomically (readTVar hold >>= check . not)
             readTVarIO keys
           ["token", "user"] -> pure (object ["id" .= Number 42, "login" .= ("octocat" :: Text)])
@@ -887,6 +908,7 @@ withStubProvider initialKeys action = do
         , stubStall = stall
         , stubTokens = tokens
         , stubOnToken = onToken
+        , stubOnKeys = onKeys
         , stubElapsed = elapsed
         , stubCache = cache
         , stubKeysUri = base <> "/jwks"

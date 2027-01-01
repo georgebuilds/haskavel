@@ -74,6 +74,7 @@ import Haskavel.OAuth.KeySet (
   Answer (..),
   CachedKeySet (..),
   HasKeySetCache (..),
+  KeysTooOld (..),
   Need (..),
   UnusableKey (..),
   decodeKeySet,
@@ -557,8 +558,8 @@ otherwise cause a request for every callback.
 unknownKeyRefreshSeconds :: NominalDiffTime
 unknownKeyRefreshSeconds = 10
 
-{- | Verifies a checked ID token with the provider's keys. Cached keys are used
-for five minutes. A key ID without a usable key in the cached set causes a
+{- | Verifies a checked ID token with the provider's keys. Keys are used for
+five minutes from the start of their request, also when the response is late. A key ID without a usable key in the cached set causes a
 refresh, which lets a sign-in succeed after the provider rotates or corrects a
 key. Keys that this callback requested do not cause a second request.
 -}
@@ -582,7 +583,7 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
       case answer of
         Cached keySet
           | Left (OAuthUnknownIdTokenKey _) <- verify keySet.cachedKeys -> do
-              newer <- request (NewerThan keySet unknownKeyRefreshSeconds)
+              newer <- request (NewerThan keySet unknownKeyRefreshSeconds oidcJwksCacheSeconds)
               pure $ case newer of
                 -- The reason for a skipped key says more than a failed refresh.
                 Requested (Left _) | isJust (skippedKey keySet) -> verifyWith keySet
@@ -593,6 +594,9 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
       Left (OAuthInvalidTokenResponse "OIDC provider is missing jwks_uri configuration")
     settle (Cached keySet) = verifyWith keySet
     settle (Requested (Right keySet)) = verifyWith keySet
+    settle (Requested (Left ex))
+      | Just KeysTooOld <- fromException ex =
+          Left (OAuthHttpExchangeFailed "The provider's keys were too old when they arrived")
     settle (Requested (Left ex)) =
       Left $
         fromMaybe
