@@ -80,6 +80,7 @@ import Haskavel.OAuth (
   computePkceChallenge,
   consumeOAuthAttemptTx,
   decryptCodeVerifier,
+  defaultIdTokenPolicy,
   defaultOAuthConfig,
   defaultSqlOAuthAccountStore,
   encryptCodeVerifier,
@@ -467,6 +468,7 @@ mkTestOAuthConfig port policy =
           , emailsEndpoint = Just (idpBase <> "/github/user/emails")
           , expectedIssuer = Nothing
           , jwksUri = Nothing
+          , idTokenPolicy = defaultIdTokenPolicy
           , scopes = ["read:user", "user:email"]
           , responseMode = OAuthResponseModeQuery
           , allowInsecureHttpForLocalTest = True
@@ -483,6 +485,7 @@ mkTestOAuthConfig port policy =
           , emailsEndpoint = Nothing
           , expectedIssuer = Just "https://accounts.google.com"
           , jwksUri = Just (idpBase <> "/oidc/jwks")
+          , idTokenPolicy = defaultIdTokenPolicy
           , scopes = ["openid", "email", "profile"]
           , responseMode = OAuthResponseModeQuery
           , allowInsecureHttpForLocalTest = True
@@ -652,6 +655,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
               , emailsEndpoint = Nothing
               , expectedIssuer = Just "https://accounts.google.com"
               , jwksUri = Nothing
+              , idTokenPolicy = defaultIdTokenPolicy
               , scopes = ["openid", "email"]
               , responseMode = OAuthResponseModeQuery
               , allowInsecureHttpForLocalTest = False
@@ -931,6 +935,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
             , emailsEndpoint = Nothing
             , expectedIssuer = Just "https://accounts.google.com"
             , jwksUri = Nothing
+            , idTokenPolicy = defaultIdTokenPolicy
             , scopes = ["openid"]
             , responseMode = OAuthResponseModeQuery
             , allowInsecureHttpForLocalTest = False

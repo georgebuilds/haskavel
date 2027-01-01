@@ -26,6 +26,7 @@ module Haskavel.OAuth.Config (
 
 import Data.ByteString (ByteString)
 import Data.Char (isAsciiLower, isDigit)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -40,6 +41,14 @@ import Haskavel.Config (
   ConfigSourceKind (..),
  )
 import Haskavel.Config.Secret (Secret, mkSecret)
+import Haskavel.OAuth.IdTokenAlgorithm (supportedIdTokenAlgorithms)
+import Haskavel.OAuth.IdTokenPolicy (
+  IdTokenPolicy,
+  allowOnly,
+  defaultIdTokenPolicy,
+  idTokenAlgorithmName,
+  parseIdTokenAlgorithm,
+ )
 import Text.Read (readMaybe)
 
 -- | Package version string synchronized with release checks.
@@ -77,6 +86,8 @@ data OAuthProviderConfig = OAuthProviderConfig
   , emailsEndpoint :: !(Maybe Text)
   , expectedIssuer :: !(Maybe Text)
   , jwksUri :: !(Maybe Text)
+  , idTokenPolicy :: !IdTokenPolicy
+  -- ^ Signature algorithms accepted on ID tokens. GitHub does not issue ID tokens, so it ignores this field.
   , scopes :: ![Text]
   , responseMode :: !OAuthResponseMode
   , allowInsecureHttpForLocalTest :: !Bool
@@ -103,6 +114,8 @@ instance Show OAuthProviderConfig where
       <> show p.expectedIssuer
       <> ", jwksUri = "
       <> show p.jwksUri
+      <> ", idTokenPolicy = "
+      <> show p.idTokenPolicy
       <> ", scopes = "
       <> show p.scopes
       <> ", responseMode = "
@@ -350,6 +363,37 @@ parseResponseMode src key =
                 }
             ]
 
+{- | Reads a comma-separated allowlist of @alg@ names. An unset or blank value
+gives the default policy. An unknown name or an empty entry is an error, so a
+typing mistake cannot widen or silently narrow the policy.
+-}
+parseIdTokenPolicy :: ConfigSource -> Text -> Either [ConfigError] IdTokenPolicy
+parseIdTokenPolicy src key =
+  case src.lookupConfigKey key of
+    Just (kind, raw)
+      | not (T.null (T.strip raw)) ->
+          case traverse parseEntry (T.splitOn "," raw) of
+            Right (algorithm : rest) -> Right (allowOnly (algorithm :| rest))
+            Right [] -> Right defaultIdTokenPolicy
+            Left entry ->
+              Left
+                [ ConfigError
+                    { errKind = InvalidEnvValue
+                    , errKey = key
+                    , errSource = kind
+                    , errExpected =
+                        "comma-separated list of "
+                          <> T.intercalate ", " (idTokenAlgorithmName <$> supportedIdTokenAlgorithms)
+                    , errMessage = "Unsupported algorithm in " <> key <> ": " <> T.pack (show entry)
+                    , errRedacted = False
+                    }
+                ]
+    _ -> Right defaultIdTokenPolicy
+  where
+    parseEntry entry =
+      let name = T.strip entry
+       in maybe (Left name) Right (parseIdTokenAlgorithm name)
+
 parseLinkingPolicy :: ConfigSource -> Either [ConfigError] OAuthAccountLinkingPolicy
 parseLinkingPolicy src =
   case src.lookupConfigKey "OAUTH_LINKING_POLICY" of
@@ -479,6 +523,7 @@ parseGitHubProvider mode src =
                 , emailsEndpoint = Just vEmail
                 , expectedIssuer = Nothing
                 , jwksUri = Nothing
+                , idTokenPolicy = defaultIdTokenPolicy
                 , scopes = ["read:user", "user:email"]
                 , responseMode = respMode
                 , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
@@ -494,6 +539,7 @@ parseGoogleProvider mode src =
       | otherwise -> do
           secret <- parseRequiredSecret src "OAUTH_GOOGLE_CLIENT_SECRET"
           respMode <- parseResponseMode src "OAUTH_GOOGLE_RESPONSE_MODE"
+          algorithms <- parseIdTokenPolicy src "OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS"
           let authEp =
                 maybe
                   "https://accounts.google.com/o/oauth2/v2/auth"
@@ -526,6 +572,7 @@ parseGoogleProvider mode src =
                 , emailsEndpoint = Nothing
                 , expectedIssuer = Just iss
                 , jwksUri = Just vJwks
+                , idTokenPolicy = algorithms
                 , scopes = ["openid", "email", "profile"]
                 , responseMode = respMode
                 , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
@@ -541,6 +588,7 @@ parseGenericOidcProvider mode src =
       | otherwise -> do
           secret <- parseRequiredSecret src "OAUTH_OIDC_CLIENT_SECRET"
           respMode <- parseResponseMode src "OAUTH_OIDC_RESPONSE_MODE"
+          algorithms <- parseIdTokenPolicy src "OAUTH_OIDC_ID_TOKEN_ALGORITHMS"
           let slug =
                 case src.lookupConfigKey "OAUTH_OIDC_PROVIDER_NAME" of
                   Just (_, s) | not (T.null (T.strip s)) -> T.toLower (T.strip s)
@@ -578,6 +626,7 @@ parseGenericOidcProvider mode src =
                     , emailsEndpoint = Nothing
                     , expectedIssuer = Just iss
                     , jwksUri = Just vJwks
+                    , idTokenPolicy = algorithms
                     , scopes = ["openid", "email", "profile"]
                     , responseMode = respMode
                     , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok

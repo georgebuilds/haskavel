@@ -3,6 +3,18 @@
 ## Unreleased
 
 - Verify `ES384` OIDC ID tokens with P-384 keys. The token `alg`, key type, curve, and JWK `alg` must agree, and signatures must use the 96-byte `r || s` encoding. `RS256` and `ES256` are unchanged.
+- **Breaking:** add `idTokenPolicy` to `OAuthProviderConfig`. Code that builds the record directly must set it, usually to `defaultIdTokenPolicy`:
+
+  ```haskell
+  OAuthProviderConfig
+    { -- the existing fields do not change
+      idTokenPolicy = defaultIdTokenPolicy
+    }
+  ```
+
+- Add `Haskavel.OAuth.IdTokenPolicy`, a per-provider allowlist of ID token algorithms. `OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS` and `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` set it from the environment. The default accepts `RS256`, `ES256`, and `ES384`.
+- Skip a provider key with a wrongly typed field instead of refusing the whole key set. A token that names the skipped key is still refused.
+- Refuse an ID token with any `crit` header. Earlier versions accepted an empty list and `null`, which RFC 7515 does not allow.
 - Raise the `crypton` lower bound to `2.3.6`. PKCE verifiers stored with 2.3.3 still decrypt.
 
 ## 0.3.0.2 -- 2026-12-27

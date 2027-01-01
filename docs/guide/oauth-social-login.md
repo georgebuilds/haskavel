@@ -44,6 +44,8 @@ OAUTH_OIDC_AUTH_URL=https://idp.example.com/oauth2/authorize
 OAUTH_OIDC_TOKEN_URL=https://idp.example.com/oauth2/token
 OAUTH_OIDC_JWKS_URL=https://idp.example.com/oauth2/jwks
 OAUTH_OIDC_ISSUER=https://idp.example.com
+# Optional, from 0.4.0.0; defaults to RS256,ES256,ES384
+OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES384
 ```
 
 `OAUTH_OIDC_JWKS_URL` is required for generic OIDC providers. Google defaults to its public certificate endpoint, which `OAUTH_GOOGLE_JWKS_URL` can override.
@@ -56,6 +58,7 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 
 - `response_mode=form_post` is rejected at startup (exit code `2`) to prevent `SameSite=Lax` session cookie omission and CSRF failures; only `response_mode=query` is permitted.
 - Production requires `https://` for `APP_BASE_URL` and all provider authorization, token, JWKS, and API endpoints.
+- From 0.4.0.0, an unknown name or an empty entry in an [ID token allowlist](#restrict-the-algorithms-of-a-provider) is rejected at startup.
 - Client secrets are wrapped in `Secret ByteString` and redacted from `Show`, config errors, and `starter-cli oauth:status --json`.
 
 ## Pre-registration account-hijack defence
@@ -74,7 +77,7 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 
 ### ID token algorithms
 
-The provider chooses the algorithm that signs an ID token. Haskavel accepts:
+The provider chooses the algorithm that signs an ID token. Haskavel accepts these algorithms by default:
 
 | Algorithm | Key | Available from |
 | --- | --- | --- |
@@ -84,7 +87,37 @@ The provider chooses the algorithm that signs an ID token. Haskavel accepts:
 
 The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused. An unknown key ID, or a key that does not match the algorithm, causes one JWKS refresh before the sign-in fails.
 
-You do not need to configure anything when a provider moves to `ES384`. NIST [disallows new P-256 signatures after 2027](https://csrc.nist.gov/projects/crypto-transitions/timelines) and deprecates P-384 after 2028, so `ES384` is an interim step.
+From 0.4.0.0, a key with a wrongly typed field is skipped and the other keys in the set stay usable. A token that names the skipped key is refused. A token with any `crit` header is refused too, because Haskavel does not implement any critical header extension.
+
+With the default policy, you do not need to configure anything when a provider moves to `ES384`. NIST [disallows new P-256 signatures after 2027](https://csrc.nist.gov/projects/crypto-transitions/timelines) and deprecates P-384 after 2028, so `ES384` is an interim step.
+
+### Restrict the algorithms of a provider
+
+From 0.4.0.0, each OIDC provider has its own allowlist. Set it when you know which algorithms the provider uses:
+
+```ini
+OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS=RS256
+OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES256,ES384
+```
+
+- An unset or blank variable keeps the default: `RS256`, `ES256`, and `ES384`.
+- Names are case-sensitive. `none` and the `HS*` family are not accepted.
+- `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` applies to the generic OIDC provider, whatever `OAUTH_OIDC_PROVIDER_NAME` is.
+- GitHub sign-in does not use ID tokens, so it does not have an allowlist.
+
+A token outside the list is refused before a key is selected. The callback returns HTTP `400`, and the log names the refused algorithm. If a provider changes its algorithm, add the new name before the change, or users cannot sign in.
+
+Code that builds `OAuthProviderConfig` directly sets the `idTokenPolicy` field:
+
+```haskell
+import Data.List.NonEmpty (NonEmpty (..))
+import Haskavel.OAuth
+
+onlyEs384 :: OAuthProviderConfig -> OAuthProviderConfig
+onlyEs384 provider = provider {idTokenPolicy = allowOnly (es384 :| [])}
+```
+
+An algorithm that a later version adds does not join the default policy automatically.
 
 ## Link, unlink, and `routes.ts` parity
 

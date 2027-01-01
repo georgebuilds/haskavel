@@ -18,8 +18,10 @@ module Haskavel.OAuth.Jwks (
 
 import Control.Concurrent.MVar (MVar, modifyMVar_, newMVar, withMVar)
 import Data.Aeson (FromJSON (..), withObject, (.:), (.:?))
+import Data.Aeson.Types (parseMaybe)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
 
@@ -54,13 +56,17 @@ instance FromJSON Jwk where
       <*> obj .:? "x"
       <*> obj .:? "y"
 
--- | RFC 7517 @{ "keys": [...] }@ document.
+{- | RFC 7517 @{ "keys": [...] }@ document. Decoding skips an entry that is not
+a well-formed 'Jwk', as RFC 7517 section 5 recommends, so that one broken key
+does not disable the others. A token that names a skipped key is refused,
+because the key is not in the set.
+-}
 newtype JwkSet = JwkSet {unJwkSet :: [Jwk]}
   deriving stock (Eq, Show)
 
 instance FromJSON JwkSet where
   parseJSON = withObject "JwkSet" $ \obj ->
-    JwkSet <$> obj .: "keys"
+    JwkSet . mapMaybe (parseMaybe parseJSON) <$> obj .: "keys"
 
 data CachedJwks = CachedJwks
   { cachedJwksAt :: !UTCTime

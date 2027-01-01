@@ -29,6 +29,7 @@ import Data.Aeson (
   (.:),
   (.:?),
  )
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertFromBase, convertToBase)
 import Data.ByteString (ByteString)
@@ -51,6 +52,13 @@ import Haskavel.OAuth.Config (
   OAuthProviderKind (..),
   buildOAuthRedirectUri,
  )
+import Haskavel.OAuth.IdTokenAlgorithm (IdTokenAlgorithm (..))
+import Haskavel.OAuth.IdTokenPolicy (
+  IdTokenPolicy,
+  allowsAlgorithm,
+  idTokenAlgorithmName,
+  parseIdTokenAlgorithm,
+ )
 import Haskavel.OAuth.Jwks (
   Jwk (..),
   JwkSet (..),
@@ -59,10 +67,9 @@ import Haskavel.OAuth.Jwks (
   storeJwksCache,
  )
 import Haskavel.OAuth.JwsEcdsa (
-  JwsEcdsa (..),
+  JwsEcdsa,
   bytesToInteger,
   jwsEcdsaCurve,
-  jwsEcdsaName,
   verifyJwsEcdsa,
  )
 import Haskavel.OAuth.Pkce (
@@ -235,7 +242,8 @@ parseStrictEmailVerified _ = False
 data IdTokenHeader = IdTokenHeader
   { idTokenHeaderAlgorithm :: !Text
   , idTokenHeaderKeyId :: !(Maybe Text)
-  , idTokenHeaderCritical :: !(Maybe [Text])
+  , idTokenHeaderHasCritical :: !Bool
+  -- ^ Haskavel does not implement any critical extension, so presence is enough to refuse.
   }
 
 instance FromJSON IdTokenHeader where
@@ -243,22 +251,20 @@ instance FromJSON IdTokenHeader where
     IdTokenHeader
       <$> obj .: "alg"
       <*> obj .:? "kid"
-      <*> obj .:? "crit"
+      <*> pure (KeyMap.member "crit" obj)
 
-data IdTokenAlgorithm
-  = IdTokenRs256
-  | IdTokenEcdsa !JwsEcdsa
-
-parseIdTokenAlgorithm :: Text -> Either OAuthProviderError IdTokenAlgorithm
-parseIdTokenAlgorithm raw =
-  case raw of
-    "RS256" -> Right IdTokenRs256
-    "ES256" -> Right (IdTokenEcdsa JwsEs256)
-    "ES384" -> Right (IdTokenEcdsa JwsEs384)
-    "none" -> Left (OAuthInvalidIdTokenClaims "Unsigned id_token algorithm is not allowed")
-    other ->
-      Left
-        (OAuthInvalidIdTokenClaims ("Unsupported id_token algorithm: " <> other))
+-- | Resolves the header @alg@ and applies the provider's policy to it.
+acceptedAlgorithm :: IdTokenPolicy -> Text -> Either OAuthProviderError IdTokenAlgorithm
+acceptedAlgorithm policy name =
+  case parseIdTokenAlgorithm name of
+    Just algorithm
+      | allowsAlgorithm policy algorithm -> Right algorithm
+      | otherwise -> refuse ("id_token algorithm is not allowed for this provider: " <> name)
+    Nothing
+      | name == "none" -> refuse "Unsigned id_token algorithm is not allowed"
+      | otherwise -> refuse ("Unsupported id_token algorithm: " <> name)
+  where
+    refuse = Left . OAuthInvalidIdTokenClaims
 
 decodeJwtPart :: Text -> Text -> Either OAuthProviderError ByteString
 decodeJwtPart label raw =
@@ -280,10 +286,7 @@ selectJwk algorithm keyId (JwkSet keys) =
     (jwk : _) -> Right jwk
     [] -> Left (OAuthUnknownIdTokenKey keyId)
   where
-    algorithmText =
-      case algorithm of
-        IdTokenRs256 -> "RS256"
-        IdTokenEcdsa ecdsa -> jwsEcdsaName ecdsa
+    algorithmText = idTokenAlgorithmName algorithm
     matches jwk =
       jwk.jwkKeyId == Just keyId
         && maybe True (== algorithmText) jwk.jwkAlgorithm
@@ -369,8 +372,8 @@ decodeJwkBase64Url label raw =
 
 {- | Validates a signed OIDC ID token received directly from the provider's
 back-channel TLS token endpoint per OIDC Core Section 3.1.3.7 (no
-@jose@/@lens@ dependencies). Verifies the compact JWT signature against the
-provider's JWKS, then checks exact @iss@, @aud@/@azp@, @exp@, @iat@ skew,
+@jose@/@lens@ dependencies). Refuses an algorithm outside the provider's
+'IdTokenPolicy', verifies the compact JWT signature against the provider's JWKS, then checks exact @iss@, @aud@/@azp@, @exp@, @iat@ skew,
 constant-time @nonce@ hash, non-empty @sub@, and strict boolean/@"true"@
 @email_verified@.
 -}
@@ -391,11 +394,9 @@ validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
             case eitherDecodeStrict' @IdTokenHeader headerBytes of
               Left err -> Left (OAuthInvalidIdTokenClaims ("Failed to decode id_token header: " <> T.pack err))
               Right parsed -> Right parsed
-          case header.idTokenHeaderCritical of
-            Just (_ : _) ->
-              Left (OAuthInvalidIdTokenClaims "Unsupported critical id_token header parameters")
-            _ -> Right ()
-          algorithm <- parseIdTokenAlgorithm header.idTokenHeaderAlgorithm
+          when header.idTokenHeaderHasCritical $
+            Left (OAuthInvalidIdTokenClaims "Unsupported critical id_token header parameters")
+          algorithm <- acceptedAlgorithm prov.idTokenPolicy header.idTokenHeaderAlgorithm
           keyId <-
             maybe
               (Left (OAuthInvalidIdTokenClaims "id_token header is missing kid"))

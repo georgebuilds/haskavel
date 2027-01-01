@@ -62,6 +62,11 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Set `OAUTH_OIDC_JWKS_URL` for generic OIDC providers and handle `OAuthUnknownIdTokenKey` in exhaustive OAuth error matches.
 - Pass a `JwksCache` to `exchangeAuthorizationCode` and provide `jwksUri` when constructing `OAuthProviderConfig` directly.
 
+### Upgrading from `0.3.x` to `0.4.0.0`
+
+- Set `idTokenPolicy = defaultIdTokenPolicy` where your code builds `OAuthProviderConfig` directly. Applications that use `parseOAuthConfig` do not need changes.
+- Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
+
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
 
 When bumping `index-state` in the framework workspace (or in an application that enables the optional `cabal.project.drivers` overlay), both `cabal.project.freeze` and `cabal.project.drivers.freeze` MUST stay at 100% shared version parity (`0` mismatches across all `{{ pins.defaultFreezeCount }}` shared packages) and keep cloud/SMTP/copyleft packages out of the default plan.

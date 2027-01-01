@@ -53,11 +53,13 @@ library
     Haskavel.OAuth.AttemptStore
     Haskavel.OAuth.Config
     Haskavel.OAuth.Extension
+    Haskavel.OAuth.IdTokenPolicy
     Haskavel.OAuth.Jwks
     Haskavel.OAuth.Pkce
     Haskavel.OAuth.Provider
     Haskavel.OAuth.Routes
   other-modules:
+    Haskavel.OAuth.IdTokenAlgorithm
     Haskavel.OAuth.JwsEcdsa
   build-depends:
     , crypton-x509-validation >= 1.9.1 && < 1.12
@@ -86,6 +88,7 @@ test-suite haskavel-oauth-test
   main-is:        Main.hs
   other-modules:
     Haskavel.OAuth.IdTokenEs384Spec
+    Haskavel.OAuth.IdTokenPolicySpec
     Haskavel.OAuth.JwsEcdsa
     Haskavel.OAuthSpec
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"

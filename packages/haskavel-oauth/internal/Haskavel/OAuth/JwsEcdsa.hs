@@ -30,7 +30,7 @@ import Data.Text qualified as T
 data JwsEcdsa
   = JwsEs256
   | JwsEs384
-  deriving stock (Eq, Show)
+  deriving stock (Eq, Ord, Show)
 
 -- | The JOSE @alg@ value.
 jwsEcdsaName :: JwsEcdsa -> Text

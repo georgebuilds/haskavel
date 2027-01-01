@@ -35,6 +35,7 @@ import Haskavel.OAuth (
   OAuthProviderKind (..),
   OAuthResponseMode (..),
   OidcIdTokenClaims (..),
+  defaultIdTokenPolicy,
   validateOidcIdTokenClaims,
  )
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..), verifyJwsEcdsa)
@@ -101,6 +102,7 @@ provider =
     , emailsEndpoint = Nothing
     , expectedIssuer = Just "https://idp.example.test"
     , jwksUri = Just "https://idp.example.test/jwks"
+    , idTokenPolicy = defaultIdTokenPolicy
     , scopes = ["openid"]
     , responseMode = OAuthResponseModeQuery
     , allowInsecureHttpForLocalTest = False

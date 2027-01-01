@@ -230,6 +230,7 @@ The default plan pins <code>{{ data.compiler }}</code> at Hackage index state <c
 | --- | --- | --- |
 | `Haskavel.OAuth` | Umbrella re-export module for OAuth2/OIDC configuration, PKCE, attempts, providers, routes, and extension | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.Config` | Redacted `OAuthConfig` and `OAuthProviderConfig`, `form_post` startup rejection, `APP_BASE_URL` `buildOAuthRedirectUri` | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
+| `Haskavel.OAuth.IdTokenPolicy` | Per-provider allowlist of ID token signature algorithms (from 0.4.0.0) | [Restrict the algorithms of a provider](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) |
 | `Haskavel.OAuth.Jwks` | RFC 7517 JWK/JWKS parsing and a bounded process-local cache used for OIDC ID token signature verification | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.Pkce` | CSPRNG PKCE S256 verifier/challenge pairs, state/nonce minting, SHA-256 constant-time hashing, and AES-256-GCM verifier encryption | [OAuth2 and OIDC social login](/guide/oauth-social-login) |
 | `Haskavel.OAuth.AttemptStore` | Single-use DB-backed `oauth_login_attempt` insert, atomic consume, and expiry pruning across PG16 and SQLite 3 | [OAuth2 and OIDC social login](/guide/oauth-social-login) |

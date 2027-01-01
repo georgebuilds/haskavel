@@ -7,6 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 - **ES384 ID tokens (`haskavel-oauth`):** OIDC sign-in now verifies `ES384` signatures with P-384 keys, so it keeps working when a provider moves off P-256. `RS256` and `ES256` behave as before, and applications do not need to change their configuration.
+- **ID token allowlists (`haskavel-oauth`):** Each OIDC provider has a policy that lists the signature algorithms it may use. The default accepts `RS256`, `ES256`, and `ES384`, so applications that use `parseOAuthConfig` do not need changes. Set `OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS` or `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` to narrow it, for example to `ES384`. An unknown name stops the application at startup.
+- **Breaking (`haskavel-oauth`):** `OAuthProviderConfig` has a new field, `idTokenPolicy`. Code that builds the record directly must set it:
+
+  ```haskell
+  OAuthProviderConfig
+    { -- the existing fields do not change
+      idTokenPolicy = defaultIdTokenPolicy
+    }
+  ```
+
+- **OIDC input checks (`haskavel-oauth`):** Skip a provider key with a wrongly typed field instead of refusing the whole key set. A token that names the skipped key is still refused. Refuse an ID token with any `crit` header. Earlier versions accepted an empty list and `null`, which RFC 7515 does not allow.
 - **crypton 2.3.6:** The native freezes move from crypton 2.3.3 to 2.3.6, which contains upstream security fixes. `haskavel-core`, `haskavel-oauth`, `haskavel-test`, and `haskavel-driver-s3` now require `crypton >= 2.3.6`, which excludes the releases that Hackage marks as deprecated. Encrypted fields, PKCE verifiers, and password hashes stored with 2.3.3 stay readable, so a data migration is not needed. The Hackage index state moves to `2026-12-22T11:11:33Z`.
 
 ## [0.3.0.2] - 2026-12-27
