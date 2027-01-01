@@ -44,6 +44,8 @@ OAUTH_OIDC_AUTH_URL=https://idp.example.com/oauth2/authorize
 OAUTH_OIDC_TOKEN_URL=https://idp.example.com/oauth2/token
 OAUTH_OIDC_JWKS_URL=https://idp.example.com/oauth2/jwks
 OAUTH_OIDC_ISSUER=https://idp.example.com
+# Optional, from 0.4.0.0; defaults to RS256,ES256,ES384
+OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES384
 ```
 
 `OAUTH_OIDC_JWKS_URL` is required for generic OIDC providers. Google defaults to its public certificate endpoint, which `OAUTH_GOOGLE_JWKS_URL` can override.
@@ -52,10 +54,11 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 
 ## Startup guards and `response_mode=query`
 
-`parseOAuthConfigForMode` enforces strict startup invariants before the HTTP server accepts traffic:
+`parseOAuthConfigForMode` enforces strict startup invariants before the HTTP server accepts traffic. It does not check anything when `OAUTH_ENABLED=false`, and it checks the settings of a provider only when that provider has a client ID:
 
 - `response_mode=form_post` is rejected at startup (exit code `2`) to prevent `SameSite=Lax` session cookie omission and CSRF failures; only `response_mode=query` is permitted.
 - Production requires `https://` for `APP_BASE_URL` and all provider authorization, token, JWKS, and API endpoints.
+- From 0.4.0.0, a blank value, an unknown name, an empty entry, or a repeated name in the [ID token allowlist](#restrict-the-algorithms-of-a-provider) of a configured provider is rejected at startup. OIDC settings with the `OAUTH_GITHUB_` prefix are rejected when GitHub sign-in is configured.
 - Client secrets are wrapped in `Secret ByteString` and redacted from `Show`, config errors, and `starter-cli oauth:status --json`.
 
 ## Pre-registration account-hijack defence
@@ -70,11 +73,11 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 ## Provider verification and OIDC Core Section 3.1.3.7 trust
 
 - **GitHub (OAuth2):** Exchanges the authorization code + PKCE `code_verifier`, fetches `/user`, and calls `GET /user/emails`. An email is marked `provider_email_verified = True` only when an entry has `primary == true && verified == true`.
-- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `validateOidcIdTokenClaims` verifies the compact JWT signature against the provider's `jwks_uri` before trusting claims: it accepts the [algorithms listed below](#id-token-algorithms), selects the key by `kid` and `alg`, rejects `alg: none` and unsupported algorithms, fetches the JWKS with a bounded timeout, caches it for five minutes, and refreshes once when a token carries an unknown `kid`. It then enforces exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
+- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `exchangeAuthorizationCode` checks the token header, gets the provider's keys from `jwks_uri` or from a five-minute cache, and verifies the compact JWT signature before trusting claims. It accepts the [algorithms listed below](#id-token-algorithms), selects the key by `kid` and `alg`, and rejects `alg: none` and unsupported algorithms. A [key ID that is missing from the cached keys](#provider-keys) causes a refresh. `validateOidcIdTokenClaims` does the same checks with keys that you pass to it, and does not use the network. Both then enforce exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
 
 ### ID token algorithms
 
-The provider chooses the algorithm that signs an ID token. Haskavel accepts:
+The provider chooses the algorithm that signs an ID token. Haskavel accepts these algorithms by default:
 
 | Algorithm | Key | Available from |
 | --- | --- | --- |
@@ -82,9 +85,74 @@ The provider chooses the algorithm that signs an ID token. Haskavel accepts:
 | `ES256` | EC `P-256` | 0.3.0.0 |
 | `ES384` | EC `P-384` | 0.4.0.0 |
 
-The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused. An unknown key ID, or a key that does not match the algorithm, causes one JWKS refresh before the sign-in fails.
+The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused.
 
-You do not need to configure anything when a provider moves to `ES384`. NIST [disallows new P-256 signatures after 2027](https://csrc.nist.gov/projects/crypto-transitions/timelines) and deprecates P-384 after 2028, so `ES384` is an interim step.
+From 0.4.0.0, a token is also refused when its header or its claims contain the same member twice at any depth, or when it has any `crit` header. Haskavel does not implement any critical header extension.
+
+### Provider keys
+
+An unknown key ID, or a key that does not match the algorithm, causes a refresh of the cached keys, so a sign-in continues to work after the provider rotates its keys. From 0.4.0.0:
+
+- Such a refresh happens at most once every 10 seconds for each key set URL. A sign-in that is cancelled during the refresh counts too.
+- Callbacks that need keys at the same time share one key request and its result, including a failure.
+- Each HTTP request to a provider has its own limit of 10 seconds, which includes the response body. A DNS lookup cannot be interrupted, so a request with a slow lookup can take longer.
+- The age of the keys is the larger of the elapsed time and the system clock time, and both are read when the age is checked. Keys therefore expire after the computer was suspended, and also after the system clock was set back. If both happen, and the clock goes back by about the time of the suspend, neither clock shows that time, and the keys can stay in use longer. A suspend in the instant between the check and the use of the keys is not noticed either.
+- The age counts from the start of the key request, and keys older than five minutes are not used. If a response arrives too late, for example because the computer was suspended during the request, the sign-in asks the provider once more. The sign-in fails only if that response is also too late. One sign-in uses at most two key requests.
+
+If the provider signs with a new key before it publishes that key, sign-ins can fail until the next refresh.
+
+From 0.4.0.0, Haskavel skips a single key that it cannot use, and the other keys in the set stay usable. It skips a key when:
+
+- A field has the wrong type, or the key contains the same member twice. A `null` in `kid`, `alg`, `use`, or `key_ops` counts as a wrong type.
+- `key_ops` does not contain `verify`, contains an operation twice, or contradicts `"use": "sig"`, for example with `encrypt`.
+- The key could not verify an ID token: it does not have a `kid`, it has another `use`, `alg`, key type, or curve, or its public key values are not valid. An RSA modulus can have at most 16384 bits.
+
+A token that names a skipped key can cause the same refresh, which helps when the provider corrects the key. If that does not help, the token is refused and the log gives the reason. If the set does not have any usable key, or contains `keys` twice, the sign-in fails with an `Invalid JWKS` error that gives the reasons. Haskavel does not look for duplicate members inside other top-level members of the key set, because it does not use them.
+
+`defaultOAuthRuntime` closes its key cache when Haskavel's server shuts down, after it has tried to drain the open requests. This also happens when the drain times out, and sign-ins that still wait for keys then get an error. In every other case, your code must call `closeJwksCache` after the last sign-in that uses the cache:
+
+- You build an `OAuthRuntime` yourself, with a cache from `newJwksCache`. The code that creates the cache closes it.
+- You run the application in a server of your own, without Haskavel's graceful shutdown. Close `oauthRuntimeJwksCache` after your server has stopped.
+- You replace a runtime while the application runs. Close the cache of the old runtime.
+
+Closing answers every waiting sign-in with an error at once, and then waits up to one second for the key requests to end. You can call it more than once.
+
+Use a separate cache for each HTTP manager that trusts different certificates. `exchangeAuthorizationCode` uses the clock of the cache for the age of the keys, and its time argument only for the claims of the ID token.
+
+`newJwksCache` uses the system clock. `newJwksCacheWithClock` takes another `Clock`, such as `env.clock` when you build an `OAuthRuntime` yourself, or the clock of a test. Both actions of the clock must return promptly and must not wait for anything, because they run while the cache is locked. A clock that blocks is an application error: it can block every sign-in that uses the cache, and the shutdown. This also applies to the `clock` of the `AppEnv` that you pass to `defaultOAuthRuntime`. The built-in `systemClock` is safe.
+
+RSA keys need at least 2048 bits. Some of the `RS256` keys that Yahoo published on 2027-01-01 were 1024-bit, so tokens signed by those keys are refused. Yahoo's key set can differ between requests, and we do not know which key it signs with. An allowlist with only `ES256` does not make Yahoo use `ES256`.
+
+With the default policy, you do not need to configure anything when a provider moves to `ES384`. NIST [disallows new P-256 signatures after 2027](https://csrc.nist.gov/projects/crypto-transitions/timelines) and deprecates P-384 after 2028, so `ES384` is an interim step.
+
+### Restrict the algorithms of a provider
+
+From 0.4.0.0, each OIDC provider has its own allowlist. Set it when you know which algorithms the provider uses:
+
+```ini
+OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS=RS256
+OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES256,ES384
+```
+
+- An unset variable keeps the default: `RS256`, `ES256`, and `ES384`.
+- A blank value, a repeated name, an unknown name, or an empty entry stops the application at startup, if the provider has a client ID and OAuth is not disabled. Remove the variable to use the default.
+- Names are case-sensitive. `none` and the `HS*` family are not accepted.
+- `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` applies to the generic OIDC provider, whatever `OAUTH_OIDC_PROVIDER_NAME` is.
+- GitHub sign-in does not use ID tokens, so it does not have an allowlist. If you build an `OAuthProviderGitHub` configuration yourself, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy`, and do not request the `openid` scope. Other values are refused at sign-in, because they ask for a check that does not happen. `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, and `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS` stop the application at startup for the same reason, if GitHub sign-in is configured.
+
+A token outside the list is refused before the provider's keys are fetched. The callback returns HTTP `400`, and the log names the refused algorithm. If a provider changes its algorithm, add the new name before the change, or users cannot sign in.
+
+Code that builds `OAuthProviderConfig` directly sets the `idTokenPolicy` field:
+
+```haskell
+import Data.List.NonEmpty (NonEmpty (..))
+import Haskavel.OAuth
+
+onlyEs384 :: OAuthProviderConfig -> OAuthProviderConfig
+onlyEs384 provider = provider {idTokenPolicy = allowOnly (es384 :| [])}
+```
+
+An algorithm that a later version adds does not join the default policy automatically.
 
 ## Link, unlink, and `routes.ts` parity
 

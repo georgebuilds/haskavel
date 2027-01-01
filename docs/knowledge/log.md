@@ -1,5 +1,13 @@
+## 2027-01-01
+
+- Recorded that the key cache reads its clocks inside a change, the budget of two key requests, that the age limit applies to late responses, and the idle task of a replaced runtime in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+- Recorded the single-step rule of the key request state, who closes a key cache, the RSA size limit, and the two accepted timing exceptions in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+- Recorded the shared key request, its time limit, the two-clock age rule, and the key checks in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+
 ## 2026-12-31
 
+- Recorded the duplicate member rule, the refresh limit, and the unusable key errors in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+- Recorded the per-provider algorithm policy, the skipped keys, and the `crit` rule in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the crypton 2.3.6 pin, its lower bound, and the stored-value tests in [source-toolchain.md](source-toolchain.md).
 - Recorded the accepted ID token algorithms, the key matching rules, and their tests in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 

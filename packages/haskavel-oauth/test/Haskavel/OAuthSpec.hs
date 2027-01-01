@@ -1,5 +1,6 @@
 module Haskavel.OAuthSpec (spec) where
 
+import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
 import Control.Monad (forM_)
 import Crypto.Hash (Digest, SHA256 (..), hash)
@@ -49,7 +50,12 @@ import Haskavel.Core.App (
   acquireCoreResources,
   sessionConfigFromCore,
  )
-import Haskavel.Core.Lifecycle (newShutdownHandle, withResourceScope)
+import Haskavel.Core.Lifecycle (
+  newShutdownHandle,
+  requestShutdown,
+  runServerWithGracefulShutdown,
+  withResourceScope,
+ )
 import Haskavel.Data.Migrations (
   MigrationConfig (..),
   MigrationSource (..),
@@ -80,17 +86,21 @@ import Haskavel.OAuth (
   computePkceChallenge,
   consumeOAuthAttemptTx,
   decryptCodeVerifier,
+  defaultIdTokenPolicy,
   defaultOAuthConfig,
+  defaultOAuthRuntime,
   defaultSqlOAuthAccountStore,
   encryptCodeVerifier,
   exchangeAuthorizationCode,
   generatePkcePair,
   hashOAuthSecretText,
   insertOAuthAttemptTx,
+  lookupJwksCache,
   newJwksCache,
   oauthWaiMount,
   parseOAuthConfigForMode,
   renderRedactedOAuthSummary,
+  storeJwksCache,
   validateOidcIdTokenClaims,
  )
 import Haskavel.Observability (MetricsSink (..), noopTracer)
@@ -467,6 +477,7 @@ mkTestOAuthConfig port policy =
           , emailsEndpoint = Just (idpBase <> "/github/user/emails")
           , expectedIssuer = Nothing
           , jwksUri = Nothing
+          , idTokenPolicy = defaultIdTokenPolicy
           , scopes = ["read:user", "user:email"]
           , responseMode = OAuthResponseModeQuery
           , allowInsecureHttpForLocalTest = True
@@ -483,6 +494,7 @@ mkTestOAuthConfig port policy =
           , emailsEndpoint = Nothing
           , expectedIssuer = Just "https://accounts.google.com"
           , jwksUri = Just (idpBase <> "/oidc/jwks")
+          , idTokenPolicy = defaultIdTokenPolicy
           , scopes = ["openid", "email", "profile"]
           , responseMode = OAuthResponseModeQuery
           , allowInsecureHttpForLocalTest = True
@@ -652,6 +664,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
               , emailsEndpoint = Nothing
               , expectedIssuer = Just "https://accounts.google.com"
               , jwksUri = Nothing
+              , idTokenPolicy = defaultIdTokenPolicy
               , scopes = ["openid", "email"]
               , responseMode = OAuthResponseModeQuery
               , allowInsecureHttpForLocalTest = False
@@ -931,6 +944,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
             , emailsEndpoint = Nothing
             , expectedIssuer = Just "https://accounts.google.com"
             , jwksUri = Nothing
+            , idTokenPolicy = defaultIdTokenPolicy
             , scopes = ["openid"]
             , responseMode = OAuthResponseModeQuery
             , allowInsecureHttpForLocalTest = False
@@ -945,6 +959,23 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
     validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [shortYJwk]) token
       `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
+
+  it "closes the key cache of the default runtime at the end of a graceful shutdown" $
+    withMigratedSqliteApp $
+      \(_, env, _) -> do
+        now <- getCurrentTime
+        runtime <- defaultOAuthRuntime (mkTestOAuthConfig 1 OAuthManualLinkOnly) env
+        let cache = runtime.oauthRuntimeJwksCache
+            cached = lookupJwksCache cache "https://idp.example.test/jwks" now 300
+        storeJwksCache cache "https://idp.example.test/jwks" now (JwkSet [])
+        cached >>= (`shouldBe` Just (JwkSet []))
+        _ <- forkIO (threadDelay 200_000 >> requestShutdown env.shutdown)
+        runServerWithGracefulShutdown
+          env.config.server {CoreCfg.host = "127.0.0.1", CoreCfg.port = 0}
+          env.shutdown
+          env.logger
+          (\_ respond -> respond (Wai.responseLBS status404 [] ""))
+        cached >>= (`shouldBe` Nothing)
 
   it "refreshes the JWKS cache once when a rotated signing key appears" $ do
     now <- getCurrentTime

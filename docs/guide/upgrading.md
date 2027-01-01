@@ -62,6 +62,26 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Set `OAUTH_OIDC_JWKS_URL` for generic OIDC providers and handle `OAuthUnknownIdTokenKey` in exhaustive OAuth error matches.
 - Pass a `JwksCache` to `exchangeAuthorizationCode` and provide `jwksUri` when constructing `OAuthProviderConfig` directly.
 
+### Upgrading from `0.3.x` to `0.4.0.0`
+
+- Set the new `idTokenPolicy` field where your code builds `OAuthProviderConfig` directly. Applications that use `parseOAuthConfig` do not need this change.
+
+  ```haskell
+  import Haskavel.OAuth (OAuthProviderConfig (..), defaultIdTokenPolicy)
+
+  withDefaultPolicy :: OAuthProviderConfig -> OAuthProviderConfig
+  withDefaultPolicy provider = provider {idTokenPolicy = defaultIdTokenPolicy}
+  ```
+
+- If you build an `OAuthProviderGitHub` configuration directly, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy`, and remove the `openid` scope. Other values are refused, because GitHub sign-in does not verify an ID token.
+- Remove `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, and `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS` if you set them. They did not have any effect before, and now they stop the application at startup when GitHub sign-in is configured.
+- Decode key set bytes from a provider with `decodeJwkSet`. The `FromJSON` instance of `JwkSet` now skips malformed keys instead of failing, so its result can be empty, and it cannot detect duplicate members. Decoding a `Jwk` now fails for a `null` in `kid`, `alg`, `use`, or `key_ops`, and for a `key_ops` that does not allow verification.
+- `lookupJwksCache` now also measures elapsed time. A test that passes a fixed time can get `Nothing` after the maximum age has passed. Create the cache with `newJwksCacheWithClock` and a test `Clock` to control that time. A supplied time before the stored time no longer gives `Nothing` by itself.
+- `exchangeAuthorizationCode` now reads the clock of the cache for the age of the keys, and not its time argument. A test that stores keys with a fixed time and then signs in needs a cache from `newJwksCacheWithClock` with the same fixed `Clock`. The actions of that clock must return promptly and must not wait for anything.
+- Call `closeJwksCache` after the last sign-in if you [create a cache or run a server yourself](/guide/oauth-social-login#provider-keys). `defaultOAuthRuntime` does this when Haskavel's server shuts down.
+- Each HTTP request to an OAuth provider now has a limit of 10 seconds that includes the response body. Only a slow DNS lookup can take longer.
+- Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
+
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
 
 When bumping `index-state` in the framework workspace (or in an application that enables the optional `cabal.project.drivers` overlay), both `cabal.project.freeze` and `cabal.project.drivers.freeze` MUST stay at 100% shared version parity (`0` mismatches across all `{{ pins.defaultFreezeCount }}` shared packages) and keep cloud/SMTP/copyleft packages out of the default plan.

@@ -153,7 +153,7 @@ jobs:
           cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
           cabal test haskavel-driver-s3-test haskavel-driver-smtp-test haskavel-driver-redis-test haskavel-oauth-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
-      - name: Sign in through Chromium with an ES384 ID token
+      - name: Sign in through Chromium with an ES384 ID token and an algorithm policy
         run: |
           set -euo pipefail
           browser="$(mktemp -d)"

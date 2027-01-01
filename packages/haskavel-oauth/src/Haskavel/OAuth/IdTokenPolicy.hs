@@ -1,0 +1,78 @@
+{- |
+Module      : Haskavel.OAuth.IdTokenPolicy
+Description : Per-provider allowlist of ID token signature algorithms.
+License     : MIT
+
+Each OIDC provider has an 'IdTokenPolicy'. An ID token whose @alg@ header is
+not in the policy is refused before a key is selected. To accept only @ES384@:
+
+> provider {idTokenPolicy = allowOnly (es384 :| [])}
+-}
+module Haskavel.OAuth.IdTokenPolicy (
+  -- * Algorithms
+  IdTokenAlgorithm,
+  rs256,
+  es256,
+  es384,
+  idTokenAlgorithmName,
+  parseIdTokenAlgorithm,
+
+  -- * Policies
+  IdTokenPolicy,
+  defaultIdTokenPolicy,
+  allowOnly,
+  allowsAlgorithm,
+) where
+
+import Data.List (find)
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Set (Set)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Haskavel.OAuth.IdTokenAlgorithm (
+  IdTokenAlgorithm (..),
+  idTokenAlgorithmName,
+  supportedIdTokenAlgorithms,
+ )
+import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..))
+
+-- | RSA PKCS #1 v1.5 with SHA-256.
+rs256 :: IdTokenAlgorithm
+rs256 = IdTokenRs256
+
+-- | ECDSA on P-256 with SHA-256.
+es256 :: IdTokenAlgorithm
+es256 = IdTokenEcdsa JwsEs256
+
+-- | ECDSA on P-384 with SHA-384.
+es384 :: IdTokenAlgorithm
+es384 = IdTokenEcdsa JwsEs384
+
+{- | Reads a JOSE @alg@ name. Names are case-sensitive, and an algorithm that
+Haskavel does not verify (including @none@ and @HS256@) gives 'Nothing'.
+-}
+parseIdTokenAlgorithm :: Text -> Maybe IdTokenAlgorithm
+parseIdTokenAlgorithm name =
+  find ((== name) . idTokenAlgorithmName) supportedIdTokenAlgorithms
+
+-- | The algorithms that a provider may sign ID tokens with. It is never empty.
+newtype IdTokenPolicy = IdTokenPolicy (Set IdTokenAlgorithm)
+  deriving stock (Eq)
+
+-- | Shows the allowed JOSE names, for example @[RS256,ES256,ES384]@.
+instance Show IdTokenPolicy where
+  show (IdTokenPolicy allowed) = show (Set.toList allowed)
+
+{- | Allows @RS256@, @ES256@, and @ES384@. An algorithm that a later version
+adds does not join this policy automatically.
+-}
+defaultIdTokenPolicy :: IdTokenPolicy
+defaultIdTokenPolicy = allowOnly (rs256 :| [es256, es384])
+
+-- | Allows the listed algorithms and refuses every other one.
+allowOnly :: NonEmpty IdTokenAlgorithm -> IdTokenPolicy
+allowOnly (first :| rest) = IdTokenPolicy (Set.fromList (first : rest))
+
+-- | Whether the policy allows the algorithm.
+allowsAlgorithm :: IdTokenPolicy -> IdTokenAlgorithm -> Bool
+allowsAlgorithm (IdTokenPolicy allowed) algorithm = Set.member algorithm allowed

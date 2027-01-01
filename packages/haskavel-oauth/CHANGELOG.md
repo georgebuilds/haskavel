@@ -3,6 +3,31 @@
 ## Unreleased
 
 - Verify `ES384` OIDC ID tokens with P-384 keys. The token `alg`, key type, curve, and JWK `alg` must agree, and signatures must use the 96-byte `r || s` encoding. `RS256` and `ES256` are unchanged.
+- **Breaking:** add `idTokenPolicy` to `OAuthProviderConfig`. Code that builds the record directly must set it, usually to `defaultIdTokenPolicy`:
+
+  ```haskell
+  OAuthProviderConfig
+    { -- the existing fields do not change
+      idTokenPolicy = defaultIdTokenPolicy
+    }
+  ```
+
+- Add `Haskavel.OAuth.IdTokenPolicy`, a per-provider allowlist of ID token algorithms. `OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS` and `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` set it from the environment. The default accepts `RS256`, `ES256`, and `ES384`.
+- Refuse a blank allowlist variable, an unknown name, an empty entry, and a repeated name at startup, when that provider is configured.
+- Skip a provider key that cannot be used instead of refusing the whole key set: one with a wrongly typed field, duplicate members, a `null` in `kid`, `alg`, `use`, or `key_ops`, a `key_ops` that does not allow verification, another use, type, curve, or algorithm, or public key values that are not valid. An RSA modulus of more than 16384 bits is not valid. A token that names a skipped key is refused with the reason.
+- Report a key set without any usable key as an `Invalid JWKS` error with the reasons.
+- Add `decodeJwkSet`, which applies these rules to the bytes of a key set and refuses duplicate top-level members. The `FromJSON` instance of `JwkSet` checks only the shape. It now skips malformed entries, so its result can be empty.
+- Refuse an ID token with any `crit` header. Earlier versions accepted an empty list and `null`, which RFC 7515 does not allow.
+- Refuse an ID token whose header or claims contain the same JSON member twice.
+- Check the token header and the provider's policy before the keys are fetched.
+- Limit each HTTP request to a provider to 10 seconds, including the response body. Earlier versions limited only the time to the response headers. A DNS lookup cannot be interrupted, so a slow one can take longer.
+- Share one key request, and its failure, between callbacks that need keys at the same time. An older response does not replace newer keys.
+- Limit the refresh that an unknown or skipped key ID causes to one every 10 seconds for each `jwks_uri`. A cancelled sign-in still counts.
+- Expire cached keys and the refresh limit when either the elapsed time or the system clock says so. Both clocks are read when the age is checked, and not before the token request. A suspend together with a system clock that was set back by a similar time can hide the age from both. The limit also applies to a key response that arrives late: the sign-in asks once more, and fails only if the second response is also too old. One sign-in uses at most two key requests. `lookupJwksCache` follows the same rule, so a call with a fixed time can now return `Nothing`. Add `newJwksCacheWithClock`, which takes a `Clock`, for runtimes that you build yourself and for tests. The clock must return promptly and must not wait for anything.
+- Ignore whitespace around the URL in `lookupJwksCache` and `storeJwksCache`, as sign-in does.
+- Add `closeJwksCache`, which answers waiting sign-ins with an error and ends running key requests. `defaultOAuthRuntime` closes its cache after the drain attempt of Haskavel's server, also when the drain times out. A custom runtime must close its own cache.
+- Check the HTTPS requirement of a provider before its keys are read from the cache.
+- Refuse an `OAuthProviderGitHub` configuration that sets `jwksUri`, `expectedIssuer`, an `idTokenPolicy` other than `defaultIdTokenPolicy`, or the `openid` scope. Refuse `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, and `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS` at startup when GitHub sign-in is configured. Earlier versions ignored them.
 - Raise the `crypton` lower bound to `2.3.6`. PKCE verifiers stored with 2.3.3 still decrypt.
 
 ## 0.3.0.2 -- 2026-12-27

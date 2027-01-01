@@ -9,6 +9,7 @@ DB attempt storage, GitHub and OIDC Core Section 3.1.3.7 providers, the
 -}
 module Haskavel.OAuth (
   module Haskavel.OAuth.Config,
+  module Haskavel.OAuth.IdTokenPolicy,
   module Haskavel.OAuth.Pkce,
   module Haskavel.OAuth.AttemptStore,
   module Haskavel.OAuth.Provider,
@@ -20,6 +21,7 @@ module Haskavel.OAuth (
 import Haskavel.OAuth.AttemptStore
 import Haskavel.OAuth.Config
 import Haskavel.OAuth.Extension
+import Haskavel.OAuth.IdTokenPolicy
 import Haskavel.OAuth.Jwks
 import Haskavel.OAuth.Pkce
 import Haskavel.OAuth.Provider

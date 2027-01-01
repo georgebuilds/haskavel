@@ -4,6 +4,10 @@
 // session cookie must survive a real cross-site redirect. The provider signs with
 // Node's crypto module, which is independent of the Haskell verifier.
 //
+// Both the OIDC and the Google slot point at the test provider. The Google slot
+// has an allowlist without ES384, so it must refuse a token that the OIDC slot
+// accepts. The published key set also has one wrongly typed key.
+//
 // Usage: node scripts/verify-oauth-es384.cjs <application> <starter-cli>
 // CHROME_BIN selects the browser. NODE_PATH must resolve playwright-core.
 const assert = require("node:assert/strict");
@@ -48,7 +52,8 @@ async function startProvider() {
     if (url.pathname === "/jwks") {
       counts.jwks += 1;
       const jwk = published.publicKey.export({ format: "jwk" });
-      return json(200, { keys: [{ ...jwk, kid: "p384", alg: "ES384", use: "sig" }] });
+      const key = { ...jwk, alg: "ES384", use: "sig" };
+      return json(200, { keys: [{ ...key, kid: 1 }, { ...key, kid: "p384" }] });
     }
     if (url.pathname === "/authorize") {
       const query = url.searchParams;
@@ -129,10 +134,17 @@ async function waitUntilReady(origin, child) {
 }
 
 const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
+const refused = async (page, origin, slot, link) => {
+  const response = page.waitForResponse((res) => new URL(res.url()).pathname === `/auth/oauth/${slot}/callback`);
+  await page.getByRole("link", { name: link, exact: true }).click();
+  assert.equal((await response).status(), 400);
+  await page.goto(`${origin}/html/verify-email`);
+  assert.equal(new URL(page.url()).pathname, "/html/login");
+};
 const signedIn = (page) => page.getByText(`Signed in as Browser User (${EMAIL}).`).waitFor();
 
-async function reachProvider(page, origin, issuer) {
-  await page.goto(`${origin}/auth/oauth/oidc/redirect?return_to=/html/verify-email`);
+async function reachProvider(page, origin, issuer, slot = "oidc") {
+  await page.goto(`${origin}/auth/oauth/${slot}/redirect?return_to=/html/verify-email`);
   await heading(page, "Test provider");
   assert.equal(new URL(page.url()).origin, issuer);
 }
@@ -162,12 +174,27 @@ async function verify() {
     OAUTH_OIDC_TOKEN_URL: `${provider.issuer}/token`,
     OAUTH_OIDC_JWKS_URL: `${provider.issuer}/jwks`,
     OAUTH_OIDC_ISSUER: provider.issuer,
+    OAUTH_OIDC_ID_TOKEN_ALGORITHMS: "ES384",
+    OAUTH_GOOGLE_CLIENT_ID: CLIENT_ID,
+    OAUTH_GOOGLE_CLIENT_SECRET: "browser-secret",
+    OAUTH_GOOGLE_AUTH_URL: `${provider.issuer}/authorize`,
+    OAUTH_GOOGLE_TOKEN_URL: `${provider.issuer}/token`,
+    OAUTH_GOOGLE_JWKS_URL: `${provider.issuer}/jwks`,
+    OAUTH_GOOGLE_ISSUER: provider.issuer,
+    OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS: "RS256,ES256",
   };
   let child;
   let browser;
   try {
     execFileSync(cli, ["migrate"], { cwd: starter, env, stdio: ["ignore", "ignore", "inherit"] });
-    child = spawn(application, [], { cwd: starter, env, stdio: ["ignore", "ignore", "inherit"] });
+    child = spawn(application, [], { cwd: starter, env, stdio: ["ignore", "pipe", "pipe"] });
+    let log = "";
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8").on("data", (chunk) => {
+        log += chunk;
+        process.stderr.write(chunk);
+      });
+    }
     await waitUntilReady(origin, child);
     browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
 
@@ -175,11 +202,13 @@ async function verify() {
     const attacker = await browser.newContext();
     const forged = await attacker.newPage();
     await reachProvider(forged, origin, provider.issuer);
-    const refusal = forged.waitForResponse((res) => new URL(res.url()).pathname === "/auth/oauth/oidc/callback");
-    await forged.getByRole("link", { name: "Approve with a forged token", exact: true }).click();
-    assert.equal((await refusal).status(), 400);
-    await forged.goto(`${origin}/html/verify-email`);
-    assert.equal(new URL(forged.url()).pathname, "/html/login");
+    await refused(forged, origin, "oidc", "Approve with a forged token");
+    assert.match(log, /id_token signature is invalid/);
+
+    // The Google slot refuses a correctly signed token, because its policy omits ES384.
+    await reachProvider(forged, origin, provider.issuer, "google");
+    await refused(forged, origin, "google", "Approve");
+    assert.match(log, /id_token algorithm is not allowed for this provider: ES384/);
     await attacker.close();
 
     const context = await browser.newContext();
@@ -196,10 +225,10 @@ async function verify() {
     assert.ok(before && after, "The session cookie must be HttpOnly");
     assert.equal(after.sameSite, "Lax");
     assert.notEqual(after.value, before.value, "Sign-in must rotate the session");
-    assert.equal(provider.counts.tokens, 2);
-    assert.equal(provider.counts.jwks, 1, "The second sign-in must use the cached JWKS");
+    assert.equal(provider.counts.tokens, 3);
+    assert.equal(provider.counts.jwks, 1, "Later sign-ins must use the cached JWKS");
     assert.ok(isRunning(child), `The application stopped during the check (${child.signalCode ?? child.exitCode})`);
-    console.log("Chromium signed in with an ES384 ID token, and a forged token was refused.");
+    console.log("Chromium signed in with an ES384 ID token. A forged token and a token outside the policy were refused.");
   } finally {
     await browser?.close();
     provider.close();

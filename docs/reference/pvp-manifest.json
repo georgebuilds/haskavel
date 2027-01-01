@@ -7170,14 +7170,15 @@
       "majorSeries": "0.3",
       "license": "MIT",
       "plan": "drivers",
-      "exposedModuleCount": 8,
+      "exposedModuleCount": 9,
       "trackedWildcardTypes": 22,
-      "surfaceSha256": "4c3733af50d309d22e43addfa23fb4db61f7f4faa5b3f45b0e807ad2561ab58f",
+      "surfaceSha256": "c19809ba7cefa3d78ad2c1df788dfdc22aaa3f317b1920ba734b0111dd719b5e",
       "modules": {
         "Haskavel.OAuth": [
           "module Haskavel.OAuth.AttemptStore",
           "module Haskavel.OAuth.Config",
           "module Haskavel.OAuth.Extension",
+          "module Haskavel.OAuth.IdTokenPolicy",
           "module Haskavel.OAuth.Jwks",
           "module Haskavel.OAuth.Pkce",
           "module Haskavel.OAuth.Provider",
@@ -7211,12 +7212,27 @@
           "oauthExtension",
           "oauthExtensionWithConfig"
         ],
+        "Haskavel.OAuth.IdTokenPolicy": [
+          "IdTokenAlgorithm",
+          "IdTokenPolicy",
+          "allowOnly",
+          "allowsAlgorithm",
+          "defaultIdTokenPolicy",
+          "es256",
+          "es384",
+          "idTokenAlgorithmName",
+          "parseIdTokenAlgorithm",
+          "rs256"
+        ],
         "Haskavel.OAuth.Jwks": [
           "Jwk (..)",
           "JwkSet (..)",
           "JwksCache",
+          "closeJwksCache",
+          "decodeJwkSet",
           "lookupJwksCache",
           "newJwksCache",
+          "newJwksCacheWithClock",
           "storeJwksCache"
         ],
         "Haskavel.OAuth.Pkce": [
@@ -7333,6 +7349,7 @@
                 "emailsEndpoint",
                 "expectedIssuer",
                 "jwksUri",
+                "idTokenPolicy",
                 "scopes",
                 "responseMode",
                 "allowInsecureHttpForLocalTest"

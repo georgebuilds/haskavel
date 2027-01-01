@@ -7,6 +7,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 - **ES384 ID tokens (`haskavel-oauth`):** OIDC sign-in now verifies `ES384` signatures with P-384 keys, so it keeps working when a provider moves off P-256. `RS256` and `ES256` behave as before, and applications do not need to change their configuration.
+- **ID token allowlists (`haskavel-oauth`):** Each OIDC provider has a policy that lists the signature algorithms it may use. The default accepts `RS256`, `ES256`, and `ES384`, so applications that use `parseOAuthConfig` do not need changes. Set `OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS` or `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` to narrow it, for example to `ES384`. When that provider is configured, a blank value, an unknown name, or a repeated name stops the application at startup.
+- **Breaking (`haskavel-oauth`):** `OAuthProviderConfig` has a new field, `idTokenPolicy`. Code that builds the record directly must set it:
+
+  ```haskell
+  OAuthProviderConfig
+    { -- the existing fields do not change
+      idTokenPolicy = defaultIdTokenPolicy
+    }
+  ```
+
+- **OIDC input checks (`haskavel-oauth`):** Skip a provider key with a wrongly typed field instead of refusing the whole key set. A token that names the skipped key is still refused. Refuse an ID token with any `crit` header. Earlier versions accepted an empty list and `null`, which RFC 7515 does not allow.
+- **OIDC key sets and duplicate members (`haskavel-oauth`):** Refuse an ID token that contains the same JSON member twice, and a key set that contains `keys` or another top-level member twice. Skip a key that has duplicate members, a `null` restriction, a `key_ops` that does not allow verification, or values that could not verify an ID token. Report a key set without any usable key as an `Invalid JWKS` error with the reasons. Check the provider's policy before its keys are fetched.
+- **OIDC key requests (`haskavel-oauth`):** Limit each HTTP request to a provider to 10 seconds, including the response body. Only a slow DNS lookup can take longer. Share one key request between concurrent callbacks. Limit the refresh for an unknown key ID to one every 10 seconds for each key set URL. Expire cached keys when either the elapsed time or the system clock shows that they are too old. This covers a suspended computer and a system clock that was set back, but not a suspend together with a clock that was set back by a similar time. Do not give keys that one provider fetched over local HTTP to a provider that requires HTTPS.
+- **GitHub configuration (`haskavel-oauth`):** Refuse an `OAuthProviderGitHub` configuration that asks for ID token checks: one with `jwksUri`, `expectedIssuer`, an `idTokenPolicy` other than `defaultIdTokenPolicy`, or the `openid` scope. Earlier versions ignored the ID token. `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, and `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS` stop the application at startup when GitHub sign-in is configured.
 - **crypton 2.3.6:** The native freezes move from crypton 2.3.3 to 2.3.6, which contains upstream security fixes. `haskavel-core`, `haskavel-oauth`, `haskavel-test`, and `haskavel-driver-s3` now require `crypton >= 2.3.6`, which excludes the releases that Hackage marks as deprecated. Encrypted fields, PKCE verifiers, and password hashes stored with 2.3.3 stay readable, so a data migration is not needed. The Hackage index state moves to `2026-12-22T11:11:33Z`.
 
 ## [0.3.0.2] - 2026-12-27
