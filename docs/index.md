@@ -94,6 +94,7 @@ const link = (path: string) => withBase(path)
         <span class="lh-pill">Shipped</span>
         <h3>Streaming uploads, typed mail &amp; opt-in S3/SMTP</h3>
         <p>Magic-byte verified local storage and Hamlet + plain-text <code>Mailable</code> capture (<code>/_dev/mail</code>) by default, plus isolated streaming <code>haskavel-driver-s3</code> and MIT <code>haskavel-driver-smtp</code> under <code>cabal.project.drivers</code>.</p>
+        <p><a :href="link('/guide/post-quantum-tls.html')">Post-quantum TLS</a>: with the pinned driver versions, the S3, SMTP, Redis and OAuth packages can use X25519MLKEM768 when the server supports it.</p>
       </li>
       <li class="lh-feature">
         <span class="lh-pill">Shipped</span>

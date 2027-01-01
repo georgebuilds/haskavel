@@ -75,6 +75,7 @@ const guides: DefaultTheme.SidebarItem = {
     { text: 'Durable workflows', link: '/guide/durable-workflows' },
     { text: 'Scheduling, cache, and rate limits', link: '/guide/scheduling-cache-and-rate-limits' },
     { text: 'Production drivers (S3 & SMTP)', link: '/guide/production-drivers' },
+    { text: 'Post-quantum TLS', link: '/guide/post-quantum-tls' },
     { text: 'Redis and Valkey 8 drivers', link: '/guide/redis-valkey-drivers' },
     { text: 'Realtime SSE and notifications', link: '/guide/realtime-and-notifications' },
     { text: 'OAuth2 and OIDC social login', link: '/guide/oauth-social-login' },
