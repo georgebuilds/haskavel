@@ -1,5 +1,6 @@
 ## 2027-01-01
 
+- Recorded that a sign-in log does not prove who owns a shared row, and that the sessions of shared accounts must end, in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded the writer and conversion rules for raw TOTP secrets in [totp-enrolments.md](totp-enrolments.md).
 - Recorded the cutover and rollback rules for trimmed subject IDs in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded what proves the owner of a row when two providers used one name in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).

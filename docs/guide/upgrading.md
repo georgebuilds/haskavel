@@ -87,7 +87,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Build the `oauthProviders` map with `oauthProvidersFromList` if your code builds it. `Map.fromList` drops a provider with a repeated name without an error.
 - Check whether your OIDC provider puts other audiences than your client ID into its ID tokens. Look at the `aud` claim of a token, or at the settings of your client at the provider. 0.4.0.0 refuses such a token, with HTTP `400` and the log text `id_token names an untrusted audience`. If you trust those audiences, list all of them in [`OAUTH_OIDC_TRUSTED_AUDIENCES`](/guide/oauth-social-login#trusted-audiences) before you upgrade. Version 0.3.x ignores the variable. A token that names only your client ID is not affected.
 - Set the new field `trustedAudiences = []` where your code builds `OAuthProviderConfig` directly.
-- Check before the upgrade whether a provider uses subject IDs with whitespace at the start or end. Its [stored accounts need a correction](#subject-ids-that-were-trimmed) while sign-in with it is off. If your provider does not use such IDs, you do not need to do anything. After the upgrade, the warning `oauth.identity.subject_outer_whitespace` shows such an ID, but only when its user signs in. Turn the provider off when you see it, and do the correction.
+- Check before the upgrade whether a provider uses subject IDs with whitespace at the start or end. Its [stored accounts need a correction](#subject-ids-that-were-trimmed) while sign-in with it is off. If your provider does not use such IDs, you do not need to do anything. After the upgrade, the warning `oauth.identity.subject_outer_whitespace` names the provider when a user with such an ID signs in. It does not show the ID. Turn the provider off when you see it, and do the correction.
 - If a provider publishes several keys with the same `kid`, 0.4.0.0 tries [up to four of them](/guide/oauth-social-login#keys-with-the-same-id). You do not need to do anything. If a monitor matches the whole log text `id_token signature is invalid`, allow for more text after it.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
 
@@ -97,12 +97,16 @@ If `OAUTH_OIDC_PROVIDER_NAME` is the name of another configured provider, 0.3.x 
 
 The rows in `oauth_identity` contain the provider name and the subject ID, but not the issuer. A subject ID is unique only within its issuer, so the same ID can belong to one person at Google and to another person at the OIDC provider. If both providers have used the name at some time, a row does not show whose account it is. 0.3.x can also have signed a person in to the account of someone else through such a row.
 
-**Decide who owns the rows.** Do this also if you do not need the other provider and only remove its settings, because the OIDC provider keeps using all rows with the shared name.
+**If only the OIDC provider has ever handled sign-ins with this name, and always with the same issuer**, all rows belong to it. Your deployment history must show this. To remove the other provider, you only need to remove its settings. To keep both, do the steps below, and move every row. No session is at risk, because nobody else could reach these accounts, so you can skip step 4.
 
-- If only the OIDC provider has ever handled sign-ins with this name, and always with the same issuer, all rows belong to it. Your deployment history must show this.
-- Otherwise, you need evidence for each row that connects the account to the issuer and the subject ID. Examples are a log entry from the sign-in that contains both, or the user who signs in to the account with a local password and confirms which provider account is theirs.
-- The creation date, the email address, and a list of subject IDs from the OIDC provider are only hints. An older row can have a subject ID that also exists at the OIDC provider.
-- A row without such evidence is unclear. Remove it in step 5. The user proves their identity in another way, for example with the local password or with a password reset mail to the address of the account, and then links the provider again.
+**Otherwise, decide who owns each row.** Do this also if you only remove the other provider, because the OIDC provider keeps using all rows with the shared name. One of these is proof:
+
+- A record from the moment when the link was first made. It must show the issuer, the subject ID, and that the person owned the account, for example because the sign-in created it.
+- The same person controls both the local account and the provider account. A new link shows this, so the simplest way is to remove the row, and the user links again.
+
+A later sign-in log is only a hint, also if it contains the issuer and the subject ID. 0.3.x looked up the account by the shared name, so the log can show the right provider account next to the account of someone else. The creation date, the email address, and a list of subject IDs are also only hints. A row without proof is unclear, and step 6 removes it.
+
+**Before a user links again,** they must prove that the local account is theirs without the shared provider. The local password or a password reset mail to the verified address is sufficient in the starter, because a person who is signed in to the wrong account cannot change either there. If your application has pages that change the address or the password, use a value from before the name was shared, or another proof. A link to another provider is not proof, because a person in the wrong account could add one.
 
 **Change the rows.** Keep both providers off until no row is unclear:
 
@@ -114,16 +118,36 @@ The rows in `oauth_identity` contain the provider name and the subject ID, but n
    ```
 
    Register the new callback address at the OIDC provider, for example `/auth/oauth/acme/callback`, and change your links to `/auth/oauth/acme/redirect`.
-3. Read the rows, and write down the owner of each one:
+3. Read the rows, and write down the owner of each one. The second query shows the other links of these accounts. They need the same proof:
 
    ```sql
    SELECT id, account_id, provider_subject, provider_email, created_at
    FROM oauth_identity
    WHERE provider = :shared_name
    ORDER BY id;
+
+   SELECT id, account_id, provider, provider_subject, created_at
+   FROM oauth_identity
+   WHERE provider <> :shared_name
+     AND account_id IN (
+       SELECT account_id FROM oauth_identity WHERE provider = :shared_name
+     )
+   ORDER BY id;
    ```
 
-4. Start a transaction. If you keep both providers, run this statement for each row that belongs to the OIDC provider. Rows that belong to the other provider keep the name:
+4. Start a transaction. First end all sessions of every account with the shared name, also if its owner is known and the link stays. Another person can still be signed in to it, and a session does not depend on the link:
+
+   ```sql
+   DELETE FROM auth_session
+   WHERE account_id IN (
+     SELECT account_id FROM oauth_identity WHERE provider = :shared_name
+   );
+   ```
+
+   An account whose link was removed earlier is not in this list. If that is possible, end the sessions of all users.
+
+   If your sessions are in Redis, call `env.sessionStore.revokeAccountSessions accountId Nothing` for each `account_id` from step 3. Do this before step 9. It is not part of the transaction, but you can repeat it.
+5. If you keep both providers, run this statement for each row that belongs to the OIDC provider. Rows that belong to the other provider keep the name:
 
    ```sql
    UPDATE oauth_identity
@@ -134,27 +158,25 @@ The rows in `oauth_identity` contain the provider name and the subject ID, but n
      AND provider_subject = :provider_subject;
    ```
 
-5. In the same transaction, remove each unclear row, and end the sessions of its account. If your sessions are in Redis, call `revokeAccountSessions` of the session store instead. If you do not need the other provider, also do this for the rows that belong to it:
+6. Remove each unclear row, including the other links from step 3. If you do not need the other provider, also remove the rows that belong to it. `:provider` is the name in the row:
 
    ```sql
    DELETE FROM oauth_identity
    WHERE id = :identity_id
      AND account_id = :account_id
-     AND provider = :shared_name
+     AND provider = :provider
      AND provider_subject = :provider_subject;
-
-   DELETE FROM auth_session WHERE account_id = :account_id;
    ```
 
-6. Remove the sign-ins that were in progress, and repeat the query of step 3. Use the same name twice if you do not change it:
+7. Remove the sign-ins that were in progress, and repeat the first query of step 3. Use the same name twice if you do not change it:
 
    ```sql
    DELETE FROM oauth_login_attempt
    WHERE provider IN (:shared_name, :new_name);
    ```
 
-7. Commit only if every `UPDATE` and every `DELETE` from `oauth_identity` changed exactly one row, and the query shows only rows with a known owner. Otherwise roll back and start again at step 3.
-8. Start every instance with the new settings. Do not use the shared name for two providers again, also after a rollback to 0.3.x.
+8. Commit only if every `UPDATE` and every `DELETE` from `oauth_identity` changed exactly one row, and the query shows only rows with a known owner. Otherwise roll back and start again at step 3.
+9. Start every instance with the new settings. Do not use the shared name for two providers again, also after a rollback to 0.3.x.
 
 #### Subject IDs that were trimmed
 
@@ -179,13 +201,26 @@ The old row is also a risk. Another user whose exact ID is the trimmed text woul
      AND provider_subject IN (:exact_subject, :trimmed_subject);
    ```
 
-4. Decide what to do with them:
+4. Decide what to do with them. If only one user has an ID with this trimmed value, nobody else could reach the account, so its sessions can stay. If several users have such an ID, which includes a user whose exact ID is the trimmed value, first end all sessions of the accounts in both rows. Do this also if the owner is known and the rows stay:
+
+   ```sql
+   DELETE FROM auth_session
+   WHERE account_id IN (
+     SELECT account_id FROM oauth_identity
+     WHERE provider = :provider
+       AND provider_subject IN (:exact_subject, :trimmed_subject)
+   );
+   ```
+
+   For sessions in Redis, call `env.sessionStore.revokeAccountSessions accountId Nothing` for each of these accounts before step 7. An account whose link was removed earlier is not found here either. If that is possible, end the sessions of all users.
+
+   Other links of these shared accounts need [proof](#two-providers-with-the-same-name) too, because the wrong person could add them.
 
    | Rows | Action |
    | --- | --- |
    | Only the trimmed value, and only one user has an ID with this trimmed value | Correct the row |
-   | Only the trimmed value, and several users have such an ID | They shared one account. Find the owner with [evidence for the row](#two-providers-with-the-same-name). Correct the row if the owner's ID has whitespace, and leave it if not. If the owner is unclear, remove the row and end the sessions |
-   | Both values, for the same account | Remove the row with the trimmed value, unless another user's exact ID is that value. Then the account was shared, and you must find its owner |
+   | Only the trimmed value, and several users have such an ID | They shared one account. Find the owner with the same [kinds of proof](#two-providers-with-the-same-name). A sign-in log is not proof here either. Correct the row if the owner's ID has whitespace, and leave it if not. If the owner is unclear, remove the row |
+   | Both values, for the same account | Remove the row with the trimmed value, unless another user's exact ID is that value. Then the account was shared, and you must find its owner in the same way |
    | Both values, for different accounts of the same user | Choose the account to keep. To keep the one with the trimmed value, remove the other row first, and then correct this one. To keep the one with the exact value, remove the row with the trimmed value |
    | Both values, for different users | Leave both rows. They are correct |
 
@@ -200,7 +235,7 @@ The old row is also a risk. Another user whose exact ID is the trimmed text woul
      AND provider_subject = :trimmed_subject;
    ```
 
-   Remove a row with the first of these statements. Use the second one too if the owner is unclear, or `revokeAccountSessions` if your sessions are in Redis:
+   Remove a row with this statement:
 
    ```sql
    DELETE FROM oauth_identity
@@ -208,15 +243,13 @@ The old row is also a risk. Another user whose exact ID is the trimmed text woul
      AND account_id = :account_id
      AND provider = :provider
      AND provider_subject = :provider_subject;
-
-   DELETE FROM auth_session WHERE account_id = :account_id;
    ```
 
 5. Commit only if every `UPDATE` and every `DELETE` from `oauth_identity` changed exactly one row. Otherwise roll back and start again at step 3.
 6. Start 0.4.0.0 on every instance, still without the provider. When the last instance with 0.3.x has ended, repeat the query of step 3. If it shows a row that you did not decide to keep, an old instance was still writing. Stop it, and start again at step 3.
 7. Add the settings of the provider again on every instance.
 
-If you cannot get all subject IDs, you cannot find the affected rows. Remove the rows of the users who could be affected. They prove their identity in another way, for example with the local password or a password reset mail, and link the provider again. That stores the exact ID.
+If you cannot get all subject IDs, you cannot find the affected rows. Remove the rows of the users who could be affected, and end the sessions of their accounts. They [prove that the account is theirs](#two-providers-with-the-same-name) without this provider, and link it again. That stores the exact ID.
 
 **Before you roll back to 0.3.x**, turn the provider off on every instance. 0.3.x looks for the trimmed value, so it does not find a corrected row. If another user's exact ID is that value, it signs the affected user in to the account of that other user. Turn the provider on again only if all IDs of the provider are still different after trimming, and after you changed the corrected rows back to the trimmed value in one transaction. If two IDs are the same after trimming, keep the provider off for as long as you use 0.3.x.
 
