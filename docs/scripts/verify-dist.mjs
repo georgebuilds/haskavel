@@ -118,6 +118,7 @@ const REQUIRED_PAGES = [
 ]
 
 const POST_V01_PAGES = new Set([
+  'guide/post-quantum-tls.html',
   'guide/durable-workflows.html',
   'guide/haskell-frontends.html',
   'guide/react-inertia.html',
