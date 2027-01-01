@@ -558,10 +558,16 @@ otherwise cause a request for every callback.
 unknownKeyRefreshSeconds :: NominalDiffTime
 unknownKeyRefreshSeconds = 10
 
+-- | The number of key requests that one token verification can start or join.
+keyRequestBudget :: Int
+keyRequestBudget = 2
+
 {- | Verifies a checked ID token with the provider's keys. Keys are used for
 five minutes from the start of their request, also when the response is late. A key
-ID without a usable key in the cached set causes a refresh, which lets a sign-in succeed after the provider rotates or corrects a
-key. Keys that this callback requested do not cause a second request.
+ID without a usable key in the cached set causes a refresh, which lets a sign-in
+succeed after the provider rotates or corrects a key. Keys that this callback
+requested do not cause a refresh. A response that arrives too late causes another
+request. All of this together uses at most 'keyRequestBudget' requests.
 -}
 verifyWithProviderKeys ::
   Manager ->
@@ -579,23 +585,35 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
       let request need =
             requestKeySet (keySetCache jwksCache) uri need $
               fetchProviderJwks mgr uri >>= either throwIO pure
-      answer <- request (FreshWithin oidcJwksCacheSeconds)
+          -- Asks again after a late response while the budget allows it. Gives the
+          -- rest of the budget, which is at least 1 with a cached set.
+          ask budget need = do
+            answer <- request need
+            case answer of
+              Cached _ -> pure (budget, answer)
+              Requested (Left ex) | isTooOld ex, budget > 1 -> ask (budget - 1) need
+              Requested _ -> pure (budget - 1, answer)
+      (remaining, answer) <- ask keyRequestBudget (FreshWithin oidcJwksCacheSeconds)
       case answer of
         Cached keySet
           | Left (OAuthUnknownIdTokenKey _) <- verify keySet.cachedKeys -> do
-              newer <- request (NewerThan keySet unknownKeyRefreshSeconds oidcJwksCacheSeconds)
+              (_, newer) <-
+                ask remaining (NewerThan keySet unknownKeyRefreshSeconds oidcJwksCacheSeconds)
               pure $ case newer of
-                -- The reason for a skipped key says more than a failed refresh.
-                Requested (Left _) | isJust (skippedKey keySet) -> verifyWith keySet
+                -- The reason for a skipped key says more than a failed refresh, but
+                -- not more than keys that are too old.
+                Requested (Left ex)
+                  | not (isTooOld ex), isJust (skippedKey keySet) -> verifyWith keySet
                 _ -> settle newer
         _ -> pure (settle answer)
   where
     missingUri =
       Left (OAuthInvalidTokenResponse "OIDC provider is missing jwks_uri configuration")
+    isTooOld ex = fromException ex == Just KeysTooOld
     settle (Cached keySet) = verifyWith keySet
     settle (Requested (Right keySet)) = verifyWith keySet
     settle (Requested (Left ex))
-      | Just KeysTooOld <- fromException ex =
+      | isTooOld ex =
           Left (OAuthHttpExchangeFailed "The provider's keys were too old when they arrived")
     settle (Requested (Left ex)) =
       Left $

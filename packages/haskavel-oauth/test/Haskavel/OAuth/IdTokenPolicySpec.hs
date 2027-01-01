@@ -12,6 +12,7 @@ import Control.Concurrent.STM (
   newTVarIO,
   readTVar,
   readTVarIO,
+  swapTVar,
   writeTVar,
  )
 import Control.Monad (join, void)
@@ -635,6 +636,37 @@ spec = describe "ID token policy" $ do
         stub.stubSignIn 0 id >>= (`shouldBe` expected)
         readTVarIO stub.stubFetches >>= (`shouldBe` 2)
 
+  it "uses at most two key requests when other keys arrive between a late response and the retry" $ do
+    signer <- p384Signer
+    other <- p384Signer
+    token <- tokenWith signer "key-1" []
+    otherKeys <- decodeKeys [jwkWith "other" other []]
+    for_ [(1, Right "subject-1"), (9, Left tooOld)] $ \(late, expected) ->
+      withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+        let storeOtherKeys = storeJwksCache stub.stubCache stub.stubKeysUri (addUTCTime 301 now) otherKeys
+        atomically $ do
+          writeTVar stub.stubToken token
+          writeTVar stub.stubOnKeys . atomically $ do
+            count <- readTVar stub.stubFetches
+            if count <= late then modifyTVar' stub.stubSystemTime (+ 301) else pure ()
+            -- The next reading checks the age of the late response.
+            if count == 1 then writeTVar stub.stubOnClock storeOtherKeys else pure ()
+        stub.stubSignIn 0 id >>= (`shouldBe` expected)
+        readTVarIO stub.stubFetches >>= (`shouldBe` 2)
+
+  it "reports late responses instead of the older reason for a skipped key" $ do
+    broken <- p384Signer
+    healthy <- p384Signer
+    withStubProvider
+      (jwksDocument [jwkWith "broken" broken ["use" .= Number 1], jwkWith "healthy" healthy []])
+      $ \stub -> do
+        atomically . writeTVar stub.stubToken =<< tokenWith healthy "healthy" []
+        stub.stubSignIn 0 id >>= (`shouldBe` Right "subject-1")
+        atomically . writeTVar stub.stubToken =<< tokenWith broken "broken" []
+        atomically (writeTVar stub.stubOnKeys (atomically (modifyTVar' stub.stubSystemTime (+ 301))))
+        stub.stubSignIn 1 id >>= (`shouldBe` Left tooOld)
+        readTVarIO stub.stubFetches >>= (`shouldBe` 3)
+
   it "uses the same key for a URL with surrounding whitespace in the cache functions and the sign-in" $ do
     signer <- p384Signer
     keys <- decodeKeys [jwkWith "key-1" signer []]
@@ -834,6 +866,8 @@ data StubProvider = StubProvider
   -- ^ Runs during a token request, before the response.
   , stubOnKeys :: !(TVar (IO ()))
   -- ^ Runs during a key request, before the response.
+  , stubOnClock :: !(TVar (IO ()))
+  -- ^ Runs once, at the next reading of the system clock.
   , stubElapsed :: !(TVar Word64)
   , stubCache :: !JwksCache
   , stubKeysUri :: !Text
@@ -857,6 +891,7 @@ withStubProvider initialKeys action = do
   tokens <- newTVarIO 0
   onToken <- newTVarIO (pure ())
   onKeys <- newTVarIO (pure ())
+  onClock <- newTVarIO (pure ())
   address <- newTVarIO 0
   elapsed <- newTVarIO 0
   systemTime <- newTVarIO 0
@@ -896,7 +931,9 @@ withStubProvider initialKeys action = do
     cache <-
       newJwksCacheWithClock
         Clock
-          { nowUtc = (`addUTCTime` now) <$> readTVarIO systemTime
+          { nowUtc = do
+              join (atomically (swapTVar onClock (pure ())))
+              (`addUTCTime` now) <$> readTVarIO systemTime
           , monotonicNsec = readTVarIO elapsed
           }
     action
@@ -909,6 +946,7 @@ withStubProvider initialKeys action = do
         , stubTokens = tokens
         , stubOnToken = onToken
         , stubOnKeys = onKeys
+        , stubOnClock = onClock
         , stubElapsed = elapsed
         , stubCache = cache
         , stubKeysUri = base <> "/jwks"

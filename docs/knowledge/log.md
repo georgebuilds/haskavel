@@ -1,6 +1,6 @@
 ## 2027-01-01
 
-- Recorded that a change of the key cache must not run a clock, that the age limit applies to late responses, and the idle task of a replaced runtime in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+- Recorded that the key cache reads its clocks inside a change, the budget of two key requests, that the age limit applies to late responses, and the idle task of a replaced runtime in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the single-step rule of the key request state, who closes a key cache, the RSA size limit, and the two accepted timing exceptions in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the shared key request, its time limit, the two-clock age rule, and the key checks in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 

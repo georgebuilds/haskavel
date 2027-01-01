@@ -155,10 +155,15 @@ instance HasKeySetCache JwkSet JwksCache where
 newJwksCache :: IO JwksCache
 newJwksCache = newJwksCacheWithClock systemClock
 
-{- | Creates an empty cache with another clock, such as the clock of a test.
+{- | Creates an empty cache with another clock, such as the @clock@ of an
+'Haskavel.Core.App.AppEnv' when you build a runtime yourself, or the clock of a test.
 'Haskavel.OAuth.Provider.exchangeAuthorizationCode' reads this clock when it checks
 the age of the keys and when it starts a key request. The @monotonicNsec@ of the
-clock must not go backwards. A slow clock action delays only the sign-in that runs it.
+clock must not go backwards.
+
+Both actions of the clock must return promptly and must not wait for anything. They
+run while the cache is locked. An action that blocks holds up every sign-in that uses
+the cache, and 'closeJwksCache', and therefore also the shutdown. 'systemClock' is safe.
 -}
 newJwksCacheWithClock :: Clock -> IO JwksCache
 newJwksCacheWithClock clock = JwksCache <$> newKeySetCache clock

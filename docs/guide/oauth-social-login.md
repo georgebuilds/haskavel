@@ -96,8 +96,8 @@ An unknown key ID, or a key that does not match the algorithm, causes a refresh 
 - Such a refresh happens at most once every 10 seconds for each key set URL. A sign-in that is cancelled during the refresh counts too.
 - Callbacks that need keys at the same time share one key request and its result, including a failure.
 - Each HTTP request to a provider has its own limit of 10 seconds, which includes the response body. A DNS lookup cannot be interrupted, so a request with a slow lookup can take longer.
-- The age of the keys is the larger of the elapsed time and the system clock time, and both are read when the age is checked. Keys therefore expire after the computer was suspended, and also after the system clock was set back. If both happen, and the clock goes back by about the time of the suspend, neither clock shows that time, and the keys can stay in use longer.
-- The age counts from the start of the key request, and keys older than five minutes are not used. If a response arrives too late, for example because the computer was suspended during the request, the sign-in asks the provider once more. If that response is also too late, the sign-in fails.
+- The age of the keys is the larger of the elapsed time and the system clock time, and both are read when the age is checked. Keys therefore expire after the computer was suspended, and also after the system clock was set back. If both happen, and the clock goes back by about the time of the suspend, neither clock shows that time, and the keys can stay in use longer. A suspend in the instant between the check and the use of the keys is not noticed either.
+- The age counts from the start of the key request, and keys older than five minutes are not used. If a response arrives too late, for example because the computer was suspended during the request, the sign-in asks the provider once more. The sign-in fails only if that response is also too late. One sign-in uses at most two key requests.
 
 If the provider signs with a new key before it publishes that key, sign-ins can fail until the next refresh.
 
@@ -117,7 +117,9 @@ A token that names a skipped key can cause the same refresh, which helps when th
 
 Closing answers every waiting sign-in with an error at once, and then waits up to one second for the key requests to end. You can call it more than once.
 
-Use a separate cache for each HTTP manager that trusts different certificates. `newJwksCacheWithClock` takes a `Clock`, so that a test can control the age of the keys. `exchangeAuthorizationCode` uses that clock for the keys, and its time argument only for the claims of the ID token.
+Use a separate cache for each HTTP manager that trusts different certificates. `exchangeAuthorizationCode` uses the clock of the cache for the age of the keys, and its time argument only for the claims of the ID token.
+
+`newJwksCache` uses the system clock. `newJwksCacheWithClock` takes another `Clock`, such as `env.clock` when you build an `OAuthRuntime` yourself, or the clock of a test. Both actions of the clock must return promptly and must not wait for anything, because they run while the cache is locked. A clock that blocks is an application error: it can block every sign-in that uses the cache, and the shutdown. This also applies to the `clock` of the `AppEnv` that you pass to `defaultOAuthRuntime`. The built-in `systemClock` is safe.
 
 RSA keys need at least 2048 bits. Some of the `RS256` keys that Yahoo published on 2027-01-01 were 1024-bit, so tokens signed by those keys are refused. Yahoo's key set can differ between requests, and we do not know which key it signs with. An allowlist with only `ES256` does not make Yahoo use `ES256`.
 
