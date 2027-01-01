@@ -426,7 +426,7 @@ The old row is also a risk. Another user whose exact ID is the trimmed text woul
 6. Start 0.4.0.0 on every instance, still without the provider. When the last instance with 0.3.x has ended, repeat the query of step 3. If it shows a row that you did not decide to keep, an old instance was still writing. Stop it, and start again at step 3.
 7. Add the settings of the provider again on every instance.
 
-If you cannot get all subject IDs, you cannot find the affected rows. Remove the rows of the users who could be affected, and end the sessions of their accounts. They [prove that the account is theirs](#two-providers-with-the-same-name) without this provider, and link it again. That stores the exact ID.
+If you cannot get all subject IDs, you cannot find the affected rows. Keep the provider off until you have removed the rows of all users who could be affected, and ended the sessions of their accounts. If the provider cannot tell you which users these are, remove all rows with this provider name, and end the sessions of all their accounts. The users then [prove that the account is theirs](#two-providers-with-the-same-name) without this provider, and link it again. That stores the exact ID.
 
 **Before you roll back to 0.3.x**, turn the provider off on every instance. 0.3.x looks for the trimmed value, so it does not find a corrected row. If another user's exact ID is that value, it signs the affected user in to the account of that other user. Turn the provider on again only if all IDs of the provider are still different after trimming, and after you changed the corrected rows back to the trimmed value in one transaction. If two IDs are the same after trimming, keep the provider off for as long as you use 0.3.x.
 

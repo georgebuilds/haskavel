@@ -86,7 +86,7 @@ cabal run -v0 hello-hackage
 
 ## GitHub prerelease downloads and CLI installation
 
-The [v0.4.0.0 GitHub prerelease](https://github.com/georgebuilds/haskavel/releases/tag/v0.4.0.0) provides standalone source archives for `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, `haskavel-driver-redis`, `haskavel-oauth`, and `haskavel-miso`. Download `SHA256SUMS.txt` alongside the archives and run `sha256sum -c SHA256SUMS.txt` from the download directory. To build from downloaded archives without Hackage, extract the packages you need and list them together under `packages:` in a Cabal project so Cabal resolves their Haskavel dependencies locally. The CLI uses the native toolchain and Miso uses the WASM overlay. The tagged repository provides the preconfigured build plans, including the SMTP driver and its patched dependency.
+When its tag is public, the [v0.4.0.0 GitHub prerelease](https://github.com/georgebuilds/haskavel/releases/tag/v0.4.0.0) provides standalone source archives for `haskavel-contract`, `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-cli`, `haskavel-driver-s3`, `haskavel-driver-redis`, `haskavel-oauth`, and `haskavel-miso`. Download `SHA256SUMS.txt` alongside the archives and run `sha256sum -c SHA256SUMS.txt` from the download directory. To build from downloaded archives without Hackage, extract the packages you need and list them together under `packages:` in a Cabal project so Cabal resolves their Haskavel dependencies locally. The CLI uses the native toolchain and Miso uses the WASM overlay. The tagged repository provides the preconfigured build plans, including the SMTP driver and its patched dependency.
 
 For new full-stack applications, install [`haskavel-cli-0.3.0.2`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.2) directly from Hackage and follow the [Quickstart](/guide/getting-started):
 
@@ -165,7 +165,7 @@ The release contains nine standalone archives across these build plans. The WASM
 A version on Hackage cannot be deleted or replaced. The verified source release therefore comes first, and the order then follows the dependencies. Stop at the first failure. Before you repeat an upload, compare the published archive with your own: skip it if the bytes are the same.
 
 1. Check the approved commit: both workflows passed for it, the changelogs have a real date, and the strict release plan passes with a local tag.
-2. Build the nine archives from this commit and verify them. Upload Hackage candidates for the seven libraries, and compare them with the archives. Candidates can be deleted.
+2. Build the nine archives from this commit and verify them. Upload Hackage candidates for the seven libraries and the CLI, and compare them with the archives. Candidates can be deleted.
 3. Push the tag. Create the GitHub prerelease as a draft with the nine archives and `SHA256SUMS.txt`, verify the downloaded files, and then publish it. Verify that `git ls-remote --tags https://github.com/georgebuilds/haskavel.git refs/tags/{{ pins.releaseTag }}` resolves publicly.
 4. Publish `haskavel-contract`.
 5. Publish `haskavel-core` and `haskavel-miso`. Miso uses its separate WASM plan.
