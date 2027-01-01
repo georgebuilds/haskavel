@@ -153,6 +153,17 @@ jobs:
           cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
           cabal test haskavel-driver-s3-test haskavel-driver-smtp-test haskavel-driver-redis-test haskavel-oauth-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
+      - name: Sign in through Chromium with an ES384 ID token
+        run: |
+          set -euo pipefail
+          browser="$(mktemp -d)"
+          npm install --prefix "$browser" --no-audit --no-fund playwright-core@1.66.0
+          drivers=(--project-file=cabal.project.drivers --builddir=dist-newstyle-drivers)
+          CHROME_BIN="$(command -v google-chrome)" NODE_PATH="$browser/node_modules" \
+            node scripts/verify-oauth-es384.cjs \
+            "$(cabal list-bin -v0 "${drivers[@]}" exe:application)" \
+            "$(cabal list-bin -v0 "${drivers[@]}" exe:starter-cli)"
+
       - name: Audit drivers plan.json and freeze-file version parity
         run: |
           python3 scripts/audit-haskell-advisories.py --plan dist-newstyle-drivers/cache/plan.json --profile source-drivers

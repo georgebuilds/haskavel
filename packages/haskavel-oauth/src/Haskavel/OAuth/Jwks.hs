@@ -23,9 +23,10 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
 
-{- | One JSON Web Key with the fields needed for RSA (RS256) and P-256 ECDSA
-(ES256) signature verification. Unsupported key types remain parseable so an
-unrelated key in a provider's set does not invalidate the whole document.
+{- | One JSON Web Key with the fields needed for RSA (RS256), P-256 ECDSA
+(ES256), and P-384 ECDSA (ES384) signature verification. Unsupported key types
+remain parseable so an unrelated key in a provider's set does not invalidate
+the whole document.
 -}
 data Jwk = Jwk
   { jwkKeyId :: !(Maybe Text)

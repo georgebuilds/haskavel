@@ -14,6 +14,8 @@ tested-with:     GHC == 9.12.5
 build-type:      Simple
 extra-doc-files: CHANGELOG.md
 extra-source-files:
+  test/fixtures/es384_wycheproof.LICENSE
+  test/fixtures/es384_wycheproof.json
   test/fixtures/migrations/*.sql
   test/fixtures/migrations/sqlite/*.sql
 
@@ -45,7 +47,7 @@ common shared-opts
 
 library
   import:          shared-opts
-  hs-source-dirs:  src
+  hs-source-dirs:  src, internal
   exposed-modules:
     Haskavel.OAuth
     Haskavel.OAuth.AttemptStore
@@ -55,6 +57,8 @@ library
     Haskavel.OAuth.Pkce
     Haskavel.OAuth.Provider
     Haskavel.OAuth.Routes
+  other-modules:
+    Haskavel.OAuth.JwsEcdsa
   build-depends:
     , crypton-x509-validation >= 1.9.1 && < 1.12
     , aeson              >= 2.2  && < 2.4
@@ -78,9 +82,11 @@ library
 test-suite haskavel-oauth-test
   import:         shared-opts
   type:           exitcode-stdio-1.0
-  hs-source-dirs: test
+  hs-source-dirs: test, internal
   main-is:        Main.hs
   other-modules:
+    Haskavel.OAuth.IdTokenEs384Spec
+    Haskavel.OAuth.JwsEcdsa
     Haskavel.OAuthSpec
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:

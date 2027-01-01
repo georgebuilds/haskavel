@@ -1,5 +1,9 @@
 # Changelog for `haskavel-oauth`
 
+## Unreleased
+
+- Verify `ES384` OIDC ID tokens with P-384 keys. The token `alg`, key type, curve, and JWK `alg` must agree, and signatures must use the 96-byte `r || s` encoding. `RS256` and `ES256` are unchanged.
+
 ## 0.3.0.2 -- 2026-12-27
 
 - Align with the Haskavel patch release and verify the package on GHC 9.12.5.
