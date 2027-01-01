@@ -83,7 +83,22 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Set the new field `jwkPublicKey = Nothing` where your code builds a `Jwk` with all its fields. It holds the `pub` value of an `AKP` key.
 - If your application stores TOTP secrets, its existing calls continue to work. Before you read stored secrets with the new `totpEnrolmentFromText`, check how you stored them. Base32 text that you verified with `defaultTotpConfig` does not need a migration. If you used another algorithm, digits, or period, [keep those settings for the existing rows](/guide/authentication-and-sessions#secrets-with-other-settings), or those users cannot sign in. If you stored raw bytes, [mark the format of each row](/guide/authentication-and-sessions#secrets-stored-as-raw-bytes), because the content of a row does not show it.
 - Deploy the new TOTP reader to every server [before you store the new form](/guide/authentication-and-sessions#deploy-the-reader-before-the-writer), and keep it in every release that you can roll back to.
+- Check that `OAUTH_OIDC_PROVIDER_NAME` is not `google` or `github` while that provider is configured too. The application does not start with [two providers that have the same name](#two-providers-with-the-same-name).
+- Build the `oauthProviders` map with `oauthProvidersFromList` if your code builds it. `Map.fromList` drops a provider with a repeated name without an error.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
+
+#### Two providers with the same name
+
+If `OAUTH_OIDC_PROVIDER_NAME` is the name of another configured provider, 0.3.x uses only the generic OIDC provider. The Google or GitHub configuration does not have any effect. Accounts that signed in during that time are stored with the shared name, but they belong to the OIDC provider. 0.4.0.0 refuses this configuration at startup. Choose one of these fixes:
+
+- **You do not need the other provider.** Remove its settings, for example `OAUTH_GOOGLE_CLIENT_ID`. Sign-in continues as before, and the stored accounts stay correct.
+- **You need both.** Give the OIDC provider a new name, and do these steps while OAuth sign-in is stopped:
+  1. Register the new callback address at the OIDC provider. It contains the name, for example `/auth/oauth/acme/callback`. Also change your links to `/auth/oauth/acme/redirect`.
+  2. Find the rows in `oauth_identity` that have the shared name and belong to the OIDC provider. If the other provider was in use before, its older rows have the same name. Use the creation date, or ask the OIDC provider for its subject IDs.
+  3. Change `provider` to the new name in those rows only.
+  4. Start the application with the new name.
+
+Do not skip the third step. A row that keeps the name `google` is used for the Google user with the same subject ID, and that can be another person.
 
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
 

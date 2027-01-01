@@ -59,7 +59,32 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 - `response_mode=form_post` is rejected at startup (exit code `2`) to prevent `SameSite=Lax` session cookie omission and CSRF failures; only `response_mode=query` is permitted.
 - Production requires `https://` for `APP_BASE_URL` and all provider authorization, token, JWKS, and API endpoints.
 - From 0.4.0.0, a blank value, an unknown name, an empty entry, or a repeated name in the [ID token allowlist](#restrict-the-algorithms-of-a-provider) of a configured provider is rejected at startup. OIDC settings with the `OAUTH_GITHUB_` prefix are rejected when GitHub sign-in is configured.
+- From 0.4.0.0, two configured providers with the same [name](#provider-names) are rejected at startup.
 - Client secrets are wrapped in `Secret ByteString` and redacted from `Show`, config errors, and `starter-cli oauth:status --json`.
+
+### Provider names
+
+The name of a provider is part of its URLs, and `oauth_identity` stores it with each account. The names of the built-in providers are `github` and `google`. The generic OIDC provider is called `oidc`, or what you set in `OAUTH_OIDC_PROVIDER_NAME`.
+
+From 0.4.0.0, each configured provider needs its own name. If `OAUTH_OIDC_PROVIDER_NAME` is `google` and Google is configured too, the application does not start, and the error gives the name. If an existing application stops for this reason, follow the [upgrade steps](/guide/upgrading#two-providers-with-the-same-name).
+
+If your code builds `OAuthConfig` itself, build the map with `oauthProvidersFromList`. It refuses a repeated name:
+
+```haskell
+import Haskavel.Config (ConfigError)
+import Haskavel.OAuth
+
+withProviders :: OAuthConfig -> [OAuthProviderConfig] -> Either [ConfigError] OAuthConfig
+withProviders config providers = do
+  byName <- oauthProvidersFromList providers
+  Right config {oauthEnabled = True, oauthProviders = byName}
+```
+
+`defaultOAuthRuntime`, `oauthWaiMount`, and `oauthExtensionWithConfig` also check an enabled configuration, for example for two map keys whose providers have the same `providerName`. This check has limits:
+
+- If your code used `Map.fromList` or `Map.insert` and the second provider replaced the first, the first one is not in the map any more. Haskavel cannot detect that.
+- `oauthWaiMount` reports the error when the mount is evaluated. `validateMountedPrefixes` does that at startup in generated applications. Without it, the first request fails.
+- `oauthWaiApp`, `exchangeAuthorizationCode`, and your own routes do not check. Call `checkOAuthProviders` at startup if you use only those.
 
 ## Pre-registration account-hijack defence
 

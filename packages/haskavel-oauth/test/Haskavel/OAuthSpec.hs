@@ -1,8 +1,11 @@
+{-# LANGUAGE LambdaCase #-}
+
 module Haskavel.OAuthSpec (spec) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
-import Control.Monad (forM_)
+import Control.Exception (IOException, evaluate, try)
+import Control.Monad (forM_, void)
 import Crypto.Hash (Digest, SHA256 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECCGenerate
@@ -15,6 +18,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy qualified as LBS
+import Data.Foldable (for_)
 import Data.Int (Int64)
 import Data.List (find)
 import Data.Map.Strict qualified as Map
@@ -37,6 +41,7 @@ import Haskavel.Auth.Throttle (ThrottleConfig (..), inMemoryLoginThrottle)
 import Haskavel.Cache (newLocalMemoryCache)
 import Haskavel.Config (
   AppEnvMode (..),
+  ConfigError (..),
   ConfigSource (..),
   ConfigSourceKind (..),
   CoreConfig (..),
@@ -63,6 +68,7 @@ import Haskavel.Data.Migrations (
  )
 import Haskavel.Data.Sqlite (createConfiguredSqlitePool, defaultSqliteBusyTimeoutMs)
 import Haskavel.Data.Tx (runSql, runTxPool)
+import Haskavel.Extension (Extension (..))
 import Haskavel.OAuth (
   Jwk (..),
   JwkSet (..),
@@ -83,6 +89,7 @@ import Haskavel.OAuth (
   PkceChallenge (..),
   PkceVerifier (..),
   buildOAuthRedirectUri,
+  checkOAuthProviders,
   computePkceChallenge,
   consumeOAuthAttemptTx,
   decryptCodeVerifier,
@@ -97,6 +104,8 @@ import Haskavel.OAuth (
   insertOAuthAttemptTx,
   lookupJwksCache,
   newJwksCache,
+  oauthExtensionWithConfig,
+  oauthProvidersFromList,
   oauthWaiMount,
   parseOAuthConfigForMode,
   renderRedactedOAuthSummary,
@@ -105,7 +114,7 @@ import Haskavel.OAuth (
  )
 import Haskavel.Observability (MetricsSink (..), noopTracer)
 import Haskavel.RateLimit (newLocalMemoryRateLimiter)
-import Haskavel.Routing (mountSubApp)
+import Haskavel.Routing (mountSubApp, validateMountedPrefixes)
 import Haskavel.Services (
   Mailer (..),
   localDiskStorage,
@@ -961,6 +970,61 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
     validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [shortYJwk]) token
       `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
+
+  it "stops at startup when OAUTH_OIDC_PROVIDER_NAME is the name of another configured provider" $ do
+    let credentials slot =
+          [("OAUTH_" <> slot <> "_CLIENT_ID", slot), ("OAUTH_" <> slot <> "_CLIENT_SECRET", "secret")]
+        oidcNamed name =
+          credentials "OIDC"
+            <> [ ("OAUTH_OIDC_" <> key, "https://idp.example.test")
+               | key <- ["AUTH_URL", "TOKEN_URL", "JWKS_URL", "ISSUER"]
+               ]
+            <> [("OAUTH_OIDC_PROVIDER_NAME", name)]
+        parse settings =
+          parseOAuthConfigForMode
+            Production
+            (mkConfigSource (("APP_BASE_URL", "https://app.example.test") : settings))
+        names = fmap (Map.keys . (.oauthProviders))
+        bothOthers = credentials "GITHUB" <> credentials "GOOGLE"
+    for_ [("google", "google"), (" GitHub ", "github")] $ \(configured, name) -> do
+      case parse (bothOthers <> oidcNamed configured) of
+        Left [err] -> do
+          err.errKey `shouldBe` "OAUTH_OIDC_PROVIDER_NAME"
+          err.errSource `shouldBe` SourceProcessEnv
+          err.errMessage
+            `shouldBe` "More than one configured OAuth provider has the name \"" <> name <> "\""
+        other -> expectationFailure ("expected one error, got " <> show other)
+      -- The name is free while the other provider is not configured.
+      names (parse (oidcNamed configured)) `shouldBe` Right [name]
+    names (parse (bothOthers <> oidcNamed "acme")) `shouldBe` Right ["acme", "github", "google"]
+
+  it "refuses providers with the same name in a configuration that code builds" $
+    withMigratedSqliteApp $ \(_, env, _) -> do
+      let valid = mkTestOAuthConfig 1 OAuthManualLinkOnly
+          google = valid.oauthProviders Map.! "google"
+          github = valid.oauthProviders Map.! "github"
+          withProviders providers = valid {oauthProviders = Map.fromList providers}
+          message = "More than one configured OAuth provider has the name \"google\""
+          refusedAs expected = either ((== [expected]) . map (.errMessage)) (const False)
+          emptySource = mkConfigSource []
+          startupError :: IO a -> IO ()
+          startupError action =
+            try @IOException (void action) >>= \case
+              Left err -> T.pack (show err) `shouldSatisfy` T.isInfixOf message
+              Right () -> expectationFailure "the configuration was accepted"
+      fmap Map.keys (oauthProvidersFromList [google, github]) `shouldBe` Right ["github", "google"]
+      oauthProvidersFromList [google, github {providerName = "Google "}] `shouldSatisfy` refusedAs message
+      runtime <- defaultOAuthRuntime valid env
+      validateMountedPrefixes [oauthWaiMount runtime] [] `shouldBe` Right ()
+      (oauthExtensionWithConfig valid).extConfig emptySource `shouldBe` Right ()
+      for_ [("other", google), ("Google", google {providerName = "Google"})] $ \second -> do
+        let duplicated = withProviders [("google", google), ("github", github), second]
+        checkOAuthProviders duplicated `shouldSatisfy` refusedAs message
+        (oauthExtensionWithConfig duplicated).extConfig emptySource `shouldSatisfy` refusedAs message
+        startupError (defaultOAuthRuntime duplicated env)
+        startupError . evaluate $
+          validateMountedPrefixes [oauthWaiMount runtime {oauthRuntimeConfig = duplicated}] []
+        checkOAuthProviders duplicated {oauthEnabled = False} `shouldBe` Right ()
 
   it "closes the key cache of the default runtime at the end of a graceful shutdown" $
     withMigratedSqliteApp $

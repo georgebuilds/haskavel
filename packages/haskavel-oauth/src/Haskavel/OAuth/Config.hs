@@ -19,18 +19,21 @@ module Haskavel.OAuth.Config (
   isOAuthRequested,
   parseOAuthConfig,
   parseOAuthConfigForMode,
+  oauthProvidersFromList,
+  checkOAuthProviders,
   lookupOAuthProvider,
   buildOAuthRedirectUri,
   renderRedactedOAuthSummary,
 ) where
 
+import Control.Monad (void)
 import Data.ByteString (ByteString)
 import Data.Char (isAsciiLower, isDigit)
 import Data.List (nub, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (mapMaybe)
+import Data.Maybe (catMaybes, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -130,6 +133,7 @@ data OAuthConfig = OAuthConfig
   { oauthEnabled :: !Bool
   , oauthAppBaseUrl :: !Text
   , oauthProviders :: !(Map Text OAuthProviderConfig)
+  -- ^ The providers by lowercase name. Build it with 'oauthProvidersFromList'.
   , oauthLinkingPolicy :: !OAuthAccountLinkingPolicy
   , oauthAttemptTtlSeconds :: !NominalDiffTime
   , oauthRecentAuthWindowSeconds :: !NominalDiffTime
@@ -210,19 +214,63 @@ isOAuthRequested src =
         Right Nothing -> hasAnyProviderKey
         Left _ -> True
 
+-- | The form of a provider name in URLs and in the map of providers.
+providerSlug :: Text -> Text
+providerSlug = T.toLower . T.strip
+
+{- | Builds the map for 'oauthProviders' and refuses providers with the same name.
+Use it instead of 'Map.fromList', which keeps only the last one without an error, so
+the other provider and its ID token settings are lost. Names are compared as they
+appear in URLs, so @Google@ and @google@ are the same name.
+-}
+oauthProvidersFromList ::
+  [OAuthProviderConfig] -> Either [ConfigError] (Map Text OAuthProviderConfig)
+oauthProvidersFromList providers =
+  case duplicateProviderNames providers of
+    [] -> Right (Map.fromList [(providerSlug p.providerName, p) | p <- providers])
+    names -> Left (duplicateProviderError "oauthProviders" SourceDefault <$> names)
+
+{- | Refuses an enabled configuration in which two providers have the same name.
+'Haskavel.OAuth.Routes.defaultOAuthRuntime', 'Haskavel.OAuth.Routes.oauthWaiMount', and
+'Haskavel.OAuth.Extension.oauthExtensionWithConfig' call it. Call it at startup if your
+code does not use any of them.
+
+It sees only what the map contains. If 'Map.fromList' or 'Map.insert' already replaced
+a provider, this check cannot find it. 'oauthProvidersFromList' can.
+-}
+checkOAuthProviders :: OAuthConfig -> Either [ConfigError] ()
+checkOAuthProviders cfg
+  | cfg.oauthEnabled = void (oauthProvidersFromList (Map.elems cfg.oauthProviders))
+  | otherwise = Right ()
+
+duplicateProviderNames :: [OAuthProviderConfig] -> [Text]
+duplicateProviderNames providers = nub (names \\ nub names)
+  where
+    names = [providerSlug p.providerName | p <- providers]
+
+duplicateProviderError :: Text -> ConfigSourceKind -> Text -> ConfigError
+duplicateProviderError key source name =
+  ConfigError
+    { errKind = InvalidEnvValue
+    , errKey = key
+    , errSource = source
+    , errExpected = "a different name for each configured OAuth provider"
+    , errMessage = "More than one configured OAuth provider has the name " <> T.pack (show name)
+    , errRedacted = False
+    }
+
 -- | Looks up a configured provider by lowercase slug.
 lookupOAuthProvider :: Text -> OAuthConfig -> Maybe OAuthProviderConfig
-lookupOAuthProvider slug cfg = Map.lookup (T.toLower (T.strip slug)) cfg.oauthProviders
+lookupOAuthProvider slug cfg = Map.lookup (providerSlug slug) cfg.oauthProviders
 
 {- | Constructs the callback @redirect_uri@ strictly from the configured
 @APP_BASE_URL@ and provider slug (never from incoming HTTP Host or forwarded headers).
 -}
 buildOAuthRedirectUri :: OAuthConfig -> Text -> Text
-buildOAuthRedirectUri cfg providerSlug =
+buildOAuthRedirectUri cfg name =
   let base = stripTrailingSlash (T.strip cfg.oauthAppBaseUrl)
       mountSegs = T.intercalate "/" cfg.oauthMountPath
-      cleanSlug = T.toLower (T.strip providerSlug)
-   in base <> "/" <> mountSegs <> "/" <> cleanSlug <> "/callback"
+   in base <> "/" <> mountSegs <> "/" <> providerSlug name <> "/callback"
 
 parseOAuthConfig :: ConfigSource -> Either [ConfigError] OAuthConfig
 parseOAuthConfig src =
@@ -297,12 +345,11 @@ parseOAuthConfigForMode mode src =
                           <> either id (const []) eOidc
                    in case (errs, eLinkingPolicy, eAttemptTtl, eRecentWindow, eGh, eGoogle, eOidc) of
                         ([], Right policy, Right ttl, Right recentWin, Right mGh, Right mGoogle, Right mOidc) ->
-                          let providers =
-                                Map.fromList
-                                  [ (p.providerName, p)
-                                  | Just p <- [mGh, mGoogle, mOidc]
-                                  ]
-                           in if Map.null providers
+                          let configured = catMaybes [mGh, mGoogle, mOidc]
+                              -- Only the OIDC provider has a name that can be changed.
+                              nameKey = "OAUTH_OIDC_PROVIDER_NAME"
+                              nameSource = maybe SourceDefault fst (src.lookupConfigKey nameKey)
+                           in if null configured
                                 then
                                   Left
                                     [ ConfigError
@@ -315,15 +362,18 @@ parseOAuthConfigForMode mode src =
                                         , errRedacted = False
                                         }
                                     ]
-                                else
-                                  Right
-                                    (defaultOAuthConfig baseUrl)
-                                      { oauthEnabled = True
-                                      , oauthProviders = providers
-                                      , oauthLinkingPolicy = policy
-                                      , oauthAttemptTtlSeconds = ttl
-                                      , oauthRecentAuthWindowSeconds = recentWin
-                                      }
+                                else case duplicateProviderNames configured of
+                                  [] ->
+                                    Right
+                                      (defaultOAuthConfig baseUrl)
+                                        { oauthEnabled = True
+                                        , oauthProviders =
+                                            Map.fromList [(p.providerName, p) | p <- configured]
+                                        , oauthLinkingPolicy = policy
+                                        , oauthAttemptTtlSeconds = ttl
+                                        , oauthRecentAuthWindowSeconds = recentWin
+                                        }
+                                  names -> Left (duplicateProviderError nameKey nameSource <$> names)
                         _ -> Left errs
 
 isValidBaseUrl :: AppEnvMode -> Text -> Bool

@@ -1,0 +1,14 @@
+---
+type: "concept"
+title: "OAuth sign-in identity"
+tags: ["oauth", "oidc", "security"]
+generated:
+  by: "workflow:signin-gaps"
+  at: "2027-01-01T00:00:00Z"
+---
+
+# OAuth sign-in identity
+
+`oauth_identity` finds an account by the provider name and the subject ID. Both must therefore mean exactly one provider and one person. How a token is verified before that is in [OAuth ID token algorithms](oauth-id-token-algorithms.md).
+
+Two configured providers must not have the same name. One would replace the other in the map and take its ID token settings with it, or both would use the same stored accounts. Names are compared after trimming and in lower case, as in URLs. `parseOAuthConfigForMode` compares the configured providers before it builds the map. `checkOAuthProviders` covers a configuration that code builds, and `defaultOAuthRuntime`, `oauthWaiMount`, and `oauthExtensionWithConfig` call it. A provider that `Map.fromList` already dropped cannot be found, so code should use `oauthProvidersFromList`. `oauthWaiApp` and `exchangeAuthorizationCode` do not check, and the guide says so.

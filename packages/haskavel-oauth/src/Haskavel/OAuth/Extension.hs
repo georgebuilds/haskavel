@@ -19,6 +19,7 @@ import Haskavel.OAuth.Config (
   OAuthConfig (..),
   OAuthProviderConfig (..),
   buildOAuthRedirectUri,
+  checkOAuthProviders,
   isOAuthRequested,
   oauthDriverVersion,
   parseOAuthConfig,
@@ -37,10 +38,11 @@ resolveLiveOAuthConfig = do
   eSrc <- loadConfigSource Nothing
   pure (eSrc >>= parseOAuthConfig)
 
-mkOAuthExtension :: IO (Either [ConfigError] OAuthConfig) -> Extension
-mkOAuthExtension loadCfg =
+mkOAuthExtension ::
+  (ConfigSource -> Either [ConfigError] ()) -> IO (Either [ConfigError] OAuthConfig) -> Extension
+mkOAuthExtension checkConfig loadCfg =
   (emptyExtension "oauth")
-    { extConfig = conditionalOAuthExtConfig
+    { extConfig = checkConfig
     , extCommands =
         [ CliCommand
             { cmdName = "oauth:status"
@@ -52,10 +54,16 @@ mkOAuthExtension loadCfg =
     }
 
 oauthExtension :: Extension
-oauthExtension = mkOAuthExtension resolveLiveOAuthConfig
+oauthExtension = mkOAuthExtension conditionalOAuthExtConfig resolveLiveOAuthConfig
 
+{- | The extension for a configuration that your code builds. Startup fails if two of
+its providers have the same name ('checkOAuthProviders').
+-}
 oauthExtensionWithConfig :: OAuthConfig -> Extension
-oauthExtensionWithConfig cfg = mkOAuthExtension (pure (Right cfg))
+oauthExtensionWithConfig cfg =
+  mkOAuthExtension
+    (\src -> conditionalOAuthExtConfig src >> checkOAuthProviders cfg)
+    (pure (cfg <$ checkOAuthProviders cfg))
 
 runOAuthStatusCommand :: IO (Either [ConfigError] OAuthConfig) -> [Text] -> IO ExitCode
 runOAuthStatusCommand loadCfg args = do
