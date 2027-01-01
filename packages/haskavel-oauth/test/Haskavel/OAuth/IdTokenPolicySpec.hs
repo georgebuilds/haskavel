@@ -15,7 +15,9 @@ module Haskavel.OAuth.IdTokenPolicySpec (
   newRsaKey,
   p384Signer,
   providerNamed,
+  rawObject,
   rsaSignerFor,
+  signRaw,
   tokenWith,
   validate,
   withStubProvider,
@@ -230,7 +232,7 @@ validate provider keys token =
 spec :: Spec
 spec = describe "ID token policy" $ do
   it "reads algorithm names exactly and cannot name unsigned or shared-secret algorithms" $ do
-    for_ [rs256, ps256, es256, es384] $ \algorithm ->
+    for_ [rs256, ps256, es256, es384, mlDsa44, mlDsa65, mlDsa87] $ \algorithm ->
       parseIdTokenAlgorithm (idTokenAlgorithmName algorithm) `shouldBe` Just algorithm
     for_
       [ "none"
@@ -241,6 +243,11 @@ spec = describe "ID token policy" $ do
       , "PS384"
       , "PS512"
       , "ps256"
+      , "ML-DSA"
+      , "ml-dsa-65"
+      , "MLDSA65"
+      , "ML-DSA-65-ES256"
+      , "HashML-DSA-65"
       , "EdDSA"
       , "es384"
       , " ES384"
@@ -312,7 +319,8 @@ spec = describe "ID token policy" $ do
           case parseWith [(key, value)] of
             Left [err] -> do
               err.errKey `shouldBe` key
-              err.errExpected `shouldBe` "comma-separated list of RS256, PS256, ES256, ES384"
+              err.errExpected
+                `shouldBe` "comma-separated list of RS256, PS256, ES256, ES384, ML-DSA-44, ML-DSA-65, ML-DSA-87"
             other -> fail ("expected one error for " <> show value <> ", got " <> show other)
 
   it "refuses every crit header, including an empty list and null" $ do

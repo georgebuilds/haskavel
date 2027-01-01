@@ -150,6 +150,7 @@ newKey curveName = do
             , jwkCurve = Just crv
             , jwkX = Just (base64Url (integerBytes size x))
             , jwkY = Just (base64Url (integerBytes size y))
+            , jwkPublicKey = Nothing
             }
         , privateKey
         )

@@ -80,6 +80,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 - `exchangeAuthorizationCode` now reads the clock of the cache for the age of the keys, and not its time argument. A test that stores keys with a fixed time and then signs in needs a cache from `newJwksCacheWithClock` with the same fixed `Clock`. The actions of that clock must return promptly and must not wait for anything.
 - Call `closeJwksCache` after the last sign-in if you [create a cache or run a server yourself](/guide/oauth-social-login#provider-keys). `defaultOAuthRuntime` does this when Haskavel's server shuts down.
 - Each HTTP request to an OAuth provider now has a limit of 10 seconds that includes the response body. Only a slow DNS lookup can take longer.
+- Set the new field `jwkPublicKey = Nothing` where your code builds a `Jwk` with all its fields. It holds the `pub` value of an `AKP` key.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
 
 ## 2. Bumping Hackage `index-state` and preserving freeze parity

@@ -69,8 +69,9 @@ import Haskavel.OAuth.JwsEcdsa (
   jwsEcdsaCurve,
   verifyJwsEcdsa,
  )
+import Haskavel.OAuth.JwsMlDsa (JwsMlDsa, jwsMlDsaName, verifyJwsMlDsa)
 import Haskavel.OAuth.JwsRsa (JwsRsa, verifyJwsRsa)
-import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, rsaPublicKey)
+import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, mlDsaPublicKey, rsaPublicKey)
 import Haskavel.OAuth.KeySet (
   Answer (..),
   CachedKeySet (..),
@@ -367,6 +368,10 @@ keyTypeMatches algorithm jwk =
         && jwk.jwkCurve == Just (jwsEcdsaCurve ecdsa)
         && jwk.jwkX /= Nothing
         && jwk.jwkY /= Nothing
+    IdTokenMlDsa mlDsa ->
+      jwk.jwkKeyType == "AKP"
+        && jwk.jwkAlgorithm == Just (jwsMlDsaName mlDsa)
+        && jwk.jwkPublicKey /= Nothing
 
 verifyJwtSignature ::
   IdTokenAlgorithm ->
@@ -378,6 +383,7 @@ verifyJwtSignature algorithm jwk signingInput signature =
   case algorithm of
     IdTokenRsa rsa -> verifyRsaSignature rsa jwk signingInput signature
     IdTokenEcdsa ecdsa -> verifyEcdsaSignature ecdsa jwk signingInput signature
+    IdTokenMlDsa mlDsa -> verifyMlDsaSignature mlDsa jwk signingInput signature
 
 verifyRsaSignature :: JwsRsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
 verifyRsaSignature rsa jwk signingInput signature = do
@@ -393,6 +399,13 @@ verifyEcdsaSignature ecdsa jwk signingInput signature =
   first OAuthInvalidIdTokenClaims $ do
     (xBytes, yBytes) <- ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY
     verifyJwsEcdsa ecdsa xBytes yBytes signingInput signature
+
+verifyMlDsaSignature ::
+  JwsMlDsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
+verifyMlDsaSignature mlDsa jwk signingInput signature =
+  first OAuthInvalidIdTokenClaims $ do
+    publicKey <- mlDsaPublicKey mlDsa jwk.jwkPublicKey
+    verifyJwsMlDsa mlDsa publicKey signingInput signature
 
 -- | An ID token whose header passed every check that does not need a key.
 data CheckedIdToken = CheckedIdToken

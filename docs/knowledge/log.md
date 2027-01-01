@@ -1,5 +1,6 @@
 ## 2027-01-01
 
+- Recorded the opt-in ML-DSA algorithms, the limits that the documentation must state, the `AKP` key rules, and the review date in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the opt-in `PS256` algorithm, its parameters, and the rule of one algorithm for each usable RSA key and its limits in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded that the key cache reads its clocks inside a change, the budget of two key requests, that the age limit applies to late responses, and the idle task of a replaced runtime in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the single-step rule of the key request state, who closes a key cache, the RSA size limit, and the two accepted timing exceptions in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).

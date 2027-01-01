@@ -11,6 +11,7 @@ same checks, so a key that passes decoding does not fail later for its values.
 module Haskavel.OAuth.KeyMaterial (
   rsaPublicKey,
   ecdsaCoordinates,
+  mlDsaPublicKey,
 ) where
 
 import Control.Monad (when)
@@ -21,6 +22,7 @@ import Data.ByteString qualified as BS
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa, bytesToInteger, checkJwsEcdsaKey)
+import Haskavel.OAuth.JwsMlDsa (JwsMlDsa, checkJwsMlDsaKey)
 
 {- | The largest accepted RSA modulus: 16384 bits, as in OpenSSL. Converting and
 using a larger number costs more time than a sign-in should take.
@@ -67,6 +69,13 @@ ecdsaCoordinates algorithm x y = do
   yBytes <- keyBytes "y" y
   checkJwsEcdsaKey algorithm xBytes yBytes
   Right (xBytes, yBytes)
+
+-- | Reads the JWK member @pub@ as a public key of the algorithm.
+mlDsaPublicKey :: JwsMlDsa -> Maybe Text -> Either Text ByteString
+mlDsaPublicKey algorithm publicKey = do
+  bytes <- keyBytes "pub" publicKey
+  checkJwsMlDsaKey algorithm bytes
+  Right bytes
 
 keyBytes :: Text -> Maybe Text -> Either Text ByteString
 keyBytes label Nothing = Left ("JWK is missing required " <> label)

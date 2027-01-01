@@ -21,6 +21,7 @@ module Haskavel.OAuth.Jwks (
 
 import Control.Monad (unless, void, when)
 import Data.Aeson (FromJSON (..), withObject, (.:), (.:!), (.:?))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Parser, parseMaybe)
 import Data.ByteString (ByteString)
 import Data.List (find, intersect, nub)
@@ -31,8 +32,9 @@ import Data.Time (NominalDiffTime, UTCTime)
 import Haskavel.OAuth.IdTokenAlgorithm (IdTokenAlgorithm (..))
 import Haskavel.OAuth.IdTokenPolicy (idTokenAlgorithmName)
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..), jwsEcdsaCurve)
+import Haskavel.OAuth.JwsMlDsa (jwsMlDsaName)
 import Haskavel.OAuth.JwsRsa (JwsRsa (..))
-import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, rsaPublicKey)
+import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, mlDsaPublicKey, rsaPublicKey)
 import Haskavel.OAuth.KeySet (
   CachedKeySet (..),
   HasKeySetCache (..),
@@ -47,8 +49,8 @@ import Haskavel.OAuth.KeySet (
 import Haskavel.Services (Clock, systemClock)
 
 {- | One JSON Web Key with the fields needed for RSA (RS256 and PS256),
-P-256 ECDSA (ES256), and P-384 ECDSA (ES384) signature verification. Unsupported key types
-remain parseable so an unrelated key in a provider's set does not invalidate
+P-256 ECDSA (ES256), P-384 ECDSA (ES384), and ML-DSA signature verification. Unsupported
+key types remain parseable so an unrelated key in a provider's set does not invalidate
 the whole document.
 -}
 data Jwk = Jwk
@@ -61,6 +63,8 @@ data Jwk = Jwk
   , jwkCurve :: !(Maybe Text)
   , jwkX :: !(Maybe Text)
   , jwkY :: !(Maybe Text)
+  , jwkPublicKey :: !(Maybe Text)
+  -- ^ The member @pub@ of an @AKP@ key (RFC 9964). Other key types do not have it.
   }
   deriving stock (Eq, Show)
 
@@ -80,15 +84,19 @@ checkKeyOperations use operations = do
 
 {- | Refuses a key whose @key_ops@ does not allow signature verification. A @null@
 in @kid@, @alg@, @use@, or @key_ops@ is refused too, because reading it as an
-absent member would remove a restriction.
+absent member would remove a restriction. An @AKP@ key with the private member @priv@
+is refused, because RFC 9964 does not allow it in a public key.
 -}
 instance FromJSON Jwk where
   parseJSON = withObject "Jwk" $ \obj -> do
     use <- obj .:! "use"
     obj .:! "key_ops" >>= mapM_ (checkKeyOperations use)
+    keyType <- obj .: "kty"
+    when (keyType == "AKP" && KeyMap.member "priv" obj) $
+      fail "the published key has the private member priv"
     Jwk
       <$> obj .:! "kid"
-      <*> obj .: "kty"
+      <*> pure keyType
       <*> obj .:! "alg"
       <*> pure use
       <*> obj .:? "n"
@@ -96,6 +104,7 @@ instance FromJSON Jwk where
       <*> obj .:? "crv"
       <*> obj .:? "x"
       <*> obj .:? "y"
+      <*> if keyType == "AKP" then obj .:? "pub" else pure Nothing
 
 {- | Checks that a key could verify an ID token: it has a key ID, it is not limited
 to another use or algorithm, and its public key values are valid.
@@ -113,6 +122,11 @@ instance VerificationKey Jwk where
             checkAlgorithm [IdTokenEcdsa ecdsa]
             void (ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY)
       ("EC", curve) -> refuse "crv" curve
+      ("AKP", _) ->
+        -- The algorithm defines what pub means, so RFC 9964 requires alg.
+        case find ((== jwk.jwkAlgorithm) . Just . jwsMlDsaName) [minBound .. maxBound] of
+          Just mlDsa -> void (mlDsaPublicKey mlDsa jwk.jwkPublicKey)
+          Nothing -> refuse "alg" jwk.jwkAlgorithm
       (keyType, _) -> refuse "kty" (Just keyType)
     where
       refuse member value =

@@ -153,7 +153,13 @@ jobs:
           cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
           cabal test haskavel-driver-s3-test haskavel-driver-smtp-test haskavel-driver-redis-test haskavel-oauth-test application-test --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers --test-show-details=direct --test-option='--skip=Postgres'
 
-      - name: Sign in through Chromium with ES384 and PS256 ID tokens
+      # The test provider signs ML-DSA tokens with OpenSSL 3.5, which Node 22 does not have.
+      - name: Setup Node 26 for the ID token browser check
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Sign in through Chromium with ES384, PS256, and ML-DSA-65 ID tokens
         run: |
           set -euo pipefail
           browser="$(mktemp -d)"

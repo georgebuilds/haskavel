@@ -7172,7 +7172,7 @@
       "plan": "drivers",
       "exposedModuleCount": 9,
       "trackedWildcardTypes": 22,
-      "surfaceSha256": "636279d2dc832c70545c8eed54247f437a14427eae4eaacf4b8f95b1a6f47644",
+      "surfaceSha256": "55c114d21490fdb252f1368f9257079f2efde919d2cd0422bb4a12fd8b13a4e4",
       "modules": {
         "Haskavel.OAuth": [
           "module Haskavel.OAuth.AttemptStore",
@@ -7221,6 +7221,9 @@
           "es256",
           "es384",
           "idTokenAlgorithmName",
+          "mlDsa44",
+          "mlDsa65",
+          "mlDsa87",
           "parseIdTokenAlgorithm",
           "ps256",
           "rs256"
@@ -7395,7 +7398,8 @@
                 "jwkRsaExponent",
                 "jwkCurve",
                 "jwkX",
-                "jwkY"
+                "jwkY",
+                "jwkPublicKey"
               ]
             }
           ],

@@ -15,6 +15,9 @@ module Haskavel.OAuth.IdTokenPolicy (
   ps256,
   es256,
   es384,
+  mlDsa44,
+  mlDsa65,
+  mlDsa87,
   idTokenAlgorithmName,
   parseIdTokenAlgorithm,
 
@@ -36,6 +39,7 @@ import Haskavel.OAuth.IdTokenAlgorithm (
   supportedIdTokenAlgorithms,
  )
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..))
+import Haskavel.OAuth.JwsMlDsa (JwsMlDsa (..))
 import Haskavel.OAuth.JwsRsa (JwsRsa (..))
 
 -- | RSA PKCS #1 v1.5 with SHA-256.
@@ -74,6 +78,27 @@ es256 = IdTokenEcdsa JwsEs256
 es384 :: IdTokenAlgorithm
 es384 = IdTokenEcdsa JwsEs384
 
+{- | ML-DSA-44 (FIPS 204, RFC 9964). It is not in 'defaultIdTokenPolicy'.
+
+The implementation is @mldsa-native@, which is part of crypton. Its C code is proven
+free of undefined behaviour, but not proven to compute ML-DSA correctly. Only its
+assembly code for x86-64 and AArch64 has that proof. We did not find an independent
+formal audit, and we did not test a real provider. Read the limits in the OAuth guide
+before you allow it.
+
+A provider's key must have the type @AKP@ and declare the same @alg@.
+-}
+mlDsa44 :: IdTokenAlgorithm
+mlDsa44 = IdTokenMlDsa JwsMlDsa44
+
+-- | ML-DSA-65. The limits of 'mlDsa44' apply, and it is not in 'defaultIdTokenPolicy'.
+mlDsa65 :: IdTokenAlgorithm
+mlDsa65 = IdTokenMlDsa JwsMlDsa65
+
+-- | ML-DSA-87. The limits of 'mlDsa44' apply, and it is not in 'defaultIdTokenPolicy'.
+mlDsa87 :: IdTokenAlgorithm
+mlDsa87 = IdTokenMlDsa JwsMlDsa87
+
 {- | Reads a JOSE @alg@ name. Names are case-sensitive, and an algorithm that
 Haskavel does not verify (including @none@ and @HS256@) gives 'Nothing'.
 -}
@@ -89,8 +114,8 @@ newtype IdTokenPolicy = IdTokenPolicy (Set IdTokenAlgorithm)
 instance Show IdTokenPolicy where
   show (IdTokenPolicy allowed) = show (Set.toList allowed)
 
-{- | Allows @RS256@, @ES256@, and @ES384@, and not @PS256@. An algorithm that a later
-version adds does not join this policy automatically.
+{- | Allows @RS256@, @ES256@, and @ES384@, and not @PS256@ or ML-DSA. An algorithm that
+a later version adds does not join this policy automatically.
 -}
 defaultIdTokenPolicy :: IdTokenPolicy
 defaultIdTokenPolicy = allowOnly (rs256 :| [es256, es384])
