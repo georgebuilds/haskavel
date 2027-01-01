@@ -4,6 +4,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.Either (isLeft)
 import Data.Foldable (for_)
+import Data.Int (Int64)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -13,9 +14,13 @@ import Haskavel.Auth.Tokens (TokenHash (..), hashTokenSha256)
 import Haskavel.Auth.Totp (
   TotpAlgorithm (..),
   TotpConfig (..),
+  TotpEnrolment,
+  TotpEnrolmentError (..),
   TotpError (..),
+  TotpSecret,
   TotpTimeStep (..),
   buildOtpAuthUri,
+  confirmTotpEnrolmentAt,
   consumeRecoveryCode,
   decodeBase32,
   defaultRecoveryCodeCount,
@@ -29,14 +34,22 @@ import Haskavel.Auth.Totp (
   generateTotpSecret,
   generateTotpSecretBytes,
   hashRecoveryCode,
+  legacyTotpConfig,
   mkRecoveryCode,
+  mkTotpEnrolment,
   mkTotpSecret,
   normalizeRecoveryCode,
+  renderTotpEnrolmentError,
+  totpEnrolmentConfig,
+  totpEnrolmentFromText,
+  totpEnrolmentSecret,
+  totpEnrolmentToText,
   totpSecretFromBase32,
   totpSecretToBase32,
   totpTimeStepAt,
   validateTotpConfig,
   verifyTotpAt,
+  verifyTotpEnrolmentAt,
  )
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldNotBe, shouldSatisfy)
 import Test.Hspec.QuickCheck (prop)
@@ -46,6 +59,21 @@ mustRight = either (\e -> error ("Unexpected Left: " <> show e)) id
 
 utcAt :: Integer -> UTCTime
 utcAt secs = posixSecondsToUTCTime (fromIntegral secs)
+
+stepTime :: Int64 -> UTCTime
+stepTime step = utcAt (fromIntegral step * 30)
+
+rfcSha1Secret :: TotpSecret
+rfcSha1Secret = mustRight (mkTotpSecret "12345678901234567890")
+
+rfcSha1Base32 :: Text
+rfcSha1Base32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+
+sha256Config :: TotpConfig
+sha256Config = defaultTotpConfig {algorithm = TotpSha256}
+
+enrolmentWith :: TotpConfig -> TotpSecret -> TotpEnrolment
+enrolmentWith config = mustRight . mkTotpEnrolment config
 
 spec :: Spec
 spec = describe "Haskavel.Auth.Totp (RFC 6238, RFC 4226, RFC 4648, Recovery Codes)" $ do
@@ -204,6 +232,206 @@ spec = describe "Haskavel.Auth.Totp (RFC 6238, RFC 4226, RFC 4648, Recovery Code
     -- Next step strictly greater than stepNow succeeds
     verifyTotpAt defaultTotpConfig secret tNow (Just stepNow) codeNext
       `shouldBe` Right (TotpTimeStep (stepNow.unTotpTimeStep + 1))
+
+  it
+    "gives the latest matching step when a code repeats in the window, and accepts the same codes as before"
+    $
+    -- Real codes of this secret that are the same in both steps.
+    for_
+      [ (TotpSha1, 153567, 153569, "468457")
+      , (TotpSha1, 910737, 910738, "911617")
+      , (TotpSha256, 172319, 172321, "387387")
+      , (TotpSha256, 137690, 137691, "261994")
+      ]
+    $ \(alg, early, late, code) -> do
+      let config = defaultTotpConfig {algorithm = alg}
+          recorded = enrolmentWith config rfcSha1Secret
+          verifyAt step lastStep = verifyTotpAt config rfcSha1Secret (stepTime step) lastStep code
+      for_ [early, late] $ \step ->
+        generateTotpAt config rfcSha1Secret (stepTime step) `shouldBe` Right code
+      -- Both steps are in this window.
+      verifyAt (late - 1) Nothing `shouldBe` Right (TotpTimeStep late)
+      verifyAt (late - 1) (Just (TotpTimeStep (early - 1))) `shouldBe` Right (TotpTimeStep late)
+      -- A step that an earlier release stored still blocks the code in this window.
+      verifyAt (late - 1) (Just (TotpTimeStep early))
+        `shouldBe` Left (TotpCodeReplayed (TotpTimeStep early))
+      verifyAt (early + 1) (Just (TotpTimeStep early))
+        `shouldBe` Left (TotpCodeReplayed (TotpTimeStep early))
+      -- The stored step blocks the code in every later window.
+      for_ [late - 1 .. late + 2] $ \step -> do
+        verifyAt step (Just (TotpTimeStep late)) `shouldSatisfy` isLeft
+        verifyTotpEnrolmentAt 1 recorded (stepTime step) (Just (TotpTimeStep late)) code
+          `shouldSatisfy` isLeft
+      -- Confirmation uses the same rule.
+      confirmTotpEnrolmentAt 1 (enrolmentWith sha256Config rfcSha1Secret) (stepTime (late - 1)) code
+        `shouldBe` Right (recorded, TotpTimeStep late)
+
+  it "keeps the default and legacy configurations, which stored secrets depend on" $ do
+    let frozen = TotpConfig {algorithm = TotpSha1, digits = 6, periodSeconds = 30, skewSteps = 1}
+    defaultTotpConfig `shouldBe` frozen
+    legacyTotpConfig `shouldBe` frozen
+
+  it "verifies and confirms the RFC 6238 vectors after a round trip through the stored form"
+    $ for_
+      [ (TotpSha1, 20, ["94287082", "07081804", "14050471", "89005924", "69279037", "65353130"])
+      , (TotpSha256, 32, ["46119246", "68084774", "67062674", "91819424", "90698825", "77737706"])
+      , (TotpSha512, 64, ["90693936", "25091201", "99943326", "93441116", "38618901", "47863826"])
+      ]
+    $ \(alg, size, codes) -> do
+      let secret = mustRight (mkTotpSecret (BS.take size (BS.concat (replicate 7 "1234567890"))))
+          enrolment = enrolmentWith defaultTotpConfig {algorithm = alg, digits = 8} secret
+          stored = mustRight (totpEnrolmentFromText (totpEnrolmentToText enrolment))
+      stored `shouldBe` enrolment
+      for_ (zip [59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000] codes) $ \(ts, code) -> do
+        let step = TotpTimeStep (fromIntegral ts `div` 30)
+        for_ [0, 1] $ \skew -> do
+          verifyTotpEnrolmentAt skew stored (utcAt ts) Nothing code `shouldBe` Right step
+          confirmTotpEnrolmentAt skew stored (utcAt ts) code `shouldBe` Right (stored, step)
+
+  it "stores the algorithm, digits, and period, and reads a secret alone with the legacy settings" $ do
+    for_
+      [ (TotpSha1, 6, 30, "v1:SHA1:6:30:")
+      , (TotpSha256, 8, 60, "v1:SHA256:8:60:")
+      , (TotpSha512, 7, 1, "v1:SHA512:7:1:")
+      , (TotpSha1, 6, 3600, "v1:SHA1:6:3600:")
+      ]
+      $ \(alg, count, period, prefix) -> do
+        let config = TotpConfig {algorithm = alg, digits = count, periodSeconds = period, skewSteps = 1}
+            enrolment = enrolmentWith config {skewSteps = 4} rfcSha1Secret
+            stored = mustRight (totpEnrolmentFromText (prefix <> rfcSha1Base32))
+        totpEnrolmentToText enrolment `shouldBe` prefix <> rfcSha1Base32
+        stored `shouldBe` enrolment
+        totpEnrolmentConfig stored `shouldBe` config
+        totpEnrolmentSecret stored `shouldBe` rfcSha1Secret
+        show stored `shouldSatisfy` not . T.isInfixOf "GEZD" . T.pack
+    for_
+      [ rfcSha1Base32
+      , T.toLower rfcSha1Base32
+      , T.unwords (T.chunksOf 4 rfcSha1Base32)
+      , T.intercalate "-" (T.chunksOf 8 rfcSha1Base32)
+      ]
+      $ \stored -> totpEnrolmentFromText stored `shouldBe` Right (enrolmentWith legacyTotpConfig rfcSha1Secret)
+    for_ [(5, 30), (9, 30), (6, 0), (6, 3601)] $ \(count, period) ->
+      mkTotpEnrolment defaultTotpConfig {digits = count, periodSeconds = period} rfcSha1Secret
+        `shouldSatisfy` isLeft
+    mkTotpEnrolment defaultTotpConfig {skewSteps = 11} rfcSha1Secret `shouldSatisfy` isLeft
+
+  it "refuses every other stored text, and does not repeat any of it in the error" $ do
+    let b32 = rfcSha1Base32
+        messages =
+          map
+            renderTotpEnrolmentError
+            [ TotpEnrolmentMalformed
+            , TotpEnrolmentUnknownVersion
+            , TotpEnrolmentUnsupportedAlgorithm
+            , TotpEnrolmentOutOfRange
+            ]
+    Set.size (Set.fromList messages) `shouldBe` 4
+    for_
+      [ ("", TotpEnrolmentMalformed)
+      , (" - ", TotpEnrolmentMalformed)
+      , ("0189", TotpEnrolmentMalformed)
+      , ("GEZDGNBV", TotpEnrolmentMalformed)
+      , (b32 <> ":", TotpEnrolmentMalformed)
+      , (":" <> b32, TotpEnrolmentMalformed)
+      , ("otpauth://totp/Acme:ada?secret=" <> b32, TotpEnrolmentMalformed)
+      , ("v1", TotpEnrolmentMalformed)
+      , ("v1:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:6:30:", TotpEnrolmentMalformed)
+      , ("v1:SHA1:6:30:GEZDGNBV", TotpEnrolmentMalformed)
+      , ("v1:SHA1:6:30:" <> b32 <> ":", TotpEnrolmentMalformed)
+      , ("v1:SHA1:6:30:" <> b32 <> "\n", TotpEnrolmentMalformed)
+      , ("v1:SHA1:6:30:" <> T.toLower b32, TotpEnrolmentMalformed)
+      , (" v1:SHA1:6:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:06:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:00006:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:6:030:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:6:00030:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:00:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:+6:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:-6:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:6: 30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:\1638:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1:six:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v1:SHA1::30:" <> b32, TotpEnrolmentMalformed)
+      , ("V1:SHA1:6:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v:SHA1:6:30:" <> b32, TotpEnrolmentMalformed)
+      , ("vx:SHA1:6:30:" <> b32, TotpEnrolmentMalformed)
+      , ("v2:SHA1:6:30:" <> b32, TotpEnrolmentUnknownVersion)
+      , ("v10:" <> b32, TotpEnrolmentUnknownVersion)
+      , ("v1:MD5:6:30:" <> b32, TotpEnrolmentUnsupportedAlgorithm)
+      , ("v1:sha1:6:30:" <> b32, TotpEnrolmentUnsupportedAlgorithm)
+      , ("v1:SHA1:5:30:" <> b32, TotpEnrolmentOutOfRange)
+      , ("v1:SHA1:9:30:" <> b32, TotpEnrolmentOutOfRange)
+      , ("v1:SHA1:6:0:" <> b32, TotpEnrolmentOutOfRange)
+      , ("v1:SHA1:6:3601:" <> b32, TotpEnrolmentOutOfRange)
+      , -- 2 ^ 64 + 6, which is 6 after an overflow.
+        ("v1:SHA1:18446744073709551622:30:" <> b32, TotpEnrolmentOutOfRange)
+      ]
+      $ \(stored, expected) -> case totpEnrolmentFromText stored of
+        Right _ -> expectationFailure ("accepted " <> show stored)
+        Left err -> do
+          (stored, err) `shouldBe` (stored, expected)
+          renderTotpEnrolmentError err `shouldSatisfy` not . T.isInfixOf "GEZD"
+
+  it "records the algorithm that the first code proves, and refuses a code that fits both" $ do
+    let now = utcAt 1234567890
+        step = 41152263
+        offer = enrolmentWith sha256Config rfcSha1Secret
+        code alg offset =
+          mustRight
+            (generateTotpAt defaultTotpConfig {algorithm = alg} rfcSha1Secret (stepTime (step + offset)))
+        confirm skew offered submitted =
+          (\(t, used) -> ((totpEnrolmentConfig t).algorithm, used.unTotpTimeStep))
+            <$> confirmTotpEnrolmentAt skew offered now submitted
+    confirm 1 offer (code TotpSha256 0) `shouldBe` Right (TotpSha256, step)
+    confirm 1 offer (code TotpSha1 0) `shouldBe` Right (TotpSha1, step)
+    confirm 1 offer (code TotpSha1 (-1)) `shouldBe` Right (TotpSha1, step - 1)
+    confirm 1 offer (code TotpSha1 2) `shouldBe` Left TotpInvalidCode
+    confirm 2 offer (code TotpSha1 2) `shouldBe` Right (TotpSha1, step + 2)
+    confirm 1 offer (code TotpSha512 0) `shouldBe` Left TotpInvalidCode
+    confirm 1 offer "12345" `shouldBe` Left TotpInvalidCode
+    confirm 11 offer (code TotpSha256 0) `shouldSatisfy` either (/= TotpInvalidCode) (const False)
+    let sha1Offer = enrolmentWith defaultTotpConfig rfcSha1Secret
+    confirm 1 sha1Offer (code TotpSha1 0) `shouldBe` Right (TotpSha1, step)
+    confirm 1 sha1Offer (code TotpSha256 0) `shouldBe` Left TotpInvalidCode
+    -- Real codes that fit both algorithms: in the same step, and two steps apart.
+    for_ [(1759331, 1759331, "958889"), (1197990, 1197992, "907387")] $ \(sha256Step, sha1Step, shared) -> do
+      generateTotpAt sha256Config rfcSha1Secret (stepTime sha256Step) `shouldBe` Right shared
+      generateTotpAt defaultTotpConfig rfcSha1Secret (stepTime sha1Step) `shouldBe` Right shared
+      confirmTotpEnrolmentAt 1 offer (stepTime ((sha256Step + sha1Step) `div` 2)) shared
+        `shouldBe` Left TotpInvalidCode
+
+  it "signs in with the recorded algorithm only, and not with the confirmation code again" $ do
+    let now = utcAt 1234567890
+        offer = enrolmentWith sha256Config rfcSha1Secret
+        code alg seconds =
+          mustRight
+            (generateTotpAt defaultTotpConfig {algorithm = alg} rfcSha1Secret (utcAt (1234567890 + seconds)))
+    for_ [(TotpSha256, TotpSha1), (TotpSha1, TotpSha256)] $ \(used, other) -> do
+      let (confirmed, step) = mustRight (confirmTotpEnrolmentAt 1 offer now (code used 0))
+          recorded = mustRight (totpEnrolmentFromText (totpEnrolmentToText confirmed))
+          verify = verifyTotpEnrolmentAt 1 recorded now
+      verify Nothing (code used 0) `shouldBe` Right step
+      verify Nothing (code other 0) `shouldBe` Left TotpInvalidCode
+      verify (Just step) (code used 0) `shouldBe` Left (TotpCodeReplayed step)
+      verify (Just step) (code used (-30)) `shouldSatisfy` isLeft
+      verify (Just step) (code used 30) `shouldBe` Right (TotpTimeStep (step.unTotpTimeStep + 1))
+    -- A secret stored by an earlier release, and the skew that the server chooses.
+    let old = mustRight (totpEnrolmentFromText rfcSha1Base32)
+    for_ [-60, -30, 0, 30, 60] $ \seconds ->
+      for_ [0, 1, 2] $ \skew ->
+        verifyTotpEnrolmentAt skew old now Nothing (code TotpSha1 seconds)
+          `shouldBe` verifyTotpAt defaultTotpConfig {skewSteps = skew} rfcSha1Secret now Nothing (code TotpSha1 seconds)
+    -- The recorded digits and period are used.
+    let slow = defaultTotpConfig {digits = 8, periodSeconds = 60}
+    verifyTotpEnrolmentAt
+      1
+      (enrolmentWith slow rfcSha1Secret)
+      now
+      Nothing
+      (mustRight (generateTotpAt slow rfcSha1Secret now))
+      `shouldBe` Right (TotpTimeStep (1234567890 `div` 60))
 
   it "generates and consumes single-use hashed recovery codes via Haskavel.Auth.Tokens" $ do
     generateRecoveryCodes 0 >>= (`shouldSatisfy` isLeft)

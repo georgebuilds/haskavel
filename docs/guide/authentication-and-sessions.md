@@ -40,10 +40,135 @@ cabal exec -- ghc -fno-code -package haskavel-core -package bytestring packages/
 `Haskavel.Auth.Totp` provides pure-Haskell time-based one-time passwords (RFC 6238 / RFC 4226) and single-use recovery codes built on frozen `crypton` and `Haskavel.Auth.Tokens` with zero additional Cabal dependencies:
 
 - **Algorithms and parameters**: Supports `TotpSha1`, `TotpSha256`, and `TotpSha512` with 6 to 8 digits, configurable step periods (`defaultTotpConfig` uses HMAC-SHA1, 6 digits, 30-second period, and `skewSteps = 1`), and validated `TotpSecret` keys (minimum 16 bytes, 20-byte CSPRNG default via `generateTotpSecret`).
+- **Recorded enrolments**: From 0.4.0.0, `TotpEnrolment` stores the algorithm, digits, and period together with the secret. See [Record the algorithm of each enrolment](#record-the-algorithm-of-each-enrolment).
 - **RFC 4648 Base32 and enrollment URIs**: `totpSecretToBase32` / `totpSecretFromBase32` (backed by `encodeBase32NoPad` and canonical `decodeBase32`) encode shared secrets cleanly for authenticator apps, while `buildOtpAuthUri` builds percent-encoded `otpauth://totp/<issuer>:<account>?...` enrollment URIs while rejecting `:` and control characters in issuer names.
-- **Constant-time verification and replay prevention**: `verifyTotpAt` evaluates every candidate step in `[currentStep - skewSteps .. currentStep + skewSteps]` without short-circuiting using constant-time byte comparison. Passing the account's previously accepted `Maybe TotpTimeStep` rejects exact and backwards clock-skew replays (`TotpCodeReplayed`), and successful calls return the matched `TotpTimeStep` for atomic persistence.
+- **Constant-time verification and replay prevention**: `verifyTotpAt` evaluates every candidate step in `[currentStep - skewSteps .. currentStep + skewSteps]` without short-circuiting using constant-time byte comparison. Passing the account's previously accepted `Maybe TotpTimeStep` rejects exact and backwards clock-skew replays (`TotpCodeReplayed`), and successful calls return the matched `TotpTimeStep` for atomic persistence. From 0.4.0.0, a code that is the same in several steps of the window gives the latest of them, so the stored step also covers the others.
 - **Single-use hashed recovery codes**: `generateRecoveryCodes` mints 80-bit CSPRNG codes formatted as `XXXX-XXXX-XXXX-XXXX` paired with domain-separated SHA-256 `TokenHash` digests. `consumeRecoveryCode` scans all remaining stored hashes in constant time without short-circuiting and returns `Just (matchedHash, remainingHashes)` so callers can remove the consumed code atomically.
 - **Redaction and compile-time guards**: `TotpSecret` and `RecoveryCode` hide their constructors, print `<REDACTED:TotpSecret>` and `<REDACTED:RecoveryCode>` in `Show`, and fail compilation under `ToJSON` and `HasContract`.
+
+### Record the algorithm of each enrolment
+
+From 0.4.0.0, `TotpEnrolment` keeps a secret together with the algorithm, digits, and period that the user's authenticator app uses. Store the result of `totpEnrolmentToText` instead of the secret alone, in the same encrypted column. It has the form `v1:SHA1:6:30:<Base32 secret>`.
+
+`totpEnrolmentFromText` also reads a Base32 secret alone, as SHA-1 with 6 digits and 30 seconds (`legacyTotpConfig`). You do not need a migration if your application stored Base32 text and verified it with `defaultTotpConfig`. If it used other settings, read [Secrets with other settings](#secrets-with-other-settings) first. If it stored the raw bytes of the secret, read [Secrets stored as raw bytes](#secrets-stored-as-raw-bytes). Otherwise those users cannot sign in. Code that stores only the secret and calls `verifyTotpAt` continues to work.
+
+```haskell snippet=hs-12-totp-sign-in
+signInWithTotp ::
+  FieldAeadKeyring ->
+  FieldAeadPurpose ->
+  FieldAeadAad ->
+  EncryptedField ->
+  Maybe TotpTimeStep ->
+  UTCTime ->
+  Text ->
+  Either Text TotpTimeStep
+signInWithTotp keyring purpose aad sealed lastStep now code = do
+  stored <- first renderFieldAeadError (decryptFieldText keyring purpose aad sealed)
+  enrolment <- first renderTotpEnrolmentError (totpEnrolmentFromText stored)
+  first renderTotpError $
+    verifyTotpEnrolmentAt defaultTotpConfig.skewSteps enrolment now lastStep code
+```
+
+- [Store the returned step](#store-the-accepted-step) before you sign the user in.
+- Errors of `totpEnrolmentFromText` do not contain any part of the stored value, so they are safe to log.
+- The skew is not stored, because it is a choice of the server and not a property of the app. If your application used another value, pass that value.
+
+#### Store the accepted step
+
+Save the step with one atomic update. A user who has not used a code yet has no stored step, so the update must accept `NULL` as well as a smaller step:
+
+```sql
+UPDATE totp_enrolment
+SET last_step = :used_step
+WHERE id = :enrolment_id
+  AND (last_step IS NULL OR last_step < :used_step);
+```
+
+- Sign the user in only if this changed exactly one row. If it changed no row, another request used this code or a later one, or the enrolment was replaced. Refuse the sign-in.
+- `:enrolment_id` is the row whose secret you checked. Give each enrolment a new ID, so that a code for an old secret cannot change the step of a new one.
+- All steps up to the stored one are refused after that, also a code for an earlier step that was not used. The same digits can be valid again in a later step that was not in the window you checked, because each step has its own code.
+
+#### Deploy the reader before the writer
+
+Code that reads the column with `totpSecretFromBase32` cannot read the new form. Use this order:
+
+1. Deploy `totpEnrolmentFromText`, or your own reader from the next section, to every server.
+2. Store new enrolments with `totpEnrolmentToText` only after that.
+3. Keep the new reader in every release that you can roll back to. After the first new enrolment is stored, a release without it locks out the users with a new enrolment. To roll back, stop only the writing of the new form, and continue to read it. Also stop new enrolments with settings that the old form cannot express. For example, if the old form means SHA-1, do not offer SHA-256 until you write the new form again.
+
+#### Secrets with other settings
+
+A stored secret alone does not show which settings it belongs to, and `totpEnrolmentFromText` cannot detect that you used others. Keep the settings for these rows. This example is for an application that used SHA-256 and 8 digits:
+
+```haskell snippet=hs-13-totp-other-settings
+readEnrolment :: Text -> Either Text TotpEnrolment
+readEnrolment stored
+  | ":" `T.isInfixOf` stored =
+      first renderTotpEnrolmentError (totpEnrolmentFromText stored)
+  | otherwise =
+      first renderTotpError $
+        totpSecretFromBase32 stored >>= mkTotpEnrolment earlierSettings
+  where
+    earlierSettings = defaultTotpConfig {algorithm = TotpSha256, digits = 8}
+```
+
+The `:` is a safe sign here, because Base32 text cannot contain it. It does not work for raw bytes.
+
+You can also write `totpEnrolmentToText` of the result back to each earlier row, encrypted as before, after every server has the new reader. Keep the last accepted step of each user as it is. When every row has the new form, `totpEnrolmentFromText` alone is sufficient.
+
+#### Secrets stored as raw bytes
+
+If you encrypted the raw bytes from `exposeTotpSecretBytes`, do not look at the decrypted bytes to find the format. A random secret can start with the same bytes as `v1:`, and that user could then not sign in. Record the format of each row outside the secret:
+
+1. Add a column for the format. Its default must say that the row has raw bytes, so that it is correct for the existing rows and for rows that the old release still writes.
+2. Deploy a reader that uses only this column to choose. For raw bytes, use `decryptFieldBytes`, `mkTotpSecret`, and `mkTotpEnrolment` with the settings that your application used. For the new form, use `decryptFieldText` and `totpEnrolmentFromText`.
+3. After every server has that reader, store new enrolments in the new form, and set the column in the same statement.
+
+If you then convert the earlier rows, change the secret and the format in one statement. Keep the same secret bytes, the original algorithm, digits, and period, and the last accepted step. Without a format column, you can only convert all rows while sign-in and enrolment are stopped, before the first row is written in the new form.
+
+#### Offer SHA-256
+
+SHA-1 is the default, and it is the right choice for most applications. The known collision attacks on SHA-1 do not affect HMAC-SHA-1, and some authenticator apps ignore the algorithm in the QR code. Such an app shows normal codes that always fail if the server expects SHA-256.
+
+If you need SHA-256, offer it, and let the first code show what the app does. `confirmTotpEnrolmentAt` checks that code with the offered algorithm and with SHA-1, and returns the enrolment to store:
+
+```haskell snippet=hs-14-totp-offer-sha256
+offerSha256 :: Text -> IO (Either TotpError (TotpEnrolment, Text))
+offerSha256 email = do
+  generated <- generateTotpSecretBytes 32
+  pure $ do
+    secret <- generated
+    offer <- mkTotpEnrolment defaultTotpConfig {algorithm = TotpSha256} secret
+    uri <- buildOtpAuthUri (totpEnrolmentConfig offer) "Acme" email secret
+    Right (offer, uri)
+
+confirmOffer :: TotpEnrolment -> UTCTime -> Text -> Either TotpError (Text, TotpTimeStep)
+confirmOffer offer now code = do
+  (confirmed, usedStep) <-
+    confirmTotpEnrolmentAt defaultTotpConfig.skewSteps offer now code
+  Right (totpEnrolmentToText confirmed, usedStep)
+```
+
+- Limit the attempts for each user, and count them on the server. With one skew step, `confirmTotpEnrolmentAt` accepts up to six different codes, compared with up to three for one algorithm. Count the attempts for sign-in codes too.
+- Store the enrolment that it returns, and not the one you offered. It records SHA-1 when the app ignored SHA-256. An app that also ignores the digits or the period is not detected, so keep the defaults for those.
+- Use up the pending offer and save the enrolment with its step in one transaction, as shown below. The stored step then refuses the confirmation code for sign-in, for all matching steps of the window that was checked.
+- Do not turn on two-factor authentication before the confirmation succeeds. Until then, keep the offer on the server and encrypted, because it contains the secret.
+- In rare cases a code is correct for both algorithms. It is refused as `TotpInvalidCode`, and the user needs to enter a later code.
+- The secret has 32 bytes here, because RFC 6238 recommends a secret as long as the hash. The default of 20 bytes fits SHA-1.
+
+This transaction saves a confirmed enrolment. `user_id` is unique in `totp_enrolment`:
+
+```sql
+BEGIN;
+DELETE FROM totp_offer
+WHERE id = :offer_id AND user_id = :user_id;
+-- Continue only if this deleted exactly one row. Otherwise roll back.
+INSERT INTO totp_enrolment (id, user_id, secret, last_step)
+VALUES (:enrolment_id, :user_id, :encrypted_enrolment, :used_step);
+COMMIT;
+```
+
+If two requests confirm the same offer, only the first one deletes it. The second must not write anything, because a sign-in can already have stored a later step, and an overwrite would move the step back. To replace an existing enrolment, delete it in the same transaction, after the offer.
 
 ## Purpose-scoped field encryption (`Haskavel.Crypto.FieldAead`)
 

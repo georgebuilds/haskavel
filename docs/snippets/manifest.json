@@ -84,6 +84,27 @@
       "wrapper": "docs/snippets/haskell/hs-11-cron-schedule.hs"
     },
     {
+      "id": "hs-12-totp-sign-in",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/authentication-and-sessions.md",
+      "wrapper": "docs/snippets/haskell/hs-12-totp-sign-in.hs"
+    },
+    {
+      "id": "hs-13-totp-other-settings",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/authentication-and-sessions.md",
+      "wrapper": "docs/snippets/haskell/hs-13-totp-other-settings.hs"
+    },
+    {
+      "id": "hs-14-totp-offer-sha256",
+      "language": "haskell",
+      "scope": "default",
+      "source": "docs/guide/authentication-and-sessions.md",
+      "wrapper": "docs/snippets/haskell/hs-14-totp-offer-sha256.hs"
+    },
+    {
       "id": "ts-01-contract-dto",
       "language": "ts",
       "scope": "frontend",

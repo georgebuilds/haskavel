@@ -81,6 +81,8 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Call `closeJwksCache` after the last sign-in if you [create a cache or run a server yourself](/guide/oauth-social-login#provider-keys). `defaultOAuthRuntime` does this when Haskavel's server shuts down.
 - Each HTTP request to an OAuth provider now has a limit of 10 seconds that includes the response body. Only a slow DNS lookup can take longer.
 - Set the new field `jwkPublicKey = Nothing` where your code builds a `Jwk` with all its fields. It holds the `pub` value of an `AKP` key.
+- If your application stores TOTP secrets, its existing calls continue to work. Before you read stored secrets with the new `totpEnrolmentFromText`, check how you stored them. Base32 text that you verified with `defaultTotpConfig` does not need a migration. If you used another algorithm, digits, or period, [keep those settings for the existing rows](/guide/authentication-and-sessions#secrets-with-other-settings), or those users cannot sign in. If you stored raw bytes, [mark the format of each row](/guide/authentication-and-sessions#secrets-stored-as-raw-bytes), because the content of a row does not show it.
+- Deploy the new TOTP reader to every server [before you store the new form](/guide/authentication-and-sessions#deploy-the-reader-before-the-writer), and keep it in every release that you can roll back to.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
 
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
