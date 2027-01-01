@@ -1,4 +1,5 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
 
@@ -29,6 +30,7 @@ module Haskavel.Auth.Totp (
   TotpAlgorithm (..),
   TotpConfig (..),
   defaultTotpConfig,
+  legacyTotpConfig,
   validateTotpConfig,
 
   -- * Shared TOTP secret
@@ -54,6 +56,18 @@ module Haskavel.Auth.Totp (
   verifyTotpAt,
   buildOtpAuthUri,
 
+  -- * Enrolments that record their algorithm
+  TotpEnrolment,
+  mkTotpEnrolment,
+  totpEnrolmentConfig,
+  totpEnrolmentSecret,
+  totpEnrolmentToText,
+  totpEnrolmentFromText,
+  verifyTotpEnrolmentAt,
+  confirmTotpEnrolmentAt,
+  TotpEnrolmentError (..),
+  renderTotpEnrolmentError,
+
   -- * Single-use hashed recovery codes
   RecoveryCode,
   defaultRecoveryCodeCount,
@@ -73,12 +87,14 @@ import Crypto.Hash (SHA1, SHA256, SHA512)
 import Crypto.MAC.HMAC (HMAC, hmac)
 import Crypto.Random (getRandomBytes)
 import Data.Aeson (ToJSON (..))
+import Data.Bifunctor (first)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteArray (constEq, convert)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
-import Data.Char (isAlphaNum, isAscii, isControl, isDigit, isSpace, toUpper)
+import Data.Char (digitToInt, isAlphaNum, isAscii, isControl, isDigit, isSpace, toUpper)
 import Data.Int (Int64)
+import Data.List (find)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -126,6 +142,9 @@ data TotpConfig = TotpConfig
 
 {- | Standard authenticator baseline: HMAC-SHA1, 6 digits, 30-second period,
 and +/- 1 time step skew window (90-second total acceptance span).
+
+These values do not change, because applications that store only a secret use them
+when they verify a code.
 -}
 defaultTotpConfig :: TotpConfig
 defaultTotpConfig =
@@ -135,6 +154,26 @@ defaultTotpConfig =
     , periodSeconds = 30
     , skewSteps = 1
     }
+
+{- | The configuration of a stored secret that does not record one: HMAC-SHA1, 6
+digits, 30 seconds, and a skew of 1 step. These values are permanent. They are
+written out here and do not follow 'defaultTotpConfig'.
+-}
+legacyTotpConfig :: TotpConfig
+legacyTotpConfig =
+  TotpConfig
+    { algorithm = TotpSha1
+    , digits = 6
+    , periodSeconds = 30
+    , skewSteps = 1
+    }
+
+-- | The name in an @otpauth@ URI and in a stored enrolment.
+totpAlgorithmName :: TotpAlgorithm -> Text
+totpAlgorithmName = \case
+  TotpSha1 -> "SHA1"
+  TotpSha256 -> "SHA256"
+  TotpSha512 -> "SHA512"
 
 -- | Structured errors returned by TOTP and recovery-code operations.
 data TotpError
@@ -402,6 +441,15 @@ using constant-time byte comparisons without short-circuiting.
 Pass the account's previously accepted 'TotpTimeStep' (if any) as @lastAcceptedStep@
 to reject both exact replays and backwards clock-skew replays. On success, returns
 the matched 'TotpTimeStep' so the caller can persist it atomically.
+
+A code can be the same in several steps of the window. It is refused if any of them is
+not later than @lastAcceptedStep@. Otherwise the result is the latest of them. When you
+persist it, every step up to it is no longer accepted, which includes all matching steps
+of the window that was checked. A later window can contain the same code again in a new
+step, and that code is valid.
+
+Persist the step with one atomic update that accepts an absent stored step or a smaller
+one, and sign the user in only after that update changed the row.
 -}
 verifyTotpAt ::
   TotpConfig ->
@@ -424,20 +472,20 @@ verifyTotpAt cfg secret now mLastAcceptedStep rawSubmitted = do
             , let s = currentStep + delta
             , s >= 0
             ]
+          -- The steps ascend, so this keeps the earliest and the latest match.
           checkStep !acc step =
             let !expected = generateHotpUnchecked cfg secret (fromIntegral step)
                 !matched = constEq (TE.encodeUtf8 expected) submittedBytes
              in if matched
-                  then case acc of
-                    Just prev -> Just prev
-                    Nothing -> Just (TotpTimeStep step)
+                  then Just (maybe step fst acc, step)
                   else acc
        in case foldl' checkStep Nothing candidateSteps of
             Nothing -> Left TotpInvalidCode
-            Just matchedStep ->
+            Just (earliest, latest) ->
               case mLastAcceptedStep of
-                Just lastStep | matchedStep <= lastStep -> Left (TotpCodeReplayed matchedStep)
-                _ -> Right matchedStep
+                Just lastStep
+                  | TotpTimeStep earliest <= lastStep -> Left (TotpCodeReplayed (TotpTimeStep earliest))
+                _ -> Right (TotpTimeStep latest)
   where
     isAsciiDigit c = isAscii c && isDigit c
 
@@ -466,10 +514,6 @@ buildOtpAuthUri cfg rawIssuer rawAccount secret = do
         else
           let encIssuer = percentEncodeRfc3986 issuer
               encAccount = percentEncodeRfc3986 account
-              algName = case cfg.algorithm of
-                TotpSha1 -> "SHA1"
-                TotpSha256 -> "SHA256"
-                TotpSha512 -> "SHA512"
            in Right $
                 "otpauth://totp/"
                   <> encIssuer
@@ -480,7 +524,7 @@ buildOtpAuthUri cfg rawIssuer rawAccount secret = do
                   <> "&issuer="
                   <> encIssuer
                   <> "&algorithm="
-                  <> algName
+                  <> totpAlgorithmName cfg.algorithm
                   <> "&digits="
                   <> T.pack (show cfg.digits)
                   <> "&period="
@@ -508,6 +552,161 @@ percentEncodeRfc3986 =
     hexDigit n
       | n < 10 = 48 + n
       | otherwise = 65 + (n - 10)
+
+{- | A secret together with the algorithm, digits, and period that the user's
+authenticator app uses. Store this instead of the secret alone, so that sign-in does
+not depend on a default. 'Show' does not print the secret.
+-}
+data TotpEnrolment = TotpEnrolment
+  { enrolmentConfig :: !TotpConfig
+  , enrolmentSecret :: !TotpSecret
+  }
+  deriving stock (Eq, Show)
+
+{- | Combines a secret with the algorithm, digits, and period of the configuration.
+Use 'defaultTotpConfig' unless you have a reason to offer another algorithm, and then
+use 'confirmTotpEnrolmentAt'. The @skewSteps@ are checked but not kept, because the
+server chooses them each time it verifies a code.
+-}
+mkTotpEnrolment :: TotpConfig -> TotpSecret -> Either TotpError TotpEnrolment
+mkTotpEnrolment cfg secret = do
+  validateTotpConfig cfg
+  Right (TotpEnrolment cfg {skewSteps = legacyTotpConfig.skewSteps} secret)
+
+{- | The recorded algorithm, digits, and period, for example for 'buildOtpAuthUri'. The
+@skewSteps@ are not recorded and are always 1 here.
+-}
+totpEnrolmentConfig :: TotpEnrolment -> TotpConfig
+totpEnrolmentConfig enrolment = enrolment.enrolmentConfig
+
+-- | The shared secret of the enrolment.
+totpEnrolmentSecret :: TotpEnrolment -> TotpSecret
+totpEnrolmentSecret enrolment = enrolment.enrolmentSecret
+
+{- | The stored form, @v1:\<algorithm\>:\<digits\>:\<period\>:\<Base32 secret\>@. It contains
+the secret, so encrypt it with "Haskavel.Crypto.FieldAead" before you store it.
+-}
+totpEnrolmentToText :: TotpEnrolment -> Text
+totpEnrolmentToText enrolment =
+  T.intercalate
+    ":"
+    [ "v1"
+    , totpAlgorithmName enrolment.enrolmentConfig.algorithm
+    , T.pack (show enrolment.enrolmentConfig.digits)
+    , T.pack (show enrolment.enrolmentConfig.periodSeconds)
+    , totpSecretToBase32 enrolment.enrolmentSecret
+    ]
+
+-- | Why a stored enrolment cannot be read. It does not contain any stored content.
+data TotpEnrolmentError
+  = -- | Neither a recorded enrolment nor a Base32 secret of at least 16 bytes.
+    TotpEnrolmentMalformed
+  | -- | Written by a later format, such as @v2:...@.
+    TotpEnrolmentUnknownVersion
+  | -- | Not @SHA1@, @SHA256@, or @SHA512@.
+    TotpEnrolmentUnsupportedAlgorithm
+  | -- | The digits or the period are outside the limits of 'validateTotpConfig'.
+    TotpEnrolmentOutOfRange
+  deriving stock (Eq, Show)
+
+-- | A fixed message for each error, which is safe to log.
+renderTotpEnrolmentError :: TotpEnrolmentError -> Text
+renderTotpEnrolmentError = \case
+  TotpEnrolmentMalformed -> "The stored TOTP enrolment is malformed"
+  TotpEnrolmentUnknownVersion ->
+    "The stored TOTP enrolment has a version that this release does not support"
+  TotpEnrolmentUnsupportedAlgorithm -> "The stored TOTP enrolment names an unsupported algorithm"
+  TotpEnrolmentOutOfRange ->
+    "The stored TOTP enrolment has a digit count or a period that is out of range"
+
+{- | Reads the exact text that 'totpEnrolmentToText' writes. A Base32 secret alone, as
+earlier applications stored it, is read with 'legacyTotpConfig'.
+
+A secret alone does not show which settings it belongs to. If your application used
+another algorithm, digits, or period for it, this function cannot detect that, and the
+user's codes would fail. Read such a secret with 'totpSecretFromBase32' and
+'mkTotpEnrolment' instead. Raw secret bytes are not text: read them with 'mkTotpSecret'.
+-}
+totpEnrolmentFromText :: Text -> Either TotpEnrolmentError TotpEnrolment
+totpEnrolmentFromText stored =
+  case T.splitOn ":" stored of
+    [secretText] -> TotpEnrolment legacyTotpConfig <$> readSecret secretText
+    ["v1", algorithmText, digitsText, periodText, secretText] -> do
+      algorithm <-
+        maybe (Left TotpEnrolmentUnsupportedAlgorithm) Right $
+          find ((== algorithmText) . totpAlgorithmName) [minBound .. maxBound]
+      digits <- readNumber digitsText
+      periodSeconds <- readNumber periodText
+      secret <- readSecret secretText
+      enrolment <-
+        first (const TotpEnrolmentOutOfRange) $
+          mkTotpEnrolment legacyTotpConfig {algorithm, digits, periodSeconds} secret
+      -- The readers accept other spellings of the same value, such as lowercase Base32.
+      if totpEnrolmentToText enrolment == stored
+        then Right enrolment
+        else Left TotpEnrolmentMalformed
+    (version : _)
+      | Just number <- T.stripPrefix "v" version
+      , isDecimal number
+      , number /= "1" ->
+          Left TotpEnrolmentUnknownVersion
+    _ -> Left TotpEnrolmentMalformed
+  where
+    isDecimal text = not (T.null text) && T.all (\c -> isAscii c && isDigit c) text
+    readSecret = first (const TotpEnrolmentMalformed) . totpSecretFromBase32
+    -- Every number with more than four digits is out of range. Converting it could overflow.
+    readNumber text
+      | not (isDecimal text) || (T.length text > 1 && T.isPrefixOf "0" text) =
+          Left TotpEnrolmentMalformed
+      | T.length text > 4 = Left TotpEnrolmentOutOfRange
+      | otherwise = Right (T.foldl' (\acc c -> acc * 10 + digitToInt c) 0 text)
+
+{- | Checks a sign-in code with the recorded algorithm, digits, and period only. The first
+argument is the number of skew steps, usually @defaultTotpConfig.skewSteps@. Otherwise
+this is the same as 'verifyTotpAt'.
+-}
+verifyTotpEnrolmentAt ::
+  Int ->
+  TotpEnrolment ->
+  UTCTime ->
+  Maybe TotpTimeStep ->
+  Text ->
+  Either TotpError TotpTimeStep
+verifyTotpEnrolmentAt skew enrolment =
+  verifyTotpAt enrolment.enrolmentConfig {skewSteps = skew} enrolment.enrolmentSecret
+
+{- | Checks the first code of a new enrolment. Gives the enrolment to store, and the time
+step to store as the last accepted step, so that the code cannot also sign in with any of
+the steps that were checked here. Use up the pending offer and save both in one transaction.
+
+Some authenticator apps ignore the algorithm in the QR code and use HMAC-SHA1. When the
+offered algorithm is another one, the code is therefore also checked with HMAC-SHA1, and
+the result records the algorithm that matched. Store the result and not the offer. A code
+that fits both algorithms does not show which one the app uses, so it gives
+'TotpInvalidCode', and the user needs to enter a later code. Other digits or periods are
+not tried.
+
+With one skew step, up to six different codes are accepted, compared with up to three for
+one algorithm.
+Limit the attempts for each user. Use this only to enrol, and 'verifyTotpEnrolmentAt' to
+sign in.
+-}
+confirmTotpEnrolmentAt ::
+  Int ->
+  TotpEnrolment ->
+  UTCTime ->
+  Text ->
+  Either TotpError (TotpEnrolment, TotpTimeStep)
+confirmTotpEnrolmentAt skew offered now code
+  | offered.enrolmentConfig.algorithm == TotpSha1 = attempt offered
+  | otherwise =
+      case (attempt offered, attempt withSha1) of
+        (Right _, Right _) -> Left TotpInvalidCode
+        (Left TotpInvalidCode, sha1Result) -> sha1Result
+        (offeredResult, _) -> offeredResult
+  where
+    withSha1 = offered {enrolmentConfig = offered.enrolmentConfig {algorithm = TotpSha1}}
+    attempt enrolment = (enrolment,) <$> verifyTotpEnrolmentAt skew enrolment now Nothing code
 
 {- | Single-use TOTP recovery code wrapper (formatted as @XXXX-XXXX-XXXX-XXXX@
 with 80 bits of CSPRNG entropy). Redacted in 'Show' and forbidden in 'ToJSON'
