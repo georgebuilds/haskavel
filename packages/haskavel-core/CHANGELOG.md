@@ -4,7 +4,7 @@
 
 - Add `TotpEnrolment`, which keeps a secret with its algorithm, digits, and period, and its stored form `v1:SHA1:6:30:<Base32 secret>` (`totpEnrolmentToText`, `totpEnrolmentFromText`). A Base32 secret alone is read with the new `legacyTotpConfig`, which is right only if the application used those settings. Errors do not contain stored content.
 - Add `verifyTotpEnrolmentAt`, which checks the recorded algorithm only, and `confirmTotpEnrolmentAt`, which records SHA-1 when an app ignores an offered SHA-256 or SHA-512. The second refuses a code that fits both algorithms.
-- Return the latest matching step from `verifyTotpAt` when a code repeats in the window, instead of the earliest. The accepted codes do not change.
+- Return the latest matching step from `verifyTotpAt` when a code repeats in the window, instead of the earliest. For the same arguments, it accepts and refuses the same codes as before. After you store the later step, the codes of all steps before it are refused.
 - Raise the `crypton` lower bound to `2.3.6` for its upstream security fixes. `EncryptedField` values and Argon2id password hashes stored with 2.3.3 stay readable.
 
 ## 0.3.0.2 -- 2026-12-27

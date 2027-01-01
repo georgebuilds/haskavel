@@ -443,8 +443,13 @@ to reject both exact replays and backwards clock-skew replays. On success, retur
 the matched 'TotpTimeStep' so the caller can persist it atomically.
 
 A code can be the same in several steps of the window. It is refused if any of them is
-not later than @lastAcceptedStep@. Otherwise the result is the latest of them, so that
-the persisted step blocks the code for the whole window in which it was accepted.
+not later than @lastAcceptedStep@. Otherwise the result is the latest of them. When you
+persist it, every step up to it is no longer accepted, which includes all matching steps
+of the window that was checked. A later window can contain the same code again in a new
+step, and that code is valid.
+
+Persist the step with one atomic update that accepts an absent stored step or a smaller
+one, and sign the user in only after that update changed the row.
 -}
 verifyTotpAt ::
   TotpConfig ->
@@ -651,7 +656,8 @@ totpEnrolmentFromText stored =
     readSecret = first (const TotpEnrolmentMalformed) . totpSecretFromBase32
     -- Every number with more than four digits is out of range. Converting it could overflow.
     readNumber text
-      | not (isDecimal text) = Left TotpEnrolmentMalformed
+      | not (isDecimal text) || (T.length text > 1 && T.isPrefixOf "0" text) =
+          Left TotpEnrolmentMalformed
       | T.length text > 4 = Left TotpEnrolmentOutOfRange
       | otherwise = Right (T.foldl' (\acc c -> acc * 10 + digitToInt c) 0 text)
 
@@ -670,7 +676,8 @@ verifyTotpEnrolmentAt skew enrolment =
   verifyTotpAt enrolment.enrolmentConfig {skewSteps = skew} enrolment.enrolmentSecret
 
 {- | Checks the first code of a new enrolment. Gives the enrolment to store, and the time
-step to store as the last accepted step, so that the same code cannot sign in too.
+step to store as the last accepted step, so that the code cannot also sign in with any of
+the steps that were checked here. Use up the pending offer and save both in one transaction.
 
 Some authenticator apps ignore the algorithm in the QR code and use HMAC-SHA1. When the
 offered algorithm is another one, the code is therefore also checked with HMAC-SHA1, and
@@ -679,7 +686,8 @@ that fits both algorithms does not show which one the app uses, so it gives
 'TotpInvalidCode', and the user needs to enter a later code. Other digits or periods are
 not tried.
 
-Two algorithms double the number of codes that are accepted, to six with one skew step.
+With one skew step, up to six different codes are accepted, compared with up to three for
+one algorithm.
 Limit the attempts for each user. Use this only to enrol, and 'verifyTotpEnrolmentAt' to
 sign in.
 -}
