@@ -114,7 +114,7 @@ readEnrolment stored
 
 The `:` is a safe sign here, because Base32 text cannot contain it. It does not work for raw bytes.
 
-You can also write `totpEnrolmentToText` of the result back to each earlier row, encrypted as before, after every server has the new reader. Keep the last accepted step of each user as it is. When every row has the new form, `totpEnrolmentFromText` alone is sufficient.
+You can also write `totpEnrolmentToText` of the result back to each earlier row, encrypted as before, after every server has the new reader. Do not write the last accepted step, and change a row only if it still has the value that you read, so that you do not overwrite a [replacement at the same time](#secrets-stored-as-raw-bytes). When every row has the new form, `totpEnrolmentFromText` alone is sufficient.
 
 #### Secrets stored as raw bytes
 
@@ -126,7 +126,19 @@ If you encrypted the raw bytes from `exposeTotpSecretBytes`, do not look at the 
 
 The default of the column protects only rows that are inserted. A writer that replaces the secret in an existing row must also set the column in the same statement, and this includes a writer that still stores raw bytes. Otherwise a raw secret in a row that is marked as the new form cannot be read, and the user cannot sign in. Change such a writer before you store the first enrolment in the new form, also in the releases that you can roll back to.
 
-If you then convert the earlier rows, change the secret and the format in one statement. Keep the same secret bytes, the original algorithm, digits, and period, and the last accepted step. Without a format column, you can only convert all rows while sign-in and enrolment are stopped, before the first row is written in the new form.
+If you then convert the earlier rows while users can change their enrolments, a user can replace the secret after the converter has read it. The converter would then write the old secret back. Change the secret and the format in one statement, and only if the row still has the values that were read:
+
+```sql
+UPDATE totp_enrolment
+SET secret_ciphertext = :new_ciphertext, secret_format = 'v1'
+WHERE id = :enrolment_id
+  AND secret_ciphertext = :ciphertext_that_was_read
+  AND secret_format = 'raw';
+```
+
+Use the names of your own table. If the statement does not change a row, read the row again. A row version that every writer increases is also sufficient as the condition. The alternative is to stop all enrolment changes during the conversion. Keep the same secret bytes, the original algorithm, digits, and period, and do not write the last accepted step, because a sign-in can change it at the same time.
+
+Without a format column, you can only convert all rows while sign-in and enrolment are stopped, before the first row is written in the new form.
 
 #### Offer SHA-256
 
