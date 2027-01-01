@@ -47,12 +47,19 @@ It is not in 'defaultIdTokenPolicy'.
 
 A policy that allows both 'rs256' and 'ps256' needs to know which algorithm each RSA
 key is for. With such a policy, Haskavel uses each RSA key that can verify for exactly
-one of them. It does not use an RSA key without an @alg@, or one that has a usable entry
-for each algorithm, also under two key IDs.
+one of them. It does not use an RSA key without an @alg@, or one whose modulus the
+'Haskavel.OAuth.Jwks.JwkSet' contains for both algorithms, also under two key IDs.
 
-An entry that 'Haskavel.OAuth.Jwks.decodeJwkSet' skips, for example for
-@"use": "enc"@, is not considered. A 'Haskavel.OAuth.Jwks.JwkSet' that is built by hand
-or decoded with its @FromJSON@ instance keeps that entry, and the key is then refused.
+Every RSA entry in the 'Haskavel.OAuth.Jwks.JwkSet' counts, and an entry that was skipped
+during decoding does not:
+
+* 'Haskavel.OAuth.Jwks.decodeJwkSet', which the sign-in uses, skips every entry that
+  could not verify an ID token.
+* The @FromJSON@ instance skips an entry that is not well formed, or whose @key_ops@ does
+  not allow @verify@. It can keep another entry that could not verify, for example one
+  with @"use": "enc"@ and without @key_ops@.
+* A set that is built by hand contains what the caller puts in it.
+
 The check covers one key set under one policy. It does not compare providers, policies,
 or earlier key sets.
 -}

@@ -174,14 +174,14 @@ In code, the same policy is `allowOnly (ps256 :| [])`.
 [RFC 8725 section 3.1](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When an allowlist has both `RS256` and `PS256`, Haskavel therefore uses each RSA key that can verify an ID token for exactly one of them. It does not use:
 
 - An RSA key that does not declare an `alg`.
-- An RSA key that has a usable entry for each of the two algorithms, also when the entries have different key IDs.
+- An RSA key that the key set contains for both algorithms, also when the two entries have different key IDs.
 
 If this leaves no usable key with the key ID of the token, the sign-in is refused, and the log says that the key is not usable and why. Other keys in the set stay usable.
 
 The check has limits:
 
 - An entry that Haskavel [skips](#provider-keys) is not considered. If the provider publishes the same RSA key a second time for the other algorithm, but marks that entry as unusable for verification, for example with `"use": "enc"` or with a `key_ops` that does not contain `verify`, the usable entry still works.
-- A `JwkSet` that your code builds itself, or decodes without `decodeJwkSet`, keeps an entry with `"use": "enc"`. That entry counts, so the key is refused. The `FromJSON` instance skips an entry whose `key_ops` does not allow `verify`, as `decodeJwkSet` does.
+- Every RSA entry in a `JwkSet` counts. The sign-in uses `decodeJwkSet`, which skips every entry that could not verify an ID token. The `FromJSON` instance skips an entry whose `key_ops` does not allow `verify`, but it can keep another one that could not verify, for example with `"use": "enc"` and without `key_ops`. A `JwkSet` that your code builds itself contains what you put in it. If an entry that is kept has the same RSA key for the other algorithm, the key is refused.
 - It covers one key set under one allowlist. It does not compare different providers, different allowlists, or earlier key sets, so it cannot show that a provider used the same key for another algorithm there.
 
 To move a provider:
@@ -193,7 +193,7 @@ To move a provider:
 
 If the provider cannot declare the algorithm of each key, do not list both. Change the allowlist from `RS256` to `PS256` at the same time as the provider changes, and expect refused sign-ins until both changes are complete. The `kid` of the new tokens must belong to an RSA key in the published set that declares `"alg": "PS256"` or does not declare an `alg`. A key that declares `"alg": "RS256"` is refused for `PS256` with this allowlist too.
 
-An allowlist with only one of the two algorithms does not have these requirements. The default policy is such a list, because it does not contain `PS256`.
+With only one of the two algorithms in the allowlist, Haskavel does not make these two checks. A key that declares another `alg` is still not used. The default policy is such a list, because it does not contain `PS256`.
 
 ## Link, unlink, and `routes.ts` parity
 

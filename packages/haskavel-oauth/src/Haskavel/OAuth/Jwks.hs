@@ -122,9 +122,10 @@ instance VerificationKey Jwk where
           refuse "alg" jwk.jwkAlgorithm
 
 {- | RFC 7517 @{ "keys": [...] }@ document. The 'FromJSON' instance checks only the
-shape. It skips an entry that is not a well-formed 'Jwk', as RFC 7517 section 5
-recommends, and the result can be empty. Aeson removes duplicate members before
-the instance runs. Use 'decodeJwkSet' for bytes from a provider.
+shape and the @key_ops@ of each entry. It skips an entry that does not decode as
+a 'Jwk', as RFC 7517 section 5 recommends, and the result can be empty. Aeson
+removes duplicate members before the instance runs. Use 'decodeJwkSet' for bytes
+from a provider.
 -}
 newtype JwkSet = JwkSet {unJwkSet :: [Jwk]}
   deriving stock (Eq, Show)
