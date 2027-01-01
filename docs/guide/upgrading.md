@@ -93,16 +93,68 @@ If `contract:generate --check --json` reports drift after a contract type update
 
 #### Two providers with the same name
 
-If `OAUTH_OIDC_PROVIDER_NAME` is the name of another configured provider, 0.3.x uses only the generic OIDC provider. The Google or GitHub configuration does not have any effect. Accounts that signed in during that time are stored with the shared name, but they belong to the OIDC provider. 0.4.0.0 refuses this configuration at startup. Choose one of these fixes:
+If `OAUTH_OIDC_PROVIDER_NAME` is the name of another configured provider, 0.3.x uses only the generic OIDC provider. The Google or GitHub configuration does not have any effect. 0.4.0.0 refuses this configuration at startup.
 
-- **You do not need the other provider.** Remove its settings, for example `OAUTH_GOOGLE_CLIENT_ID`. Sign-in continues as before, and the stored accounts stay correct.
-- **You need both.** Give the OIDC provider a new name, and do these steps while OAuth sign-in is stopped:
-  1. Register the new callback address at the OIDC provider. It contains the name, for example `/auth/oauth/acme/callback`. Also change your links to `/auth/oauth/acme/redirect`.
-  2. Find the rows in `oauth_identity` that have the shared name and belong to the OIDC provider. If the other provider was in use before, its older rows have the same name. Use the creation date, or ask the OIDC provider for its subject IDs.
-  3. Change `provider` to the new name in those rows only.
-  4. Start the application with the new name.
+The rows in `oauth_identity` contain the provider name and the subject ID, but not the issuer. A subject ID is unique only within its issuer, so the same ID can belong to one person at Google and to another person at the OIDC provider. If both providers have used the name at some time, a row does not show whose account it is. 0.3.x can also have signed a person in to the account of someone else through such a row.
 
-Do not skip the third step. A row that keeps the name `google` is used for the Google user with the same subject ID, and that can be another person.
+**Decide who owns the rows.** Do this also if you do not need the other provider and only remove its settings, because the OIDC provider keeps using all rows with the shared name.
+
+- If only the OIDC provider has ever handled sign-ins with this name, and always with the same issuer, all rows belong to it. Your deployment history must show this.
+- Otherwise, you need evidence for each row that connects the account to the issuer and the subject ID. Examples are a log entry from the sign-in that contains both, or the user who signs in to the account with a local password and confirms which provider account is theirs.
+- The creation date, the email address, and a list of subject IDs from the OIDC provider are only hints. An older row can have a subject ID that also exists at the OIDC provider.
+- A row without such evidence is unclear. Remove it in step 5. The user proves their identity in another way, for example with the local password or with a password reset mail to the address of the account, and then links the provider again.
+
+**Change the rows.** Keep both providers off until no row is unclear:
+
+1. Remove the settings of both providers from every instance, and restart all of them. This stops sign-in, callbacks, linking, and unlinking for these providers. Wait until every old process has ended.
+2. If you keep both providers, choose a new name for the OIDC provider. Check that it is not in use. If the result is not `0`, choose another name:
+
+   ```sql
+   SELECT COUNT(*) FROM oauth_identity WHERE provider = :new_name;
+   ```
+
+   Register the new callback address at the OIDC provider, for example `/auth/oauth/acme/callback`, and change your links to `/auth/oauth/acme/redirect`.
+3. Read the rows, and write down the owner of each one:
+
+   ```sql
+   SELECT id, account_id, provider_subject, provider_email, created_at
+   FROM oauth_identity
+   WHERE provider = :shared_name
+   ORDER BY id;
+   ```
+
+4. Start a transaction. If you keep both providers, run this statement for each row that belongs to the OIDC provider. Rows that belong to the other provider keep the name:
+
+   ```sql
+   UPDATE oauth_identity
+   SET provider = :new_name
+   WHERE id = :identity_id
+     AND account_id = :account_id
+     AND provider = :shared_name
+     AND provider_subject = :provider_subject;
+   ```
+
+5. In the same transaction, remove each unclear row, and end the sessions of its account. If your sessions are in Redis, call `revokeAccountSessions` of the session store instead. If you do not need the other provider, also do this for the rows that belong to it:
+
+   ```sql
+   DELETE FROM oauth_identity
+   WHERE id = :identity_id
+     AND account_id = :account_id
+     AND provider = :shared_name
+     AND provider_subject = :provider_subject;
+
+   DELETE FROM auth_session WHERE account_id = :account_id;
+   ```
+
+6. Remove the sign-ins that were in progress, and repeat the query of step 3. Use the same name twice if you do not change it:
+
+   ```sql
+   DELETE FROM oauth_login_attempt
+   WHERE provider IN (:shared_name, :new_name);
+   ```
+
+7. Commit only if every `UPDATE` and every `DELETE` from `oauth_identity` changed exactly one row, and the query shows only rows with a known owner. Otherwise roll back and start again at step 3.
+8. Start every instance with the new settings. Do not use the shared name for two providers again, also after a rollback to 0.3.x.
 
 #### Subject IDs that were trimmed
 
