@@ -65,6 +65,7 @@ const REQUIRED_PAGES = [
   'guide/durable-workflows.html',
   'guide/scheduling-cache-and-rate-limits.html',
   'guide/production-drivers.html',
+  'guide/post-quantum-tls.html',
   'guide/redis-valkey-drivers.html',
   'guide/realtime-and-notifications.html',
   'guide/oauth-social-login.html',
