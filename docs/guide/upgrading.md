@@ -264,7 +264,18 @@ Turn the providers off once, and turn them on again only after both corrections:
 1. Get the exact subject IDs, as in step 1 of [Subject IDs that were trimmed](#subject-ids-that-were-trimmed).
 2. Do steps 1 to 8 of [Two providers with the same name](#two-providers-with-the-same-name). Do not do step 9 yet.
 3. Do steps 3 to 6 of [Subject IDs that were trimmed](#subject-ids-that-were-trimmed) for each provider that needs it. Use the new name of the provider in the queries.
-4. Start every instance with the settings of the providers and their new names.
+4. Complete the steps in [Credentials of affected accounts](#credentials-of-affected-accounts), if they apply to your application.
+5. Start every instance with the settings of the providers and their new names.
+
+### Credentials of affected accounts
+
+This applies to each of the two corrections if a person who is signed in to your application can change or add a credential: a password, an email address, an API token, a second factor, or anything else that gives access. It does not apply to the starter. A signed-in person cannot change the password or the address there, and it does not have API tokens.
+
+An affected account is each account whose sessions you must end in the steps below. The wrong person could have set its credentials, and these still work after you end the sessions and remove the link. Treat all of them as unsafe:
+
+1. Before you end the sessions, block all access to every affected account: each way to sign in, password resets, and API tokens. If your application cannot block one account, turn off all its sign-in routes and its API token access.
+2. Before you turn sign-in on again, reset the password of each affected account to one that nobody knows. Revoke its API tokens, its reset links, and every other credential. Restore an email address that is proven to belong to the owner, for example the address from before the name was shared.
+3. Keep each account blocked until its owner is [proven](#two-providers-with-the-same-name) and step 2 is complete for it. The owner can then set a new password. If you cannot block one account, all sign-in routes and the API token access stay off until this is done for every affected account.
 
 ### Two providers with the same name
 
@@ -283,7 +294,7 @@ The rows in `oauth_identity` contain the provider name and the subject ID, but n
 
 A later sign-in log is only a hint, also if it contains the issuer and the subject ID. 0.3.x looked up the account by the shared name, so the log can show the right provider account next to the account of someone else. The creation date, the email address, and a list of subject IDs are also only hints. A row without proof is unclear, and step 6 removes it.
 
-**Before a user links again,** they must prove that the local account is theirs without the shared provider. The local password or a password reset mail to the verified address is sufficient in the starter, because a person who is signed in to the wrong account cannot change either there. If your application has pages that change the address or the password, use a value from before the name was shared, or another proof. A link to another provider is not proof, because a person in the wrong account could add one.
+**Before a user links again,** they must prove that the local account is theirs without the shared provider. The local password or a password reset mail to the verified address is sufficient in the starter, because a person who is signed in to the wrong account cannot change either there. If your application has pages that change the address or the password, use a value from before the name was shared, or another proof, and follow [Credentials of affected accounts](#credentials-of-affected-accounts). A link to another provider is not proof, because a person in the wrong account could add one.
 
 **Change the rows.** Keep both providers off until no row is unclear:
 
@@ -312,7 +323,7 @@ A later sign-in log is only a hint, also if it contains the issuer and the subje
    ORDER BY id;
    ```
 
-4. Start a transaction. First end all sessions of every account with the shared name, also if its owner is known and the link stays. Another person can still be signed in to it, and a session does not depend on the link:
+4. If signed-in users can change or add credentials, first [block the affected accounts](#credentials-of-affected-accounts). Then start a transaction, and end all sessions of every account with the shared name, also if its owner is known and the link stays. Another person can still be signed in to it, and a session does not depend on the link:
 
    ```sql
    DELETE FROM auth_session
@@ -353,7 +364,7 @@ A later sign-in log is only a hint, also if it contains the issuer and the subje
    ```
 
 8. Commit only if every `UPDATE` and every `DELETE` from `oauth_identity` changed exactly one row, and the query shows only rows with a known owner. Otherwise roll back and start again at step 3.
-9. Start every instance with the new settings. Do not use the shared name for two providers again, also after a rollback to 0.3.x.
+9. If you blocked accounts in step 4, [make their credentials safe](#credentials-of-affected-accounts) first. Then start every instance with the new settings. Do not use the shared name for two providers again, also after a rollback to 0.3.x.
 
 ### Subject IDs that were trimmed
 
@@ -378,7 +389,7 @@ The old row is also a risk. Another user whose exact ID is the trimmed text woul
      AND provider_subject IN (:exact_subject, :trimmed_subject);
    ```
 
-4. Decide what to do with them. If only one user has an ID with this trimmed value, nobody else could reach the account, so its sessions can stay. If several users have such an ID, which includes a user whose exact ID is the trimmed value, first end all sessions of the accounts in both rows. Do this also if the owner is known and the rows stay:
+4. Decide what to do with them. If only one user has an ID with this trimmed value, nobody else could reach the account, so its sessions can stay. If several users have such an ID, which includes a user whose exact ID is the trimmed value, first end all sessions of the accounts in both rows. Do this also if the owner is known and the rows stay. If signed-in users can change or add credentials, [block these accounts](#credentials-of-affected-accounts) before you end the sessions:
 
    ```sql
    DELETE FROM auth_session
@@ -424,9 +435,9 @@ The old row is also a risk. Another user whose exact ID is the trimmed text woul
 
 5. Commit only if every `UPDATE` and every `DELETE` from `oauth_identity` changed exactly one row. Otherwise roll back and start again at step 3.
 6. Start 0.4.0.0 on every instance, still without the provider. When the last instance with 0.3.x has ended, repeat the query of step 3. If it shows a row that you did not decide to keep, an old instance was still writing. Stop it, and start again at step 3.
-7. Add the settings of the provider again on every instance.
+7. If you blocked accounts in step 4, [make their credentials safe](#credentials-of-affected-accounts) first. Then add the settings of the provider again on every instance.
 
-If you cannot get all subject IDs, you cannot find the affected rows. Keep the provider off until you have removed the rows of all users who could be affected, and ended the sessions of their accounts. If the provider cannot tell you which users these are, remove all rows with this provider name, and end the sessions of all their accounts. The users then [prove that the account is theirs](#two-providers-with-the-same-name) without this provider, and link it again. That stores the exact ID.
+If you cannot get all subject IDs, you cannot find the affected rows. Keep the provider off until you have removed the rows of all users who could be affected, and ended the sessions of their accounts. If the provider cannot tell you which users these are, remove all rows with this provider name, and end the sessions of all their accounts. The rules for [credentials of affected accounts](#credentials-of-affected-accounts) apply to all of these accounts too. The users then [prove that the account is theirs](#two-providers-with-the-same-name) without this provider, and link it again. That stores the exact ID.
 
 **Before you roll back to 0.3.x**, turn the provider off on every instance. 0.3.x looks for the trimmed value, so it does not find a corrected row. If another user's exact ID is that value, it signs the affected user in to the account of that other user. Turn the provider on again only if all IDs of the provider are still different after trimming, and after you changed the corrected rows back to the trimmed value in one transaction. If two IDs are the same after trimming, keep the provider off for as long as you use 0.3.x.
 
