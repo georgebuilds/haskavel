@@ -16,6 +16,7 @@ extra-doc-files: CHANGELOG.md
 extra-source-files:
   test/fixtures/es384_wycheproof.LICENSE
   test/fixtures/es384_wycheproof.json
+  test/fixtures/rsa_wycheproof.json
   test/fixtures/migrations/*.sql
   test/fixtures/migrations/sqlite/*.sql
 
@@ -61,6 +62,7 @@ library
   other-modules:
     Haskavel.OAuth.IdTokenAlgorithm
     Haskavel.OAuth.JwsEcdsa
+    Haskavel.OAuth.JwsRsa
     Haskavel.OAuth.KeyMaterial
     Haskavel.OAuth.KeySet
     Haskavel.OAuth.StrictJson
@@ -92,7 +94,10 @@ test-suite haskavel-oauth-test
   other-modules:
     Haskavel.OAuth.IdTokenEs384Spec
     Haskavel.OAuth.IdTokenPolicySpec
+    Haskavel.OAuth.IdTokenRsaSpec
     Haskavel.OAuth.JwsEcdsa
+    Haskavel.OAuth.JwsRsa
+    Haskavel.OAuth.KeyMaterial
     Haskavel.OAuth.KeySet
     Haskavel.OAuth.KeySetSpec
     Haskavel.OAuth.StrictJson

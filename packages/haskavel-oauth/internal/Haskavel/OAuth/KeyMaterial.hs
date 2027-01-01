@@ -28,7 +28,7 @@ using a larger number costs more time than a sign-in should take.
 maxRsaModulusBytes :: Int
 maxRsaModulusBytes = 2048
 
--- | Reads the JWK members @n@ and @e@ as an RS256 public key.
+-- | Reads the JWK members @n@ and @e@ as an RSA public key.
 rsaPublicKey :: Maybe Text -> Maybe Text -> Either Text PublicKey
 rsaPublicKey modulus publicExponent = do
   modulusBytes <- keyBytes "n" modulus
@@ -44,7 +44,7 @@ rsaPublicKey modulus publicExponent = do
   let modulusInteger = bytesToInteger modulusBytes
       exponentInteger = bytesToInteger exponentBytes
   when (modulusInteger < 2 ^ (2047 :: Int)) $
-    Left "RS256 requires a modulus of at least 2048 bits"
+    Left "RSA modulus must have at least 2048 bits"
   when (even modulusInteger) $
     Left "RSA modulus must be odd"
   when (exponentInteger < 3) $

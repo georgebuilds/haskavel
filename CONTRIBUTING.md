@@ -39,14 +39,14 @@ Run the full suite including live PostgreSQL 16 integration tests:
 cabal test all --test-show-details=direct
 ```
 
-Sign in to the starter through Chromium with an `ES384` ID token, and check that a provider's allowlist refuses one (needs the optional drivers build, `playwright-core`, and a Chromium or Chrome binary):
+Sign in to the starter through Chromium with `ES384` and `PS256` ID tokens, and check that a provider's allowlist refuses other ones (needs the optional drivers build, `playwright-core`, and a Chromium or Chrome binary):
 
 ```bash
 npm install --prefix /tmp/haskavel-browser --no-audit --no-fund playwright-core@1.66.0
 drivers=(--project-file=cabal.project.drivers --builddir=dist-newstyle-drivers)
 cabal build "${drivers[@]}" exe:application exe:starter-cli
 CHROME_BIN="$(command -v google-chrome)" NODE_PATH=/tmp/haskavel-browser/node_modules \
-  node scripts/verify-oauth-es384.cjs \
+  node scripts/verify-oauth-id-tokens.cjs \
   "$(cabal list-bin -v0 "${drivers[@]}" exe:application)" \
   "$(cabal list-bin -v0 "${drivers[@]}" exe:starter-cli)"
 ```

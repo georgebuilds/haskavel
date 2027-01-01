@@ -1,6 +1,25 @@
 {-# LANGUAGE LambdaCase #-}
 
-module Haskavel.OAuth.IdTokenPolicySpec (spec) where
+module Haskavel.OAuth.IdTokenPolicySpec (
+  spec,
+
+  -- * Shared with other specs
+  Signer (..),
+  StubProvider (..),
+  base64Url,
+  decodeKeys,
+  integerBytes,
+  json,
+  jwkWith,
+  jwksDocument,
+  newRsaKey,
+  p384Signer,
+  providerNamed,
+  rsaSignerFor,
+  tokenWith,
+  validate,
+  withStubProvider,
+) where
 
 import Control.Concurrent (forkIO, killThread)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar)
@@ -17,11 +36,13 @@ import Control.Concurrent.STM (
  )
 import Control.Monad (join, void)
 import Crypto.Hash (Digest, HashAlgorithm, SHA256 (..), SHA384 (..), hash)
+import Crypto.Number.Prime (generatePrime)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECC
 import Crypto.PubKey.ECC.Types (CurveName (..), Point (..), getCurveByName)
 import Crypto.PubKey.RSA qualified as RSA
-import Crypto.PubKey.RSA.PKCS15 qualified as RSA15
+import Crypto.PubKey.RSA.PKCS15 qualified as PKCS15
+import Crypto.PubKey.RSA.PSS qualified as PSS
 import Data.Aeson (Value (..), encode, object, (.=))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -42,6 +63,7 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Data.Word (Word64)
 import Haskavel.Config (ConfigError (..), ConfigSource (..), ConfigSourceKind (..))
 import Haskavel.OAuth
+import Haskavel.OAuth.JwsRsa (JwsRsa (..), jwsRsaName)
 import Haskavel.Services (Clock (..))
 import Network.HTTP.Client (
   ManagerSettings (..),
@@ -69,21 +91,37 @@ integerBytes :: Int -> Integer -> ByteString
 integerBytes size value =
   BS.pack [fromIntegral (value `div` (256 ^ i)) | i <- [size - 1, size - 2 .. 0]]
 
-rsaSigner :: IO Signer
-rsaSigner = do
-  (publicKey, privateKey) <- RSA.generate 256 65537
-  pure
-    Signer
-      { signerAlgorithm = "RS256"
-      , signerJwk =
-          [ "kty" .= ("RSA" :: Text)
-          , "alg" .= ("RS256" :: Text)
-          , "use" .= ("sig" :: Text)
-          , "n" .= base64Url (integerBytes 256 publicKey.public_n)
-          , "e" .= base64Url (integerBytes 3 publicKey.public_e)
-          ]
-      , signerSign = \message -> either (fail . show) pure (RSA15.signDigest Nothing privateKey (hash message :: Digest SHA256))
-      }
+-- | A new RSA key whose modulus has exactly this number of bits.
+newRsaKey :: Int -> IO RSA.PrivateKey
+newRsaKey bits = do
+  p <- generatePrime (bits - bits `div` 2)
+  q <- generatePrime (bits `div` 2)
+  maybe (newRsaKey bits) (pure . snd) (RSA.generateWith (p, q) ((bits + 7) `div` 8) 65537)
+
+rsaSigner, ps256Signer :: IO Signer
+rsaSigner = rsaSignerFor JwsRs256 <$> newRsaKey 2048
+ps256Signer = rsaSignerFor JwsPs256 <$> newRsaKey 2048
+
+rsaSignerFor :: JwsRsa -> RSA.PrivateKey -> Signer
+rsaSignerFor algorithm privateKey =
+  Signer
+    { signerAlgorithm = jwsRsaName algorithm
+    , signerJwk =
+        [ "kty" .= ("RSA" :: Text)
+        , "alg" .= jwsRsaName algorithm
+        , "use" .= ("sig" :: Text)
+        , "n" .= base64Url (integerBytes publicKey.public_size publicKey.public_n)
+        , "e" .= base64Url (integerBytes 3 publicKey.public_e)
+        ]
+    , signerSign = \message -> do
+        let digest = hash message :: Digest SHA256
+        signed <- case algorithm of
+          JwsRs256 -> pure (PKCS15.signDigest Nothing privateKey digest)
+          JwsPs256 -> PSS.signDigest Nothing (PSS.defaultPSSParams SHA256) privateKey digest
+        either (fail . show) pure signed
+    }
+  where
+    publicKey = privateKey.private_pub
 
 ecSigner :: HashAlgorithm hash => Text -> Text -> CurveName -> Int -> hash -> IO Signer
 ecSigner algorithm curve curveName size hashAlgorithm = do
@@ -192,10 +230,24 @@ validate provider keys token =
 spec :: Spec
 spec = describe "ID token policy" $ do
   it "reads algorithm names exactly and cannot name unsigned or shared-secret algorithms" $ do
-    for_ [rs256, es256, es384] $ \algorithm ->
+    for_ [rs256, ps256, es256, es384] $ \algorithm ->
       parseIdTokenAlgorithm (idTokenAlgorithmName algorithm) `shouldBe` Just algorithm
-    for_ ["none", "HS256", "HS384", "HS512", "ES512", "PS256", "EdDSA", "es384", " ES384", ""] $ \name ->
-      parseIdTokenAlgorithm name `shouldBe` Nothing
+    for_
+      [ "none"
+      , "HS256"
+      , "HS384"
+      , "HS512"
+      , "ES512"
+      , "PS384"
+      , "PS512"
+      , "ps256"
+      , "EdDSA"
+      , "es384"
+      , " ES384"
+      , ""
+      ]
+      $ \name ->
+        parseIdTokenAlgorithm name `shouldBe` Nothing
     show defaultIdTokenPolicy `shouldBe` "[RS256,ES256,ES384]"
     allowOnly (es384 :| [rs256, es384]) `shouldBe` allowOnly (rs256 :| [es384])
 
@@ -211,11 +263,11 @@ spec = describe "ID token policy" $ do
           validate provider keys token `shouldBe` Right "subject-1"
 
   it "refuses a correctly signed token whose algorithm the provider's policy omits" $ do
-    signers <- sequence [rsaSigner, p256Signer, p384Signer]
+    signers <- sequence [rsaSigner, ps256Signer, p256Signer, p384Signer]
     for_ signers $ \signer -> do
       keys <- decodeKeys [jwkWith "key-1" signer []]
       token <- tokenWith signer "key-1" []
-      for_ [rs256, es256, es384] $ \allowed -> do
+      for_ [rs256, ps256, es256, es384] $ \allowed -> do
         provider <- (\p -> p {idTokenPolicy = allowOnly (allowed :| [])}) <$> providerNamed "oidc" []
         let name = signer.signerAlgorithm
             refusal =
@@ -260,7 +312,7 @@ spec = describe "ID token policy" $ do
           case parseWith [(key, value)] of
             Left [err] -> do
               err.errKey `shouldBe` key
-              err.errExpected `shouldBe` "comma-separated list of RS256, ES256, ES384"
+              err.errExpected `shouldBe` "comma-separated list of RS256, PS256, ES256, ES384"
             other -> fail ("expected one error for " <> show value <> ", got " <> show other)
 
   it "refuses every crit header, including an empty list and null" $ do
@@ -405,7 +457,7 @@ spec = describe "ID token policy" $ do
         cases =
           [ (object ["kty" .= ("RSA" :: Text), "use" .= ("enc" :: Text)], "kid")
           , (jwkWith "k" rsa ["use" .= ("enc" :: Text)], "use")
-          , (jwkWith "k" rsa ["alg" .= ("PS256" :: Text)], "PS256")
+          , (jwkWith "k" rsa ["alg" .= ("PS384" :: Text)], "PS384")
           , (jwkWith "k" ec ["alg" .= ("ES256" :: Text)], "ES256")
           , (jwkWith "k" (without "n" rsa) [], "missing required n")
           , (jwkWith "k" short [], "at least 2048 bits")

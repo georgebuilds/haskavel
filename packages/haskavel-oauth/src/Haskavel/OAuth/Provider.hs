@@ -18,8 +18,6 @@ module Haskavel.OAuth.Provider (
 
 import Control.Exception (Exception, SomeAsyncException, SomeException, fromException, throwIO, try)
 import Control.Monad (when)
-import Crypto.Hash (Digest, SHA256, hash)
-import Crypto.PubKey.RSA.PKCS15 qualified as RSA
 import Data.Aeson (
   FromJSON (..),
   Value (..),
@@ -37,7 +35,7 @@ import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (toList)
 import Data.List (find)
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -58,6 +56,8 @@ import Haskavel.OAuth.IdTokenPolicy (
   defaultIdTokenPolicy,
   idTokenAlgorithmName,
   parseIdTokenAlgorithm,
+  ps256,
+  rs256,
  )
 import Haskavel.OAuth.Jwks (
   Jwk (..),
@@ -69,6 +69,7 @@ import Haskavel.OAuth.JwsEcdsa (
   jwsEcdsaCurve,
   verifyJwsEcdsa,
  )
+import Haskavel.OAuth.JwsRsa (JwsRsa, verifyJwsRsa)
 import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, rsaPublicKey)
 import Haskavel.OAuth.KeySet (
   Answer (..),
@@ -286,16 +287,19 @@ decodeJwtPart label raw =
       | otherwise ->
           Left (OAuthInvalidIdTokenClaims ("Non-canonical base64url " <> label <> " in id_token"))
 
-selectJwk ::
-  IdTokenAlgorithm ->
-  Text ->
-  JwkSet ->
-  Either OAuthProviderError Jwk
-selectJwk algorithm keyId (JwkSet keys) =
-  case filter matches keys of
+-- | The first matching key that the policy lets Haskavel use.
+selectJwk :: IdTokenPolicy -> CheckedIdToken -> JwkSet -> Either OAuthProviderError Jwk
+selectJwk policy token keys =
+  case filter (isNothing . rsaKeyConflict policy keys) (matchingJwks token keys) of
     (jwk : _) -> Right jwk
-    [] -> Left (OAuthUnknownIdTokenKey keyId)
+    [] -> Left (OAuthUnknownIdTokenKey token.checkedKeyId)
+
+-- | The keys that fit the key ID and the algorithm of the token.
+matchingJwks :: CheckedIdToken -> JwkSet -> [Jwk]
+matchingJwks token (JwkSet keys) = filter matches keys
   where
+    algorithm = token.checkedAlgorithm
+    keyId = token.checkedKeyId
     algorithmText = idTokenAlgorithmName algorithm
     matches jwk =
       jwk.jwkKeyId == Just keyId
@@ -303,10 +307,58 @@ selectJwk algorithm keyId (JwkSet keys) =
         && maybe True (== "sig") jwk.jwkUse
         && keyTypeMatches algorithm jwk
 
+{- | RFC 8725 section 3.1: a key is used with one algorithm only. An RSA key fits
+two, so a policy that allows both needs the provider to say which one each key is
+for. Only the entries of this set count, so an entry that was skipped during decoding
+does not. The modulus identifies the key, whatever its key ID. Comparing the encoded
+values is enough, because 'rsaPublicKey' accepts one encoding of each number.
+-}
+rsaKeyConflict :: IdTokenPolicy -> JwkSet -> Jwk -> Maybe Text
+rsaKeyConflict policy (JwkSet keys) jwk
+  | jwk.jwkKeyType /= "RSA" || not (all (allowsAlgorithm policy) [rs256, ps256]) = Nothing
+  | isNothing jwk.jwkAlgorithm =
+      Just "the RSA key does not have an alg, and the policy allows RS256 and PS256"
+  | all ((`elem` publishedFor) . Just . idTokenAlgorithmName) [rs256, ps256] =
+      Just "the RSA key is published for both RS256 and PS256"
+  | otherwise = Nothing
+  where
+    publishedFor =
+      [ other.jwkAlgorithm
+      | other <- keys
+      , other.jwkKeyType == "RSA"
+      , other.jwkRsaModulus == jwk.jwkRsaModulus
+      ]
+
+{- | Keys that fit the token, but that the policy does not let Haskavel use. They are
+found here and not in the cache, because providers with different policies can share
+a key set.
+-}
+conflictingKeys :: IdTokenPolicy -> CheckedIdToken -> JwkSet -> [UnusableKey]
+conflictingKeys policy token keys =
+  [ UnusableKey {unusableKeyIds = [token.checkedKeyId], unusableReason = reason}
+  | Just reason <- rsaKeyConflict policy keys <$> matchingJwks token keys
+  ]
+
+-- | The first unusable key with the key ID of the token.
+unusableKeyFor :: CheckedIdToken -> [UnusableKey] -> Maybe UnusableKey
+unusableKeyFor token = find (elem token.checkedKeyId . (.unusableKeyIds))
+
+-- | Replaces an unknown key error if one of the unusable keys has the token's key ID.
+withUnusableReason ::
+  CheckedIdToken -> [UnusableKey] -> Either OAuthProviderError a -> Either OAuthProviderError a
+withUnusableReason token unusable result =
+  case (result, unusableKeyFor token unusable) of
+    (Left (OAuthUnknownIdTokenKey keyId), Just key) ->
+      Left
+        ( OAuthInvalidTokenResponse
+            ("The provider's key " <> keyId <> " is not usable: " <> key.unusableReason)
+        )
+    _ -> result
+
 keyTypeMatches :: IdTokenAlgorithm -> Jwk -> Bool
 keyTypeMatches algorithm jwk =
   case algorithm of
-    IdTokenRs256 ->
+    IdTokenRsa _ ->
       jwk.jwkKeyType == "RSA"
         && jwk.jwkRsaModulus /= Nothing
         && jwk.jwkRsaExponent /= Nothing
@@ -324,14 +376,14 @@ verifyJwtSignature ::
   Either OAuthProviderError ()
 verifyJwtSignature algorithm jwk signingInput signature =
   case algorithm of
-    IdTokenRs256 -> verifyRsaSignature jwk signingInput signature
+    IdTokenRsa rsa -> verifyRsaSignature rsa jwk signingInput signature
     IdTokenEcdsa ecdsa -> verifyEcdsaSignature ecdsa jwk signingInput signature
 
-verifyRsaSignature :: Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
-verifyRsaSignature jwk signingInput signature = do
+verifyRsaSignature :: JwsRsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
+verifyRsaSignature rsa jwk signingInput signature = do
   publicKey <-
     first OAuthInvalidIdTokenClaims (rsaPublicKey jwk.jwkRsaModulus jwk.jwkRsaExponent)
-  if RSA.verifyDigest publicKey (hash signingInput :: Digest SHA256) signature
+  if verifyJwsRsa rsa publicKey signingInput signature
     then Right ()
     else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
 
@@ -398,7 +450,9 @@ validateOidcIdTokenClaims ::
   Text ->
   Either OAuthProviderError OidcIdTokenClaims
 validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
-  checkIdTokenHeader prov idTokenJwt >>= verifyIdToken prov mExpectedNonceHash now skew jwks
+  checkIdTokenHeader prov idTokenJwt >>= \token ->
+    withUnusableReason token (conflictingKeys prov.idTokenPolicy token jwks) $
+      verifyIdToken prov mExpectedNonceHash now skew jwks token
 
 -- | Verifies the signature of a checked token, and then its claims.
 verifyIdToken ::
@@ -410,7 +464,7 @@ verifyIdToken ::
   CheckedIdToken ->
   Either OAuthProviderError OidcIdTokenClaims
 verifyIdToken prov mExpectedNonceHash now skew jwks token = do
-  jwk <- selectJwk token.checkedAlgorithm token.checkedKeyId jwks
+  jwk <- selectJwk prov.idTokenPolicy token jwks
   signature <- decodeJwtPart "signature" token.checkedSignature
   verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
   payloadBytes <- decodeJwtPart "payload" token.checkedPayload
@@ -600,10 +654,10 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
               (_, newer) <-
                 ask remaining (NewerThan keySet unknownKeyRefreshSeconds oidcJwksCacheSeconds)
               pure $ case newer of
-                -- The reason for a skipped key says more than a failed refresh, but
+                -- The reason for an unusable key says more than a failed refresh, but
                 -- not more than keys that are too old.
                 Requested (Left ex)
-                  | not (isTooOld ex), isJust (skippedKey keySet) -> verifyWith keySet
+                  | not (isTooOld ex), isJust (unusableKeyFor token (unusableKeys keySet)) -> verifyWith keySet
                 _ -> settle newer
         _ -> pure (settle answer)
   where
@@ -620,16 +674,9 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
         fromMaybe
           (OAuthHttpExchangeFailed "The provider key request was cancelled")
           (fromException ex)
-    skippedKey keySet = find (elem token.checkedKeyId . (.unusableKeyIds)) keySet.cachedUnusable
-    verifyWith keySet =
-      case verify keySet.cachedKeys of
-        Left (OAuthUnknownIdTokenKey keyId)
-          | Just key <- skippedKey keySet ->
-              Left
-                ( OAuthInvalidTokenResponse
-                    ("The provider's key " <> keyId <> " is not usable: " <> key.unusableReason)
-                )
-        result -> result
+    unusableKeys keySet =
+      conflictingKeys prov.idTokenPolicy token keySet.cachedKeys <> keySet.cachedUnusable
+    verifyWith keySet = withUnusableReason token (unusableKeys keySet) (verify keySet.cachedKeys)
 
 fetchProviderJwks :: Manager -> Text -> IO (Either OAuthProviderError (JwkSet, [UnusableKey]))
 fetchProviderJwks mgr jwksUrl = do
