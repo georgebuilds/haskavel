@@ -996,7 +996,8 @@
 }
 
 .lh-section-head a,
-.lh-note a {
+.lh-note a,
+.lh-feature a {
   color: var(--vp-c-brand-1);
   text-decoration: underline;
   text-underline-offset: 0.2em;

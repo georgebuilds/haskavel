@@ -242,6 +242,12 @@ const SECTIONS = [
           'Opt-in MIT streaming S3/MinIO storage (haskavel-driver-s3) and STARTTLS/TLS SMTP mail delivery (haskavel-driver-smtp) isolated in cabal.project.drivers, with fail-fast runtime guards, audit-plan.py parity, and storage:s3-*/mail:smtp-* CLI probes.',
       },
       {
+        rel: 'guide/post-quantum-tls.md',
+        title: 'Post-quantum TLS',
+        description:
+          'with the pinned driver versions, the S3, SMTP, Redis and OAuth packages can use X25519MLKEM768 when the server supports it.',
+      },
+      {
         rel: 'guide/redis-valkey-drivers.md',
         title: 'Redis and Valkey 8/9 drivers',
         description:
