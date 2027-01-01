@@ -91,7 +91,7 @@ From 0.4.0.0, a token is also refused when its header or its claims contain the 
 
 ### Provider keys
 
-An unknown key ID, or a key that does not match the algorithm, causes a refresh of the cached keys, so a sign-in continues to work after the provider rotates its keys. From 0.4.0.0, such a refresh happens at most once every 10 seconds for each key set URL, and callbacks that arrive together share it.
+An unknown key ID, or a key that does not match the algorithm, causes a refresh of the cached keys, so a sign-in continues to work after the provider rotates its keys. From 0.4.0.0, such a refresh happens at most once every 10 seconds for each key set URL, and callbacks that arrive together share it. A sign-in that is cancelled during the refresh counts too. If the provider signs with a new key before it publishes that key, sign-ins can fail until the next refresh. Both the five-minute cache and the 10 seconds use elapsed time, so a correction of the system clock does not change them.
 
 From 0.4.0.0, Haskavel skips a single key that it cannot use, and the other keys in the set stay usable. It skips a key when:
 
@@ -100,7 +100,7 @@ From 0.4.0.0, Haskavel skips a single key that it cannot use, and the other keys
 
 A token that names a skipped key is refused, and the log gives the reason. If the set does not have any usable key, or contains `keys` twice, the sign-in fails with an `Invalid JWKS` error instead of an unknown key ID.
 
-RSA keys need at least 2048 bits. Yahoo does not meet this for every key: when checked on 2026-12-31, some of the `RS256` keys it published were 1024-bit. Tokens signed by those keys are refused. Yahoo also published `ES256` keys, and sometimes a 2048-bit `RS256` key, but we do not know which key it signs with. An allowlist with only `ES256` does not make Yahoo use `ES256`.
+RSA keys need at least 2048 bits. Some of the `RS256` keys that Yahoo published on 2027-01-01 were 1024-bit, so tokens signed by those keys are refused. Yahoo's key set can differ between requests, and we do not know which key it signs with. An allowlist with only `ES256` does not make Yahoo use `ES256`.
 
 With the default policy, you do not need to configure anything when a provider moves to `ES384`. NIST [disallows new P-256 signatures after 2027](https://csrc.nist.gov/projects/crypto-transitions/timelines) and deprecates P-384 after 2028, so `ES384` is an interim step.
 

@@ -1,3 +1,7 @@
+## 2027-01-01
+
+- Recorded the cancelled refresh rule and the monotonic cache clock in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+
 ## 2026-12-31
 
 - Recorded the duplicate member rule, the refresh limit, and the unusable key errors in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).

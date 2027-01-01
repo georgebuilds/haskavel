@@ -43,7 +43,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
+import Data.Time (NominalDiffTime, UTCTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Haskavel.Config.Secret (exposeSecret)
 import Haskavel.OAuth.Config (
@@ -76,7 +76,9 @@ import Haskavel.OAuth.KeySet (
   HasKeySetCache (..),
   KeySetCache,
   UnusableKey (..),
+  cacheClock,
   decodeKeySet,
+  keySetAge,
   lookupKeySet,
   refreshKeySet,
   storeKeySet,
@@ -608,24 +610,25 @@ verifyWithProviderKeys mgr jwksCache prov now token verify =
         (Left (OAuthInvalidTokenResponse "OIDC provider is missing jwks_uri configuration"))
     Just uri -> do
       cached <- lookupKeySet cache uri
+      -- Elapsed time, because a corrected system clock must not keep old keys.
+      age <- traverse (keySetAge cache) cached
       case cached of
         Just keySet
-          | let age = diffUTCTime now keySet.cachedAt
-          , age >= 0
-          , age <= oidcJwksCacheSeconds ->
+          | age <= Just oidcJwksCacheSeconds ->
               case verifyWith keySet of
                 Left (OAuthUnknownIdTokenKey _) ->
                   (>>= verifyWith)
-                    <$> refreshKeySet cache uri now unknownKeyRefreshSeconds keySet (fetchAndStore uri)
+                    <$> refreshKeySet cache uri unknownKeyRefreshSeconds keySet (fetchAndStore uri)
                 result -> pure result
         _ -> (>>= verifyWith) <$> fetchAndStore uri
   where
     cache = keySetCache jwksCache :: KeySetCache JwkSet
     fetchAndStore uri = do
+      since <- cacheClock cache
       fetched <- fetchProviderJwks mgr prov uri
       case fetched of
         Left err -> pure (Left err)
-        Right (keys, unusable) -> Right <$> storeKeySet cache uri now keys unusable
+        Right (keys, unusable) -> Right <$> storeKeySet cache uri now since keys unusable
     verifyWith keySet =
       case verify keySet.cachedKeys of
         Left (OAuthUnknownIdTokenKey keyId)

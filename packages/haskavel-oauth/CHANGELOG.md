@@ -19,7 +19,8 @@
 - Skip a key whose `key_ops` does not contain `verify`, contains an operation twice, or contradicts `"use": "sig"`.
 - Report a key set without any usable key as an `Invalid JWKS` error instead of an unknown key ID. A token that names a skipped key gets an error with the reason.
 - Check the token header and the provider's policy before the keys are fetched.
-- Limit the refresh that an unknown key ID causes to one every 10 seconds for each `jwks_uri`. Callbacks that arrive together share it.
+- Limit the refresh that an unknown key ID causes to one every 10 seconds for each `jwks_uri`. Callbacks that arrive together share it, and a cancelled sign-in still counts.
+- Measure the age of cached keys in elapsed time, so that a corrected system clock cannot keep old keys in use. Add `newJwksCacheWithClock` for tests.
 - Refuse an `OAuthProviderGitHub` configuration that also sets `jwksUri`, `expectedIssuer`, or a non-default `idTokenPolicy`. Earlier versions ignored them.
 - Raise the `crypton` lower bound to `2.3.6`. PKCE verifiers stored with 2.3.3 still decrypt.
 

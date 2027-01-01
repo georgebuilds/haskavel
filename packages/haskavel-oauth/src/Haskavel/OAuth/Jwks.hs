@@ -13,6 +13,7 @@ module Haskavel.OAuth.Jwks (
   decodeJwkSet,
   JwksCache,
   newJwksCache,
+  newJwksCacheWithClock,
   lookupJwksCache,
   storeJwksCache,
 ) where
@@ -26,11 +27,15 @@ import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
+import Data.Word (Word64)
+import GHC.Clock (getMonotonicTimeNSec)
 import Haskavel.OAuth.KeySet (
   CachedKeySet (..),
   HasKeySetCache (..),
   KeySetCache,
+  cacheClock,
   decodeKeySet,
+  keySetAge,
   lookupKeySet,
   newKeySetCache,
   storeKeySet,
@@ -112,10 +117,16 @@ instance HasKeySetCache JwkSet JwksCache where
 
 -- | Creates an empty process-local cache.
 newJwksCache :: IO JwksCache
-newJwksCache = JwksCache <$> newKeySetCache
+newJwksCache = newJwksCacheWithClock getMonotonicTimeNSec
+
+{- | Creates an empty cache with another source of elapsed nanoseconds, such as
+@monotonicNsec@ of a test clock. The source must not go backwards.
+-}
+newJwksCacheWithClock :: IO Word64 -> IO JwksCache
+newJwksCacheWithClock clock = JwksCache <$> newKeySetCache clock
 
 {- | Returns a cached key set only when it is younger than the supplied
-maximum age. A missing or stale entry returns 'Nothing' so the caller fetches.
+maximum age, by the supplied time and by elapsed time. A missing or stale entry returns 'Nothing' so the caller fetches.
 -}
 lookupJwksCache ::
   JwksCache ->
@@ -125,14 +136,18 @@ lookupJwksCache ::
   IO (Maybe JwkSet)
 lookupJwksCache (JwksCache cache) uri now maxAge = do
   cached <- lookupKeySet cache uri
-  pure $ case cached of
-    Just keySet
-      | let age = diffUTCTime now keySet.cachedAt
-      , age >= 0
-      , age <= maxAge ->
-          Just keySet.cachedKeys
-    _ -> Nothing
+  case cached of
+    Nothing -> pure Nothing
+    Just keySet -> do
+      elapsed <- keySetAge cache keySet
+      let age = diffUTCTime now keySet.cachedAt
+      pure $
+        if age >= 0 && max age elapsed <= maxAge
+          then Just keySet.cachedKeys
+          else Nothing
 
 -- | Stores a successfully fetched key set under its provider @jwks_uri@.
 storeJwksCache :: JwksCache -> Text -> UTCTime -> JwkSet -> IO ()
-storeJwksCache (JwksCache cache) uri now keySet = void (storeKeySet cache uri now keySet [])
+storeJwksCache (JwksCache cache) uri now keySet = do
+  since <- cacheClock cache
+  void (storeKeySet cache uri now since keySet [])

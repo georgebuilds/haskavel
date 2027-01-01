@@ -2,7 +2,8 @@
 
 module Haskavel.OAuth.IdTokenPolicySpec (spec) where
 
-import Control.Concurrent (forkIO)
+import Control.Concurrent (forkIO, killThread)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar)
 import Control.Concurrent.STM (
   TVar,
   atomically,
@@ -13,6 +14,7 @@ import Control.Concurrent.STM (
   readTVarIO,
   writeTVar,
  )
+import Control.Monad (void)
 import Crypto.Hash (Digest, HashAlgorithm, SHA256 (..), SHA384 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECC
@@ -42,6 +44,7 @@ import Network.HTTP.Client (defaultManagerSettings, newManager)
 import Network.HTTP.Types (hContentType, status200)
 import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp qualified as Warp
+import System.Timeout (timeout)
 import Test.Hspec (Spec, describe, it, shouldBe, shouldSatisfy)
 
 -- | A provider key: its published JWK members and a function that signs with it.
@@ -437,6 +440,80 @@ spec = describe "ID token policy" $ do
       finished `shouldBe` replicate 8 (Right "subject-1")
       readTVarIO stub.stubFetches >>= (`shouldBe` 2)
 
+  it "counts a cancelled refresh and still gives its keys to the callbacks that wait" $ do
+    old <- p384Signer
+    new <- p384Signer
+    withStubProvider (jwksDocument [jwkWith "old" old []]) $ \stub -> do
+      oldToken <- tokenWith old "old" []
+      newToken <- tokenWith new "new" []
+      otherToken <- tokenWith new "other" []
+      let signInWith token seconds =
+            atomically (writeTVar stub.stubToken token) >> stub.stubSignIn seconds id
+          awaitFetches expected = atomically (readTVar stub.stubFetches >>= check . (== expected))
+          -- Cancels a sign-in after the provider has received its request.
+          cancelDuringRefresh seconds fetches = do
+            atomically (writeTVar stub.stubHold True)
+            leader <- forkIO (void (signInWith newToken seconds))
+            awaitFetches fetches
+            killThread leader
+          fetchesShouldBe expected = readTVarIO stub.stubFetches >>= (`shouldBe` expected)
+      signInWith oldToken 0 >>= (`shouldBe` Right "subject-1")
+      atomically (writeTVar stub.stubKeys (jwksDocument [jwkWith "new" new []]))
+      cancelDuringRefresh 1 2
+      waiting <- newEmptyMVar
+      _ <- forkIO (stub.stubSignIn 1 id >>= putMVar waiting)
+      -- The waiting callback must not finish before the provider answers.
+      timeout 200_000 (readMVar waiting) >>= (`shouldBe` Nothing)
+      atomically (writeTVar stub.stubHold False)
+      readMVar waiting >>= (`shouldBe` Right "subject-1")
+      signInWith otherToken 2 >>= (`shouldBe` Left (OAuthUnknownIdTokenKey "other"))
+      fetchesShouldBe 2
+      -- A cancelled refresh that fails also counts, and the cached keys stay.
+      atomically (writeTVar stub.stubKeys (jwksDocument []))
+      atomically (writeTVar stub.stubHold True)
+      leader <- forkIO (void (signInWith otherToken 20))
+      awaitFetches 3
+      killThread leader
+      atomically (writeTVar stub.stubHold False)
+      for_ [21, 29] $ \seconds ->
+        signInWith otherToken seconds >>= (`shouldBe` Left (OAuthUnknownIdTokenKey "other"))
+      signInWith newToken 29 >>= (`shouldBe` Right "subject-1")
+      fetchesShouldBe 3
+
+  it "measures key age and refresh spacing in elapsed time, not in system time" $ do
+    signer <- p384Signer
+    withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+      known <- tokenWith signer "key-1" []
+      unknown <- tokenWith signer "other" []
+      let signInAt token elapsed systemTime = do
+            atomically (writeTVar stub.stubToken token >> writeTVar stub.stubSystemTime systemTime)
+            stub.stubSignIn elapsed id
+          fetchesShouldBe expected = readTVarIO stub.stubFetches >>= (`shouldBe` expected)
+          accepted = Right "subject-1"
+          refused = Left (OAuthUnknownIdTokenKey "other")
+      signInAt known 0 0 >>= (`shouldBe` accepted)
+      signInAt unknown 1 0 >>= (`shouldBe` refused)
+      fetchesShouldBe 2
+      -- Neither direction of a correction allows another refresh.
+      for_ [-30, 30] $ \systemTime -> signInAt unknown 2 systemTime >>= (`shouldBe` refused)
+      fetchesShouldBe 2
+      -- A system clock that stands still or jumps ahead does not change the age.
+      signInAt known 3 310 >>= (`shouldBe` accepted)
+      fetchesShouldBe 2
+      signInAt known 302 (-30) >>= (`shouldBe` accepted)
+      fetchesShouldBe 3
+
+  it "expires the public cache lookup by elapsed time as well as by the supplied time" $ do
+    elapsed <- newTVarIO 0
+    cache <- newJwksCacheWithClock (readTVarIO elapsed)
+    let keys = JwkSet []
+        lookupAt seconds = lookupJwksCache cache "https://idp.example.test/jwks" (addUTCTime seconds now) 300
+    storeJwksCache cache "https://idp.example.test/jwks" now keys
+    for_ [(0, Just keys), (300, Just keys), (301, Nothing), (-1, Nothing)] $ \(seconds, expected) ->
+      lookupAt seconds >>= (`shouldBe` expected)
+    atomically (writeTVar elapsed 301_000_000_000)
+    lookupAt 0 >>= (`shouldBe` Nothing)
+
   it "refuses a GitHub configuration that also asks for ID token checks" $ do
     signer <- rsaSigner
     withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
@@ -467,12 +544,16 @@ data StubProvider = StubProvider
   { stubToken :: !(TVar Text)
   , stubKeys :: !(TVar Value)
   , stubFetches :: !(TVar Int)
+  , stubHold :: !(TVar Bool)
+  -- ^ The key set endpoint counts a request at once, and answers when this is False.
+  , stubSystemTime :: !(TVar NominalDiffTime)
+  -- ^ The system clock, as an offset. It is independent of the elapsed time.
   , stubSignIn ::
       !( NominalDiffTime ->
          (OAuthProviderConfig -> OAuthProviderConfig) ->
          IO (Either OAuthProviderError Text)
        )
-  -- ^ Signs in this many seconds after the start, with a changed configuration.
+  -- ^ Signs in when this many seconds have elapsed, with a changed configuration.
   }
 
 withStubProvider :: Value -> (StubProvider -> IO a) -> IO a
@@ -480,11 +561,15 @@ withStubProvider initialKeys action = do
   token <- newTVarIO ""
   keys <- newTVarIO initialKeys
   fetches <- newTVarIO 0
+  hold <- newTVarIO False
+  elapsed <- newTVarIO 0
+  systemTime <- newTVarIO 0
   manager <- newManager defaultManagerSettings
   let app request respond = do
         body <- case Wai.pathInfo request of
           ["jwks"] -> do
             atomically (modifyTVar' fetches (+ 1))
+            atomically (readTVar hold >>= check . not)
             readTVarIO keys
           ["token", "user"] -> pure (object ["id" .= Number 42, "login" .= ("octocat" :: Text)])
           ["token", "emails"] -> pure (Array mempty)
@@ -497,13 +582,17 @@ withStubProvider initialKeys action = do
         extra = [("OAUTH_OIDC_TOKEN_URL", base <> "/token"), ("OAUTH_OIDC_JWKS_URL", base <> "/jwks")]
     config <- either (fail . show) pure (parseWith extra)
     provider <- providerNamed "oidc" extra
-    cache <- newJwksCache
+    cache <- newJwksCacheWithClock (readTVarIO elapsed)
     action
       StubProvider
         { stubToken = token
         , stubKeys = keys
         , stubFetches = fetches
-        , stubSignIn = \seconds change ->
+        , stubHold = hold
+        , stubSystemTime = systemTime
+        , stubSignIn = \seconds change -> do
+            atomically (writeTVar elapsed (truncate (seconds * 1_000_000_000)))
+            offset <- readTVarIO systemTime
             fmap (.oiSubject)
               <$> exchangeAuthorizationCode
                 manager
@@ -513,5 +602,5 @@ withStubProvider initialKeys action = do
                 "code"
                 (PkceVerifier "verifier")
                 Nothing
-                (addUTCTime seconds now)
+                (addUTCTime offset now)
         }
