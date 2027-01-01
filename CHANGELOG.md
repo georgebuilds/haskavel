@@ -6,21 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.4.0.0] - YYYY-MM-DD
 
-This release is about sign-in: OAuth and OpenID Connect in `haskavel-oauth`, and authenticator codes in `haskavel-core`. It does not have a database migration. If your application does not use `haskavel-oauth`, you only need to change the version. Start with the [short check](docs/guide/upgrading.md#upgrading-from-0-3-x-to-0-4-0-0).
+This release is about sign-in: OAuth and OpenID Connect in `haskavel-oauth`, and authenticator codes in `haskavel-core`. It does not have a database migration. If your application does not use `haskavel-oauth`, you only need to change the version. Start with the [short check](docs/guide/upgrading.md#short-check).
 
 ### Before you upgrade
 
-These points apply only to applications that use `haskavel-oauth`. The application stops at startup for the first three, and the error gives the reason.
+These points apply only to applications that use `haskavel-oauth`. The first two stop the application at startup, and the error gives the reason.
 
-- **Two providers with one name:** this happens when `OAUTH_OIDC_PROVIDER_NAME` is `google` or `github` and that provider is configured too. Earlier versions used only the OIDC provider, without an error. Stored accounts use the name, and a row does not show which provider it came from. [Read the steps](docs/guide/upgrading.md#two-providers-with-the-same-name) before you change the name or remove the other provider.
+- **Two providers with one name:** this happens when `OAUTH_OIDC_PROVIDER_NAME` is `google` or `github` and that provider is configured too. Earlier versions used only the OIDC provider, without an error. Stored accounts use the name, and a row does not show which provider it came from. The accounts can need a correction even if only one provider has the name today, because another provider or issuer had it earlier. [Read the steps](docs/guide/upgrading.md#two-providers-with-the-same-name) before you change the name or remove the other provider.
 - **GitHub sign-in with OIDC settings:** remove `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS`, and `OAUTH_GITHUB_TRUSTED_AUDIENCES`. Earlier versions ignored them.
-- **GitHub providers that your code builds:** remove `jwksUri`, `expectedIssuer`, the `openid` scope, any `idTokenPolicy` other than `defaultIdTokenPolicy`, and any `trustedAudiences`. Earlier versions ignored the ID token.
+- **GitHub providers that your code builds:** remove `jwksUri`, `expectedIssuer`, the `openid` scope, any `idTokenPolicy` other than `defaultIdTokenPolicy`, and any `trustedAudiences`. Otherwise each GitHub sign-in is refused. Earlier versions ignored the ID token.
 - **Other audiences:** an ID token that names an audience other than your client ID is now refused, as OpenID Connect Core 1.0 requires. Earlier versions accepted it if `azp` was the client ID. If your provider adds audiences that you trust, set `OAUTH_GOOGLE_TRUSTED_AUDIENCES` or `OAUTH_OIDC_TRUSTED_AUDIENCES` first, or those users cannot sign in. See [trusted audiences](docs/guide/oauth-social-login.md#trusted-audiences).
 - **Subject IDs with whitespace:** the `sub` of an ID token is now used unchanged, as OpenID Connect requires. Earlier versions removed whitespace at its start and end, so two users could share one account. Most providers do not use such IDs. If yours does, [correct the stored accounts](docs/guide/upgrading.md#subject-ids-that-were-trimmed) while sign-in with it is off, or those users cannot sign in to them. Haskavel logs a warning for each such sign-in, without the ID.
 
 ### Breaking changes
 
-Only code that builds these `haskavel-oauth` records itself is affected. `parseOAuthConfig` sets the first two fields for you.
+Only code that builds these `haskavel-oauth` records itself, or matches their constructors by position, is affected. `parseOAuthConfig` sets the first two fields for you.
 
 - `OAuthProviderConfig` has the new field `idTokenPolicy`, usually `defaultIdTokenPolicy`.
 - `OAuthProviderConfig` has the new field `trustedAudiences`, usually `[]`.

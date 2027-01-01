@@ -72,7 +72,7 @@ Read the [upgrade steps](https://georgebuilds.github.io/haskavel/guide/upgrading
 
 - If several keys have the key ID of a token and none fits, the text says how many were tried, for example `id_token signature is invalid (tried 2 keys with this key ID)`, and why another key with the same ID is not usable. If only one key has that ID, the text is the same as before. If the other keys with that ID are not usable, the text names the reason for the first of them.
 - An RSA key with a short modulus is reported as `RSA modulus must have at least 2048 bits` for both RSA algorithms.
-- A token with an algorithm that Haskavel knows and the policy does not allow is refused with `id_token algorithm is not allowed for this provider: <alg>`. Before, the text was `Unsupported id_token algorithm: <alg>`.
+- A token with an algorithm that Haskavel knows and the policy does not allow is refused with `id_token algorithm is not allowed for this provider: <alg>`. For the algorithms that are new in this release, the text was `Unsupported id_token algorithm: <alg>` before. `RS256` and `ES256` could not be refused in this way before.
 - The startup error for an invalid allowlist expects a `comma-separated list of RS256, PS256, ES256, ES384, ML-DSA-44, ML-DSA-65, ML-DSA-87`.
 - The reason for a skipped `AKP` key with `priv` contains `the published key has the private member priv`.
 

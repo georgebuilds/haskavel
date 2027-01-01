@@ -238,7 +238,7 @@ def main() -> int:
     ap.add_argument(
         "--require-git-tag",
         action="store_true",
-        help="Require git refs/tags/v<releaseVersion> to exist (used when cutting a release)",
+        help="Require git refs/tags/v<releaseVersion> to exist and to match the working files (used when cutting a release)",
     )
     ap.add_argument(
         "--json-out",
@@ -386,6 +386,19 @@ def main() -> int:
         errors.append(
             f"Required release git tag '{release_tag}' is not present in repository"
         )
+    elif args.require_git_tag:
+        # The checks above read the working files, so these must be the tagged ones.
+        diff = subprocess.run(
+            ["git", "diff", "--name-only", f"refs/tags/{release_tag}", "--"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if diff.returncode != 0 or diff.stdout.strip():
+            errors.append(
+                f"The working files differ from {release_tag}: {diff.stdout.split() or diff.stderr.strip()}"
+            )
 
     passed = not errors
     report = {

@@ -162,14 +162,19 @@ The release contains nine standalone archives across these build plans. The WASM
 
 ### Registry publication order
 
-Registry publication follows this dependency and tag order. Wait for each predecessor to appear in the Hackage index before publishing its dependents.
+A version on Hackage cannot be deleted or replaced. The verified source release therefore comes first, and the order then follows the dependencies. Stop at the first failure. Before you repeat an upload, compare the published archive with your own: skip it if the bytes are the same.
 
-1. Publish `haskavel-contract`.
-2. Publish `haskavel-core` and `haskavel-miso`. Miso uses its separate WASM plan.
-3. Publish `haskavel-inertia`, `haskavel-driver-redis`, and `haskavel-oauth`.
-4. Publish `haskavel-test` after core and Inertia.
-5. Publish the reviewed GitHub prerelease tag and its nine archives with `SHA256SUMS.txt`. Verify that `git ls-remote --tags https://github.com/georgebuilds/haskavel.git refs/tags/{{ pins.releaseTag }}` resolves publicly.
-6. Publish `haskavel-cli` after the matching Git tag resolves. Standalone `haskavel new <app>` pins its `source-repository-package` block to that tag.
+1. Check the approved commit: both workflows passed for it, the changelogs have a real date, and the strict release plan passes with a local tag.
+2. Build the nine archives from this commit and verify them. Upload Hackage candidates for the seven libraries, and compare them with the archives. Candidates can be deleted.
+3. Push the tag. Create the GitHub prerelease as a draft with the nine archives and `SHA256SUMS.txt`, verify the downloaded files, and then publish it. Verify that `git ls-remote --tags https://github.com/georgebuilds/haskavel.git refs/tags/{{ pins.releaseTag }}` resolves publicly.
+4. Publish `haskavel-contract`.
+5. Publish `haskavel-core` and `haskavel-miso`. Miso uses its separate WASM plan.
+6. Publish `haskavel-inertia`, `haskavel-driver-redis`, and `haskavel-oauth`.
+7. Publish `haskavel-test`.
+8. Publish `haskavel-cli`. Standalone `haskavel new <app>` pins its `source-repository-package` block to the tag.
+9. Install the CLI from Hackage in an empty directory. Only then add the Hackage packages to the release notes and this documentation.
+
+Wait after each of steps 4 to 8 until the packages are in the Hackage index.
 
 `haskavel-driver-s3` is held because its source overlay requires the exact unreleased MinIO commit, and `haskavel-driver-smtp` remains a repository-overlay-only package with its patched `smtp-mail`. Neither held package blocks the steps above. When pinning a Hackage `index-state` for the `0.3.0.2` libraries, use a timestamp at or after `2026-12-27T21:52:03Z`, so that they are in the index.
 

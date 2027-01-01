@@ -56,7 +56,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 
 #### Short check
 
-Most applications only need new version numbers. Search your application for the optional OAuth package, for its settings, and for authenticator codes:
+Most applications only need new version numbers. List where your source and configuration use the optional OAuth package, its settings, and authenticator codes:
 
 ```sh
 grep -rnE "haskavel-oauth|Haskavel\.OAuth|OAUTH_|Auth\.Totp" . \
@@ -64,7 +64,7 @@ grep -rnE "haskavel-oauth|Haskavel\.OAuth|OAUTH_|Auth\.Totp" . \
   --exclude-dir=dist-newstyle --exclude-dir=node_modules
 ```
 
-Also look at the environment variables of your production servers.
+The command reads only these files. Also look at the environment variables of your production servers.
 
 | What you find | What to do |
 | --- | --- |
@@ -74,15 +74,23 @@ Also look at the environment variables of your production servers.
 
 An application from `haskavel new` does not contain any of these, unless you added them.
 
-The release does not have a new migration, and generated TypeScript files do not change. Existing sessions, passwords, encrypted fields, and authenticator secrets stay valid.
+The release does not have a new migration, and generated TypeScript files do not change. Existing sessions, passwords, encrypted fields, and authenticator secrets stay valid. The only exception is an application whose [stored OAuth accounts need a correction](#_6-correct-stored-oauth-accounts-for-0-4-0-0): that can end sessions.
 
 #### Change the version
 
 1. In `cabal.project`, set `tag: v0.4.0.0` and `index-state: 2026-12-22T11:11:33Z`. Keep `with-compiler: ghc-9.12.5`. An application from 0.3.0.1 or earlier must [change the compiler](/guide/getting-started#_1-prerequisites) too.
-2. In your `.cabal` file, change each bound `>= 0.3 && < 0.4` of a `haskavel-*` package to `>= 0.4 && < 0.5`. Do not change the same bound of another package, for example `monad-logger`. This command changes only the Haskavel ones, and keeps a copy of the file that ends in `.bak`:
+2. In your `.cabal` file, change each bound `>= 0.3 && < 0.4` of a `haskavel-*` package to `>= 0.4 && < 0.5`. Do not change the same bound of another package, for example `monad-logger`.
+
+   If each dependency has its own line, as in an application from `haskavel new`, this command does it. It does not touch a line with more than one dependency, and it keeps a copy of the file that ends in `.bak`:
 
    ```sh
-   sed -i.bak -E '/haskavel-/s/>= *0\.3( *)&& *< *0\.4/>= 0.4\1\&\& < 0.5/' *.cabal
+   sed -i.bak -E 's/^([ ,]*(build-depends:)? *haskavel-[a-z0-9-]+ *)>= *0\.3( *)&& *< *0\.4([ ,]*)$/\1>= 0.4\3\&\& < 0.5\4/' *.cabal
+   ```
+
+   Then read every bound, and change by hand what the command left:
+
+   ```sh
+   grep -nE 'haskavel-|0\.3|0\.4' *.cabal
    ```
 
    The `version:` at the top of the file is the version of your own application. A new application starts with the version of Haskavel there, and you do not need to change it.
@@ -90,17 +98,27 @@ The release does not have a new migration, and generated TypeScript files do not
 3. If you have a `cabal.project.freeze`, delete it and create it again after step 2. An old one holds crypton 2.3.3, and 0.4.0.0 needs 2.3.6.
 4. [Install the `haskavel` CLI](/guide/public-distribution) of version 0.4.0.0, and then run the [commands that check an upgrade](#_1-upgrading-a-haskavel-application-and-reviewing-changelog-md). `migrate:status` must not show a pending migration.
 
-To roll back, restore these files and deploy the old build. The database does not need a change, except in the cases that [Authenticator codes](#authenticator-codes) and [Subject IDs that were trimmed](#subject-ids-that-were-trimmed) describe.
+To roll back, restore these files and deploy the old build. The release does not change the database, so an application without OAuth and without the new enrolments does not need anything else. Otherwise:
+
+- If you gave providers [separate names](#two-providers-with-the-same-name), keep these names in the settings of the old build too. Do not restore the shared name, because the stored accounts use the new one.
+- If you corrected [subject IDs](#subject-ids-that-were-trimmed), turn that provider off and read the rollback instructions there before you start the old build.
+- If you store the new [authenticator enrolments](#authenticator-codes), the old build must be able to read them.
 
 #### Applications with OAuth sign-in
 
 Do these steps before you deploy 0.4.0.0:
 
-1. **Check the provider names.** If `OAUTH_OIDC_PROVIDER_NAME` is `google` or `github` and that provider is configured too, the application does not start. Do not only change the name, because stored accounts use it. Follow [Two providers with the same name](#two-providers-with-the-same-name).
+1. **Find out if stored accounts need a correction.** A stored account contains the name of the provider and the ID of the user, but not the issuer. Your current settings cannot answer these two questions. Use your deployment history, and ask the provider:
+
+   - **Has a provider name ever belonged to another provider or another issuer?** Look at providers that you removed, at issuer addresses that changed, and at providers that your code builds. Ignore upper and lower case and spaces around the name: `Google` and `google` are the same. If the answer is yes, or you do not know, follow [Two providers with the same name](#two-providers-with-the-same-name). Do this also if only one provider has the name today and the application starts without an error.
+   - **Does a Google or OIDC provider use subject IDs with whitespace at the start or end?** Most providers do not. The provider must confirm it for all its users, for example with its documented ID format. An incomplete list of IDs does not show that there are none. If the answer is yes, or you cannot find out, follow [Subject IDs that were trimmed](#subject-ids-that-were-trimmed).
+
+   If both apply, do [both corrections](#if-you-need-both-corrections), and keep sign-in with these providers off until both are complete.
+
+   0.4.0.0 does not start if two configured providers have the same name now, for example if `OAUTH_OIDC_PROVIDER_NAME` is `google` and Google is configured too. Do not only change the name, because stored accounts use it.
 2. **Remove OIDC settings from GitHub.** Delete `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS`, and `OAUTH_GITHUB_TRUSTED_AUDIENCES` if you set them. They did not have any effect before, and now they stop the application at startup when GitHub sign-in is configured.
 3. **Check the audiences of Google and OIDC tokens.** Look at the `aud` claim of a token, or at the settings of your client at the provider. A token that names only your client ID is not affected. If there are other audiences and you trust them, list all of them in [`OAUTH_GOOGLE_TRUSTED_AUDIENCES` or `OAUTH_OIDC_TRUSTED_AUDIENCES`](/guide/oauth-social-login#trusted-audiences). You can set the variable before the upgrade, because 0.3.x ignores it. Without it, 0.4.0.0 refuses the sign-in with HTTP `400` and the log text `id_token names an untrusted audience`.
-4. **Check the subject IDs of Google and OIDC users.** If a provider uses IDs with whitespace at the start or end, its [stored accounts need a correction](#subject-ids-that-were-trimmed) while sign-in with it is off. Most providers do not use such IDs, and then you do not need to do anything.
-5. **Change code that builds the configuration itself.** Applications that use `parseOAuthConfig` can skip this. Set the two new fields of `OAuthProviderConfig`:
+4. **Change code that builds the configuration itself.** Applications that use `parseOAuthConfig` can skip this. Set the two new fields of `OAuthProviderConfig`:
 
    ```haskell
    import Haskavel.OAuth (OAuthProviderConfig (..), defaultIdTokenPolicy)
@@ -111,13 +129,13 @@ Do these steps before you deploy 0.4.0.0:
    ```
 
    Build the `oauthProviders` map with `oauthProvidersFromList`. `Map.fromList` drops a provider with a repeated name without an error. For an `OAuthProviderGitHub` configuration, use these two values, leave `jwksUri` and `expectedIssuer` as `Nothing`, and remove the `openid` scope. Other values are refused, because GitHub sign-in does not verify an ID token.
-6. **Change code that uses provider keys directly.** See [Code that uses provider keys](#code-that-uses-provider-keys). Most applications do not have such code.
+5. **Change code that uses provider keys directly.** See [Code that uses provider keys](#code-that-uses-provider-keys). Most applications do not have such code.
 
 Then [change the version](#change-the-version). If you build against the tag, `packages/haskavel-oauth` in `subdir:` stays the same.
 
 After you deploy, sign in once with each provider, and look at the log:
 
-- `oauth.identity.subject_outer_whitespace` names a provider whose user has an ID with whitespace. It does not show the ID. Turn the provider off, and do the correction of step 4.
+- `oauth.identity.subject_outer_whitespace` names a provider whose user has an ID with whitespace. It does not show the ID. Turn the provider off, and [correct the stored accounts](#subject-ids-that-were-trimmed).
 - If a monitor matches the whole log text `id_token signature is invalid`, allow for more text after it. If a provider publishes several keys with the same `kid`, 0.4.0.0 tries [up to four of them](/guide/oauth-social-login#keys-with-the-same-id), and the text says how many.
 - Each HTTP request to a provider now has a limit of 10 seconds that includes the response body. Only a slow DNS lookup can take longer.
 
@@ -231,16 +249,28 @@ Before tagging a new version (for example `{{ pins.releaseTag }}`):
 1. Align the ten framework manifests and changelogs, the starter and examples, CLI runtime and generated project pins, and root changelog to the target version. Replace each `YYYY-MM-DD` in the changelogs with the release date in the last commit before the tag.
 2. Run `python3 scripts/check-pvp.py --write-baseline` if the exposed API changes intentionally under a minor `C` or major `A.B` bump. The native PVP check runs ten Cabal checks including the starter and builds nine native sdists including SMTP. The GitHub release supplies eight native archives and one Miso WASM archive. Test Miso with the separate WASM project and distribute SMTP through the repository overlay.
 3. Run `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)"` to confirm standalone `haskavel new`, `deploy/Dockerfile`, `docs/guide/getting-started.md`, and freeze parity all align.
-4. Create the annotated git tag (`git tag -a {{ pins.releaseTag }} -m "Release {{ pins.releaseTag }}"`) and confirm `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)" --require-git-tag` exits `0`. This also fails while a changelog still contains `YYYY-MM-DD`.
-5. Download the nine release assets and `SHA256SUMS.txt` into an empty directory. Independently record the approved full source commit and run `python3 scripts/verify-release-assets.py --source-ref "$TAG" --expected-commit "$APPROVED_SHA" --archives "$DOWNLOAD_DIR"`. The verifier peels the tag, rebuilds native and WASM sdists from that Git object, and matches every asset to its declared and rebuilt SHA-256.
+4. Create the annotated git tag (`git tag -a {{ pins.releaseTag }} -m "Release {{ pins.releaseTag }}"`) and confirm `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)" --require-git-tag` exits `0`. This also fails while a changelog still contains `YYYY-MM-DD`, or if the working files differ from the tag. Do this before the first upload, and do not push the tag yet.
+5. Publish in the [documented order](/guide/public-distribution#registry-publication-order).
+6. Before you publish the draft prerelease, download its nine release assets and `SHA256SUMS.txt` into an empty directory. Independently record the approved full source commit and run `python3 scripts/verify-release-assets.py --source-ref "$TAG" --expected-commit "$APPROVED_SHA" --archives "$DOWNLOAD_DIR"`. The verifier peels the tag, rebuilds native and WASM sdists from that Git object, and matches every asset to its declared and rebuilt SHA-256.
 
 ## 6. Correct stored OAuth accounts for 0.4.0.0
 
 Most applications do not need this section. It is for applications that use `haskavel-oauth` and that the steps in [Applications with OAuth sign-in](#applications-with-oauth-sign-in) send here.
 
+### If you need both corrections
+
+Turn the providers off once, and turn them on again only after both corrections:
+
+1. Get the exact subject IDs, as in step 1 of [Subject IDs that were trimmed](#subject-ids-that-were-trimmed).
+2. Do steps 1 to 8 of [Two providers with the same name](#two-providers-with-the-same-name). Do not do step 9 yet.
+3. Do steps 3 to 6 of [Subject IDs that were trimmed](#subject-ids-that-were-trimmed) for each provider that needs it. Use the new name of the provider in the queries.
+4. Start every instance with the settings of the providers and their new names.
+
 ### Two providers with the same name
 
 If `OAUTH_OIDC_PROVIDER_NAME` is the name of another configured provider, 0.3.x uses only the generic OIDC provider. The Google or GitHub configuration does not have any effect. 0.4.0.0 refuses this configuration at startup.
+
+The same problem can exist without an error, if the name had another owner earlier: a provider that you removed, or another issuer. In the steps below, "the other provider" is then that earlier one. Its settings are already gone, and you do not need its rows unless you want to use it again.
 
 The rows in `oauth_identity` contain the provider name and the subject ID, but not the issuer. A subject ID is unique only within its issuer, so the same ID can belong to one person at Google and to another person at the OIDC provider. If both providers have used the name at some time, a row does not show whose account it is. 0.3.x can also have signed a person in to the account of someone else through such a row.
 
