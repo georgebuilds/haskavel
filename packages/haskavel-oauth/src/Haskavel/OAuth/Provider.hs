@@ -33,8 +33,9 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
+import Data.Either (partitionEithers)
 import Data.Foldable (toList)
-import Data.List (find)
+import Data.List (find, nub)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -73,14 +74,16 @@ import Haskavel.OAuth.JwsMlDsa (JwsMlDsa, jwsMlDsaName, verifyJwsMlDsa)
 import Haskavel.OAuth.JwsRsa (JwsRsa, verifyJwsRsa)
 import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, mlDsaPublicKey, rsaPublicKey)
 import Haskavel.OAuth.KeySet (
-  Answer (..),
   CachedKeySet (..),
   HasKeySetCache (..),
+  KeyUse (..),
   KeysTooOld (..),
-  Need (..),
   UnusableKey (..),
+  VerificationKey (..),
+  checkWithKeys,
   decodeKeySet,
   requestKeySet,
+  tryKeys,
  )
 import Haskavel.OAuth.Pkce (
   OAuthNonce (..),
@@ -118,6 +121,7 @@ import System.Timeout (timeout)
 data OAuthUserIdentity = OAuthUserIdentity
   { oiProvider :: !Text
   , oiSubject :: !Text
+  -- ^ The provider's ID for the user, unchanged. Compare it exactly, also with the @sub@ of a UserInfo response that your code requests.
   , oiEmail :: !(Maybe Text)
   , oiEmailVerified :: !Bool
   , oiDisplayName :: !(Maybe Text)
@@ -288,12 +292,53 @@ decodeJwtPart label raw =
       | otherwise ->
           Left (OAuthInvalidIdTokenClaims ("Non-canonical base64url " <> label <> " in id_token"))
 
--- | The first matching key that the policy lets Haskavel use.
-selectJwk :: IdTokenPolicy -> CheckedIdToken -> JwkSet -> Either OAuthProviderError Jwk
-selectJwk policy token keys =
+-- | The matching keys that the policy lets Haskavel use, at least one.
+selectJwks :: IdTokenPolicy -> CheckedIdToken -> JwkSet -> Either OAuthProviderError [Jwk]
+selectJwks policy token keys =
   case filter (isNothing . rsaKeyConflict policy keys) (matchingJwks token keys) of
-    (jwk : _) -> Right jwk
     [] -> Left (OAuthUnknownIdTokenKey token.checkedKeyId)
+    usable -> Right usable
+
+{- | The number of keys that one token is checked with. RFC 7517 section 4.5 says that
+keys should have different IDs, so more than one is rare. The limit bounds the work
+for one token.
+-}
+maxKeysForToken :: Int
+maxKeysForToken = 4
+
+{- | Checks the signature with each key in the order of the key set, until one fits. The
+error also names a key with the same ID that is not usable, because the token can be
+signed by that one.
+
+A 'JwkSet' that did not come from the decoder can have keys with values that are not
+valid. They do not count either, but if there is no other key, their error is the answer.
+-}
+verifyWithAnyKey :: CheckedIdToken -> [UnusableKey] -> [Jwk] -> ByteString -> Either Text ()
+verifyWithAnyKey token unusable candidates signature =
+  first explain (tryKeys maxKeysForToken verify keys)
+  where
+    (malformed, valid) = partitionEithers (checked <$> candidates)
+    checked jwk = bimap (UnusableKey [token.checkedKeyId]) (const jwk) (checkVerificationKey jwk)
+    (keys, skipped)
+      | null valid = (candidates, [])
+      | otherwise = (valid, malformed)
+    verify jwk =
+      verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
+    explain reasons = T.intercalate "; " (nub reasons) <> tried <> unusableNote
+    count = T.pack . show
+    tried
+      | length keys > maxKeysForToken =
+          " (tried the first "
+            <> count maxKeysForToken
+            <> " of "
+            <> count (length keys)
+            <> " keys with this key ID)"
+      | length keys > 1 = " (tried " <> count (length keys) <> " keys with this key ID)"
+      | otherwise = ""
+    unusableNote =
+      foldMap
+        (("; another key with this key ID is not usable: " <>) . (.unusableReason))
+        (unusableKeyFor token (unusable <> skipped))
 
 -- | The keys that fit the key ID and the algorithm of the token.
 matchingJwks :: CheckedIdToken -> JwkSet -> [Jwk]
@@ -378,34 +423,29 @@ verifyJwtSignature ::
   Jwk ->
   ByteString ->
   ByteString ->
-  Either OAuthProviderError ()
+  Either Text ()
 verifyJwtSignature algorithm jwk signingInput signature =
   case algorithm of
     IdTokenRsa rsa -> verifyRsaSignature rsa jwk signingInput signature
     IdTokenEcdsa ecdsa -> verifyEcdsaSignature ecdsa jwk signingInput signature
     IdTokenMlDsa mlDsa -> verifyMlDsaSignature mlDsa jwk signingInput signature
 
-verifyRsaSignature :: JwsRsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
+verifyRsaSignature :: JwsRsa -> Jwk -> ByteString -> ByteString -> Either Text ()
 verifyRsaSignature rsa jwk signingInput signature = do
-  publicKey <-
-    first OAuthInvalidIdTokenClaims (rsaPublicKey jwk.jwkRsaModulus jwk.jwkRsaExponent)
+  publicKey <- rsaPublicKey jwk.jwkRsaModulus jwk.jwkRsaExponent
   if verifyJwsRsa rsa publicKey signingInput signature
     then Right ()
-    else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
+    else Left "id_token signature is invalid"
 
-verifyEcdsaSignature ::
-  JwsEcdsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
-verifyEcdsaSignature ecdsa jwk signingInput signature =
-  first OAuthInvalidIdTokenClaims $ do
-    (xBytes, yBytes) <- ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY
-    verifyJwsEcdsa ecdsa xBytes yBytes signingInput signature
+verifyEcdsaSignature :: JwsEcdsa -> Jwk -> ByteString -> ByteString -> Either Text ()
+verifyEcdsaSignature ecdsa jwk signingInput signature = do
+  (xBytes, yBytes) <- ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY
+  verifyJwsEcdsa ecdsa xBytes yBytes signingInput signature
 
-verifyMlDsaSignature ::
-  JwsMlDsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
-verifyMlDsaSignature mlDsa jwk signingInput signature =
-  first OAuthInvalidIdTokenClaims $ do
-    publicKey <- mlDsaPublicKey mlDsa jwk.jwkPublicKey
-    verifyJwsMlDsa mlDsa publicKey signingInput signature
+verifyMlDsaSignature :: JwsMlDsa -> Jwk -> ByteString -> ByteString -> Either Text ()
+verifyMlDsaSignature mlDsa jwk signingInput signature = do
+  publicKey <- mlDsaPublicKey mlDsa jwk.jwkPublicKey
+  verifyJwsMlDsa mlDsa publicKey signingInput signature
 
 -- | An ID token whose header passed every check that does not need a key.
 data CheckedIdToken = CheckedIdToken
@@ -450,8 +490,8 @@ checkIdTokenHeader prov idTokenJwt =
 {- | Validates a signed OIDC ID token received directly from the provider's
 back-channel TLS token endpoint per OIDC Core Section 3.1.3.7 (no
 @jose@/@lens@ dependencies). Refuses an algorithm outside the provider's
-'IdTokenPolicy', verifies the compact JWT signature against the provider's JWKS, then checks exact @iss@, @aud@/@azp@, @exp@, @iat@ skew,
-constant-time @nonce@ hash, non-empty @sub@, and strict boolean/@"true"@
+'IdTokenPolicy', verifies the compact JWT signature against the provider's JWKS, then checks exact @iss@, @aud@ (only the client ID and 'trustedAudiences') and @azp@, @exp@, @iat@ skew,
+constant-time @nonce@ hash, a @sub@ that is not empty or only whitespace, and strict boolean/@"true"@
 @email_verified@.
 -}
 validateOidcIdTokenClaims ::
@@ -464,8 +504,9 @@ validateOidcIdTokenClaims ::
   Either OAuthProviderError OidcIdTokenClaims
 validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
   checkIdTokenHeader prov idTokenJwt >>= \token ->
-    withUnusableReason token (conflictingKeys prov.idTokenPolicy token jwks) $
-      verifyIdToken prov mExpectedNonceHash now skew jwks token
+    let unusable = conflictingKeys prov.idTokenPolicy token jwks
+     in withUnusableReason token unusable $
+          verifyIdToken prov mExpectedNonceHash now skew unusable jwks token
 
 -- | Verifies the signature of a checked token, and then its claims.
 verifyIdToken ::
@@ -473,13 +514,14 @@ verifyIdToken ::
   Maybe Text ->
   UTCTime ->
   NominalDiffTime ->
+  [UnusableKey] ->
   JwkSet ->
   CheckedIdToken ->
   Either OAuthProviderError OidcIdTokenClaims
-verifyIdToken prov mExpectedNonceHash now skew jwks token = do
-  jwk <- selectJwk prov.idTokenPolicy token jwks
+verifyIdToken prov mExpectedNonceHash now skew unusable jwks token = do
+  keys <- selectJwks prov.idTokenPolicy token jwks
   signature <- decodeJwtPart "signature" token.checkedSignature
-  verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
+  first OAuthInvalidIdTokenClaims (verifyWithAnyKey token unusable keys signature)
   payloadBytes <- decodeJwtPart "payload" token.checkedPayload
   raw <-
     first
@@ -494,7 +536,7 @@ verifyIdToken prov mExpectedNonceHash now skew jwks token = do
       | raw.rocIss /= expIss ->
           Left (OAuthInvalidIdTokenClaims ("Issuer mismatch: got " <> raw.rocIss))
       | T.null (T.strip raw.rocSub) ->
-          Left (OAuthInvalidIdTokenClaims "Empty sub claim in id_token")
+          Left (OAuthInvalidIdTokenClaims "The sub claim in id_token is empty or only whitespace")
       | prov.clientId `notElem` auds ->
           Left (OAuthInvalidIdTokenClaims "Audience claim does not contain client_id")
       | length auds > 1 && raw.rocAzp /= Just prov.clientId ->
@@ -502,6 +544,8 @@ verifyIdToken prov mExpectedNonceHash now skew jwks token = do
       | Just azpVal <- raw.rocAzp
       , azpVal /= prov.clientId ->
           Left (OAuthInvalidIdTokenClaims "azp claim does not match client_id")
+      | any (`notElem` prov.clientId : prov.trustedAudiences) auds ->
+          Left (OAuthInvalidIdTokenClaims (untrustedAudience prov.providerKind))
       | raw.rocExp + skewSec <= nowSec ->
           Left (OAuthInvalidIdTokenClaims "id_token is expired")
       | raw.rocIat > nowSec + skewSec ->
@@ -516,7 +560,7 @@ verifyIdToken prov mExpectedNonceHash now skew jwks token = do
           Right
             OidcIdTokenClaims
               { oidcIssuer = raw.rocIss
-              , oidcSubject = T.strip raw.rocSub
+              , oidcSubject = raw.rocSub
               , oidcAudience = auds
               , oidcAzp = raw.rocAzp
               , oidcExp = raw.rocExp
@@ -526,6 +570,15 @@ verifyIdToken prov mExpectedNonceHash now skew jwks token = do
               , oidcEmailVerified = parseStrictEmailVerified raw.rocEmailVerified
               , oidcName = raw.rocName >>= \n -> let s = T.strip n in if T.null s then Nothing else Just s
               }
+
+-- | The refused audience is token content, so the error does not repeat it.
+untrustedAudience :: OAuthProviderKind -> Text
+untrustedAudience kind =
+  "id_token names an untrusted audience. If you trust every audience that this provider adds, list them in "
+    <> case kind of
+      OAuthProviderGoogle -> "OAUTH_GOOGLE_TRUSTED_AUDIENCES"
+      _ -> "OAUTH_OIDC_TRUSTED_AUDIENCES"
+    <> " or the trustedAudiences field"
 
 data GitHubUserPayload = GitHubUserPayload
   { ghuId :: !Integer
@@ -633,7 +686,7 @@ keyRequestBudget = 2
 five minutes from the start of their request, also when the response is late. A key
 ID without a usable key in the cached set causes a refresh, which lets a sign-in
 succeed after the provider rotates or corrects a key. Keys that this callback
-requested do not cause a refresh. A response that arrives too late causes another
+requested do not cause a refresh, and neither does a signature that does not fit. A response that arrives too late causes another
 request. All of this together uses at most 'keyRequestBudget' requests.
 -}
 verifyWithProviderKeys ::
@@ -641,7 +694,7 @@ verifyWithProviderKeys ::
   JwksCache ->
   OAuthProviderConfig ->
   CheckedIdToken ->
-  (JwkSet -> Either OAuthProviderError a) ->
+  ([UnusableKey] -> JwkSet -> Either OAuthProviderError a) ->
   IO (Either OAuthProviderError a)
 verifyWithProviderKeys mgr jwksCache prov token verify =
   -- The endpoint is checked before the cache, which can have keys that another
@@ -652,44 +705,32 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
       let request need =
             requestKeySet (keySetCache jwksCache) uri need $
               fetchProviderJwks mgr uri >>= either throwIO pure
-          -- Asks again after a late response while the budget allows it. Gives the
-          -- rest of the budget, which is at least 1 with a cached set.
-          ask budget need = do
-            answer <- request need
-            case answer of
-              Cached _ -> pure (budget, answer)
-              Requested (Left ex) | isTooOld ex, budget > 1 -> ask (budget - 1) need
-              Requested _ -> pure (budget - 1, answer)
-      (remaining, answer) <- ask keyRequestBudget (FreshWithin oidcJwksCacheSeconds)
-      case answer of
-        Cached keySet
-          | Left (OAuthUnknownIdTokenKey _) <- verify keySet.cachedKeys -> do
-              (_, newer) <-
-                ask remaining (NewerThan keySet unknownKeyRefreshSeconds oidcJwksCacheSeconds)
-              pure $ case newer of
-                -- The reason for an unusable key says more than a failed refresh, but
-                -- not more than keys that are too old.
-                Requested (Left ex)
-                  | not (isTooOld ex), isJust (unusableKeyFor token (unusableKeys keySet)) -> verifyWith keySet
-                _ -> settle newer
-        _ -> pure (settle answer)
+      either keysFailed (uncurry withReason)
+        <$> checkWithKeys keyUse request isUnknownKey namesUnusableKey attempt
   where
     missingUri =
       Left (OAuthInvalidTokenResponse "OIDC provider is missing jwks_uri configuration")
-    isTooOld ex = fromException ex == Just KeysTooOld
-    settle (Cached keySet) = verifyWith keySet
-    settle (Requested (Right keySet)) = verifyWith keySet
-    settle (Requested (Left ex))
-      | isTooOld ex =
-          Left (OAuthHttpExchangeFailed "The provider's keys were too old when they arrived")
-    settle (Requested (Left ex)) =
-      Left $
-        fromMaybe
-          (OAuthHttpExchangeFailed "The provider key request was cancelled")
-          (fromException ex)
+    keyUse =
+      KeyUse
+        { useRequests = keyRequestBudget
+        , useSeconds = oidcJwksCacheSeconds
+        , useRefreshSeconds = unknownKeyRefreshSeconds
+        }
+    isUnknownKey (OAuthUnknownIdTokenKey _) = True
+    isUnknownKey _ = False
     unusableKeys keySet =
       conflictingKeys prov.idTokenPolicy token keySet.cachedKeys <> keySet.cachedUnusable
-    verifyWith keySet = withUnusableReason token (unusableKeys keySet) (verify keySet.cachedKeys)
+    namesUnusableKey = isJust . unusableKeyFor token . unusableKeys
+    attempt keySet = verify (unusableKeys keySet) keySet.cachedKeys
+    withReason keySet = withUnusableReason token (unusableKeys keySet)
+    keysFailed ex
+      | Just KeysTooOld <- fromException ex =
+          Left (OAuthHttpExchangeFailed "The provider's keys were too old when they arrived")
+      | otherwise =
+          Left $
+            fromMaybe
+              (OAuthHttpExchangeFailed "The provider key request was cancelled")
+              (fromException ex)
 
 fetchProviderJwks :: Manager -> Text -> IO (Either OAuthProviderError (JwkSet, [UnusableKey]))
 fetchProviderJwks mgr jwksUrl = do
@@ -724,12 +765,13 @@ refuseUnusedOidcSettings prov =
         && ( isJust prov.jwksUri
                || isJust prov.expectedIssuer
                || prov.idTokenPolicy /= defaultIdTokenPolicy
+               || not (null prov.trustedAudiences)
                || "openid" `elem` concatMap T.words prov.scopes
            )
     )
     $ Left
       ( OAuthInvalidTokenResponse
-          "OAuthProviderGitHub does not verify ID tokens, so jwksUri and expectedIssuer must be Nothing, idTokenPolicy must be the default, and scopes must not have openid"
+          "OAuthProviderGitHub does not verify ID tokens, so jwksUri and expectedIssuer must be Nothing, idTokenPolicy must be the default, trustedAudiences must be empty, and scopes must not have openid"
       )
 
 {- | Exchanges an authorization code + PKCE verifier directly over TLS (never
@@ -819,12 +861,13 @@ exchangeAuthorizationCode mgr jwksCache cfg prov code verifier mExpectedNonceHas
                                           jwksCache
                                           prov
                                           token
-                                          ( \jwks ->
+                                          ( \unusable jwks ->
                                               verifyIdToken
                                                 prov
                                                 mExpectedNonceHash
                                                 now
                                                 cfg.oauthClockSkewSeconds
+                                                unusable
                                                 jwks
                                                 token
                                           )

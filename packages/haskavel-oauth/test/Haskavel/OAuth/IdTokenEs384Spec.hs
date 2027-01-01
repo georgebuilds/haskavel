@@ -103,6 +103,7 @@ provider =
     , expectedIssuer = Just "https://idp.example.test"
     , jwksUri = Just "https://idp.example.test/jwks"
     , idTokenPolicy = defaultIdTokenPolicy
+    , trustedAudiences = []
     , scopes = ["openid"]
     , responseMode = OAuthResponseModeQuery
     , allowInsecureHttpForLocalTest = False

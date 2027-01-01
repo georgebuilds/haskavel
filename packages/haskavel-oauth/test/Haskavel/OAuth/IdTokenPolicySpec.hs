@@ -18,6 +18,7 @@ module Haskavel.OAuth.IdTokenPolicySpec (
   rawObject,
   rsaSignerFor,
   signRaw,
+  tokenClaiming,
   tokenWith,
   validate,
   withStubProvider,
@@ -62,6 +63,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import Data.Traversable (for)
 import Data.Word (Word64)
 import Haskavel.Config (ConfigError (..), ConfigSource (..), ConfigSourceKind (..))
 import Haskavel.OAuth
@@ -172,6 +174,12 @@ now = UTCTime (fromGregorian 2026 12 31) 0
 tokenWith :: Signer -> Text -> [Pair] -> IO Text
 tokenWith signer keyId extraHeader =
   signRaw signer (json (object (headerMembers signer keyId <> extraHeader))) (json (object claims))
+
+-- | Signs a token with changed claims. Later members replace earlier ones.
+tokenClaiming :: Signer -> [Pair] -> IO Text
+tokenClaiming signer changes =
+  signRaw signer (json (object (headerMembers signer "key-1"))) $
+    json (Object (KeyMap.fromList (claims <> changes)))
 
 headerMembers :: Signer -> Text -> [Pair]
 headerMembers signer keyId = ["alg" .= signer.signerAlgorithm, "kid" .= keyId]
@@ -322,6 +330,58 @@ spec = describe "ID token policy" $ do
               err.errExpected
                 `shouldBe` "comma-separated list of RS256, PS256, ES256, ES384, ML-DSA-44, ML-DSA-65, ML-DSA-87"
             other -> fail ("expected one error for " <> show value <> ", got " <> show other)
+
+  it "accepts other audiences only when the provider's list contains every one of them" $ do
+    signer <- p384Signer
+    keys <- decodeKeys [jwkWith "key-1" signer []]
+    let ours = "azp" .= ("client-123" :: Text)
+        several names = "aud" .= (names :: [Text])
+        untrusted slot =
+          Left . OAuthInvalidIdTokenClaims $
+            "id_token names an untrusted audience. If you trust every audience that this provider adds, list them in OAUTH_"
+              <> slot
+              <> "_TRUSTED_AUDIENCES or the trustedAudiences field"
+        refusal = Left . OAuthInvalidIdTokenClaims
+        needsAzp = refusal "Multi-audience id_token missing matching azp claim"
+        missing = refusal "Audience claim does not contain client_id"
+        accepted = Right "subject-1"
+    for_ [("google", "GOOGLE"), ("oidc", "OIDC")] $ \(name, slot) -> do
+      let trusting list = providerNamed name [("OAUTH_" <> slot <> "_TRUSTED_AUDIENCES", list) | list /= ""]
+          attempt provider changes = validate provider keys <$> tokenClaiming signer changes
+          expecting list cases = do
+            provider <- trusting list
+            for_ cases $ \(changes, expected) -> attempt provider changes >>= (`shouldBe` expected)
+          -- These do not depend on the list.
+          always =
+            [ ([], accepted)
+            , ([ours], accepted)
+            , ([several ["client-123"]], accepted)
+            , ([several ["client-123", "client-123"], ours], accepted)
+            , (["azp" .= ("api" :: Text)], refusal "azp claim does not match client_id")
+            , ([several ["api"], ours], missing)
+            , (["aud" .= ("api" :: Text), ours], missing)
+            , ([several ["client-123", "api"]], needsAzp)
+            , ([several ["client-123", "api"], "azp" .= ("api" :: Text)], needsAzp)
+            ]
+      expecting "" $ always <> [([several ["client-123", "api"], ours], untrusted slot)]
+      expecting " api , https://api.example.test/v1" $
+        always
+          <> [ ([several ["client-123", "api"], ours], accepted)
+             , ([several ["https://api.example.test/v1", "api", "client-123"], ours], accepted)
+             , ([several ["client-123", "api", "other"], ours], untrusted slot)
+             , ([several ["client-123", "API"], ours], untrusted slot)
+             , ([several ["client-123", " api"], ours], untrusted slot)
+             ]
+
+  it "stops at startup when a list of trusted audiences is blank, or has an empty or repeated entry" $ do
+    for_ ["OAUTH_GOOGLE_TRUSTED_AUDIENCES", "OAUTH_OIDC_TRUSTED_AUDIENCES"] $ \key ->
+      for_ ["", " ", ",", "api,", "api,,other", "api, api"] $ \value ->
+        case parseWith [(key, value)] of
+          Left [err] -> err.errKey `shouldBe` key
+          other -> fail ("expected one error for " <> show value <> ", got " <> show other)
+    for_ [("google", "OIDC"), ("oidc", "GOOGLE")] $ \(name, otherSlot) -> do
+      provider <- providerNamed name [("OAUTH_" <> otherSlot <> "_TRUSTED_AUDIENCES", "api")]
+      provider.trustedAudiences `shouldBe` []
 
   it "refuses every crit header, including an empty list and null" $ do
     signer <- p384Signer
@@ -482,6 +542,88 @@ spec = describe "ID token policy" $ do
         Right keys -> fail ("accepted " <> show keys)
       -- The same key does not disable a usable one.
       (length . (.unJwkSet) <$> set [key, jwkWith "good" p256 []]) `shouldBe` Right 1
+
+  it "tries each usable key that has the key ID, the type, and the algorithm of the token" $ do
+    provider <- providerNamed "oidc" []
+    for_ [rsaSigner, p256Signer, p384Signer] $ \newSigner -> do
+      signers <- sequence (replicate 3 newSigner)
+      other <- newSigner
+      keys <- decodeKeys [jwkWith "shared" signer [] | signer <- signers]
+      for_ signers $ \signer -> do
+        token <- tokenWith signer "shared" []
+        validate provider keys token `shouldBe` Right "subject-1"
+      forged <- tokenWith other "shared" []
+      validate provider keys forged
+        `shouldBe` invalidSignature " (tried 3 keys with this key ID)"
+      -- A key with another ID is not tried.
+      separate <-
+        decodeKeys (jwkWith "other" other [] : [jwkWith "shared" signer [] | signer <- take 1 signers])
+      validate provider separate forged `shouldBe` invalidSignature ""
+
+  it "tries at most four keys, and counts only usable ones" $ do
+    provider <- providerNamed "oidc" []
+    signers <- sequence (replicate 5 p384Signer)
+    rsa <- rsaSigner
+    let shared = [jwkWith "shared" signer [] | signer <- signers]
+        unusable = [jwkWith "shared" signer ["use" .= ("enc" :: Text)] | signer <- signers]
+    tokens <- traverse (\signer -> tokenWith signer "shared" []) signers
+    keys <- decodeKeys shared
+    map (validate provider keys) tokens
+      `shouldBe` replicate 4 (Right "subject-1")
+        <> [invalidSignature " (tried the first 4 of 5 keys with this key ID)"]
+    -- Skipped keys, and keys for another algorithm, do not use up the limit.
+    mixed <- decodeKeys (unusable <> replicate 4 (jwkWith "shared" rsa []) <> drop 1 shared)
+    map (validate provider mixed) (drop 1 tokens) `shouldBe` replicate 4 (Right "subject-1")
+    -- A record that did not come from the decoder can have values that are not valid.
+    let broken = [key {jwkX = Just "AA"} | key <- take 4 keys.unJwkSet]
+        handBuilt = JwkSet (broken <> take 4 keys.unJwkSet)
+        wrongSize = "ES384 public key coordinates must be 48 bytes"
+    map (validate provider handBuilt) tokens
+      `shouldBe` replicate 4 (Right "subject-1")
+        <> [ invalidSignature
+               (" (tried 4 keys with this key ID); another key with this key ID is not usable: " <> wrongSize)
+           ]
+    for_ (take 1 tokens) $ \token ->
+      validate provider (JwkSet (take 1 broken)) token
+        `shouldBe` Left (OAuthInvalidIdTokenClaims wrongSize)
+
+  it "uses an RSA key for one algorithm only when keys share a key ID" $ do
+    provider <- (\p -> p {idTokenPolicy = allowOnly (rs256 :| [ps256])}) <$> providerNamed "oidc" []
+    private <- newRsaKey 2048
+    good <- ps256Signer
+    let reused = map (`rsaSignerFor` private) [JwsRs256, JwsPs256]
+        document = [jwkWith "shared" signer [] | signer <- reused <> [good]]
+    keys <- decodeKeys document
+    tokenWith good "shared" [] >>= (`shouldBe` Right "subject-1") . validate provider keys
+    reusedToken <- tokenWith (reused !! 1) "shared" []
+    validate provider keys reusedToken
+      `shouldBe` invalidSignature
+        "; another key with this key ID is not usable: the RSA key is published for both RS256 and PS256"
+    withoutGood <- decodeKeys (take 2 document)
+    validate provider withoutGood reusedToken
+      `shouldBe` Left
+        ( OAuthInvalidTokenResponse
+            "The provider's key shared is not usable: the RSA key is published for both RS256 and PS256"
+        )
+
+  it "signs in with keys that share a key ID, and does not ask for keys again when none fits" $ do
+    signers@[one, two, skipped] <- sequence (replicate 3 p384Signer)
+    let document =
+          [ jwkWith "shared" one []
+          , jwkWith "shared" two []
+          , jwkWith "shared" skipped ["use" .= ("enc" :: Text)]
+          ]
+    withStubProvider (jwksDocument document) $ \stub -> do
+      results <- for signers $ \signer -> do
+        atomically . writeTVar stub.stubToken =<< tokenWith signer "shared" []
+        stub.stubSignIn 20 id
+      results
+        `shouldBe` [ Right "subject-1"
+                   , Right "subject-1"
+                   , invalidSignature
+                       " (tried 2 keys with this key ID); another key with this key ID is not usable: use \"enc\" is not supported"
+                   ]
+      readTVarIO stub.stubFetches >>= (`shouldBe` 1)
 
   it "checks the JWK alg of a key record that did not come from the decoder" $ do
     signer <- rsaSigner
@@ -869,6 +1011,7 @@ spec = describe "ID token policy" $ do
         [ \p -> (plain p) {jwksUri = p.jwksUri}
         , \p -> (plain p) {expectedIssuer = p.expectedIssuer}
         , \p -> (plain p) {idTokenPolicy = allowOnly (es384 :| [])}
+        , \p -> (plain p) {trustedAudiences = ["api"]}
         , \p -> (plain p) {scopes = ["read:user", "openid"]}
         , \p -> (plain p) {scopes = ["read:user openid"]}
         ]
@@ -880,13 +1023,22 @@ spec = describe "ID token policy" $ do
       -- Without them the same provider signs in through the profile API.
       stub.stubSignIn 0 plain >>= (`shouldBe` Right "42")
 
-  it "stops at startup when OIDC settings have the GitHub prefix" $
-    for_ ["OAUTH_GITHUB_ISSUER", "OAUTH_GITHUB_JWKS_URL", "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"] $ \key ->
+  it "stops at startup when OIDC settings have the GitHub prefix"
+    $ for_
+      [ "OAUTH_GITHUB_ISSUER"
+      , "OAUTH_GITHUB_JWKS_URL"
+      , "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"
+      , "OAUTH_GITHUB_TRUSTED_AUDIENCES"
+      ]
+    $ \key ->
       case parseWith [(key, "https://idp.example.test")] of
         Left [err] -> do
           err.errKey `shouldBe` key
           err.errMessage `shouldSatisfy` T.isInfixOf "GitHub sign-in does not verify an ID token"
         other -> fail ("expected one error for " <> show key <> ", got " <> show other)
+
+invalidSignature :: Text -> Either OAuthProviderError Text
+invalidSignature details = Left (OAuthInvalidIdTokenClaims ("id_token signature is invalid" <> details))
 
 tooOld :: OAuthProviderError
 tooOld = OAuthHttpExchangeFailed "The provider's keys were too old when they arrived"

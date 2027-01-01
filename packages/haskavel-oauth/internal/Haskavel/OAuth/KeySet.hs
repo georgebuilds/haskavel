@@ -23,6 +23,9 @@ module Haskavel.OAuth.KeySet (
   Answer (..),
   KeysTooOld (..),
   requestKeySet,
+  tryKeys,
+  KeyUse (..),
+  checkWithKeys,
 
   -- * For the tests
   Instant (..),
@@ -44,6 +47,7 @@ import Control.Exception (
   AsyncException (ThreadKilled),
   Exception,
   SomeException,
+  fromException,
   toException,
   try,
   uninterruptibleMask_,
@@ -360,6 +364,69 @@ requestKeySet cache uri need fetch =
       pure . Requested $ do
         keySet <- result
         maybe (Left (toException KeysTooOld)) Right (freshKeySet time maxAge keySet)
+
+-- | Tries at most this many keys in order until one fits, or gives every reason.
+tryKeys :: Int -> (key -> Either reason a) -> [key] -> Either [reason] a
+tryKeys limit check = foldr next (Left []) . take limit
+  where
+    next key others =
+      case check key of
+        Right found -> Right found
+        Left reason -> first (reason :) others
+
+-- | How one check can use and request keys.
+data KeyUse = KeyUse
+  { useRequests :: !Int
+  -- ^ The number of requests that the check can start or join, at least 1.
+  , useSeconds :: !NominalDiffTime
+  -- ^ The greatest age of a set.
+  , useRefreshSeconds :: !NominalDiffTime
+  -- ^ The shortest time between two refreshes.
+  }
+
+{- | Runs a check with the cached set or a requested one, and gives the set with the
+result. A check that fails on a cached set can ask for a refresh. If that request
+fails, the first result stays when @keeps@ says so, unless the keys were too old.
+
+The check runs at most once for each set that it gets, because it verifies
+signatures. Only a check that asked for a refresh can run again, and it gets the
+same set if the interval does not allow a refresh yet.
+-}
+checkWithKeys ::
+  KeyUse ->
+  (Need keys -> IO (Answer keys)) ->
+  -- | Whether a failure asks for a refresh
+  (failure -> Bool) ->
+  -- | Whether the first result stays when the refresh fails
+  (CachedKeySet keys -> Bool) ->
+  (CachedKeySet keys -> Either failure a) ->
+  IO (Either SomeException (CachedKeySet keys, Either failure a))
+checkWithKeys use request asksForRefresh keeps check = do
+  (remaining, answer) <- ask use.useRequests (FreshWithin use.useSeconds)
+  case answer of
+    Requested result -> pure (checked <$> result)
+    Cached keySet ->
+      -- One result serves both the refresh decision and the answer.
+      case checked keySet of
+        firstResult@(_, Left failure) | asksForRefresh failure -> do
+          (_, newer) <-
+            ask remaining (NewerThan keySet use.useRefreshSeconds use.useSeconds)
+          pure $ case newer of
+            Requested (Left ex) | not (isTooOld ex), keeps keySet -> Right firstResult
+            Requested result -> checked <$> result
+            Cached other -> Right (checked other)
+        result -> pure (Right result)
+  where
+    checked keySet = (keySet, check keySet)
+    -- Asks again after a late response while the budget allows it. Gives the rest of
+    -- the budget, which is at least 1 with a cached set.
+    ask budget need = do
+      answer <- request need
+      case answer of
+        Cached _ -> pure (budget, answer)
+        Requested (Left ex) | isTooOld ex, budget > 1 -> ask (budget - 1) need
+        Requested _ -> pure (budget - 1, answer)
+    isTooOld ex = fromException ex == Just KeysTooOld
 
 {- | Starts the thread of a request. 'changeState' calls this with exceptions masked,
 and the thread inherits that. Only the fetch itself can be interrupted.

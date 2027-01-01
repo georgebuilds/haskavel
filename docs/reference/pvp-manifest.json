@@ -7201,7 +7201,7 @@
       "plan": "drivers",
       "exposedModuleCount": 9,
       "trackedWildcardTypes": 22,
-      "surfaceSha256": "55c114d21490fdb252f1368f9257079f2efde919d2cd0422bb4a12fd8b13a4e4",
+      "surfaceSha256": "234eb3a013e5ba2e345feabb2f8f395384059167f7b857259a3f6e8ea9e067fa",
       "modules": {
         "Haskavel.OAuth": [
           "module Haskavel.OAuth.AttemptStore",
@@ -7229,10 +7229,12 @@
           "OAuthProviderKind (..)",
           "OAuthResponseMode (..)",
           "buildOAuthRedirectUri",
+          "checkOAuthProviders",
           "defaultOAuthConfig",
           "isOAuthRequested",
           "lookupOAuthProvider",
           "oauthDriverVersion",
+          "oauthProvidersFromList",
           "parseOAuthConfig",
           "parseOAuthConfigForMode",
           "renderRedactedOAuthSummary"
@@ -7383,6 +7385,7 @@
                 "expectedIssuer",
                 "jwksUri",
                 "idTokenPolicy",
+                "trustedAudiences",
                 "scopes",
                 "responseMode",
                 "allowInsecureHttpForLocalTest"

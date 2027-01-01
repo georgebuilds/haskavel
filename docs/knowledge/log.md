@@ -1,5 +1,14 @@
 ## 2027-01-01
 
+- Recorded that a sign-in log does not prove who owns a shared row, and that the sessions of shared accounts must end, in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
+- Recorded the writer and conversion rules for raw TOTP secrets in [totp-enrolments.md](totp-enrolments.md).
+- Recorded the cutover and rollback rules for trimmed subject IDs in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
+- Recorded what proves the owner of a row when two providers used one name in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
+- Recorded which keys count towards the limit of four, and that each is checked once, in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+- Recorded that up to four keys with the same key ID are tried, in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+- Recorded that subject IDs are used exactly, in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
+- Recorded the trusted audiences of a provider in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
+- Recorded that provider names must be different, and where this is checked, in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded the opt-in ML-DSA algorithms, the limits that the documentation must state, the `AKP` key rules, and the review date in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the stored form of a TOTP enrolment, the meaning of a secret without settings, and the replay rule in [totp-enrolments.md](totp-enrolments.md).
 - Recorded the opt-in `PS256` algorithm, its parameters, and the rule of one algorithm for each usable RSA key and its limits in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).

@@ -1,8 +1,11 @@
+{-# LANGUAGE LambdaCase #-}
+
 module Haskavel.OAuthSpec (spec) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
-import Control.Monad (forM_)
+import Control.Exception (IOException, evaluate, try)
+import Control.Monad (forM_, void)
 import Crypto.Hash (Digest, SHA256 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECCGenerate
@@ -15,6 +18,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Char8 qualified as BS8
 import Data.ByteString.Lazy qualified as LBS
+import Data.Foldable (for_)
 import Data.Int (Int64)
 import Data.List (find)
 import Data.Map.Strict qualified as Map
@@ -37,6 +41,7 @@ import Haskavel.Auth.Throttle (ThrottleConfig (..), inMemoryLoginThrottle)
 import Haskavel.Cache (newLocalMemoryCache)
 import Haskavel.Config (
   AppEnvMode (..),
+  ConfigError (..),
   ConfigSource (..),
   ConfigSourceKind (..),
   CoreConfig (..),
@@ -63,6 +68,7 @@ import Haskavel.Data.Migrations (
  )
 import Haskavel.Data.Sqlite (createConfiguredSqlitePool, defaultSqliteBusyTimeoutMs)
 import Haskavel.Data.Tx (runSql, runTxPool)
+import Haskavel.Extension (Extension (..))
 import Haskavel.OAuth (
   Jwk (..),
   JwkSet (..),
@@ -83,6 +89,7 @@ import Haskavel.OAuth (
   PkceChallenge (..),
   PkceVerifier (..),
   buildOAuthRedirectUri,
+  checkOAuthProviders,
   computePkceChallenge,
   consumeOAuthAttemptTx,
   decryptCodeVerifier,
@@ -97,6 +104,8 @@ import Haskavel.OAuth (
   insertOAuthAttemptTx,
   lookupJwksCache,
   newJwksCache,
+  oauthExtensionWithConfig,
+  oauthProvidersFromList,
   oauthWaiMount,
   parseOAuthConfigForMode,
   renderRedactedOAuthSummary,
@@ -105,9 +114,13 @@ import Haskavel.OAuth (
  )
 import Haskavel.Observability (MetricsSink (..), noopTracer)
 import Haskavel.RateLimit (newLocalMemoryRateLimiter)
-import Haskavel.Routing (mountSubApp)
+import Haskavel.Routing (mountSubApp, validateMountedPrefixes)
 import Haskavel.Services (
+  LogEntry (..),
+  LogLevel (..),
+  Logger (..),
   Mailer (..),
+  encodeLogEntryJson,
   localDiskStorage,
   noopLogger,
   systemClock,
@@ -162,7 +175,10 @@ testMigrations :: MigrationSource
 testMigrations = MigrationDirectory "test/fixtures/migrations"
 
 withMigratedSqliteApp :: ((Pool SqlBackend, AppEnv, SessionStore) -> IO a) -> IO a
-withMigratedSqliteApp action =
+withMigratedSqliteApp = withMigratedSqliteAppLogging noopLogger
+
+withMigratedSqliteAppLogging :: Logger -> ((Pool SqlBackend, AppEnv, SessionStore) -> IO a) -> IO a
+withMigratedSqliteAppLogging appLogger action =
   withSystemTempDirectory "haskavel-oauth-sqlite" $ \tmpDir -> do
     let dbFile = tmpDir </> "oauth.sqlite"
         dbUrl = mkDatabaseUrl (TE.encodeUtf8 ("sqlite://" <> T.pack dbFile))
@@ -190,7 +206,7 @@ withMigratedSqliteApp action =
             { config = defaultCoreConfig {appBaseUrl = "https://app.example.test"}
             , dbPool = Just pool
             , clock = systemClock
-            , logger = noopLogger
+            , logger = appLogger
             , mailer = Mailer {sendMail = \_ -> pure ()}
             , storage = diskStorage
             , sessionStore = sessStore
@@ -479,6 +495,7 @@ mkTestOAuthConfig port policy =
           , expectedIssuer = Nothing
           , jwksUri = Nothing
           , idTokenPolicy = defaultIdTokenPolicy
+          , trustedAudiences = []
           , scopes = ["read:user", "user:email"]
           , responseMode = OAuthResponseModeQuery
           , allowInsecureHttpForLocalTest = True
@@ -496,6 +513,7 @@ mkTestOAuthConfig port policy =
           , expectedIssuer = Just "https://accounts.google.com"
           , jwksUri = Just (idpBase <> "/oidc/jwks")
           , idTokenPolicy = defaultIdTokenPolicy
+          , trustedAudiences = []
           , scopes = ["openid", "email", "profile"]
           , responseMode = OAuthResponseModeQuery
           , allowInsecureHttpForLocalTest = True
@@ -666,6 +684,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
               , expectedIssuer = Just "https://accounts.google.com"
               , jwksUri = Nothing
               , idTokenPolicy = defaultIdTokenPolicy
+              , trustedAudiences = []
               , scopes = ["openid", "email"]
               , responseMode = OAuthResponseModeQuery
               , allowInsecureHttpForLocalTest = False
@@ -947,6 +966,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
             , expectedIssuer = Just "https://accounts.google.com"
             , jwksUri = Nothing
             , idTokenPolicy = defaultIdTokenPolicy
+            , trustedAudiences = []
             , scopes = ["openid"]
             , responseMode = OAuthResponseModeQuery
             , allowInsecureHttpForLocalTest = False
@@ -961,6 +981,146 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
     validateOidcIdTokenClaims prov Nothing now 60 (JwkSet [shortYJwk]) token
       `shouldBe` Left (OAuthInvalidIdTokenClaims "ES256 public key coordinates must be 32 bytes")
+
+  it "stops at startup when OAUTH_OIDC_PROVIDER_NAME is the name of another configured provider" $ do
+    let credentials slot =
+          [("OAUTH_" <> slot <> "_CLIENT_ID", slot), ("OAUTH_" <> slot <> "_CLIENT_SECRET", "secret")]
+        oidcNamed name =
+          credentials "OIDC"
+            <> [ ("OAUTH_OIDC_" <> key, "https://idp.example.test")
+               | key <- ["AUTH_URL", "TOKEN_URL", "JWKS_URL", "ISSUER"]
+               ]
+            <> [("OAUTH_OIDC_PROVIDER_NAME", name)]
+        parse settings =
+          parseOAuthConfigForMode
+            Production
+            (mkConfigSource (("APP_BASE_URL", "https://app.example.test") : settings))
+        names = fmap (Map.keys . (.oauthProviders))
+        bothOthers = credentials "GITHUB" <> credentials "GOOGLE"
+    for_ [("google", "google"), (" GitHub ", "github")] $ \(configured, name) -> do
+      case parse (bothOthers <> oidcNamed configured) of
+        Left [err] -> do
+          err.errKey `shouldBe` "OAUTH_OIDC_PROVIDER_NAME"
+          err.errSource `shouldBe` SourceProcessEnv
+          err.errMessage
+            `shouldBe` "More than one configured OAuth provider has the name \"" <> name <> "\""
+        other -> expectationFailure ("expected one error, got " <> show other)
+      -- The name is free while the other provider is not configured.
+      names (parse (oidcNamed configured)) `shouldBe` Right [name]
+    names (parse (bothOthers <> oidcNamed "acme")) `shouldBe` Right ["acme", "github", "google"]
+
+  it "refuses providers with the same name in a configuration that code builds" $
+    withMigratedSqliteApp $ \(_, env, _) -> do
+      let valid = mkTestOAuthConfig 1 OAuthManualLinkOnly
+          google = valid.oauthProviders Map.! "google"
+          github = valid.oauthProviders Map.! "github"
+          withProviders providers = valid {oauthProviders = Map.fromList providers}
+          message = "More than one configured OAuth provider has the name \"google\""
+          refusedAs expected = either ((== [expected]) . map (.errMessage)) (const False)
+          emptySource = mkConfigSource []
+          startupError :: IO a -> IO ()
+          startupError action =
+            try @IOException (void action) >>= \case
+              Left err -> T.pack (show err) `shouldSatisfy` T.isInfixOf message
+              Right () -> expectationFailure "the configuration was accepted"
+      fmap Map.keys (oauthProvidersFromList [google, github]) `shouldBe` Right ["github", "google"]
+      oauthProvidersFromList [google, github {providerName = "Google "}] `shouldSatisfy` refusedAs message
+      runtime <- defaultOAuthRuntime valid env
+      validateMountedPrefixes [oauthWaiMount runtime] [] `shouldBe` Right ()
+      (oauthExtensionWithConfig valid).extConfig emptySource `shouldBe` Right ()
+      for_ [("other", google), ("Google", google {providerName = "Google"})] $ \second -> do
+        let duplicated = withProviders [("google", google), ("github", github), second]
+        checkOAuthProviders duplicated `shouldSatisfy` refusedAs message
+        (oauthExtensionWithConfig duplicated).extConfig emptySource `shouldSatisfy` refusedAs message
+        startupError (defaultOAuthRuntime duplicated env)
+        startupError . evaluate $
+          validateMountedPrefixes [oauthWaiMount runtime {oauthRuntimeConfig = duplicated}] []
+        checkOAuthProviders duplicated {oauthEnabled = False} `shouldBe` Right ()
+
+  it "uses the exact subject ID for the account, and logs one with outer whitespace without its value" $ do
+    entries <- newTVarIO []
+    let logger = Logger {minLogLevel = LogWarn, writeLog = \entry -> atomically (modifyTVar' entries (entry :))}
+    withMigratedSqliteAppLogging logger $ \(pool, env, _) -> do
+      signer <- newTestJwtSigner
+      now <- getCurrentTime
+      idp <-
+        newTVarIO
+          StubIdpState
+            { stubExpectedChallenge = Nothing
+            , stubExpectedRedirectUri = "https://app.example.test/auth/oauth/google/callback"
+            , stubOidcClaims = object []
+            , stubSigner = signer
+            , stubGitHubEmail = ""
+            , stubGitHubVerified = False
+            , stubGitHubUserId = 1
+            }
+      let seconds = floor (utcTimeToPOSIXSeconds now) :: Integer
+          sql :: SqlPersistT IO a -> IO a
+          sql statement = runTxPool pool (Right @() <$> runSql statement) >>= either (fail . show) pure
+      Warp.testWithApplication (pure (stubIdpWaiApp idp)) $ \port -> do
+        runtime <- defaultOAuthRuntime (mkTestOAuthConfig port OAuthManualLinkOnly) env
+        let app = mountSubApp [oauthWaiMount runtime] (\_ r -> r (Wai.responseLBS status404 [] ""))
+            get path cookie =
+              runSession (request (setPath defaultRequest path) {Wai.requestHeaders = [(hCookie, cookie)]}) app
+            signIn :: Text -> Text -> IO Status
+            signIn subject email = do
+              started <- get "/auth/oauth/google/redirect" ""
+              let parameter name = maybe (fail "missing parameter") pure (extractQueryParamFromLocation started name)
+              nonce <- parameter "nonce"
+              state <- parameter "state"
+              atomically . modifyTVar' idp $ \s ->
+                s
+                  { stubOidcClaims =
+                      object
+                        [ "iss" .= ("https://accounts.google.com" :: Text)
+                        , "sub" .= subject
+                        , "aud" .= ("google-client-id" :: Text)
+                        , "exp" .= (seconds + 300)
+                        , "iat" .= seconds
+                        , "nonce" .= nonce
+                        , "email" .= email
+                        , "email_verified" .= True
+                        ]
+                  }
+              simpleStatus
+                <$> get
+                  ("/auth/oauth/google/callback?code=c&state=" <> TE.encodeUtf8 state)
+                  (extractCookieHeader started)
+            stored :: IO [(Text, Text)]
+            stored =
+              map (\(Single subject, Single email) -> (subject, email))
+                <$> sql
+                  ( rawSql
+                      "SELECT i.provider_subject, a.email FROM oauth_identity i JOIN account_record a ON a.id = i.account_id ORDER BY a.email"
+                      []
+                  )
+        signIn "subject-a" "a@example.test" >>= (`shouldBe` status303)
+        readTVarIO entries >>= (`shouldSatisfy` null)
+        -- Each spelling is another person.
+        signIn " subject-a\n" "b@example.test" >>= (`shouldBe` status303)
+        signIn " subject-a\n" "b@example.test" >>= (`shouldBe` status303)
+        let both = [("subject-a", "a@example.test"), (" subject-a\n", "b@example.test")]
+        stored >>= (`shouldBe` both)
+        logged <- readTVarIO entries
+        map (.logMessage) logged `shouldBe` replicate 2 "oauth.identity.subject_outer_whitespace"
+        for_ logged $ \entry ->
+          LBS.toStrict (encodeLogEntryJson entry) `shouldSatisfy` not . BS.isInfixOf "subject-a"
+        for_ ["", " ", "\t\n"] $ \subject -> signIn subject "c@example.test" >>= (`shouldBe` status400)
+        stored >>= (`shouldBe` both)
+        -- An account from an earlier version has the trimmed ID. It is not used until it is corrected.
+        sql
+          ( rawExecute
+              "UPDATE oauth_identity SET provider_subject = 'subject-b' WHERE provider_subject LIKE ' %'"
+              []
+          )
+        signIn "subject-b " "b@example.test" >>= (`shouldBe` status409)
+        sql
+          ( rawExecute
+              "UPDATE oauth_identity SET provider_subject = 'subject-b ' WHERE provider_subject = 'subject-b'"
+              []
+          )
+        signIn "subject-b " "b@example.test" >>= (`shouldBe` status303)
+        stored >>= (`shouldBe` [("subject-a", "a@example.test"), ("subject-b ", "b@example.test")])
 
   it "closes the key cache of the default runtime at the end of a graceful shutdown" $
     withMigratedSqliteApp $

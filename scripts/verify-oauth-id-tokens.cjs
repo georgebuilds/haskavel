@@ -9,7 +9,11 @@
 // the default policy, which accepts ES384 and refuses PS256 and ML-DSA-65. The Google
 // slot allows PS256, RS256, and ML-DSA-65, so it refuses ES384, and an RSA key that
 // does not declare an alg.
-// The published key set also has one wrongly typed key.
+// The published key set also has one wrongly typed key, and two keys with the same ID.
+//
+// The OIDC slot trusts one other audience. Two users of the provider have subject IDs
+// that differ only by a space at the end. An application whose OIDC provider has the
+// name of the Google provider must not start.
 //
 // Usage: node scripts/verify-oauth-id-tokens.cjs <application> <starter-cli>
 // CHROME_BIN selects the browser. NODE_PATH must resolve playwright-core.
@@ -27,6 +31,8 @@ const { chromium } = require("playwright-core");
 const [application, cli] = process.argv.slice(2).map((file) => path.resolve(file));
 const starter = path.resolve(__dirname, "../starter");
 const CLIENT_ID = "browser-client";
+const TRUSTED_AUDIENCE = "https://api.haskavel.test";
+const UNTRUSTED_AUDIENCE = "https://other.haskavel.test";
 const emailOf = (user) => `${user.toLowerCase().replace(" ", ".")}@haskavel.test`;
 
 const newEcKey = () => crypto.generateKeyPairSync("ec", { namedCurve: "P-384" });
@@ -54,6 +60,8 @@ async function startProvider() {
   const p384 = newEcKey();
   const pss = newRsaKey();
   const undeclared = newRsaKey();
+  const shared = [newEcKey(), newEcKey()];
+  const es384 = { alg: "ES384", kid: "p384", privateKey: p384.privateKey };
   const mlDsa = newMlDsaKey();
   // Each link of the consent page signs the token in another way.
   const grants = {
@@ -73,6 +81,24 @@ async function startProvider() {
       privateKey: undeclared.privateKey,
       user: "Undeclared User",
     },
+    "Approve with a trusted audience": {
+      ...es384,
+      user: "Audience User",
+      claims: { aud: [CLIENT_ID, TRUSTED_AUDIENCE], azp: CLIENT_ID },
+    },
+    "Approve with an untrusted audience": {
+      ...es384,
+      user: "Untrusted User",
+      claims: { aud: [CLIENT_ID, TRUSTED_AUDIENCE, UNTRUSTED_AUDIENCE], azp: CLIENT_ID },
+    },
+    "Approve with the second key of a shared ID": {
+      alg: "ES384",
+      kid: "shared",
+      privateKey: shared[1].privateKey,
+      user: "Shared User",
+    },
+    "Approve as Exact User": { ...es384, user: "Exact User", claims: { sub: "subject-7" } },
+    "Approve as Spaced User": { ...es384, user: "Spaced User", claims: { sub: "subject-7 " } },
   };
   const codes = new Map();
   const counts = { jwks: 0, tokens: 0 };
@@ -94,6 +120,7 @@ async function startProvider() {
           jwk(undeclared, { kid: "undeclared" }),
           // Node exports kty AKP with alg and pub.
           jwk(mlDsa, { kid: "mldsa" }),
+          ...shared.map((key) => jwk(key, { alg: "ES384", kid: "shared" })),
         ],
       });
     }
@@ -132,6 +159,7 @@ async function startProvider() {
         email: emailOf(grant.signing.user),
         email_verified: true,
         name: grant.signing.user,
+        ...grant.signing.claims,
       };
       return json(200, { access_token: "unused", id_token: signIdToken(grant.signing, claims) });
     }
@@ -180,6 +208,20 @@ const refused = async (page, origin, slot, link) => {
   await page.goto(`${origin}/html/verify-email`);
   assert.equal(new URL(page.url()).pathname, "/html/login");
 };
+/** Starts the application with a configuration that it must refuse, and gives its output. */
+async function refusedStart(env) {
+  const child = spawn(application, [], { cwd: starter, env, stdio: ["ignore", "pipe", "pipe"] });
+  const timer = setTimeout(() => child.kill("SIGKILL"), 30000);
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding("utf8").on("data", (chunk) => (output += chunk));
+  }
+  const [code] = await once(child, "close");
+  clearTimeout(timer);
+  assert.equal(code, 2, `The application must stop with exit code 2, not ${code}: ${output}`);
+  return output;
+}
+
 const signedIn = (page, user) => page.getByText(`Signed in as ${user} (${emailOf(user)}).`).waitFor();
 
 async function reachProvider(page, origin, issuer, slot) {
@@ -213,6 +255,7 @@ async function verify() {
     OAUTH_OIDC_TOKEN_URL: `${provider.issuer}/token`,
     OAUTH_OIDC_JWKS_URL: `${provider.issuer}/jwks`,
     OAUTH_OIDC_ISSUER: provider.issuer,
+    OAUTH_OIDC_TRUSTED_AUDIENCES: TRUSTED_AUDIENCE,
     OAUTH_GOOGLE_CLIENT_ID: CLIENT_ID,
     OAUTH_GOOGLE_CLIENT_SECRET: "browser-secret",
     OAUTH_GOOGLE_AUTH_URL: `${provider.issuer}/authorize`,
@@ -225,6 +268,10 @@ async function verify() {
   let browser;
   try {
     execFileSync(cli, ["migrate"], { cwd: starter, env, stdio: ["ignore", "ignore", "inherit"] });
+    assert.match(
+      await refusedStart({ ...env, OAUTH_OIDC_PROVIDER_NAME: "google" }),
+      /OAUTH_OIDC_PROVIDER_NAME .*More than one configured OAuth provider has the name "google"/,
+    );
     child = spawn(application, [], { cwd: starter, env, stdio: ["ignore", "pipe", "pipe"] });
     let log = "";
     for (const stream of [child.stdout, child.stderr]) {
@@ -236,7 +283,7 @@ async function verify() {
     await waitUntilReady(origin, child);
     browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
 
-    // Each slot refuses a token for its own reason. Except for the forged one, every
+    // Each slot refuses a token for its own reason. Except for the forged ones, every
     // token has a correct signature.
     const attacker = await browser.newContext();
     const refusals = await attacker.newPage();
@@ -244,6 +291,7 @@ async function verify() {
       ["oidc", "Approve with a forged token", /id_token signature is invalid/],
       ["oidc", "Approve with PS256", /id_token algorithm is not allowed for this provider: PS256/],
       ["oidc", "Approve with ML-DSA-65", /id_token algorithm is not allowed for this provider: ML-DSA-65/],
+      ["oidc", "Approve with an untrusted audience", /id_token names an untrusted audience.*OAUTH_OIDC_TRUSTED_AUDIENCES/],
       ["google", "Approve with a forged ML-DSA token", /id_token signature is invalid/],
       ["google", "Approve with ES384", /id_token algorithm is not allowed for this provider: ES384/],
       ["google", "Approve with an undeclared key", /key undeclared is not usable: the RSA key does not have an alg/],
@@ -254,11 +302,16 @@ async function verify() {
       assert.match(log.slice(logged), reason);
     }
     await attacker.close();
+    assert.ok(!log.includes(UNTRUSTED_AUDIENCE), "The log must not contain an audience of a token");
 
     for (const [slot, link, user] of [
       ["oidc", "Approve with ES384", "ES384 User"],
       ["google", "Approve with PS256", "PS256 User"],
       ["google", "Approve with ML-DSA-65", "ML-DSA User"],
+      ["oidc", "Approve with a trusted audience", "Audience User"],
+      ["oidc", "Approve with the second key of a shared ID", "Shared User"],
+      ["oidc", "Approve as Exact User", "Exact User"],
+      ["oidc", "Approve as Spaced User", "Spaced User"],
     ]) {
       const context = await browser.newContext();
       const page = await context.newPage();
@@ -276,11 +329,13 @@ async function verify() {
       assert.notEqual(after.value, before.value, "Sign-in must rotate the session");
       await context.close();
     }
-    assert.equal(provider.counts.tokens, 9);
+    assert.equal(log.split("oauth.identity.subject_outer_whitespace").length - 1, 1);
+    assert.ok(!log.includes("subject-7"), "The log must not contain a subject ID");
+    assert.equal(provider.counts.tokens, 14);
     assert.equal(provider.counts.jwks, 2, "Only the unusable key may cause a second JWKS request");
     assert.ok(isRunning(child), `The application stopped during the check (${child.signalCode ?? child.exitCode})`);
     console.log(
-      "Chromium signed in with ES384, PS256, and ML-DSA-65 ID tokens. Forged tokens, tokens outside a policy, and an RSA key without an alg were refused.",
+      "Chromium signed in with ES384, PS256, and ML-DSA-65 ID tokens. It also signed in with a trusted audience, a shared key ID, and two subject IDs that differ by a space. Forged tokens, tokens outside a policy, an untrusted audience, and an RSA key without an alg were refused. A repeated provider name stopped the start.",
     );
   } finally {
     await browser?.close();
