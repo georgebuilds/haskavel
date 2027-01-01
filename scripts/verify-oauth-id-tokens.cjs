@@ -1,12 +1,14 @@
-// Signs in to the starter application through Chromium with ES384 and PS256 ID tokens.
+// Signs in to the starter application through Chromium with ES384, PS256, and ML-DSA-65 ID tokens.
 //
 // The application runs on localhost and the test provider on 127.0.0.1, so the
 // session cookie must survive a real cross-site redirect. The provider signs with
-// Node's crypto module, which is independent of the Haskell verifier.
+// Node's crypto module, which is independent of the Haskell verifier. ML-DSA needs
+// Node 24.6 or later, which brings OpenSSL 3.5.
 //
 // Both the OIDC and the Google slot point at the test provider. The OIDC slot has
-// the default policy, which accepts ES384 and refuses PS256. The Google slot allows
-// PS256 and RS256, so it refuses ES384, and an RSA key that does not declare an alg.
+// the default policy, which accepts ES384 and refuses PS256 and ML-DSA-65. The Google
+// slot allows PS256, RS256, and ML-DSA-65, so it refuses ES384, and an RSA key that
+// does not declare an alg.
 // The published key set also has one wrongly typed key.
 //
 // Usage: node scripts/verify-oauth-id-tokens.cjs <application> <starter-cli>
@@ -28,6 +30,7 @@ const CLIENT_ID = "browser-client";
 const emailOf = (user) => `${user.toLowerCase().replace(" ", ".")}@haskavel.test`;
 
 const newEcKey = () => crypto.generateKeyPairSync("ec", { namedCurve: "P-384" });
+const newMlDsaKey = () => crypto.generateKeyPairSync("ml-dsa-65");
 const newRsaKey = () => crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const base64Url = (value) => Buffer.from(value).toString("base64url");
 
@@ -37,6 +40,8 @@ const signers = {
   // RFC 7518 section 3.5: MGF1 uses the message hash, and the salt has its length.
   PS256: (input, key) => crypto.sign("sha256", input, { key, padding: RSA_PKCS1_PSS_PADDING, saltLength: 32 }),
   RS256: (input, key) => crypto.sign("sha256", input, { key, padding: RSA_PKCS1_PADDING }),
+  // RFC 9964: pure ML-DSA with an empty context, which is Node's default.
+  "ML-DSA-65": (input, key) => crypto.sign(null, input, key),
 };
 
 function signIdToken({ alg, kid, privateKey }, claims) {
@@ -49,11 +54,19 @@ async function startProvider() {
   const p384 = newEcKey();
   const pss = newRsaKey();
   const undeclared = newRsaKey();
+  const mlDsa = newMlDsaKey();
   // Each link of the consent page signs the token in another way.
   const grants = {
     "Approve with ES384": { alg: "ES384", kid: "p384", privateKey: p384.privateKey, user: "ES384 User" },
     "Approve with PS256": { alg: "PS256", kid: "pss", privateKey: pss.privateKey, user: "PS256 User" },
     "Approve with a forged token": { alg: "ES384", kid: "p384", privateKey: newEcKey().privateKey, user: "Forged User" },
+    "Approve with ML-DSA-65": { alg: "ML-DSA-65", kid: "mldsa", privateKey: mlDsa.privateKey, user: "ML-DSA User" },
+    "Approve with a forged ML-DSA token": {
+      alg: "ML-DSA-65",
+      kid: "mldsa",
+      privateKey: newMlDsaKey().privateKey,
+      user: "Forged ML-DSA User",
+    },
     "Approve with an undeclared key": {
       alg: "RS256",
       kid: "undeclared",
@@ -79,6 +92,8 @@ async function startProvider() {
           jwk(p384, { alg: "ES384", kid: "p384" }),
           jwk(pss, { alg: "PS256", kid: "pss" }),
           jwk(undeclared, { kid: "undeclared" }),
+          // Node exports kty AKP with alg and pub.
+          jwk(mlDsa, { kid: "mldsa" }),
         ],
       });
     }
@@ -204,7 +219,7 @@ async function verify() {
     OAUTH_GOOGLE_TOKEN_URL: `${provider.issuer}/token`,
     OAUTH_GOOGLE_JWKS_URL: `${provider.issuer}/jwks`,
     OAUTH_GOOGLE_ISSUER: provider.issuer,
-    OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS: "PS256,RS256",
+    OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS: "PS256,RS256,ML-DSA-65",
   };
   let child;
   let browser;
@@ -228,18 +243,22 @@ async function verify() {
     for (const [slot, link, reason] of [
       ["oidc", "Approve with a forged token", /id_token signature is invalid/],
       ["oidc", "Approve with PS256", /id_token algorithm is not allowed for this provider: PS256/],
+      ["oidc", "Approve with ML-DSA-65", /id_token algorithm is not allowed for this provider: ML-DSA-65/],
+      ["google", "Approve with a forged ML-DSA token", /id_token signature is invalid/],
       ["google", "Approve with ES384", /id_token algorithm is not allowed for this provider: ES384/],
       ["google", "Approve with an undeclared key", /key undeclared is not usable: the RSA key does not have an alg/],
     ]) {
+      const logged = log.length;
       await reachProvider(refusals, origin, provider.issuer, slot);
       await refused(refusals, origin, slot, link);
-      assert.match(log, reason);
+      assert.match(log.slice(logged), reason);
     }
     await attacker.close();
 
     for (const [slot, link, user] of [
       ["oidc", "Approve with ES384", "ES384 User"],
       ["google", "Approve with PS256", "PS256 User"],
+      ["google", "Approve with ML-DSA-65", "ML-DSA User"],
     ]) {
       const context = await browser.newContext();
       const page = await context.newPage();
@@ -257,11 +276,11 @@ async function verify() {
       assert.notEqual(after.value, before.value, "Sign-in must rotate the session");
       await context.close();
     }
-    assert.equal(provider.counts.tokens, 6);
+    assert.equal(provider.counts.tokens, 9);
     assert.equal(provider.counts.jwks, 2, "Only the unusable key may cause a second JWKS request");
     assert.ok(isRunning(child), `The application stopped during the check (${child.signalCode ?? child.exitCode})`);
     console.log(
-      "Chromium signed in with ES384 and PS256 ID tokens. A forged token, tokens outside a policy, and an RSA key without an alg were refused.",
+      "Chromium signed in with ES384, PS256, and ML-DSA-65 ID tokens. Forged tokens, tokens outside a policy, and an RSA key without an alg were refused.",
     );
   } finally {
     await browser?.close();

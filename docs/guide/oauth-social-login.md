@@ -85,6 +85,7 @@ The provider chooses the algorithm that signs an ID token. Haskavel verifies the
 | `ES256` | EC `P-256` | 0.3.0.0 | Yes |
 | `ES384` | EC `P-384` | 0.4.0.0 | Yes |
 | `PS256` | RSA, with a modulus of at least 2048 bits | 0.4.0.0 | No, [a policy must list it](#accept-ps256) |
+| `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` | `AKP`, with the same `alg` | 0.4.0.0 | No, [read the limits first](#accept-ml-dsa) |
 
 The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused. `PS256` signatures must use SHA-256 for the message and for MGF1, and a salt of exactly 32 bytes, as RFC 7518 section 3.5 requires.
 
@@ -194,6 +195,34 @@ To move a provider:
 If the provider cannot declare the algorithm of each key, do not list both. Change the allowlist from `RS256` to `PS256` at the same time as the provider changes, and expect refused sign-ins until both changes are complete. The `kid` of the new tokens must belong to an RSA key in the published set that declares `"alg": "PS256"` or does not declare an `alg`. A key that declares `"alg": "RS256"` is refused for `PS256` with this allowlist too.
 
 With only one of the two algorithms in the allowlist, Haskavel does not make these two checks. A key that declares another `alg` is still not used. The default policy is such a list, because it does not contain `PS256`.
+
+### Accept ML-DSA
+
+From 0.4.0.0, Haskavel can verify ID tokens that are signed with `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87` ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)). None of them is in the default policy, and each one needs its own entry:
+
+```ini
+OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES384,ML-DSA-65
+```
+
+In code, the same policy is `allowOnly (es384 :| [mlDsa65])`. Read these limits before you allow an algorithm:
+
+- The implementation is [`mldsa-native`](https://github.com/pq-code-package/mldsa-native) 2.0.0, which is part of crypton 2.3.6. Its authors [describe two kinds of proofs](https://github.com/pq-code-package/mldsa-native/blob/v2.0.0/README.md#formal-verification). For the C backend, they prove the absence of specific classes of undefined behaviour, such as out-of-bounds memory accesses and integer overflows. For the individual x86-64 and AArch64 assembly routines, they prove functional correctness and memory safety. These proofs do not show that the complete verifier, as crypton ships it, is correct.
+- We did not find an independent formal audit of `mldsa-native` or of crypton's use of it.
+- Our tests use published vectors from NIST and Wycheproof, and the examples of RFC 9964. They also verify signatures from OpenSSL. They cannot show that every invalid signature is refused.
+- We did not test a real provider, because we did not find one that signs ID tokens with ML-DSA.
+- This setting covers the signature of the ID token only. It does not make your sign-in or your application resistant to quantum computers. For example, the certificates of the TLS connections still use classical signatures.
+
+We plan to review these limits by 2027-03-31.
+
+The provider's key must have `"kty": "AKP"`, an `alg` that is equal to the `alg` of the token, and a `pub` value of the exact length. A key with the private member `priv` is skipped. If a provider publishes such a key, its private key is not secret any more, so tell the provider. Signatures must have the exact length too, and must use pure ML-DSA with an empty context, as RFC 9964 requires:
+
+| Algorithm | Public key | Signature |
+| --- | --- | --- |
+| `ML-DSA-44` | 1312 bytes | 2420 bytes |
+| `ML-DSA-65` | 1952 bytes | 3309 bytes |
+| `ML-DSA-87` | 2592 bytes | 4627 bytes |
+
+All other rules on this page also apply to these keys and tokens. To move a provider to ML-DSA, add the new name to the allowlist before the provider changes, and remove the old name when the provider does not use it any more. While both are listed, a token that is signed with either algorithm is accepted.
 
 ## Link, unlink, and `routes.ts` parity
 

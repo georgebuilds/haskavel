@@ -237,6 +237,7 @@ testJwkSet signer =
         , jwkCurve = Nothing
         , jwkX = Nothing
         , jwkY = Nothing
+        , jwkPublicKey = Nothing
         }
     ]
 
@@ -901,6 +902,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
             , jwkCurve = Just "P-256"
             , jwkX = Just (base64Url (fixedIntegerBytes 32 x))
             , jwkY = Just (base64Url (fixedIntegerBytes 32 y))
+            , jwkPublicKey = Nothing
             }
         claims =
           object
