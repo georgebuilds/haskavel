@@ -1,5 +1,6 @@
 ## 2026-12-31
 
+- Recorded the duplicate member rule, the refresh limit, and the unusable key errors in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the per-provider algorithm policy, the skipped keys, and the `crit` rule in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the crypton 2.3.6 pin, its lower bound, and the stored-value tests in [source-toolchain.md](source-toolchain.md).
 - Recorded the accepted ID token algorithms, the key matching rules, and their tests in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).

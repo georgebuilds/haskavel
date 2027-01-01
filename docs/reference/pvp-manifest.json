@@ -7172,7 +7172,7 @@
       "plan": "drivers",
       "exposedModuleCount": 9,
       "trackedWildcardTypes": 22,
-      "surfaceSha256": "13c61888ea60f172cdd620634ac4a05053200f7a9da4900dd0705cf235d59f1a",
+      "surfaceSha256": "dd17a7074a958d541655c50dd75bec3ef4385215f6601586cd816ed239dc3e55",
       "modules": {
         "Haskavel.OAuth": [
           "module Haskavel.OAuth.AttemptStore",
@@ -7228,6 +7228,7 @@
           "Jwk (..)",
           "JwkSet (..)",
           "JwksCache",
+          "decodeJwkSet",
           "lookupJwksCache",
           "newJwksCache",
           "storeJwksCache"

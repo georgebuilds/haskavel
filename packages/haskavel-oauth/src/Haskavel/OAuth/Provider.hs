@@ -30,7 +30,7 @@ import Data.Aeson (
   (.:?),
  )
 import Data.Aeson.KeyMap qualified as KeyMap
-import Data.Bifunctor (first)
+import Data.Bifunctor (bimap, first)
 import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertFromBase, convertToBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -38,12 +38,12 @@ import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (toList)
 import Data.List (find)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Data.Time (NominalDiffTime, UTCTime)
+import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Haskavel.Config.Secret (exposeSecret)
 import Haskavel.OAuth.Config (
@@ -56,6 +56,7 @@ import Haskavel.OAuth.IdTokenAlgorithm (IdTokenAlgorithm (..))
 import Haskavel.OAuth.IdTokenPolicy (
   IdTokenPolicy,
   allowsAlgorithm,
+  defaultIdTokenPolicy,
   idTokenAlgorithmName,
   parseIdTokenAlgorithm,
  )
@@ -63,14 +64,22 @@ import Haskavel.OAuth.Jwks (
   Jwk (..),
   JwkSet (..),
   JwksCache,
-  lookupJwksCache,
-  storeJwksCache,
  )
 import Haskavel.OAuth.JwsEcdsa (
   JwsEcdsa,
   bytesToInteger,
   jwsEcdsaCurve,
   verifyJwsEcdsa,
+ )
+import Haskavel.OAuth.KeySet (
+  CachedKeySet (..),
+  HasKeySetCache (..),
+  KeySetCache,
+  UnusableKey (..),
+  decodeKeySet,
+  lookupKeySet,
+  refreshKeySet,
+  storeKeySet,
  )
 import Haskavel.OAuth.Pkce (
   OAuthNonce (..),
@@ -80,6 +89,7 @@ import Haskavel.OAuth.Pkce (
   hashOAuthSecretText,
   verifyOAuthHashConstantTime,
  )
+import Haskavel.OAuth.StrictJson (decodeUnique)
 import Network.HTTP.Client (
   HttpException (..),
   HttpExceptionContent (..),
@@ -370,6 +380,46 @@ decodeJwkBase64Url label raw =
           Right bytes
       | otherwise -> Left (OAuthInvalidIdTokenClaims ("Non-canonical base64url JWK " <> label))
 
+-- | An ID token whose header passed every check that does not need a key.
+data CheckedIdToken = CheckedIdToken
+  { checkedAlgorithm :: !IdTokenAlgorithm
+  , checkedKeyId :: !Text
+  , checkedSigningInput :: !ByteString
+  , checkedPayload :: !Text
+  , checkedSignature :: !Text
+  }
+
+{- | Checks the token's shape, its header, and the provider's policy. This runs
+before the keys are fetched, so a forbidden token does not cause a request.
+-}
+checkIdTokenHeader :: OAuthProviderConfig -> Text -> Either OAuthProviderError CheckedIdToken
+checkIdTokenHeader prov idTokenJwt =
+  case T.splitOn "." idTokenJwt of
+    [hdrSeg, payloadSeg, sigSeg]
+      | not (T.null hdrSeg) && not (T.null payloadSeg) && not (T.null sigSeg) -> do
+          headerBytes <- decodeJwtPart "header" hdrSeg
+          header <-
+            first
+              (OAuthInvalidIdTokenClaims . ("Failed to decode id_token header: " <>))
+              (decodeUnique @IdTokenHeader headerBytes)
+          when header.idTokenHeaderHasCritical $
+            Left (OAuthInvalidIdTokenClaims "Unsupported critical id_token header parameters")
+          algorithm <- acceptedAlgorithm prov.idTokenPolicy header.idTokenHeaderAlgorithm
+          keyId <-
+            maybe
+              (Left (OAuthInvalidIdTokenClaims "id_token header is missing kid"))
+              Right
+              header.idTokenHeaderKeyId
+          Right
+            CheckedIdToken
+              { checkedAlgorithm = algorithm
+              , checkedKeyId = keyId
+              , checkedSigningInput = TE.encodeUtf8 (hdrSeg <> "." <> payloadSeg)
+              , checkedPayload = payloadSeg
+              , checkedSignature = sigSeg
+              }
+    _ -> Left (OAuthInvalidIdTokenClaims "Malformed JWT structure in id_token")
+
 {- | Validates a signed OIDC ID token received directly from the provider's
 back-channel TLS token endpoint per OIDC Core Section 3.1.3.7 (no
 @jose@/@lens@ dependencies). Refuses an algorithm outside the provider's
@@ -386,76 +436,67 @@ validateOidcIdTokenClaims ::
   Text ->
   Either OAuthProviderError OidcIdTokenClaims
 validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
-  case T.splitOn "." idTokenJwt of
-    [hdrSeg, payloadSeg, sigSeg]
-      | not (T.null hdrSeg) && not (T.null payloadSeg) && not (T.null sigSeg) -> do
-          headerBytes <- decodeJwtPart "header" hdrSeg
-          header <-
-            case eitherDecodeStrict' @IdTokenHeader headerBytes of
-              Left err -> Left (OAuthInvalidIdTokenClaims ("Failed to decode id_token header: " <> T.pack err))
-              Right parsed -> Right parsed
-          when header.idTokenHeaderHasCritical $
-            Left (OAuthInvalidIdTokenClaims "Unsupported critical id_token header parameters")
-          algorithm <- acceptedAlgorithm prov.idTokenPolicy header.idTokenHeaderAlgorithm
-          keyId <-
-            maybe
-              (Left (OAuthInvalidIdTokenClaims "id_token header is missing kid"))
-              Right
-              header.idTokenHeaderKeyId
-          jwk <- selectJwk algorithm keyId jwks
-          signature <- decodeJwtPart "signature" sigSeg
-          verifyJwtSignature
-            algorithm
-            jwk
-            (TE.encodeUtf8 (hdrSeg <> "." <> payloadSeg))
-            signature
-          payloadBytes <- decodeJwtPart "payload" payloadSeg
-          raw <-
-            case eitherDecodeStrict' @RawOidcClaims payloadBytes of
-              Left err -> Left (OAuthInvalidIdTokenClaims ("Failed to decode id_token JSON: " <> T.pack err))
-              Right r -> Right r
-          auds <- parseAudienceValue raw.rocAud
-          let nowSec = floor (utcTimeToPOSIXSeconds now) :: Integer
-              skewSec = ceiling skew :: Integer
-          case prov.expectedIssuer of
-            Nothing -> Left (OAuthInvalidIdTokenClaims "Provider missing expectedIssuer configuration")
-            Just expIss
-              | raw.rocIss /= expIss ->
-                  Left (OAuthInvalidIdTokenClaims ("Issuer mismatch: got " <> raw.rocIss))
-              | T.null (T.strip raw.rocSub) ->
-                  Left (OAuthInvalidIdTokenClaims "Empty sub claim in id_token")
-              | prov.clientId `notElem` auds ->
-                  Left (OAuthInvalidIdTokenClaims "Audience claim does not contain client_id")
-              | length auds > 1 && raw.rocAzp /= Just prov.clientId ->
-                  Left (OAuthInvalidIdTokenClaims "Multi-audience id_token missing matching azp claim")
-              | Just azpVal <- raw.rocAzp
-              , azpVal /= prov.clientId ->
-                  Left (OAuthInvalidIdTokenClaims "azp claim does not match client_id")
-              | raw.rocExp + skewSec <= nowSec ->
-                  Left (OAuthInvalidIdTokenClaims "id_token is expired")
-              | raw.rocIat > nowSec + skewSec ->
-                  Left (OAuthInvalidIdTokenClaims "id_token iat is too far in the future")
-              | otherwise -> do
-                  case (mExpectedNonceHash, raw.rocNonce) of
-                    (Just expectedHash, Just actualNonce)
-                      | verifyOAuthHashConstantTime expectedHash (hashOAuthSecretText actualNonce) -> Right ()
-                      | otherwise -> Left (OAuthInvalidIdTokenClaims "id_token nonce mismatch")
-                    (Just _, Nothing) -> Left (OAuthInvalidIdTokenClaims "Missing required nonce claim in id_token")
-                    (Nothing, _) -> Right ()
-                  Right
-                    OidcIdTokenClaims
-                      { oidcIssuer = raw.rocIss
-                      , oidcSubject = T.strip raw.rocSub
-                      , oidcAudience = auds
-                      , oidcAzp = raw.rocAzp
-                      , oidcExp = raw.rocExp
-                      , oidcIat = Just raw.rocIat
-                      , oidcNonce = raw.rocNonce
-                      , oidcEmail = raw.rocEmail >>= normalizeEmailText
-                      , oidcEmailVerified = parseStrictEmailVerified raw.rocEmailVerified
-                      , oidcName = raw.rocName >>= \n -> let s = T.strip n in if T.null s then Nothing else Just s
-                      }
-    _ -> Left (OAuthInvalidIdTokenClaims "Malformed JWT structure in id_token")
+  checkIdTokenHeader prov idTokenJwt >>= verifyIdToken prov mExpectedNonceHash now skew jwks
+
+-- | Verifies the signature of a checked token, and then its claims.
+verifyIdToken ::
+  OAuthProviderConfig ->
+  Maybe Text ->
+  UTCTime ->
+  NominalDiffTime ->
+  JwkSet ->
+  CheckedIdToken ->
+  Either OAuthProviderError OidcIdTokenClaims
+verifyIdToken prov mExpectedNonceHash now skew jwks token = do
+  jwk <- selectJwk token.checkedAlgorithm token.checkedKeyId jwks
+  signature <- decodeJwtPart "signature" token.checkedSignature
+  verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
+  payloadBytes <- decodeJwtPart "payload" token.checkedPayload
+  raw <-
+    first
+      (OAuthInvalidIdTokenClaims . ("Failed to decode id_token JSON: " <>))
+      (decodeUnique @RawOidcClaims payloadBytes)
+  auds <- parseAudienceValue raw.rocAud
+  let nowSec = floor (utcTimeToPOSIXSeconds now) :: Integer
+      skewSec = ceiling skew :: Integer
+  case prov.expectedIssuer of
+    Nothing -> Left (OAuthInvalidIdTokenClaims "Provider missing expectedIssuer configuration")
+    Just expIss
+      | raw.rocIss /= expIss ->
+          Left (OAuthInvalidIdTokenClaims ("Issuer mismatch: got " <> raw.rocIss))
+      | T.null (T.strip raw.rocSub) ->
+          Left (OAuthInvalidIdTokenClaims "Empty sub claim in id_token")
+      | prov.clientId `notElem` auds ->
+          Left (OAuthInvalidIdTokenClaims "Audience claim does not contain client_id")
+      | length auds > 1 && raw.rocAzp /= Just prov.clientId ->
+          Left (OAuthInvalidIdTokenClaims "Multi-audience id_token missing matching azp claim")
+      | Just azpVal <- raw.rocAzp
+      , azpVal /= prov.clientId ->
+          Left (OAuthInvalidIdTokenClaims "azp claim does not match client_id")
+      | raw.rocExp + skewSec <= nowSec ->
+          Left (OAuthInvalidIdTokenClaims "id_token is expired")
+      | raw.rocIat > nowSec + skewSec ->
+          Left (OAuthInvalidIdTokenClaims "id_token iat is too far in the future")
+      | otherwise -> do
+          case (mExpectedNonceHash, raw.rocNonce) of
+            (Just expectedHash, Just actualNonce)
+              | verifyOAuthHashConstantTime expectedHash (hashOAuthSecretText actualNonce) -> Right ()
+              | otherwise -> Left (OAuthInvalidIdTokenClaims "id_token nonce mismatch")
+            (Just _, Nothing) -> Left (OAuthInvalidIdTokenClaims "Missing required nonce claim in id_token")
+            (Nothing, _) -> Right ()
+          Right
+            OidcIdTokenClaims
+              { oidcIssuer = raw.rocIss
+              , oidcSubject = T.strip raw.rocSub
+              , oidcAudience = auds
+              , oidcAzp = raw.rocAzp
+              , oidcExp = raw.rocExp
+              , oidcIat = Just raw.rocIat
+              , oidcNonce = raw.rocNonce
+              , oidcEmail = raw.rocEmail >>= normalizeEmailText
+              , oidcEmailVerified = parseStrictEmailVerified raw.rocEmailVerified
+              , oidcName = raw.rocName >>= \n -> let s = T.strip n in if T.null s then Nothing else Just s
+              }
 
 data GitHubUserPayload = GitHubUserPayload
   { ghuId :: !Integer
@@ -540,42 +581,66 @@ readBoundedResponse mgr req = do
 oidcJwksCacheSeconds :: NominalDiffTime
 oidcJwksCacheSeconds = 300
 
-{- | Loads a provider JWKS through the bounded HTTP client. A fresh cache entry
-is used unless @forceRefresh@ is set, which lets signature verification retry
-once after a key rotation when the JWT's @kid@ is not in the cached set.
+{- | The shortest time between two refreshes that an unknown key ID causes for one
+@jwks_uri@. A provider that keeps signing with a key it does not publish would
+otherwise cause a request for every callback.
 -}
-providerJwks ::
+unknownKeyRefreshSeconds :: NominalDiffTime
+unknownKeyRefreshSeconds = 10
+
+{- | Verifies a checked ID token with the provider's keys. Cached keys are used
+for five minutes. A key ID that is missing from them causes one refresh, which
+lets a sign-in succeed after a key rotation. A key that the provider publishes
+but that Haskavel skipped does not cause a refresh.
+-}
+verifyWithProviderKeys ::
   Manager ->
   JwksCache ->
   OAuthProviderConfig ->
   UTCTime ->
-  Bool ->
-  IO (Either OAuthProviderError JwkSet)
-providerJwks mgr cache prov now forceRefresh =
+  CheckedIdToken ->
+  (JwkSet -> Either OAuthProviderError a) ->
+  IO (Either OAuthProviderError a)
+verifyWithProviderKeys mgr jwksCache prov now token verify =
   case prov.jwksUri of
     Nothing ->
       pure
         (Left (OAuthInvalidTokenResponse "OIDC provider is missing jwks_uri configuration"))
     Just uri -> do
-      cached <-
-        if forceRefresh
-          then pure Nothing
-          else lookupJwksCache cache uri now oidcJwksCacheSeconds
+      cached <- lookupKeySet cache uri
       case cached of
-        Just keySet -> pure (Right keySet)
-        Nothing -> do
-          fetched <- fetchProviderJwks mgr prov uri
-          case fetched of
-            Left err -> pure (Left err)
-            Right keySet -> do
-              storeJwksCache cache uri now keySet
-              pure (Right keySet)
+        Just keySet
+          | let age = diffUTCTime now keySet.cachedAt
+          , age >= 0
+          , age <= oidcJwksCacheSeconds ->
+              case verifyWith keySet of
+                Left (OAuthUnknownIdTokenKey _) ->
+                  (>>= verifyWith)
+                    <$> refreshKeySet cache uri now unknownKeyRefreshSeconds keySet (fetchAndStore uri)
+                result -> pure result
+        _ -> (>>= verifyWith) <$> fetchAndStore uri
+  where
+    cache = keySetCache jwksCache :: KeySetCache JwkSet
+    fetchAndStore uri = do
+      fetched <- fetchProviderJwks mgr prov uri
+      case fetched of
+        Left err -> pure (Left err)
+        Right (keys, unusable) -> Right <$> storeKeySet cache uri now keys unusable
+    verifyWith keySet =
+      case verify keySet.cachedKeys of
+        Left (OAuthUnknownIdTokenKey keyId)
+          | Just key <- find (elem token.checkedKeyId . (.unusableKeyIds)) keySet.cachedUnusable ->
+              Left
+                ( OAuthInvalidTokenResponse
+                    ("The provider's key " <> keyId <> " is not usable: " <> key.unusableReason)
+                )
+        result -> result
 
 fetchProviderJwks ::
   Manager ->
   OAuthProviderConfig ->
   Text ->
-  IO (Either OAuthProviderError JwkSet)
+  IO (Either OAuthProviderError (JwkSet, [UnusableKey]))
 fetchProviderJwks mgr prov rawUrl =
   case requireHttpsEndpoint prov rawUrl of
     Left err -> pure (Left err)
@@ -606,10 +671,28 @@ fetchProviderJwks mgr prov rawUrl =
                         )
                     )
               | otherwise ->
-                  case eitherDecodeStrict' @JwkSet body of
-                    Left err ->
-                      pure (Left (OAuthInvalidTokenResponse ("Malformed JWKS JSON: " <> T.pack err)))
-                    Right keySet -> pure (Right keySet)
+                  pure $
+                    bimap
+                      (OAuthInvalidTokenResponse . ("Invalid JWKS: " <>))
+                      (first JwkSet)
+                      (decodeKeySet body)
+
+{- | GitHub sign-in reads the profile API and does not verify an ID token. A
+configuration that also sets OIDC fields asks for a check that would not happen.
+-}
+refuseUnusedOidcSettings :: OAuthProviderConfig -> Either OAuthProviderError ()
+refuseUnusedOidcSettings prov =
+  when
+    ( prov.providerKind == OAuthProviderGitHub
+        && ( isJust prov.jwksUri
+               || isJust prov.expectedIssuer
+               || prov.idTokenPolicy /= defaultIdTokenPolicy
+           )
+    )
+    $ Left
+      ( OAuthInvalidTokenResponse
+          "OAuthProviderGitHub does not verify ID tokens, so jwksUri, expectedIssuer, and idTokenPolicy must keep their defaults"
+      )
 
 {- | Exchanges an authorization code + PKCE verifier directly over TLS (never
 persisting access or refresh tokens) and returns a verified 'OAuthUserIdentity'.
@@ -625,7 +708,7 @@ exchangeAuthorizationCode ::
   UTCTime ->
   IO (Either OAuthProviderError OAuthUserIdentity)
 exchangeAuthorizationCode mgr jwksCache cfg prov code verifier mExpectedNonceHash now =
-  case requireHttpsEndpoint prov prov.tokenEndpoint of
+  case refuseUnusedOidcSettings prov >> requireHttpsEndpoint prov prov.tokenEndpoint of
     Left err -> pure (Left err)
     Right tokUrl -> do
       eReq <- try @SomeException (parseRequest (T.unpack tokUrl))
@@ -686,23 +769,26 @@ exchangeAuthorizationCode mgr jwksCache cfg prov code verifier mExpectedNonceHas
                               case tok.tepIdToken of
                                 Nothing ->
                                   pure (Left (OAuthInvalidTokenResponse "OIDC token response missing id_token"))
-                                Just idTok -> do
-                                  eJwks <- providerJwks mgr jwksCache prov now False
-                                  case eJwks of
+                                Just idTok ->
+                                  case checkIdTokenHeader prov idTok of
                                     Left err -> pure (Left err)
-                                    Right jwks ->
-                                      case validateOidcIdTokenClaims prov mExpectedNonceHash now cfg.oauthClockSkewSeconds jwks idTok of
-                                        Left (OAuthUnknownIdTokenKey _) -> do
-                                          eFresh <- providerJwks mgr jwksCache prov now True
-                                          case eFresh of
-                                            Left err -> pure (Left err)
-                                            Right fresh ->
-                                              pure
-                                                ( oidcIdentity prov
-                                                    <$> validateOidcIdTokenClaims prov mExpectedNonceHash now cfg.oauthClockSkewSeconds fresh idTok
-                                                )
-                                        other ->
-                                          pure (oidcIdentity prov <$> other)
+                                    Right token ->
+                                      fmap (oidcIdentity prov)
+                                        <$> verifyWithProviderKeys
+                                          mgr
+                                          jwksCache
+                                          prov
+                                          now
+                                          token
+                                          ( \jwks ->
+                                              verifyIdToken
+                                                prov
+                                                mExpectedNonceHash
+                                                now
+                                                cfg.oauthClockSkewSeconds
+                                                jwks
+                                                token
+                                          )
 
 oidcIdentity :: OAuthProviderConfig -> OidcIdTokenClaims -> OAuthUserIdentity
 oidcIdentity prov claims =

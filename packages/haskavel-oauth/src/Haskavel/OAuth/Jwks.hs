@@ -10,20 +10,31 @@ cache keyed by the provider @jwks_uri@. The HTTP fetch stays in
 module Haskavel.OAuth.Jwks (
   Jwk (..),
   JwkSet (..),
+  decodeJwkSet,
   JwksCache,
   newJwksCache,
   lookupJwksCache,
   storeJwksCache,
 ) where
 
-import Control.Concurrent.MVar (MVar, modifyMVar_, newMVar, withMVar)
+import Control.Monad (void, when)
 import Data.Aeson (FromJSON (..), withObject, (.:), (.:?))
-import Data.Aeson.Types (parseMaybe)
-import Data.Map.Strict (Map)
-import Data.Map.Strict qualified as Map
+import Data.Aeson.Types (Parser, parseMaybe)
+import Data.ByteString (ByteString)
+import Data.List (intersect, nub)
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
+import Data.Text qualified as T
 import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
+import Haskavel.OAuth.KeySet (
+  CachedKeySet (..),
+  HasKeySetCache (..),
+  KeySetCache,
+  decodeKeySet,
+  lookupKeySet,
+  newKeySetCache,
+  storeKeySet,
+ )
 
 {- | One JSON Web Key with the fields needed for RSA (RS256), P-256 ECDSA
 (ES256), and P-384 ECDSA (ES384) signature verification. Unsupported key types
@@ -43,8 +54,25 @@ data Jwk = Jwk
   }
   deriving stock (Eq, Show)
 
+{- | RFC 7517 section 4.3: operations must be unique and consistent with @use@.
+Verification also needs the @verify@ operation. Unknown operations are allowed.
+-}
+checkKeyOperations :: Maybe Text -> [Text] -> Parser ()
+checkKeyOperations use operations = do
+  when (nub operations /= operations) $ fail "key_ops has duplicate operations"
+  when ("verify" `notElem` operations) $ fail "key_ops does not allow verify"
+  let unrelated = operations `intersect` encryptionOperations
+  when (use == Just "sig" && not (null unrelated)) $
+    fail ("key_ops contradicts use: " <> T.unpack (T.intercalate ", " unrelated))
+  where
+    encryptionOperations =
+      ["encrypt", "decrypt", "wrapKey", "unwrapKey", "deriveKey", "deriveBits"]
+
+-- | Refuses a key whose @key_ops@ does not allow signature verification.
 instance FromJSON Jwk where
-  parseJSON = withObject "Jwk" $ \obj ->
+  parseJSON = withObject "Jwk" $ \obj -> do
+    use <- obj .:? "use"
+    obj .:? "key_ops" >>= mapM_ (checkKeyOperations use)
     Jwk
       <$> obj .:? "kid"
       <*> obj .: "kty"
@@ -59,7 +87,8 @@ instance FromJSON Jwk where
 {- | RFC 7517 @{ "keys": [...] }@ document. Decoding skips an entry that is not
 a well-formed 'Jwk', as RFC 7517 section 5 recommends, so that one broken key
 does not disable the others. A token that names a skipped key is refused,
-because the key is not in the set.
+because the key is not in the set. Aeson removes duplicate members before this
+instance runs, so use 'decodeJwkSet' for bytes from a provider.
 -}
 newtype JwkSet = JwkSet {unJwkSet :: [Jwk]}
   deriving stock (Eq, Show)
@@ -68,16 +97,22 @@ instance FromJSON JwkSet where
   parseJSON = withObject "JwkSet" $ \obj ->
     JwkSet . mapMaybe (parseMaybe parseJSON) <$> obj .: "keys"
 
-data CachedJwks = CachedJwks
-  { cachedJwksAt :: !UTCTime
-  , cachedJwksSet :: !JwkSet
-  }
+{- | Decodes a provider's key set. It skips an entry that is not well formed or
+that has duplicate members. It refuses a document with duplicate members of its
+own, and a document without any usable key.
+-}
+decodeJwkSet :: ByteString -> Either Text JwkSet
+decodeJwkSet bytes = JwkSet . fst <$> decodeKeySet bytes
 
-newtype JwksCache = JwksCache (MVar (Map Text CachedJwks))
+-- | A process-local cache of key sets, keyed by the provider @jwks_uri@.
+newtype JwksCache = JwksCache (KeySetCache JwkSet)
+
+instance HasKeySetCache JwkSet JwksCache where
+  keySetCache (JwksCache cache) = cache
 
 -- | Creates an empty process-local cache.
 newJwksCache :: IO JwksCache
-newJwksCache = JwksCache <$> newMVar Map.empty
+newJwksCache = JwksCache <$> newKeySetCache
 
 {- | Returns a cached key set only when it is younger than the supplied
 maximum age. A missing or stale entry returns 'Nothing' so the caller fetches.
@@ -88,19 +123,16 @@ lookupJwksCache ::
   UTCTime ->
   NominalDiffTime ->
   IO (Maybe JwkSet)
-lookupJwksCache (JwksCache cacheVar) uri now maxAge =
-  withMVar cacheVar $ \cache ->
-    pure $
-      case Map.lookup uri cache of
-        Just cached
-          | let age = diffUTCTime now cached.cachedJwksAt
-          , age >= 0
-          , age <= maxAge ->
-              Just cached.cachedJwksSet
-        _ -> Nothing
+lookupJwksCache (JwksCache cache) uri now maxAge = do
+  cached <- lookupKeySet cache uri
+  pure $ case cached of
+    Just keySet
+      | let age = diffUTCTime now keySet.cachedAt
+      , age >= 0
+      , age <= maxAge ->
+          Just keySet.cachedKeys
+    _ -> Nothing
 
 -- | Stores a successfully fetched key set under its provider @jwks_uri@.
 storeJwksCache :: JwksCache -> Text -> UTCTime -> JwkSet -> IO ()
-storeJwksCache (JwksCache cacheVar) uri now keySet =
-  modifyMVar_ cacheVar $ \cache ->
-    pure (Map.insert uri (CachedJwks now keySet) cache)
+storeJwksCache (JwksCache cache) uri now keySet = void (storeKeySet cache uri now keySet [])

@@ -61,6 +61,8 @@ library
   other-modules:
     Haskavel.OAuth.IdTokenAlgorithm
     Haskavel.OAuth.JwsEcdsa
+    Haskavel.OAuth.KeySet
+    Haskavel.OAuth.StrictJson
   build-depends:
     , crypton-x509-validation >= 1.9.1 && < 1.12
     , aeson              >= 2.2  && < 2.4

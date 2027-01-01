@@ -65,6 +65,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 ### Upgrading from `0.3.x` to `0.4.0.0`
 
 - Set `idTokenPolicy = defaultIdTokenPolicy` where your code builds `OAuthProviderConfig` directly. Applications that use `parseOAuthConfig` do not need changes.
+- If you build an `OAuthProviderGitHub` configuration directly, leave `jwksUri` and `expectedIssuer` as `Nothing`. Other values are refused, because GitHub sign-in does not verify an ID token.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
 
 ## 2. Bumping Hackage `index-state` and preserving freeze parity

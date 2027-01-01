@@ -73,7 +73,7 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 ## Provider verification and OIDC Core Section 3.1.3.7 trust
 
 - **GitHub (OAuth2):** Exchanges the authorization code + PKCE `code_verifier`, fetches `/user`, and calls `GET /user/emails`. An email is marked `provider_email_verified = True` only when an entry has `primary == true && verified == true`.
-- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `validateOidcIdTokenClaims` verifies the compact JWT signature against the provider's `jwks_uri` before trusting claims: it accepts the [algorithms listed below](#id-token-algorithms), selects the key by `kid` and `alg`, rejects `alg: none` and unsupported algorithms, fetches the JWKS with a bounded timeout, caches it for five minutes, and refreshes once when a token carries an unknown `kid`. It then enforces exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
+- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `validateOidcIdTokenClaims` verifies the compact JWT signature against the provider's `jwks_uri` before trusting claims: it accepts the [algorithms listed below](#id-token-algorithms), selects the key by `kid` and `alg`, rejects `alg: none` and unsupported algorithms, fetches the JWKS with a bounded timeout, and caches it for five minutes. A [key ID that is missing from the cached keys](#provider-keys) causes a refresh. It then enforces exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
 
 ### ID token algorithms
 
@@ -85,9 +85,22 @@ The provider chooses the algorithm that signs an ID token. Haskavel accepts thes
 | `ES256` | EC `P-256` | 0.3.0.0 |
 | `ES384` | EC `P-384` | 0.4.0.0 |
 
-The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused. An unknown key ID, or a key that does not match the algorithm, causes one JWKS refresh before the sign-in fails.
+The token `alg`, the key type, the curve, and the JWK `alg` and `use` (when present) must agree. ECDSA signatures must use the fixed-length `r || s` encoding from RFC 7518 section 3.4, which is 64 bytes for `ES256` and 96 bytes for `ES384`. DER signatures are refused.
 
-From 0.4.0.0, a key with a wrongly typed field is skipped and the other keys in the set stay usable. A token that names the skipped key is refused. A token with any `crit` header is refused too, because Haskavel does not implement any critical header extension.
+From 0.4.0.0, a token is also refused when its header or its claims contain the same member twice, or when it has any `crit` header. Haskavel does not implement any critical header extension.
+
+### Provider keys
+
+An unknown key ID, or a key that does not match the algorithm, causes a refresh of the cached keys, so a sign-in continues to work after the provider rotates its keys. From 0.4.0.0, such a refresh happens at most once every 10 seconds for each key set URL, and callbacks that arrive together share it.
+
+From 0.4.0.0, Haskavel skips a single key that it cannot use, and the other keys in the set stay usable. It skips a key when:
+
+- A field has the wrong type, or the key contains the same member twice.
+- `key_ops` does not contain `verify`, contains an operation twice, or contradicts `"use": "sig"`, for example with `encrypt`.
+
+A token that names a skipped key is refused, and the log gives the reason. If the set does not have any usable key, or contains `keys` twice, the sign-in fails with an `Invalid JWKS` error instead of an unknown key ID.
+
+RSA keys need at least 2048 bits. Yahoo does not meet this for every key: when checked on 2026-12-31, some of the `RS256` keys it published were 1024-bit. Tokens signed by those keys are refused. Yahoo also published `ES256` keys, and sometimes a 2048-bit `RS256` key, but we do not know which key it signs with. An allowlist with only `ES256` does not make Yahoo use `ES256`.
 
 With the default policy, you do not need to configure anything when a provider moves to `ES384`. NIST [disallows new P-256 signatures after 2027](https://csrc.nist.gov/projects/crypto-transitions/timelines) and deprecates P-384 after 2028, so `ES384` is an interim step.
 
@@ -103,9 +116,9 @@ OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES256,ES384
 - An unset or blank variable keeps the default: `RS256`, `ES256`, and `ES384`.
 - Names are case-sensitive. `none` and the `HS*` family are not accepted.
 - `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` applies to the generic OIDC provider, whatever `OAUTH_OIDC_PROVIDER_NAME` is.
-- GitHub sign-in does not use ID tokens, so it does not have an allowlist.
+- GitHub sign-in does not use ID tokens, so it does not have an allowlist. If you build an `OAuthProviderGitHub` configuration yourself, leave `jwksUri` and `expectedIssuer` as `Nothing` and `idTokenPolicy` as `defaultIdTokenPolicy`. Other values are refused at sign-in, because they ask for a check that does not happen.
 
-A token outside the list is refused before a key is selected. The callback returns HTTP `400`, and the log names the refused algorithm. If a provider changes its algorithm, add the new name before the change, or users cannot sign in.
+A token outside the list is refused before the provider's keys are fetched. The callback returns HTTP `400`, and the log names the refused algorithm. If a provider changes its algorithm, add the new name before the change, or users cannot sign in.
 
 Code that builds `OAuthProviderConfig` directly sets the `idTokenPolicy` field:
 

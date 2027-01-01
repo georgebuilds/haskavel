@@ -1,13 +1,26 @@
+{-# LANGUAGE LambdaCase #-}
+
 module Haskavel.OAuth.IdTokenPolicySpec (spec) where
 
-import Control.Concurrent.STM (atomically, modifyTVar', newTVarIO, readTVarIO)
+import Control.Concurrent (forkIO)
+import Control.Concurrent.STM (
+  TVar,
+  atomically,
+  check,
+  modifyTVar',
+  newTVarIO,
+  readTVar,
+  readTVarIO,
+  writeTVar,
+ )
 import Crypto.Hash (Digest, HashAlgorithm, SHA256 (..), SHA384 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECC
 import Crypto.PubKey.ECC.Types (CurveName (..), Point (..), getCurveByName)
 import Crypto.PubKey.RSA qualified as RSA
 import Crypto.PubKey.RSA.PKCS15 qualified as RSA15
-import Data.Aeson (Value (..), eitherDecode, encode, object, (.=))
+import Data.Aeson (Value (..), encode, object, (.=))
+import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteArray.Encoding (Base (Base64URLUnpadded), convertToBase)
@@ -21,7 +34,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Data.Time (UTCTime (..), fromGregorian)
+import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Haskavel.Config (ConfigError (..), ConfigSource (..), ConfigSourceKind (..))
 import Haskavel.OAuth
@@ -96,28 +109,44 @@ jwksDocument :: [Value] -> Value
 jwksDocument keys = object ["keys" .= keys]
 
 decodeKeys :: [Value] -> IO JwkSet
-decodeKeys = either fail pure . eitherDecode . encode . jwksDocument
+decodeKeys = either (fail . T.unpack) pure . decodeJwkSet . json . jwksDocument
+
+json :: Value -> ByteString
+json = LBS.toStrict . encode
 
 now :: UTCTime
 now = UTCTime (fromGregorian 2026 12 31) 0
 
 -- | Signs a valid token. Extra header members are added as they are.
 tokenWith :: Signer -> Text -> [Pair] -> IO Text
-tokenWith signer keyId extraHeader = do
-  let nowSeconds = floor (utcTimeToPOSIXSeconds now) :: Integer
-      segment = base64Url . LBS.toStrict . encode . object
-      input =
-        segment (["alg" .= signer.signerAlgorithm, "kid" .= keyId] <> extraHeader)
-          <> "."
-          <> segment
-            [ "iss" .= ("https://idp.example.test" :: Text)
-            , "sub" .= ("subject-1" :: Text)
-            , "aud" .= ("client-123" :: Text)
-            , "exp" .= (nowSeconds + 300)
-            , "iat" .= nowSeconds
-            ]
+tokenWith signer keyId extraHeader =
+  signRaw signer (json (object (headerMembers signer keyId <> extraHeader))) (json (object claims))
+
+headerMembers :: Signer -> Text -> [Pair]
+headerMembers signer keyId = ["alg" .= signer.signerAlgorithm, "kid" .= keyId]
+
+claims :: [Pair]
+claims =
+  [ "iss" .= ("https://idp.example.test" :: Text)
+  , "sub" .= ("subject-1" :: Text)
+  , "aud" .= ("client-123" :: Text)
+  , "exp" .= (nowSeconds + 300)
+  , "iat" .= nowSeconds
+  ]
+  where
+    nowSeconds = floor (utcTimeToPOSIXSeconds now) :: Integer
+
+-- | Signs header and payload bytes exactly as given.
+signRaw :: Signer -> ByteString -> ByteString -> IO Text
+signRaw signer header payload = do
+  let input = base64Url header <> "." <> base64Url payload
   signature <- signer.signerSign (TE.encodeUtf8 input)
   pure (input <> "." <> base64Url signature)
+
+-- | An object whose members keep their order, so that names can repeat.
+rawObject :: [(ByteString, Value)] -> ByteString
+rawObject members =
+  "{" <> BS.intercalate "," ["\"" <> name <> "\":" <> json value | (name, value) <- members] <> "}"
 
 environment :: [(Text, Text)]
 environment =
@@ -243,48 +272,246 @@ spec = describe "ID token policy" $ do
         validate provider keys healthyToken `shouldBe` Right "subject-1"
         validate provider keys brokenToken `shouldBe` Left (OAuthUnknownIdTokenKey "broken")
     -- The document itself must still have the right shape.
-    for_ [object [], object ["keys" .= ("none" :: Text)], object ["keys" .= Null], Array mempty] $ \document ->
-      eitherDecode @JwkSet (encode document) `shouldSatisfy` isLeft
+    for_ ["{}", "{\"keys\":\"none\"}", "{\"keys\":null}", "[]", "{\"keys\":[]} x", "{"] $ \document ->
+      decodeJwkSet document `shouldSatisfy` isLeft
 
-  it "signs in next to a broken key and refetches only once for a token that names it" $ do
+  it "refuses duplicate members in the header and the payload, in either order" $ do
+    signer <- p384Signer
+    provider <- providerNamed "oidc" []
+    keys <- decodeKeys [jwkWith "key-1" signer []]
+    let header = [("alg", String "ES384"), ("kid", String "key-1")]
+        payload = [(TE.encodeUtf8 (Key.toText name), value) | (name, value) <- claims]
+        refusalNaming part name =
+          Left
+            ( OAuthInvalidIdTokenClaims
+                ("Failed to decode id_token " <> part <> ": duplicate member \"" <> name <> "\"")
+            )
+    signRaw signer (rawObject header) (rawObject payload)
+      >>= (`shouldBe` Right "subject-1") . validate provider keys
+    for_
+      [ ("alg", ("alg", String "RS256"))
+      , ("alg", ("alg", String "ES384"))
+      , ("kid", ("kid", Null))
+      , ("kid", ("kid", String "other"))
+      , -- The escaped name is the same member name.
+        ("alg", ("\\u0061lg", String "none"))
+      ]
+      $ \(name, extra) -> for_ [header <> [extra], extra : header] $ \members -> do
+        token <- signRaw signer (rawObject members) (rawObject payload)
+        validate provider keys token `shouldBe` refusalNaming "header" name
+    for_ [("sub", String "admin"), ("aud", String "client-123"), ("exp", Number 1)] $ \extra@(name, _) ->
+      for_ [payload <> [extra], extra : payload] $ \members -> do
+        token <- signRaw signer (rawObject header) (rawObject members)
+        validate provider keys token `shouldBe` refusalNaming "JSON" (TE.decodeUtf8 name)
+
+  it "skips a key with duplicate members and refuses a key set with duplicate members" $ do
+    broken <- p384Signer
+    healthy <- p256Signer
+    provider <- providerNamed "oidc" []
+    brokenToken <- tokenWith broken "broken" []
+    healthyToken <- tokenWith healthy "healthy" []
+    let members =
+          [(TE.encodeUtf8 (Key.toText name), value) | (name, value) <- broken.signerJwk]
+            <> [("kid", String "broken")]
+        healthyKey = json (jwkWith "healthy" healthy [])
+        keySet keys = "[" <> BS.intercalate "," keys <> "]"
+    for_ [("use", String "enc"), ("use", String "sig"), ("kid", Null), ("x", String "AA")] $ \extra ->
+      for_ [members <> [extra], extra : members] $ \key -> do
+        decoded <-
+          either (fail . T.unpack) pure $
+            decodeJwkSet ("{\"keys\":" <> keySet [rawObject key, healthyKey] <> "}")
+        validate provider decoded healthyToken `shouldBe` Right "subject-1"
+        validate provider decoded brokenToken `shouldBe` Left (OAuthUnknownIdTokenKey "broken")
+    let usable = keySet [healthyKey]
+    for_ ["null", "[]", usable] $ \other ->
+      for_ [(usable, other), (other, usable)] $ \(one, two) ->
+        decodeJwkSet ("{\"keys\":" <> one <> ",\"keys\":" <> two <> "}")
+          `shouldBe` Left "duplicate member \"keys\""
+
+  it "skips a key whose key_ops is malformed, repeated, unrelated, or contradicts use" $ do
+    signer <- p384Signer
+    other <- rsaSigner
+    provider <- providerNamed "oidc" []
+    token <- tokenWith signer "key-1" []
+    let attempt :: [Pair] -> IO (Either OAuthProviderError Text)
+        attempt changes = do
+          keys <- decodeKeys [jwkWith "key-1" signer changes, jwkWith "other" other []]
+          pure (validate provider keys token)
+        operations names = "key_ops" .= (names :: [Text])
+    for_ [["verify"], ["sign", "verify"], ["verify", "https://example.test/op"]] $ \names ->
+      attempt [operations names] >>= (`shouldBe` Right "subject-1")
+    -- RFC 7517 only discourages unrelated operations when use is absent.
+    attempt ["use" .= Null, operations ["verify", "encrypt"]] >>= (`shouldBe` Right "subject-1")
+    for_
+      [ operations ["verify", "verify"]
+      , operations ["verify", "encrypt"]
+      , operations ["verify", "deriveBits"]
+      , operations ["sign"]
+      , operations []
+      , "key_ops" .= ("verify" :: Text)
+      , "key_ops" .= [Number 1]
+      ]
+      $ \change -> attempt [change] >>= (`shouldBe` Left (OAuthUnknownIdTokenKey "key-1"))
+
+  it "checks the JWK alg of a key record that did not come from the decoder" $ do
+    signer <- rsaSigner
+    provider <- providerNamed "oidc" []
+    token <- tokenWith signer "key-1" []
+    JwkSet keys <- decodeKeys [jwkWith "key-1" signer []]
+    for_ ["ES256", "PS256", "RS512"] $ \name ->
+      validate provider (JwkSet [key {jwkAlgorithm = Just name} | key <- keys]) token
+        `shouldBe` Left (OAuthUnknownIdTokenKey "key-1")
+
+  it "checks the header and the policy before it fetches keys" $ do
+    signer <- rsaSigner
+    withStubProvider (object ["keys" .= Null]) $ \stub -> do
+      atomically . writeTVar stub.stubToken =<< tokenWith signer "key-1" []
+      result <- stub.stubSignIn 0 (\p -> p {idTokenPolicy = allowOnly (es384 :| [])})
+      result
+        `shouldBe` Left
+          (OAuthInvalidIdTokenClaims "id_token algorithm is not allowed for this provider: RS256")
+      atomically . writeTVar stub.stubToken =<< tokenWith signer "key-1" ["crit" .= ([] :: [Text])]
+      stub.stubSignIn 0 id >>= (`shouldSatisfy` isLeft)
+      readTVarIO stub.stubFetches >>= (`shouldBe` 0)
+
+  it "reports a key set without a usable key instead of an unknown key" $ do
+    signer <- rsaSigner
+    for_ [[], [jwkWith "key-1" signer ["use" .= Number 1]]] $ \keys ->
+      withStubProvider (jwksDocument keys) $ \stub -> do
+        atomically . writeTVar stub.stubToken =<< tokenWith signer "key-1" []
+        result <- stub.stubSignIn 0 id
+        case result of
+          Left (OAuthInvalidTokenResponse reason) ->
+            reason `shouldSatisfy` T.isPrefixOf "Invalid JWKS: the key set does not have a usable key"
+          other -> fail ("unexpected result: " <> show other)
+        readTVarIO stub.stubFetches >>= (`shouldBe` 1)
+
+  it "signs in next to a skipped key and does not refetch for a token that names it" $ do
     broken <- p384Signer
     healthy <- p384Signer
-    tokens <- newTVarIO =<< tokenWith healthy "healthy" []
-    fetches <- newTVarIO (0 :: Int)
-    let keys = [jwkWith "broken" broken ["use" .= Number 1], jwkWith "healthy" healthy []]
-        app request respond = do
-          body <- case Wai.pathInfo request of
-            ["jwks"] -> do
-              atomically (modifyTVar' fetches (+ 1))
-              pure (jwksDocument keys)
-            _ -> do
-              token <- readTVarIO tokens
-              pure (object ["id_token" .= token])
-          respond (Wai.responseLBS status200 [(hContentType, "application/json")] (encode body))
-    manager <- newManager defaultManagerSettings
-    Warp.testWithApplication (pure app) $ \port -> do
-      let base = "http://127.0.0.1:" <> T.pack (show port)
-          extra = [("OAUTH_OIDC_TOKEN_URL", base <> "/token"), ("OAUTH_OIDC_JWKS_URL", base <> "/jwks")]
-      config <- either (fail . show) pure (parseWith extra)
-      provider <- providerNamed "oidc" extra
-      cache <- newJwksCache
-      let signIn candidate =
+    withStubProvider
+      (jwksDocument [jwkWith "broken" broken ["use" .= Number 1], jwkWith "healthy" healthy []])
+      $ \stub -> do
+        atomically . writeTVar stub.stubToken =<< tokenWith healthy "healthy" []
+        stub.stubSignIn 0 id >>= (`shouldBe` Right "subject-1")
+        atomically . writeTVar stub.stubToken =<< tokenWith broken "broken" []
+        for_ [0, 60] $ \seconds -> do
+          result <- stub.stubSignIn seconds id
+          case result of
+            Left (OAuthInvalidTokenResponse reason) ->
+              reason `shouldSatisfy` T.isPrefixOf "The provider's key broken is not usable: "
+            other -> fail ("unexpected result: " <> show other)
+        readTVarIO stub.stubFetches >>= (`shouldBe` 1)
+
+  it "refreshes for an unknown key at most once in ten seconds, and still follows a rotation" $ do
+    old <- p384Signer
+    new <- p384Signer
+    withStubProvider (jwksDocument [jwkWith "old" old []]) $ \stub -> do
+      let fetchesShouldBe expected = readTVarIO stub.stubFetches >>= (`shouldBe` expected)
+          unknown = Left (OAuthUnknownIdTokenKey "new")
+      -- A set that this callback fetched is not fetched again.
+      atomically . writeTVar stub.stubToken =<< tokenWith new "new" []
+      stub.stubSignIn 0 id >>= (`shouldBe` unknown)
+      fetchesShouldBe 1
+      for_ [1, 2, 3, 10] $ \seconds -> stub.stubSignIn seconds id >>= (`shouldBe` unknown)
+      fetchesShouldBe 2
+      atomically (writeTVar stub.stubKeys (jwksDocument [jwkWith "new" new []]))
+      stub.stubSignIn 12 id >>= (`shouldBe` Right "subject-1")
+      fetchesShouldBe 3
+
+  it "shares one refresh between callbacks that meet a rotation together" $ do
+    old <- p384Signer
+    new <- p384Signer
+    withStubProvider (jwksDocument [jwkWith "old" old []]) $ \stub -> do
+      atomically . writeTVar stub.stubToken =<< tokenWith old "old" []
+      stub.stubSignIn 0 id >>= (`shouldBe` Right "subject-1")
+      atomically . writeTVar stub.stubToken =<< tokenWith new "new" []
+      atomically (writeTVar stub.stubKeys (jwksDocument [jwkWith "new" new []]))
+      results <- newTVarIO []
+      for_ [1 .. 8 :: Int] $ \_ ->
+        forkIO (stub.stubSignIn 1 id >>= \result -> atomically (modifyTVar' results (result :)))
+      finished <- atomically $ do
+        done <- readTVar results
+        check (length done == 8)
+        pure done
+      finished `shouldBe` replicate 8 (Right "subject-1")
+      readTVarIO stub.stubFetches >>= (`shouldBe` 2)
+
+  it "refuses a GitHub configuration that also asks for ID token checks" $ do
+    signer <- rsaSigner
+    withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+      atomically . writeTVar stub.stubToken =<< tokenWith signer "key-1" []
+      let plain p =
+            p
+              { providerKind = OAuthProviderGitHub
+              , jwksUri = Nothing
+              , expectedIssuer = Nothing
+              , userInfoEndpoint = Just (p.tokenEndpoint <> "/user")
+              , emailsEndpoint = Just (p.tokenEndpoint <> "/emails")
+              }
+      for_
+        [ \p -> (plain p) {jwksUri = p.jwksUri}
+        , \p -> (plain p) {expectedIssuer = p.expectedIssuer}
+        , \p -> (plain p) {idTokenPolicy = allowOnly (es384 :| [])}
+        ]
+        $ \change -> do
+          result <- stub.stubSignIn 0 change
+          result `shouldSatisfy` \case
+            Left (OAuthInvalidTokenResponse reason) -> "OAuthProviderGitHub does not verify" `T.isPrefixOf` reason
+            _ -> False
+      -- Without them the same provider signs in through the profile API.
+      stub.stubSignIn 0 plain >>= (`shouldBe` Right "42")
+
+-- | A provider on localhost that counts key set requests.
+data StubProvider = StubProvider
+  { stubToken :: !(TVar Text)
+  , stubKeys :: !(TVar Value)
+  , stubFetches :: !(TVar Int)
+  , stubSignIn ::
+      !( NominalDiffTime ->
+         (OAuthProviderConfig -> OAuthProviderConfig) ->
+         IO (Either OAuthProviderError Text)
+       )
+  -- ^ Signs in this many seconds after the start, with a changed configuration.
+  }
+
+withStubProvider :: Value -> (StubProvider -> IO a) -> IO a
+withStubProvider initialKeys action = do
+  token <- newTVarIO ""
+  keys <- newTVarIO initialKeys
+  fetches <- newTVarIO 0
+  manager <- newManager defaultManagerSettings
+  let app request respond = do
+        body <- case Wai.pathInfo request of
+          ["jwks"] -> do
+            atomically (modifyTVar' fetches (+ 1))
+            readTVarIO keys
+          ["token", "user"] -> pure (object ["id" .= Number 42, "login" .= ("octocat" :: Text)])
+          ["token", "emails"] -> pure (Array mempty)
+          _ -> do
+            idToken <- readTVarIO token
+            pure (object ["id_token" .= idToken, "access_token" .= ("unused" :: Text)])
+        respond (Wai.responseLBS status200 [(hContentType, "application/json")] (encode body))
+  Warp.testWithApplication (pure app) $ \port -> do
+    let base = "http://127.0.0.1:" <> T.pack (show port)
+        extra = [("OAUTH_OIDC_TOKEN_URL", base <> "/token"), ("OAUTH_OIDC_JWKS_URL", base <> "/jwks")]
+    config <- either (fail . show) pure (parseWith extra)
+    provider <- providerNamed "oidc" extra
+    cache <- newJwksCache
+    action
+      StubProvider
+        { stubToken = token
+        , stubKeys = keys
+        , stubFetches = fetches
+        , stubSignIn = \seconds change ->
             fmap (.oiSubject)
               <$> exchangeAuthorizationCode
                 manager
                 cache
                 config
-                candidate
+                (change provider)
                 "code"
                 (PkceVerifier "verifier")
                 Nothing
-                now
-      signIn provider >>= (`shouldBe` Right "subject-1")
-      readTVarIO fetches >>= (`shouldBe` 1)
-      -- A policy refusal does not fetch the keys again.
-      signIn provider {idTokenPolicy = allowOnly (rs256 :| [])} >>= (`shouldSatisfy` isLeft)
-      readTVarIO fetches >>= (`shouldBe` 1)
-      brokenToken <- tokenWith broken "broken" []
-      atomically (modifyTVar' tokens (const brokenToken))
-      signIn provider >>= (`shouldBe` Left (OAuthUnknownIdTokenKey "broken"))
-      readTVarIO fetches >>= (`shouldBe` 2)
+                (addUTCTime seconds now)
+        }

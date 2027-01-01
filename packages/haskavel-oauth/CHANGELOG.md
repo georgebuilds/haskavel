@@ -15,6 +15,12 @@
 - Add `Haskavel.OAuth.IdTokenPolicy`, a per-provider allowlist of ID token algorithms. `OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS` and `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` set it from the environment. The default accepts `RS256`, `ES256`, and `ES384`.
 - Skip a provider key with a wrongly typed field instead of refusing the whole key set. A token that names the skipped key is still refused.
 - Refuse an ID token with any `crit` header. Earlier versions accepted an empty list and `null`, which RFC 7515 does not allow.
+- Refuse an ID token whose header or claims contain the same JSON member twice, and a key set that contains `keys` twice. Skip a key with duplicate members. Add `decodeJwkSet`, which applies these rules to the bytes of a key set.
+- Skip a key whose `key_ops` does not contain `verify`, contains an operation twice, or contradicts `"use": "sig"`.
+- Report a key set without any usable key as an `Invalid JWKS` error instead of an unknown key ID. A token that names a skipped key gets an error with the reason.
+- Check the token header and the provider's policy before the keys are fetched.
+- Limit the refresh that an unknown key ID causes to one every 10 seconds for each `jwks_uri`. Callbacks that arrive together share it.
+- Refuse an `OAuthProviderGitHub` configuration that also sets `jwksUri`, `expectedIssuer`, or a non-default `idTokenPolicy`. Earlier versions ignored them.
 - Raise the `crypton` lower bound to `2.3.6`. PKCE verifiers stored with 2.3.3 still decrypt.
 
 ## 0.3.0.2 -- 2026-12-27
