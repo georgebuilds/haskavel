@@ -88,6 +88,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Check whether your OIDC provider puts other audiences than your client ID into its ID tokens. Look at the `aud` claim of a token, or at the settings of your client at the provider. 0.4.0.0 refuses such a token, with HTTP `400` and the log text `id_token names an untrusted audience`. If you trust those audiences, list all of them in [`OAUTH_OIDC_TRUSTED_AUDIENCES`](/guide/oauth-social-login#trusted-audiences) before you upgrade. Version 0.3.x ignores the variable. A token that names only your client ID is not affected.
 - Set the new field `trustedAudiences = []` where your code builds `OAuthProviderConfig` directly.
 - Look for the warning `oauth.identity.subject_outer_whitespace` after the upgrade. It means that a provider uses subject IDs with whitespace at the start or end, and that [stored accounts need a correction](#subject-ids-that-were-trimmed). If your provider does not use such IDs, you do not need to do anything.
+- If a provider publishes several keys with the same `kid`, 0.4.0.0 tries [up to four of them](/guide/oauth-social-login#keys-with-the-same-id). You do not need to do anything. If a monitor matches the whole log text `id_token signature is invalid`, allow for more text after it.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
 
 #### Two providers with the same name

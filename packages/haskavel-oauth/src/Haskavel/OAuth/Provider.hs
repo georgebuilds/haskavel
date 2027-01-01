@@ -33,8 +33,9 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
+import Data.Either (isRight, lefts)
 import Data.Foldable (toList)
-import Data.List (find)
+import Data.List (find, nub)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -289,12 +290,47 @@ decodeJwtPart label raw =
       | otherwise ->
           Left (OAuthInvalidIdTokenClaims ("Non-canonical base64url " <> label <> " in id_token"))
 
--- | The first matching key that the policy lets Haskavel use.
-selectJwk :: IdTokenPolicy -> CheckedIdToken -> JwkSet -> Either OAuthProviderError Jwk
-selectJwk policy token keys =
+-- | The matching keys that the policy lets Haskavel use, at least one.
+selectJwks :: IdTokenPolicy -> CheckedIdToken -> JwkSet -> Either OAuthProviderError [Jwk]
+selectJwks policy token keys =
   case filter (isNothing . rsaKeyConflict policy keys) (matchingJwks token keys) of
-    (jwk : _) -> Right jwk
     [] -> Left (OAuthUnknownIdTokenKey token.checkedKeyId)
+    usable -> Right usable
+
+{- | The number of keys that one token is checked with. RFC 7517 section 4.5 says that
+keys should have different IDs, so more than one is rare. The limit bounds the work
+for one token.
+-}
+maxKeysForToken :: Int
+maxKeysForToken = 4
+
+{- | Checks the signature with each key in the order of the key set, until one fits. The
+error also names a key with the same ID that is not usable, because the token can be
+signed by that one.
+-}
+verifyWithAnyKey :: CheckedIdToken -> [UnusableKey] -> [Jwk] -> ByteString -> Either Text ()
+verifyWithAnyKey token unusable keys signature
+  | any isRight results = Right ()
+  | otherwise = Left (T.intercalate "; " (nub (lefts results)) <> tried <> unusableNote)
+  where
+    results =
+      [ verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
+      | jwk <- take maxKeysForToken keys
+      ]
+    count = T.pack . show
+    tried
+      | length keys > maxKeysForToken =
+          " (tried the first "
+            <> count maxKeysForToken
+            <> " of "
+            <> count (length keys)
+            <> " keys with this key ID)"
+      | length keys > 1 = " (tried " <> count (length keys) <> " keys with this key ID)"
+      | otherwise = ""
+    unusableNote =
+      foldMap
+        (("; another key with this key ID is not usable: " <>) . (.unusableReason))
+        (unusableKeyFor token unusable)
 
 -- | The keys that fit the key ID and the algorithm of the token.
 matchingJwks :: CheckedIdToken -> JwkSet -> [Jwk]
@@ -379,34 +415,29 @@ verifyJwtSignature ::
   Jwk ->
   ByteString ->
   ByteString ->
-  Either OAuthProviderError ()
+  Either Text ()
 verifyJwtSignature algorithm jwk signingInput signature =
   case algorithm of
     IdTokenRsa rsa -> verifyRsaSignature rsa jwk signingInput signature
     IdTokenEcdsa ecdsa -> verifyEcdsaSignature ecdsa jwk signingInput signature
     IdTokenMlDsa mlDsa -> verifyMlDsaSignature mlDsa jwk signingInput signature
 
-verifyRsaSignature :: JwsRsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
+verifyRsaSignature :: JwsRsa -> Jwk -> ByteString -> ByteString -> Either Text ()
 verifyRsaSignature rsa jwk signingInput signature = do
-  publicKey <-
-    first OAuthInvalidIdTokenClaims (rsaPublicKey jwk.jwkRsaModulus jwk.jwkRsaExponent)
+  publicKey <- rsaPublicKey jwk.jwkRsaModulus jwk.jwkRsaExponent
   if verifyJwsRsa rsa publicKey signingInput signature
     then Right ()
-    else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
+    else Left "id_token signature is invalid"
 
-verifyEcdsaSignature ::
-  JwsEcdsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
-verifyEcdsaSignature ecdsa jwk signingInput signature =
-  first OAuthInvalidIdTokenClaims $ do
-    (xBytes, yBytes) <- ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY
-    verifyJwsEcdsa ecdsa xBytes yBytes signingInput signature
+verifyEcdsaSignature :: JwsEcdsa -> Jwk -> ByteString -> ByteString -> Either Text ()
+verifyEcdsaSignature ecdsa jwk signingInput signature = do
+  (xBytes, yBytes) <- ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY
+  verifyJwsEcdsa ecdsa xBytes yBytes signingInput signature
 
-verifyMlDsaSignature ::
-  JwsMlDsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
-verifyMlDsaSignature mlDsa jwk signingInput signature =
-  first OAuthInvalidIdTokenClaims $ do
-    publicKey <- mlDsaPublicKey mlDsa jwk.jwkPublicKey
-    verifyJwsMlDsa mlDsa publicKey signingInput signature
+verifyMlDsaSignature :: JwsMlDsa -> Jwk -> ByteString -> ByteString -> Either Text ()
+verifyMlDsaSignature mlDsa jwk signingInput signature = do
+  publicKey <- mlDsaPublicKey mlDsa jwk.jwkPublicKey
+  verifyJwsMlDsa mlDsa publicKey signingInput signature
 
 -- | An ID token whose header passed every check that does not need a key.
 data CheckedIdToken = CheckedIdToken
@@ -465,8 +496,9 @@ validateOidcIdTokenClaims ::
   Either OAuthProviderError OidcIdTokenClaims
 validateOidcIdTokenClaims prov mExpectedNonceHash now skew jwks idTokenJwt =
   checkIdTokenHeader prov idTokenJwt >>= \token ->
-    withUnusableReason token (conflictingKeys prov.idTokenPolicy token jwks) $
-      verifyIdToken prov mExpectedNonceHash now skew jwks token
+    let unusable = conflictingKeys prov.idTokenPolicy token jwks
+     in withUnusableReason token unusable $
+          verifyIdToken prov mExpectedNonceHash now skew unusable jwks token
 
 -- | Verifies the signature of a checked token, and then its claims.
 verifyIdToken ::
@@ -474,13 +506,14 @@ verifyIdToken ::
   Maybe Text ->
   UTCTime ->
   NominalDiffTime ->
+  [UnusableKey] ->
   JwkSet ->
   CheckedIdToken ->
   Either OAuthProviderError OidcIdTokenClaims
-verifyIdToken prov mExpectedNonceHash now skew jwks token = do
-  jwk <- selectJwk prov.idTokenPolicy token jwks
+verifyIdToken prov mExpectedNonceHash now skew unusable jwks token = do
+  keys <- selectJwks prov.idTokenPolicy token jwks
   signature <- decodeJwtPart "signature" token.checkedSignature
-  verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
+  first OAuthInvalidIdTokenClaims (verifyWithAnyKey token unusable keys signature)
   payloadBytes <- decodeJwtPart "payload" token.checkedPayload
   raw <-
     first
@@ -645,7 +678,7 @@ keyRequestBudget = 2
 five minutes from the start of their request, also when the response is late. A key
 ID without a usable key in the cached set causes a refresh, which lets a sign-in
 succeed after the provider rotates or corrects a key. Keys that this callback
-requested do not cause a refresh. A response that arrives too late causes another
+requested do not cause a refresh, and neither does a signature that does not fit. A response that arrives too late causes another
 request. All of this together uses at most 'keyRequestBudget' requests.
 -}
 verifyWithProviderKeys ::
@@ -653,7 +686,7 @@ verifyWithProviderKeys ::
   JwksCache ->
   OAuthProviderConfig ->
   CheckedIdToken ->
-  (JwkSet -> Either OAuthProviderError a) ->
+  ([UnusableKey] -> JwkSet -> Either OAuthProviderError a) ->
   IO (Either OAuthProviderError a)
 verifyWithProviderKeys mgr jwksCache prov token verify =
   -- The endpoint is checked before the cache, which can have keys that another
@@ -675,7 +708,7 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
       (remaining, answer) <- ask keyRequestBudget (FreshWithin oidcJwksCacheSeconds)
       case answer of
         Cached keySet
-          | Left (OAuthUnknownIdTokenKey _) <- verify keySet.cachedKeys -> do
+          | Left (OAuthUnknownIdTokenKey _) <- attempt keySet -> do
               (_, newer) <-
                 ask remaining (NewerThan keySet unknownKeyRefreshSeconds oidcJwksCacheSeconds)
               pure $ case newer of
@@ -701,7 +734,8 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
           (fromException ex)
     unusableKeys keySet =
       conflictingKeys prov.idTokenPolicy token keySet.cachedKeys <> keySet.cachedUnusable
-    verifyWith keySet = withUnusableReason token (unusableKeys keySet) (verify keySet.cachedKeys)
+    attempt keySet = verify (unusableKeys keySet) keySet.cachedKeys
+    verifyWith keySet = withUnusableReason token (unusableKeys keySet) (attempt keySet)
 
 fetchProviderJwks :: Manager -> Text -> IO (Either OAuthProviderError (JwkSet, [UnusableKey]))
 fetchProviderJwks mgr jwksUrl = do
@@ -832,12 +866,13 @@ exchangeAuthorizationCode mgr jwksCache cfg prov code verifier mExpectedNonceHas
                                           jwksCache
                                           prov
                                           token
-                                          ( \jwks ->
+                                          ( \unusable jwks ->
                                               verifyIdToken
                                                 prov
                                                 mExpectedNonceHash
                                                 now
                                                 cfg.oauthClockSkewSeconds
+                                                unusable
                                                 jwks
                                                 token
                                           )

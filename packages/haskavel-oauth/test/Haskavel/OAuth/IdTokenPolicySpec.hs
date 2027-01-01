@@ -63,6 +63,7 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import Data.Traversable (for)
 import Data.Word (Word64)
 import Haskavel.Config (ConfigError (..), ConfigSource (..), ConfigSourceKind (..))
 import Haskavel.OAuth
@@ -542,6 +543,80 @@ spec = describe "ID token policy" $ do
       -- The same key does not disable a usable one.
       (length . (.unJwkSet) <$> set [key, jwkWith "good" p256 []]) `shouldBe` Right 1
 
+  it "tries each usable key that has the key ID, the type, and the algorithm of the token" $ do
+    provider <- providerNamed "oidc" []
+    for_ [rsaSigner, p256Signer, p384Signer] $ \newSigner -> do
+      signers <- sequence (replicate 3 newSigner)
+      other <- newSigner
+      keys <- decodeKeys [jwkWith "shared" signer [] | signer <- signers]
+      for_ signers $ \signer -> do
+        token <- tokenWith signer "shared" []
+        validate provider keys token `shouldBe` Right "subject-1"
+      forged <- tokenWith other "shared" []
+      validate provider keys forged
+        `shouldBe` invalidSignature " (tried 3 keys with this key ID)"
+      -- A key with another ID is not tried.
+      separate <-
+        decodeKeys (jwkWith "other" other [] : [jwkWith "shared" signer [] | signer <- take 1 signers])
+      validate provider separate forged `shouldBe` invalidSignature ""
+
+  it "tries at most four keys, and counts only usable ones" $ do
+    provider <- providerNamed "oidc" []
+    signers <- sequence (replicate 5 p384Signer)
+    rsa <- rsaSigner
+    let shared = [jwkWith "shared" signer [] | signer <- signers]
+        unusable = [jwkWith "shared" signer ["use" .= ("enc" :: Text)] | signer <- signers]
+    tokens <- traverse (\signer -> tokenWith signer "shared" []) signers
+    keys <- decodeKeys shared
+    map (validate provider keys) tokens
+      `shouldBe` replicate 4 (Right "subject-1")
+        <> [invalidSignature " (tried the first 4 of 5 keys with this key ID)"]
+    -- Skipped keys, and keys for another algorithm, do not use up the limit.
+    mixed <- decodeKeys (unusable <> replicate 4 (jwkWith "shared" rsa []) <> drop 1 shared)
+    map (validate provider mixed) (drop 1 tokens) `shouldBe` replicate 4 (Right "subject-1")
+    -- A record that did not come from the decoder can have values that are not valid.
+    let broken = [key {jwkX = Just "AA"} | key <- take 1 keys.unJwkSet]
+    for_ (take 2 tokens) $ \token ->
+      validate provider (JwkSet (broken <> take 2 keys.unJwkSet)) token `shouldBe` Right "subject-1"
+
+  it "uses an RSA key for one algorithm only when keys share a key ID" $ do
+    provider <- (\p -> p {idTokenPolicy = allowOnly (rs256 :| [ps256])}) <$> providerNamed "oidc" []
+    private <- newRsaKey 2048
+    good <- ps256Signer
+    let reused = map (`rsaSignerFor` private) [JwsRs256, JwsPs256]
+        document = [jwkWith "shared" signer [] | signer <- reused <> [good]]
+    keys <- decodeKeys document
+    tokenWith good "shared" [] >>= (`shouldBe` Right "subject-1") . validate provider keys
+    reusedToken <- tokenWith (reused !! 1) "shared" []
+    validate provider keys reusedToken
+      `shouldBe` invalidSignature
+        "; another key with this key ID is not usable: the RSA key is published for both RS256 and PS256"
+    withoutGood <- decodeKeys (take 2 document)
+    validate provider withoutGood reusedToken
+      `shouldBe` Left
+        ( OAuthInvalidTokenResponse
+            "The provider's key shared is not usable: the RSA key is published for both RS256 and PS256"
+        )
+
+  it "signs in with keys that share a key ID, and does not ask for keys again when none fits" $ do
+    signers@[one, two, skipped] <- sequence (replicate 3 p384Signer)
+    let document =
+          [ jwkWith "shared" one []
+          , jwkWith "shared" two []
+          , jwkWith "shared" skipped ["use" .= ("enc" :: Text)]
+          ]
+    withStubProvider (jwksDocument document) $ \stub -> do
+      results <- for signers $ \signer -> do
+        atomically . writeTVar stub.stubToken =<< tokenWith signer "shared" []
+        stub.stubSignIn 20 id
+      results
+        `shouldBe` [ Right "subject-1"
+                   , Right "subject-1"
+                   , invalidSignature
+                       " (tried 2 keys with this key ID); another key with this key ID is not usable: use \"enc\" is not supported"
+                   ]
+      readTVarIO stub.stubFetches >>= (`shouldBe` 1)
+
   it "checks the JWK alg of a key record that did not come from the decoder" $ do
     signer <- rsaSigner
     provider <- providerNamed "oidc" []
@@ -953,6 +1028,9 @@ spec = describe "ID token policy" $ do
           err.errKey `shouldBe` key
           err.errMessage `shouldSatisfy` T.isInfixOf "GitHub sign-in does not verify an ID token"
         other -> fail ("expected one error for " <> show key <> ", got " <> show other)
+
+invalidSignature :: Text -> Either OAuthProviderError Text
+invalidSignature details = Left (OAuthInvalidIdTokenClaims ("id_token signature is invalid" <> details))
 
 tooOld :: OAuthProviderError
 tooOld = OAuthHttpExchangeFailed "The provider's keys were too old when they arrived"

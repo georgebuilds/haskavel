@@ -100,7 +100,7 @@ withProviders config providers = do
 ## Provider verification and OIDC Core Section 3.1.3.7 trust
 
 - **GitHub (OAuth2):** Exchanges the authorization code + PKCE `code_verifier`, fetches `/user`, and calls `GET /user/emails`. An email is marked `provider_email_verified = True` only when an entry has `primary == true && verified == true`.
-- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `exchangeAuthorizationCode` checks the token header, gets the provider's keys from `jwks_uri` or from a five-minute cache, and verifies the compact JWT signature before trusting claims. It accepts the [algorithms listed below](#id-token-algorithms), selects the key by `kid` and `alg`, and rejects `alg: none` and unsupported algorithms. A [key ID that is missing from the cached keys](#provider-keys) causes a refresh. `validateOidcIdTokenClaims` does the same checks with keys that you pass to it, and does not use the network. Both then enforce exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, a [valid `sub`](#subject-ids), and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
+- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `exchangeAuthorizationCode` checks the token header, gets the provider's keys from `jwks_uri` or from a five-minute cache, and verifies the compact JWT signature before trusting claims. It accepts the [algorithms listed below](#id-token-algorithms), selects the keys by `kid` and `alg`, and rejects `alg: none` and unsupported algorithms. A [key ID that is missing from the cached keys](#provider-keys) causes a refresh. `validateOidcIdTokenClaims` does the same checks with keys that you pass to it, and does not use the network. Both then enforce exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, a [valid `sub`](#subject-ids), and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
 
 ### ID token algorithms
 
@@ -155,6 +155,14 @@ Use a separate cache for each HTTP manager that trusts different certificates. `
 RSA keys need at least 2048 bits. Some of the `RS256` keys that Yahoo published on 2027-01-01 were 1024-bit, so tokens signed by those keys are refused. Yahoo's key set can differ between requests, and we do not know which key it signs with. An allowlist with only `ES256` does not make Yahoo use `ES256`.
 
 With the default policy, you do not need to configure anything when a provider moves to `ES384`. NIST [disallows new P-256 signatures after 2027](https://csrc.nist.gov/projects/crypto-transitions/timelines) and deprecates P-384 after 2028, so `ES384` is an interim step.
+
+#### Keys with the same ID
+
+[RFC 7517 section 4.5](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5) says that the keys of a set should have different IDs, but it does not require that. From 0.4.0.0, if several keys have the `kid` of the token, Haskavel tries each usable key that fits the type and the algorithm of the token, in the order of the key set.
+
+- It tries at most four keys for one token. Keys that it skips do not count. If a provider publishes more usable keys than that with one ID, tokens signed by the later ones are refused.
+- If no key fits, the log says how many keys were tried, and whether another key with that ID is not usable and why.
+- A signature that does not fit does not cause a refresh of the keys. If a provider changes a key but keeps its `kid`, sign-ins can fail until the cached keys are five minutes old. A new key needs a new ID to avoid that.
 
 ### Restrict the algorithms of a provider
 
