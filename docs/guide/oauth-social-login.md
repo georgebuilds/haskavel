@@ -245,7 +245,7 @@ In code, the same policy is `allowOnly (es384 :| [mlDsa65])`. Read these limits 
 - We did not find an independent formal audit of `mldsa-native` or of crypton's use of it.
 - Our tests use published vectors from NIST and Wycheproof, and the examples of RFC 9964. They also verify signatures from OpenSSL. They cannot show that every invalid signature is refused.
 - We did not test a real provider, because we did not find one that signs ID tokens with ML-DSA.
-- This setting covers the signature of the ID token only. It does not make your sign-in or your application resistant to quantum computers. For example, the certificates of the TLS connections still use classical signatures.
+- This setting covers the signature of the ID token only. It does not make your sign-in or your application resistant to quantum computers. For example, it does not change how the TLS connections authenticate the provider. That depends on the certificate of the server, the signature scheme, and which certificates your application trusts.
 
 We plan to review these limits by 2027-03-31.
 
