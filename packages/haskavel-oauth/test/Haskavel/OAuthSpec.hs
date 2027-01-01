@@ -116,7 +116,11 @@ import Haskavel.Observability (MetricsSink (..), noopTracer)
 import Haskavel.RateLimit (newLocalMemoryRateLimiter)
 import Haskavel.Routing (mountSubApp, validateMountedPrefixes)
 import Haskavel.Services (
+  LogEntry (..),
+  LogLevel (..),
+  Logger (..),
   Mailer (..),
+  encodeLogEntryJson,
   localDiskStorage,
   noopLogger,
   systemClock,
@@ -171,7 +175,10 @@ testMigrations :: MigrationSource
 testMigrations = MigrationDirectory "test/fixtures/migrations"
 
 withMigratedSqliteApp :: ((Pool SqlBackend, AppEnv, SessionStore) -> IO a) -> IO a
-withMigratedSqliteApp action =
+withMigratedSqliteApp = withMigratedSqliteAppLogging noopLogger
+
+withMigratedSqliteAppLogging :: Logger -> ((Pool SqlBackend, AppEnv, SessionStore) -> IO a) -> IO a
+withMigratedSqliteAppLogging appLogger action =
   withSystemTempDirectory "haskavel-oauth-sqlite" $ \tmpDir -> do
     let dbFile = tmpDir </> "oauth.sqlite"
         dbUrl = mkDatabaseUrl (TE.encodeUtf8 ("sqlite://" <> T.pack dbFile))
@@ -199,7 +206,7 @@ withMigratedSqliteApp action =
             { config = defaultCoreConfig {appBaseUrl = "https://app.example.test"}
             , dbPool = Just pool
             , clock = systemClock
-            , logger = noopLogger
+            , logger = appLogger
             , mailer = Mailer {sendMail = \_ -> pure ()}
             , storage = diskStorage
             , sessionStore = sessStore
@@ -1029,6 +1036,91 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
         startupError . evaluate $
           validateMountedPrefixes [oauthWaiMount runtime {oauthRuntimeConfig = duplicated}] []
         checkOAuthProviders duplicated {oauthEnabled = False} `shouldBe` Right ()
+
+  it "uses the exact subject ID for the account, and logs one with outer whitespace without its value" $ do
+    entries <- newTVarIO []
+    let logger = Logger {minLogLevel = LogWarn, writeLog = \entry -> atomically (modifyTVar' entries (entry :))}
+    withMigratedSqliteAppLogging logger $ \(pool, env, _) -> do
+      signer <- newTestJwtSigner
+      now <- getCurrentTime
+      idp <-
+        newTVarIO
+          StubIdpState
+            { stubExpectedChallenge = Nothing
+            , stubExpectedRedirectUri = "https://app.example.test/auth/oauth/google/callback"
+            , stubOidcClaims = object []
+            , stubSigner = signer
+            , stubGitHubEmail = ""
+            , stubGitHubVerified = False
+            , stubGitHubUserId = 1
+            }
+      let seconds = floor (utcTimeToPOSIXSeconds now) :: Integer
+          sql :: SqlPersistT IO a -> IO a
+          sql statement = runTxPool pool (Right @() <$> runSql statement) >>= either (fail . show) pure
+      Warp.testWithApplication (pure (stubIdpWaiApp idp)) $ \port -> do
+        runtime <- defaultOAuthRuntime (mkTestOAuthConfig port OAuthManualLinkOnly) env
+        let app = mountSubApp [oauthWaiMount runtime] (\_ r -> r (Wai.responseLBS status404 [] ""))
+            get path cookie =
+              runSession (request (setPath defaultRequest path) {Wai.requestHeaders = [(hCookie, cookie)]}) app
+            signIn :: Text -> Text -> IO Status
+            signIn subject email = do
+              started <- get "/auth/oauth/google/redirect" ""
+              let parameter name = maybe (fail "missing parameter") pure (extractQueryParamFromLocation started name)
+              nonce <- parameter "nonce"
+              state <- parameter "state"
+              atomically . modifyTVar' idp $ \s ->
+                s
+                  { stubOidcClaims =
+                      object
+                        [ "iss" .= ("https://accounts.google.com" :: Text)
+                        , "sub" .= subject
+                        , "aud" .= ("google-client-id" :: Text)
+                        , "exp" .= (seconds + 300)
+                        , "iat" .= seconds
+                        , "nonce" .= nonce
+                        , "email" .= email
+                        , "email_verified" .= True
+                        ]
+                  }
+              simpleStatus
+                <$> get
+                  ("/auth/oauth/google/callback?code=c&state=" <> TE.encodeUtf8 state)
+                  (extractCookieHeader started)
+            stored :: IO [(Text, Text)]
+            stored =
+              map (\(Single subject, Single email) -> (subject, email))
+                <$> sql
+                  ( rawSql
+                      "SELECT i.provider_subject, a.email FROM oauth_identity i JOIN account_record a ON a.id = i.account_id ORDER BY a.email"
+                      []
+                  )
+        signIn "subject-a" "a@example.test" >>= (`shouldBe` status303)
+        readTVarIO entries >>= (`shouldSatisfy` null)
+        -- Each spelling is another person.
+        signIn " subject-a\n" "b@example.test" >>= (`shouldBe` status303)
+        signIn " subject-a\n" "b@example.test" >>= (`shouldBe` status303)
+        let both = [("subject-a", "a@example.test"), (" subject-a\n", "b@example.test")]
+        stored >>= (`shouldBe` both)
+        logged <- readTVarIO entries
+        map (.logMessage) logged `shouldBe` replicate 2 "oauth.identity.subject_outer_whitespace"
+        for_ logged $ \entry ->
+          LBS.toStrict (encodeLogEntryJson entry) `shouldSatisfy` not . BS.isInfixOf "subject-a"
+        for_ ["", " ", "\t\n"] $ \subject -> signIn subject "c@example.test" >>= (`shouldBe` status400)
+        stored >>= (`shouldBe` both)
+        -- An account from an earlier version has the trimmed ID. It is not used until it is corrected.
+        sql
+          ( rawExecute
+              "UPDATE oauth_identity SET provider_subject = 'subject-b' WHERE provider_subject LIKE ' %'"
+              []
+          )
+        signIn "subject-b " "b@example.test" >>= (`shouldBe` status409)
+        sql
+          ( rawExecute
+              "UPDATE oauth_identity SET provider_subject = 'subject-b ' WHERE provider_subject = 'subject-b'"
+              []
+          )
+        signIn "subject-b " "b@example.test" >>= (`shouldBe` status303)
+        stored >>= (`shouldBe` [("subject-a", "a@example.test"), ("subject-b ", "b@example.test")])
 
   it "closes the key cache of the default runtime at the end of a graceful shutdown" $
     withMigratedSqliteApp $

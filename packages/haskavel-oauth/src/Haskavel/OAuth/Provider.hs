@@ -118,6 +118,7 @@ import System.Timeout (timeout)
 data OAuthUserIdentity = OAuthUserIdentity
   { oiProvider :: !Text
   , oiSubject :: !Text
+  -- ^ The provider's ID for the user, unchanged. Compare it exactly, also with the @sub@ of a UserInfo response that your code requests.
   , oiEmail :: !(Maybe Text)
   , oiEmailVerified :: !Bool
   , oiDisplayName :: !(Maybe Text)
@@ -451,7 +452,7 @@ checkIdTokenHeader prov idTokenJwt =
 back-channel TLS token endpoint per OIDC Core Section 3.1.3.7 (no
 @jose@/@lens@ dependencies). Refuses an algorithm outside the provider's
 'IdTokenPolicy', verifies the compact JWT signature against the provider's JWKS, then checks exact @iss@, @aud@ (only the client ID and 'trustedAudiences') and @azp@, @exp@, @iat@ skew,
-constant-time @nonce@ hash, non-empty @sub@, and strict boolean/@"true"@
+constant-time @nonce@ hash, a @sub@ that is not empty or only whitespace, and strict boolean/@"true"@
 @email_verified@.
 -}
 validateOidcIdTokenClaims ::
@@ -494,7 +495,7 @@ verifyIdToken prov mExpectedNonceHash now skew jwks token = do
       | raw.rocIss /= expIss ->
           Left (OAuthInvalidIdTokenClaims ("Issuer mismatch: got " <> raw.rocIss))
       | T.null (T.strip raw.rocSub) ->
-          Left (OAuthInvalidIdTokenClaims "Empty sub claim in id_token")
+          Left (OAuthInvalidIdTokenClaims "The sub claim in id_token is empty or only whitespace")
       | prov.clientId `notElem` auds ->
           Left (OAuthInvalidIdTokenClaims "Audience claim does not contain client_id")
       | length auds > 1 && raw.rocAzp /= Just prov.clientId ->
@@ -518,7 +519,7 @@ verifyIdToken prov mExpectedNonceHash now skew jwks token = do
           Right
             OidcIdTokenClaims
               { oidcIssuer = raw.rocIss
-              , oidcSubject = T.strip raw.rocSub
+              , oidcSubject = raw.rocSub
               , oidcAudience = auds
               , oidcAzp = raw.rocAzp
               , oidcExp = raw.rocExp

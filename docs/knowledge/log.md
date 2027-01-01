@@ -1,5 +1,6 @@
 ## 2027-01-01
 
+- Recorded that subject IDs are used exactly, in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded the trusted audiences of a provider in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded that provider names must be different, and where this is checked, in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded the opt-in ML-DSA algorithms, the limits that the documentation must state, the `AKP` key rules, and the review date in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).

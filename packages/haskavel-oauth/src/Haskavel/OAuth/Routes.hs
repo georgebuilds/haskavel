@@ -25,7 +25,7 @@ module Haskavel.OAuth.Routes (
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (Exception, evaluate, finally, throw)
-import Control.Monad (forever, void)
+import Control.Monad (forever, void, when)
 import Control.Monad.Reader (ReaderT (..), runReaderT)
 import Data.Aeson (encode, object, toJSON, (.=))
 import Data.ByteString (ByteString)
@@ -883,7 +883,8 @@ handleCallbackFlow rt provSlug req respond =
                                               "oauth_exchange_failed"
                                               (renderPublicProviderError provErr)
                                           )
-                                      Right ident ->
+                                      Right ident -> do
+                                        warnPaddedSubject env ident
                                         case attempt.attemptIntent of
                                           OAuthIntentLink ->
                                             completeLinkCallback rt pool sh isSecure attempt ident now respond
@@ -900,6 +901,26 @@ handleCallbackFlow rt provSlug req respond =
             _ ->
               respond
                 (jsonStatusResponse status400 [] "missing_callback_params" "Missing code or state parameter.")
+
+{- | OpenID Connect compares subject IDs exactly. Versions before 0.4.0.0 trimmed them,
+so an account from then can have another ID than the provider now gives.
+-}
+warnPaddedSubject :: AppEnv -> OAuthUserIdentity -> IO ()
+warnPaddedSubject env ident =
+  when (T.strip ident.oiSubject /= ident.oiSubject) $
+    logWithLevel
+      env.logger
+      LogWarn
+      Nothing
+      "oauth.identity.subject_outer_whitespace"
+      ( Map.fromList
+          [ ("provider", toJSON ident.oiProvider)
+          ,
+            ( "reason"
+            , "The subject ID starts or ends with whitespace and is used unchanged. An account that was stored before 0.4.0.0 has the trimmed ID and must be corrected."
+            )
+          ]
+      )
 
 completeLinkCallback ::
   OAuthRuntime ->

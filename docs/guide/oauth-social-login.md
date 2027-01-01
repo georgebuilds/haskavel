@@ -100,7 +100,7 @@ withProviders config providers = do
 ## Provider verification and OIDC Core Section 3.1.3.7 trust
 
 - **GitHub (OAuth2):** Exchanges the authorization code + PKCE `code_verifier`, fetches `/user`, and calls `GET /user/emails`. An email is marked `provider_email_verified = True` only when an entry has `primary == true && verified == true`.
-- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `exchangeAuthorizationCode` checks the token header, gets the provider's keys from `jwks_uri` or from a five-minute cache, and verifies the compact JWT signature before trusting claims. It accepts the [algorithms listed below](#id-token-algorithms), selects the key by `kid` and `alg`, and rejects `alg: none` and unsupported algorithms. A [key ID that is missing from the cached keys](#provider-keys) causes a refresh. `validateOidcIdTokenClaims` does the same checks with keys that you pass to it, and does not use the network. Both then enforce exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, non-empty `sub`, and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
+- **Google and generic OIDC:** Uses confidential-client back-channel code exchange over validated HTTPS TLS (OIDC Core Section 3.1.3.7, adding zero `jose` or `lens` dependencies). `exchangeAuthorizationCode` checks the token header, gets the provider's keys from `jwks_uri` or from a five-minute cache, and verifies the compact JWT signature before trusting claims. It accepts the [algorithms listed below](#id-token-algorithms), selects the key by `kid` and `alg`, and rejects `alg: none` and unsupported algorithms. A [key ID that is missing from the cached keys](#provider-keys) causes a refresh. `validateOidcIdTokenClaims` does the same checks with keys that you pass to it, and does not use the network. Both then enforce exact `iss`, `aud` / `azp`, `exp`, a required numeric `iat` with bounded clock skew, constant-time `nonce` hash verification, a [valid `sub`](#subject-ids), and strict `email_verified` parsing. Any front-channel `id_token` or `access_token` query parameter on callback is rejected with HTTP `400`.
 
 ### ID token algorithms
 
@@ -271,6 +271,14 @@ OAUTH_OIDC_TRUSTED_AUDIENCES=https://api.example.com,reporting-service
 A refused token gives HTTP `400`, and the log says `id_token names an untrusted audience` and which setting to use. The log does not contain the audience, because it comes from the token. To find it, check the settings of your client at the provider.
 
 Code that builds `OAuthProviderConfig` directly sets the `trustedAudiences` field. This is also the way to list an audience that contains a comma.
+
+### Subject IDs
+
+The `sub` claim is the provider's ID for the user. Together with the provider name, it selects the account. From 0.4.0.0, Haskavel uses the exact value, as OpenID Connect requires: `abc` and `abc` with a space after it are two users. It does not try a trimmed value.
+
+- A `sub` that is empty or only whitespace is refused with HTTP `400`. This is stricter than the standard, which does not mention whitespace. Such an ID is almost certainly a fault of the provider, and it is not visible in a log or an admin page.
+- For a `sub` with whitespace at its start or end, the callback writes the warning `oauth.identity.subject_outer_whitespace`. The entry has the provider name, but not the ID. If you used 0.3.x with that provider, [correct the stored accounts](/guide/upgrading#subject-ids-that-were-trimmed). If you call `exchangeAuthorizationCode` yourself, this entry is not written.
+- Haskavel does not call the UserInfo endpoint of an OIDC provider, and `userInfoEndpoint` has an effect only for GitHub. If your code calls it, compare the `sub` of the response with `oiSubject` exactly, and do not use the response if they are different ([OpenID Connect Core 1.0 section 5.3.2](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse)).
 
 ## Link, unlink, and `routes.ts` parity
 

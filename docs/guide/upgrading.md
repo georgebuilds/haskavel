@@ -87,6 +87,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Build the `oauthProviders` map with `oauthProvidersFromList` if your code builds it. `Map.fromList` drops a provider with a repeated name without an error.
 - Check whether your OIDC provider puts other audiences than your client ID into its ID tokens. Look at the `aud` claim of a token, or at the settings of your client at the provider. 0.4.0.0 refuses such a token, with HTTP `400` and the log text `id_token names an untrusted audience`. If you trust those audiences, list all of them in [`OAUTH_OIDC_TRUSTED_AUDIENCES`](/guide/oauth-social-login#trusted-audiences) before you upgrade. Version 0.3.x ignores the variable. A token that names only your client ID is not affected.
 - Set the new field `trustedAudiences = []` where your code builds `OAuthProviderConfig` directly.
+- Look for the warning `oauth.identity.subject_outer_whitespace` after the upgrade. It means that a provider uses subject IDs with whitespace at the start or end, and that [stored accounts need a correction](#subject-ids-that-were-trimmed). If your provider does not use such IDs, you do not need to do anything.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
 
 #### Two providers with the same name
@@ -101,6 +102,44 @@ If `OAUTH_OIDC_PROVIDER_NAME` is the name of another configured provider, 0.3.x 
   4. Start the application with the new name.
 
 Do not skip the third step. A row that keeps the name `google` is used for the Google user with the same subject ID, and that can be another person.
+
+#### Subject IDs that were trimmed
+
+0.3.x removed whitespace at the start and end of the `sub` claim before it stored it in `oauth_identity.provider_subject`. 0.4.0.0 uses the exact value and does not look for a trimmed one. Only Google and generic OIDC sign-in are affected, and only for a provider whose IDs have such whitespace.
+
+Until the row is corrected, an affected user does not reach the old account. What happens depends on the email address in the token:
+
+- If a local account has that address, the sign-in gets HTTP `409`. The exception is `OAUTH_LINKING_POLICY=verified_email_clear_password`, if the address is verified on both sides. Haskavel then links the account again under the exact ID, removes its local password, and ends its other sessions. The old row stays.
+- If no local account has that address, Haskavel creates a new, empty account.
+- If the token does not contain an address, the sign-in gets HTTP `400`.
+
+The old row is also a risk. Another user whose exact ID is the trimmed text would sign in to that account. Correct the rows before you start 0.4.0.0, if you can:
+
+1. The stored value does not show that it was trimmed. Ask the provider for the exact subject ID of each user, for example with its user export. Keep only the IDs that start or end with whitespace, which includes tabs, line breaks, and Unicode spaces.
+2. For each of them, find the row with the trimmed value:
+
+   ```sql
+   SELECT id, account_id, provider_email, created_at
+   FROM oauth_identity
+   WHERE provider = :provider AND provider_subject = :trimmed_subject;
+   ```
+
+3. Check that the account belongs to this user, for example by the email address. If two users of the provider have IDs with the same trimmed value, they used one account until now. Decide who keeps it, and do not guess.
+4. Correct the row. The statement must change exactly one row:
+
+   ```sql
+   UPDATE oauth_identity
+   SET provider_subject = :exact_subject
+   WHERE id = :identity_id
+     AND provider = :provider
+     AND provider_subject = :trimmed_subject;
+   ```
+
+   If it fails because the exact ID exists already, the user has signed in with 0.4.0.0 before the correction. Compare the two accounts. If the new one is not needed, delete its `oauth_identity` row, and run the statement again. If both rows belong to the same account, delete the row with the trimmed ID.
+
+If you cannot get the exact IDs, a user with a local password can sign in with it. Delete that user's row with the trimmed ID, and let the user link the provider again from the security settings. That stores the exact ID.
+
+If you roll back to 0.3.x, a corrected row does not match any more, because 0.3.x looks for the trimmed value.
 
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
 

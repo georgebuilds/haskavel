@@ -940,13 +940,14 @@ spec = describe "ID token policy" $ do
       -- Without them the same provider signs in through the profile API.
       stub.stubSignIn 0 plain >>= (`shouldBe` Right "42")
 
-  it "stops at startup when OIDC settings have the GitHub prefix" $
-    for_
+  it "stops at startup when OIDC settings have the GitHub prefix"
+    $ for_
       [ "OAUTH_GITHUB_ISSUER"
       , "OAUTH_GITHUB_JWKS_URL"
       , "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"
       , "OAUTH_GITHUB_TRUSTED_AUDIENCES"
-      ] $ \key ->
+      ]
+    $ \key ->
       case parseWith [(key, "https://idp.example.test")] of
         Left [err] -> do
           err.errKey `shouldBe` key
