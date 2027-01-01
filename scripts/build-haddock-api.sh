@@ -341,6 +341,17 @@ if (out_dir / "haskavel-contract" / "Haskavel-Contract.html").is_file() and not 
         encoding="utf-8",
     )
 
+# Haddock links "Defined in" to the module that holds an instance, but an unexposed
+# module does not have a page. Keep the module name and drop the link.
+unexposed_pages = {
+    ".".join(path.relative_to(internal).with_suffix("").parts).replace(".", "-") + ".html"
+    for internal in repo_root.glob("packages/*/internal")
+    for path in internal.rglob("*.hs")
+}
+UNEXPOSED_LINK_RE = re.compile(
+    r'<a href="(?:' + "|".join(map(re.escape, sorted(unexposed_pages))) + r')(?:#[^"]*)?"[^>]*>(.*?)</a>'
+)
+
 rewritten_ext_links = 0
 html_files = sorted(out_dir.rglob("*.html"))
 for html_file in html_files:
@@ -360,6 +371,8 @@ for html_file in html_files:
                 return f'href="{hackage_target}{frag}"'
         return match.group(0)
 
+    if unexposed_pages:
+        text = UNEXPOSED_LINK_RE.sub(r"\1", text)
     text = HREF_RE.sub(rewrite_href, text)
     text = re.sub(r'<meta\b[^>]*name=["\']keywords["\'][^>]*>', "", text, flags=re.I)
     if "analytics.georgebuilds.com/b.js" not in text and "</head>" in text:
