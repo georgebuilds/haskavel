@@ -77,14 +77,16 @@ The release does not have a new migration, and generated TypeScript files do not
 #### Change the version
 
 1. In `cabal.project`, set `tag: v0.4.0.0` and `index-state: 2026-12-22T11:11:33Z`. Keep `with-compiler: ghc-9.12.5`. An application from 0.3.0.1 or earlier must [change the compiler](/guide/getting-started#_1-prerequisites) too.
-2. In your `.cabal` file, change each bound `>= 0.3 && < 0.4` of a `haskavel-*` package to `>= 0.4 && < 0.5`. Do not change the same bound of another package, for example `monad-logger`. This command changes only the Haskavel ones:
+2. In your `.cabal` file, change each bound `>= 0.3 && < 0.4` of a `haskavel-*` package to `>= 0.4 && < 0.5`. Do not change the same bound of another package, for example `monad-logger`. This command changes only the Haskavel ones, and keeps a copy of the file that ends in `.bak`:
 
    ```sh
    sed -i.bak -E '/haskavel-/s/>= *0\.3( *)&& *< *0\.4/>= 0.4\1\&\& < 0.5/' *.cabal
    ```
 
+   The `version:` at the top of the file is the version of your own application. A new application starts with the version of Haskavel there, and you do not need to change it.
+
 3. If you have a `cabal.project.freeze`, delete it and create it again after step 2. An old one holds crypton 2.3.3, and 0.4.0.0 needs 2.3.6.
-4. Install the `haskavel` CLI of the same version, and then run the [commands that check an upgrade](#_1-upgrading-a-haskavel-application-and-reviewing-changelog-md). `migrate:status` must not show a pending migration.
+4. [Install the `haskavel` CLI](/guide/public-distribution) of version 0.4.0.0, and then run the [commands that check an upgrade](#_1-upgrading-a-haskavel-application-and-reviewing-changelog-md). `migrate:status` must not show a pending migration.
 
 To roll back, restore these files and deploy the old build. The database does not need a change, except in the cases that [Authenticator codes](#authenticator-codes) and [Subject IDs that were trimmed](#subject-ids-that-were-trimmed) describe.
 
