@@ -33,6 +33,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
+import Data.Either (partitionEithers)
 import Data.Foldable (toList)
 import Data.List (find, nub)
 import Data.Maybe (fromMaybe, isJust, isNothing)
@@ -78,6 +79,7 @@ import Haskavel.OAuth.KeySet (
   KeyUse (..),
   KeysTooOld (..),
   UnusableKey (..),
+  VerificationKey (..),
   checkWithKeys,
   decodeKeySet,
   requestKeySet,
@@ -307,11 +309,19 @@ maxKeysForToken = 4
 {- | Checks the signature with each key in the order of the key set, until one fits. The
 error also names a key with the same ID that is not usable, because the token can be
 signed by that one.
+
+A 'JwkSet' that did not come from the decoder can have keys with values that are not
+valid. They do not count either, but if there is no other key, their error is the answer.
 -}
 verifyWithAnyKey :: CheckedIdToken -> [UnusableKey] -> [Jwk] -> ByteString -> Either Text ()
-verifyWithAnyKey token unusable keys signature =
+verifyWithAnyKey token unusable candidates signature =
   first explain (tryKeys maxKeysForToken verify keys)
   where
+    (malformed, valid) = partitionEithers (checked <$> candidates)
+    checked jwk = bimap (UnusableKey [token.checkedKeyId]) (const jwk) (checkVerificationKey jwk)
+    (keys, skipped)
+      | null valid = (candidates, [])
+      | otherwise = (valid, malformed)
     verify jwk =
       verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
     explain reasons = T.intercalate "; " (nub reasons) <> tried <> unusableNote
@@ -328,7 +338,7 @@ verifyWithAnyKey token unusable keys signature =
     unusableNote =
       foldMap
         (("; another key with this key ID is not usable: " <>) . (.unusableReason))
-        (unusableKeyFor token unusable)
+        (unusableKeyFor token (unusable <> skipped))
 
 -- | The keys that fit the key ID and the algorithm of the token.
 matchingJwks :: CheckedIdToken -> JwkSet -> [Jwk]

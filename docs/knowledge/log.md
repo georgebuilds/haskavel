@@ -1,5 +1,6 @@
 ## 2027-01-01
 
+- Recorded which keys count towards the limit of four, and that each is checked once, in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded that up to four keys with the same key ID are tried, in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded that subject IDs are used exactly, in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded the trusted audiences of a provider in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).

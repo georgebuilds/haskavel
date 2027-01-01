@@ -575,9 +575,17 @@ spec = describe "ID token policy" $ do
     mixed <- decodeKeys (unusable <> replicate 4 (jwkWith "shared" rsa []) <> drop 1 shared)
     map (validate provider mixed) (drop 1 tokens) `shouldBe` replicate 4 (Right "subject-1")
     -- A record that did not come from the decoder can have values that are not valid.
-    let broken = [key {jwkX = Just "AA"} | key <- take 1 keys.unJwkSet]
-    for_ (take 2 tokens) $ \token ->
-      validate provider (JwkSet (broken <> take 2 keys.unJwkSet)) token `shouldBe` Right "subject-1"
+    let broken = [key {jwkX = Just "AA"} | key <- take 4 keys.unJwkSet]
+        handBuilt = JwkSet (broken <> take 4 keys.unJwkSet)
+        wrongSize = "ES384 public key coordinates must be 48 bytes"
+    map (validate provider handBuilt) tokens
+      `shouldBe` replicate 4 (Right "subject-1")
+        <> [ invalidSignature
+               (" (tried 4 keys with this key ID); another key with this key ID is not usable: " <> wrongSize)
+           ]
+    for_ (take 1 tokens) $ \token ->
+      validate provider (JwkSet (take 1 broken)) token
+        `shouldBe` Left (OAuthInvalidIdTokenClaims wrongSize)
 
   it "uses an RSA key for one algorithm only when keys share a key ID" $ do
     provider <- (\p -> p {idTokenPolicy = allowOnly (rs256 :| [ps256])}) <$> providerNamed "oidc" []
