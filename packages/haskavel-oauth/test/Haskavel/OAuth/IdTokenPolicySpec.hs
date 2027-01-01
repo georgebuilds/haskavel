@@ -542,7 +542,11 @@ spec = describe "ID token policy" $ do
       leader <- forkIO (void (signInWith otherToken 20))
       awaitFetches 3
       killThread leader
+      ending <- newEmptyMVar
+      _ <- forkIO (signInWith otherToken 20 >>= putMVar ending)
       atomically (writeTVar stub.stubHold False)
+      -- This sign-in joins the request or comes after it, so the request has ended.
+      readMVar ending >>= (`shouldSatisfy` isLeft)
       for_ [21, 29] $ \seconds ->
         signInWith otherToken seconds >>= (`shouldBe` Left (OAuthUnknownIdTokenKey "other"))
       signInWith newToken 29 >>= (`shouldBe` Right "subject-1")
