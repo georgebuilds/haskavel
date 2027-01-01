@@ -93,6 +93,9 @@ test-suite haskavel-oauth-test
     Haskavel.OAuth.IdTokenEs384Spec
     Haskavel.OAuth.IdTokenPolicySpec
     Haskavel.OAuth.JwsEcdsa
+    Haskavel.OAuth.KeySet
+    Haskavel.OAuth.KeySetSpec
+    Haskavel.OAuth.StrictJson
     Haskavel.OAuthSpec
   ghc-options:    -threaded -rtsopts "-with-rtsopts=-N"
   build-depends:

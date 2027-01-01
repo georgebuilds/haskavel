@@ -1,4 +1,3 @@
-{-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_HADDOCK hide #-}
 
 {- |
@@ -20,20 +19,20 @@ module Haskavel.OAuth.KeySet (
   closeKeySetCache,
   lookupKeySet,
   storeKeySet,
+  cachedUris,
   Need (..),
   Answer (..),
   requestKeySet,
 ) where
 
-import Control.Concurrent (ThreadId, forkIOWithUnmask, killThread)
+import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (
   MVar,
-  modifyMVar,
+  modifyMVarMasked,
   newEmptyMVar,
   newMVar,
   putMVar,
   readMVar,
-  swapMVar,
  )
 import Control.Exception (
   AsyncException (ThreadKilled),
@@ -42,14 +41,15 @@ import Control.Exception (
   try,
   uninterruptibleMask_,
  )
-import Control.Monad (join)
+import Control.Monad (join, void)
 import Data.Aeson (FromJSON, Value (..))
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Either (partitionEithers)
-import Data.Foldable (for_)
+import Data.Foldable (for_, traverse_)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
@@ -60,6 +60,8 @@ import Haskavel.OAuth.StrictJson (
   parseDocument,
   uniqueNames,
  )
+import Haskavel.Services (Clock (..))
+import System.Timeout (timeout)
 
 -- | A published key that Haskavel skipped.
 data UnusableKey = UnusableKey
@@ -124,6 +126,38 @@ timeBetween from to = max elapsed (diffUTCTime to.systemTime from.systemTime)
         toRational (toInteger to.elapsedNanoseconds - toInteger from.elapsedNanoseconds)
           / 1_000_000_000
 
+{- | A process-local cache of key sets, keyed by the provider @jwks_uri@.
+
+'changeState' makes every change, one at a time and without interruption. These
+rules then hold between two changes:
+
+* A request is in the state exactly while its result is missing. The step that
+  starts its thread also adds it. The step that removes it also writes its result.
+  Every caller that waits therefore gets an answer.
+* There is at most one request for a URL, and only that request removes itself.
+  Closing the cache removes all of them.
+* A closed cache does not open again, and a thread that ends later cannot change it.
+
+Code inside 'changeState' must not wait for a request or for a thread to end.
+-}
+data KeySetCache keys = KeySetCache
+  { cacheClock :: !Clock
+  , cacheState :: !(MVar (State keys))
+  }
+
+data State keys
+  = -- | The number of the last request or stored set, and the entries.
+    Open !Int !(Map Text (Entry keys))
+  | -- | The end signals of the requests that were running when the cache closed.
+    Closed ![MVar ()]
+
+-- | An entry has a key set, a running request, or both.
+data Entry keys = Entry
+  { entryKeySet :: !(Maybe (CachedKeySet keys))
+  , entryRequest :: !(Maybe (Request keys))
+  , entryRefreshedAt :: !(Maybe Instant)
+  }
+
 data CachedKeySet keys = CachedKeySet
   { cachedKeys :: !keys
   , cachedUnusable :: ![UnusableKey]
@@ -136,23 +170,12 @@ data CachedKeySet keys = CachedKeySet
 type Result keys = Either SomeException (CachedKeySet keys)
 
 -- | A running request. It has its own thread, so a cancelled sign-in does not end it.
-data Flight keys = Flight
-  { flightThread :: !ThreadId
-  , flightResult :: !(MVar (Result keys))
-  }
-
-data Entry keys = Entry
-  { entryKeySet :: !(Maybe (CachedKeySet keys))
-  , entryFlight :: !(Maybe (Flight keys))
-  , entryRefreshedAt :: !(Maybe Instant)
-  , entryLastNumber :: !Int
-  }
-
--- | A process-local cache of key sets, keyed by the provider @jwks_uri@.
-data KeySetCache keys = KeySetCache
-  { cacheNanoseconds :: !(IO Word64)
-  , cacheEntries :: !(MVar (Maybe (Map Text (Entry keys))))
-  -- ^ 'Nothing' after the cache is closed.
+data Request keys = Request
+  { requestNumber :: !Int
+  , requestThread :: !ThreadId
+  , requestResult :: !(MVar (Result keys))
+  , requestEnded :: !(MVar ())
+  -- ^ Filled when the thread ends, which can be later than the result.
   }
 
 {- | Opens a public cache type for the library's own modules, so that the public
@@ -161,25 +184,44 @@ type stays abstract and its documentation does not show this module.
 class HasKeySetCache keys cache where
   keySetCache :: cache -> KeySetCache keys
 
--- | Creates an empty cache that reads elapsed nanoseconds from the given action.
-newKeySetCache :: IO Word64 -> IO (KeySetCache keys)
-newKeySetCache clock = KeySetCache clock <$> newMVar (Just Map.empty)
+-- | Creates an empty cache.
+newKeySetCache :: Clock -> IO (KeySetCache keys)
+newKeySetCache clock = KeySetCache clock <$> newMVar (Open 0 Map.empty)
 
--- | Ends running requests and refuses new ones. Callers that wait get an error.
+{- | Runs one change. Only the wait for an earlier change can be interrupted, and
+then nothing has changed.
+-}
+changeState :: KeySetCache keys -> (State keys -> IO (State keys, a)) -> IO a
+changeState cache = modifyMVarMasked cache.cacheState
+
+-- | The cache key of a URL. The request trims the configured value in the same way.
+cacheKey :: Text -> Text
+cacheKey = T.strip
+
+{- | Refuses new requests and answers every caller that waits with an error. It then
+asks the request threads to end, and waits up to one second for that. A thread can
+need longer, for example in a DNS lookup, but it cannot change anything then.
+Another call waits for the same threads.
+-}
 closeKeySetCache :: KeySetCache keys -> IO ()
 closeKeySetCache cache = do
-  entries <- swapMVar cache.cacheEntries Nothing
-  for_ (foldMap Map.elems entries) $ \entry ->
-    for_ entry.entryFlight $ \flight -> killThread flight.flightThread
+  ending <- changeState cache $ \state ->
+    case state of
+      Closed ending -> pure (state, ending)
+      Open _ entries -> do
+        let requests = mapMaybe (.entryRequest) (Map.elems entries)
+        for_ requests $ \request -> putMVar request.requestResult cacheClosed
+        -- 'killThread' waits for its target, so each request gets its own.
+        for_ requests $ \request -> forkIO (killThread request.requestThread)
+        let ending = map (.requestEnded) requests
+        pure (Closed ending, ending)
+  void (timeout 1_000_000 (traverse_ readMVar ending))
 
--- | Runs a change of one entry. A closed cache gives the fallback.
-withEntry :: KeySetCache keys -> Text -> a -> (Entry keys -> IO (Entry keys, a)) -> IO a
-withEntry cache uri fallback change =
-  modifyMVar cache.cacheEntries $ \case
-    Nothing -> pure (Nothing, fallback)
-    Just entries -> do
-      (entry, result) <- change (Map.findWithDefault (Entry Nothing Nothing Nothing 0) uri entries)
-      pure (Just (Map.insert uri entry entries), result)
+cacheClosed :: Result keys
+cacheClosed = Left (toException ThreadKilled)
+
+readInstant :: KeySetCache keys -> IO Instant
+readInstant cache = Instant <$> cache.cacheClock.monotonicNsec <*> cache.cacheClock.nowUtc
 
 freshKeySet :: Instant -> NominalDiffTime -> Entry keys -> Maybe (CachedKeySet keys)
 freshKeySet time maxAge entry =
@@ -187,23 +229,39 @@ freshKeySet time maxAge entry =
     Just keySet | timeBetween keySet.cachedSince time <= maxAge -> Just keySet
     _ -> Nothing
 
--- | The cached set, unless it is older than the given age.
+-- | The cached set, unless it is older than the given age at the given system time.
 lookupKeySet ::
   KeySetCache keys -> Text -> UTCTime -> NominalDiffTime -> IO (Maybe (CachedKeySet keys))
 lookupKeySet cache uri now maxAge = do
-  time <- (`Instant` now) <$> cache.cacheNanoseconds
-  withEntry cache uri Nothing $ \entry -> pure (entry, freshKeySet time maxAge entry)
+  state <- readMVar cache.cacheState
+  elapsed <- cache.cacheClock.monotonicNsec
+  pure $ case state of
+    Open _ entries -> Map.lookup (cacheKey uri) entries >>= freshKeySet (Instant elapsed now) maxAge
+    Closed _ -> Nothing
 
 -- | Stores a set from elsewhere. A request that is already running does not replace it.
 storeKeySet :: KeySetCache keys -> Text -> UTCTime -> keys -> IO ()
-storeKeySet cache uri now keys = do
-  time <- (`Instant` now) <$> cache.cacheNanoseconds
-  withEntry cache uri () $ \entry ->
-    let number = entry.entryLastNumber + 1
-     in pure
-          ( entry {entryKeySet = Just (CachedKeySet keys [] time number), entryLastNumber = number}
-          , ()
-          )
+storeKeySet cache uri now keys =
+  changeState cache $ \state ->
+    case state of
+      Closed _ -> pure (state, ())
+      Open lastNumber entries -> do
+        elapsed <- cache.cacheClock.monotonicNsec
+        let number = lastNumber + 1
+            keySet = CachedKeySet keys [] (Instant elapsed now) number
+            store entry = Just (fromMaybe emptyEntry entry) {entryKeySet = Just keySet}
+        pure (Open number (Map.alter store (cacheKey uri) entries), ())
+
+emptyEntry :: Entry keys
+emptyEntry = Entry Nothing Nothing Nothing
+
+-- | The URLs that have an entry. Only the tests use this.
+cachedUris :: KeySetCache keys -> IO [Text]
+cachedUris cache = do
+  state <- readMVar cache.cacheState
+  pure $ case state of
+    Open _ entries -> Map.keys entries
+    Closed _ -> []
 
 data Need keys
   = -- | Any set that is not older than this.
@@ -222,36 +280,41 @@ does not. There is at most one request for each @jwks_uri@ at a time, and every
 caller that needs it gets its result, including a failure. 'NewerThan' gives the
 caller's own set back when the interval does not allow a request yet. The
 interval counts from the start of a request, whatever its result is.
+
+Both clocks are read here, and not by the caller, whose reading could be from
+before a slow token request.
 -}
 requestKeySet ::
-  KeySetCache keys -> Text -> UTCTime -> Need keys -> IO (keys, [UnusableKey]) -> IO (Answer keys)
-requestKeySet cache uri now need fetch = do
-  time <- (`Instant` now) <$> cache.cacheNanoseconds
-  join . withEntry cache uri (pure (Requested closed)) $ \entry ->
-    case (available time entry, entry.entryFlight) of
-      (Just keySet, _) -> pure (entry, pure (Cached keySet))
-      (Nothing, Just flight) -> pure (entry, await flight)
-      (Nothing, Nothing)
-        | NewerThan used interval <- need
-        , Just refreshedAt <- entry.entryRefreshedAt
-        , timeBetween refreshedAt time < interval ->
-            pure (entry, pure (Cached used))
-        | otherwise -> do
-            let number = entry.entryLastNumber + 1
-            flight <- start time number
-            pure
-              ( entry
-                  { entryFlight = Just flight
-                  , entryLastNumber = number
-                  , entryRefreshedAt = case need of
-                      NewerThan _ _ -> Just time
-                      FreshWithin _ -> entry.entryRefreshedAt
-                  }
-              , await flight
-              )
+  KeySetCache keys -> Text -> Need keys -> IO (keys, [UnusableKey]) -> IO (Answer keys)
+requestKeySet cache uri need fetch =
+  join . changeState cache $ \state ->
+    case state of
+      Closed _ -> pure (state, pure (Requested cacheClosed))
+      Open lastNumber entries -> do
+        time <- readInstant cache
+        let entry = Map.findWithDefault emptyEntry key entries
+        case (available time entry, entry.entryRequest) of
+          (Just keySet, _) -> pure (state, pure (Cached keySet))
+          (Nothing, Just request) -> pure (state, await request)
+          (Nothing, Nothing)
+            | NewerThan used interval <- need
+            , Just refreshedAt <- entry.entryRefreshedAt
+            , timeBetween refreshedAt time < interval ->
+                pure (state, pure (Cached used))
+            | otherwise -> do
+                let number = lastNumber + 1
+                request <- startRequest cache key number time fetch
+                let started =
+                      entry
+                        { entryRequest = Just request
+                        , entryRefreshedAt = case need of
+                            NewerThan _ _ -> Just time
+                            FreshWithin _ -> entry.entryRefreshedAt
+                        }
+                pure (Open number (Map.insert key started entries), await request)
   where
-    closed = Left (toException ThreadKilled)
-    await flight = Requested <$> readMVar flight.flightResult
+    key = cacheKey uri
+    await request = Requested <$> readMVar request.requestResult
     available time entry =
       case need of
         FreshWithin maxAge -> freshKeySet time maxAge entry
@@ -260,19 +323,39 @@ requestKeySet cache uri now need fetch = do
           , keySet.cachedNumber > used.cachedNumber ->
               Just keySet
           | otherwise -> Nothing
-    -- 'withEntry' masks exceptions, so the new thread always reaches 'publish'.
-    start time number = do
-      result <- newEmptyMVar
-      thread <- forkIOWithUnmask $ \unmask ->
-        try (unmask fetch) >>= uninterruptibleMask_ . publish time number result
-      pure (Flight thread result)
-    publish time number result outcome = do
-      published <- withEntry cache uri closed $ \entry ->
-        let landed = entry {entryFlight = Nothing}
-         in pure $ case (outcome, entry.entryKeySet) of
-              (Left err, _) -> (landed, Left err)
-              (Right _, Just newer) | newer.cachedNumber > number -> (landed, Right newer)
-              (Right (keys, unusable), _) ->
-                let keySet = CachedKeySet keys unusable time number
-                 in (landed {entryKeySet = Just keySet}, Right keySet)
-      putMVar result published
+
+{- | Starts the thread of a request. 'changeState' calls this with exceptions masked,
+and the thread inherits that. Only the fetch itself can be interrupted.
+-}
+startRequest ::
+  KeySetCache keys -> Text -> Int -> Instant -> IO (keys, [UnusableKey]) -> IO (Request keys)
+startRequest cache key number time fetch = do
+  result <- newEmptyMVar
+  ended <- newEmptyMVar
+  thread <- forkIOWithUnmask $ \unmask -> do
+    outcome <- try . unmask $ do
+      (!keys, !unusable) <- fetch
+      pure (CachedKeySet keys unusable time number)
+    uninterruptibleMask_ (finishRequest cache key number outcome)
+    putMVar ended ()
+  pure (Request number thread result ended)
+
+-- | Removes a request and answers its callers, unless closing the cache did that.
+finishRequest :: KeySetCache keys -> Text -> Int -> Result keys -> IO ()
+finishRequest cache key number outcome =
+  changeState cache $ \state ->
+    case state of
+      Open lastNumber entries
+        | Just entry <- Map.lookup key entries
+        , Just request <- entry.entryRequest
+        , request.requestNumber == number -> do
+            let result = newest entry.entryKeySet <$> outcome
+                keySet = either (const entry.entryKeySet) Just result
+                -- A failed first request does not leave an entry.
+                finished = entry {entryKeySet = keySet, entryRequest = Nothing} <$ keySet
+            putMVar request.requestResult result
+            pure (Open lastNumber (Map.update (const finished) key entries), ())
+      _ -> pure (state, ())
+  where
+    newest (Just stored) fetched | stored.cachedNumber > fetched.cachedNumber = stored
+    newest _ fetched = fetched

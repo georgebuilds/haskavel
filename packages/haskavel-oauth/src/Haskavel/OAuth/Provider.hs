@@ -513,8 +513,9 @@ summarizeHttpExceptionContent (TlsNotSupported) = "TLS not supported by HTTP man
 summarizeHttpExceptionContent (InternalException _) = "provider TLS or socket error"
 summarizeHttpExceptionContent _ = "provider HTTP transport error"
 
-{- | The whole time for a provider request, including the response body. The
-@responseTimeout@ of http-client ends when the response headers arrive.
+{- | The time limit for one HTTP request to a provider, including the response
+body. The @responseTimeout@ of http-client ends when the response headers arrive.
+A DNS lookup cannot be interrupted, so a slow one can take longer than this.
 -}
 providerRequestMicroseconds :: Int
 providerRequestMicroseconds = 10_000_000
@@ -565,18 +566,17 @@ verifyWithProviderKeys ::
   Manager ->
   JwksCache ->
   OAuthProviderConfig ->
-  UTCTime ->
   CheckedIdToken ->
   (JwkSet -> Either OAuthProviderError a) ->
   IO (Either OAuthProviderError a)
-verifyWithProviderKeys mgr jwksCache prov now token verify =
+verifyWithProviderKeys mgr jwksCache prov token verify =
   -- The endpoint is checked before the cache, which can have keys that another
   -- provider fetched over HTTP.
   case maybe missingUri (requireHttpsEndpoint prov) prov.jwksUri of
     Left err -> pure (Left err)
     Right uri -> do
       let request need =
-            requestKeySet (keySetCache jwksCache) uri now need $
+            requestKeySet (keySetCache jwksCache) uri need $
               fetchProviderJwks mgr uri >>= either throwIO pure
       answer <- request (FreshWithin oidcJwksCacheSeconds)
       case answer of
@@ -652,6 +652,8 @@ refuseUnusedOidcSettings prov =
 
 {- | Exchanges an authorization code + PKCE verifier directly over TLS (never
 persisting access or refresh tokens) and returns a verified 'OAuthUserIdentity'.
+The supplied 'UTCTime' is for the time claims of the ID token. The age of cached
+keys comes from the clock of the 'JwksCache', because the token request can be slow.
 -}
 exchangeAuthorizationCode ::
   Manager ->
@@ -734,7 +736,6 @@ exchangeAuthorizationCode mgr jwksCache cfg prov code verifier mExpectedNonceHas
                                           mgr
                                           jwksCache
                                           prov
-                                          now
                                           token
                                           ( \jwks ->
                                               verifyIdToken

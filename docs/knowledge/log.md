@@ -1,5 +1,6 @@
 ## 2027-01-01
 
+- Recorded the single-step rule of the key request state, who closes a key cache, the RSA size limit, and the two accepted timing exceptions in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the shared key request, its time limit, the two-clock age rule, and the key checks in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 
 ## 2026-12-31

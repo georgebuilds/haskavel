@@ -22,6 +22,12 @@ import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa, bytesToInteger, checkJwsEcdsaKey)
 
+{- | The largest accepted RSA modulus: 16384 bits, as in OpenSSL. Converting and
+using a larger number costs more time than a sign-in should take.
+-}
+maxRsaModulusBytes :: Int
+maxRsaModulusBytes = 2048
+
 -- | Reads the JWK members @n@ and @e@ as an RS256 public key.
 rsaPublicKey :: Maybe Text -> Maybe Text -> Either Text PublicKey
 rsaPublicKey modulus publicExponent = do
@@ -31,6 +37,10 @@ rsaPublicKey modulus publicExponent = do
     Left "RSA modulus has a leading zero octet"
   when (BS.take 1 exponentBytes == BS.singleton 0) $
     Left "RSA public exponent has a leading zero octet"
+  when (BS.length modulusBytes > maxRsaModulusBytes) $
+    Left "RSA modulus must not have more than 16384 bits"
+  when (BS.length exponentBytes > BS.length modulusBytes) $
+    Left "RSA public exponent must be less than modulus"
   let modulusInteger = bytesToInteger modulusBytes
       exponentInteger = bytesToInteger exponentBytes
   when (modulusInteger < 2 ^ (2047 :: Int)) $

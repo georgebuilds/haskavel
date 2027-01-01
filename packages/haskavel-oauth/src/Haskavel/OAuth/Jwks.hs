@@ -28,8 +28,6 @@ import Data.Maybe (isNothing, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Time (NominalDiffTime, UTCTime)
-import Data.Word (Word64)
-import GHC.Clock (getMonotonicTimeNSec)
 import Haskavel.OAuth.IdTokenAlgorithm (IdTokenAlgorithm (..))
 import Haskavel.OAuth.IdTokenPolicy (idTokenAlgorithmName)
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..), jwsEcdsaCurve)
@@ -45,6 +43,7 @@ import Haskavel.OAuth.KeySet (
   newKeySetCache,
   storeKeySet,
  )
+import Haskavel.Services (Clock, systemClock)
 
 {- | One JSON Web Key with the fields needed for RSA (RS256), P-256 ECDSA
 (ES256), and P-384 ECDSA (ES384) signature verification. Unsupported key types
@@ -143,28 +142,36 @@ top-level members are not checked.
 decodeJwkSet :: ByteString -> Either Text JwkSet
 decodeJwkSet bytes = JwkSet . fst <$> decodeKeySet bytes
 
-{- | A process-local cache of key sets, keyed by the provider @jwks_uri@. Use a
-separate cache for each HTTP manager that trusts different certificates.
+{- | A process-local cache of key sets, keyed by the provider @jwks_uri@ without
+surrounding whitespace. Use a separate cache for each HTTP manager that trusts
+different certificates.
 -}
 newtype JwksCache = JwksCache (KeySetCache JwkSet)
 
 instance HasKeySetCache JwkSet JwksCache where
   keySetCache (JwksCache cache) = cache
 
--- | Creates an empty process-local cache.
+-- | Creates an empty process-local cache that uses the system clock.
 newJwksCache :: IO JwksCache
-newJwksCache = newJwksCacheWithClock getMonotonicTimeNSec
+newJwksCache = newJwksCacheWithClock systemClock
 
-{- | Creates an empty cache with another source of elapsed nanoseconds, such as
-@monotonicNsec@ of a test clock. The source must not go backwards.
+{- | Creates an empty cache with another clock, such as the clock of a test.
+'Haskavel.OAuth.Provider.exchangeAuthorizationCode' reads this clock when it checks
+the age of the keys and when it starts a key request. The @monotonicNsec@ of the
+clock must not go backwards, and neither action may wait for this cache.
 -}
-newJwksCacheWithClock :: IO Word64 -> IO JwksCache
+newJwksCacheWithClock :: Clock -> IO JwksCache
 newJwksCacheWithClock clock = JwksCache <$> newKeySetCache clock
 
-{- | Ends the key requests that are running for this cache and refuses new ones.
-Sign-ins that wait for a key request fail. 'Haskavel.OAuth.Routes.defaultOAuthRuntime'
-closes its cache when the application shuts down. Close a cache that you created
-yourself when you stop using it. A key request ends after 10 seconds in any case.
+{- | Refuses new key requests and ends the running ones. Sign-ins that wait for a
+key request fail at once. The call then waits up to one second for the requests to
+end. A request that is in a DNS lookup can end later, and its result is ignored.
+You can call this more than once.
+
+'Haskavel.OAuth.Routes.defaultOAuthRuntime' closes its cache when Haskavel's server
+shuts down. In every other case, the code that created the cache must close it after
+its last sign-in: when you build an 'Haskavel.OAuth.Routes.OAuthRuntime' yourself,
+when you replace a runtime, or when you run the application in a server of your own.
 -}
 closeJwksCache :: JwksCache -> IO ()
 closeJwksCache (JwksCache cache) = closeKeySetCache cache
@@ -183,6 +190,8 @@ lookupJwksCache ::
 lookupJwksCache (JwksCache cache) uri now maxAge =
   fmap (.cachedKeys) <$> lookupKeySet cache uri now maxAge
 
--- | Stores a successfully fetched key set under its provider @jwks_uri@.
+{- | Stores a successfully fetched key set under its provider @jwks_uri@. Its age
+counts from the supplied 'UTCTime' and from the elapsed time of the cache's own clock.
+-}
 storeJwksCache :: JwksCache -> Text -> UTCTime -> JwkSet -> IO ()
 storeJwksCache (JwksCache cache) = storeKeySet cache

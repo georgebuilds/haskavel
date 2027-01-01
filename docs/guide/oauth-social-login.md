@@ -54,11 +54,11 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 
 ## Startup guards and `response_mode=query`
 
-`parseOAuthConfigForMode` enforces strict startup invariants before the HTTP server accepts traffic:
+`parseOAuthConfigForMode` enforces strict startup invariants before the HTTP server accepts traffic. It does not check anything when `OAUTH_ENABLED=false`, and it checks the settings of a provider only when that provider has a client ID:
 
 - `response_mode=form_post` is rejected at startup (exit code `2`) to prevent `SameSite=Lax` session cookie omission and CSRF failures; only `response_mode=query` is permitted.
 - Production requires `https://` for `APP_BASE_URL` and all provider authorization, token, JWKS, and API endpoints.
-- From 0.4.0.0, a blank value, an unknown name, an empty entry, or a repeated name in an [ID token allowlist](#restrict-the-algorithms-of-a-provider) is rejected at startup, and so are OIDC settings with the `OAUTH_GITHUB_` prefix.
+- From 0.4.0.0, a blank value, an unknown name, an empty entry, or a repeated name in the [ID token allowlist](#restrict-the-algorithms-of-a-provider) of a configured provider is rejected at startup. OIDC settings with the `OAUTH_GITHUB_` prefix are rejected when GitHub sign-in is configured.
 - Client secrets are wrapped in `Secret ByteString` and redacted from `Show`, config errors, and `starter-cli oauth:status --json`.
 
 ## Pre-registration account-hijack defence
@@ -95,8 +95,8 @@ An unknown key ID, or a key that does not match the algorithm, causes a refresh 
 
 - Such a refresh happens at most once every 10 seconds for each key set URL. A sign-in that is cancelled during the refresh counts too.
 - Callbacks that need keys at the same time share one key request and its result, including a failure.
-- A key request ends after 10 seconds, even if the provider sends only a part of the response.
-- The age of the keys is the larger of the elapsed time and the system clock time. Keys therefore expire after the computer was suspended, and a system clock that is set back does not keep them longer.
+- Each HTTP request to a provider has its own limit of 10 seconds, which includes the response body. A DNS lookup cannot be interrupted, so a request with a slow lookup can take longer.
+- The age of the keys is the larger of the elapsed time and the system clock time, and both are read when the age is checked. Keys therefore expire after the computer was suspended, and also after the system clock was set back. If both happen, and the clock goes back by about the time of the suspend, neither clock shows that time, and the keys can stay in use longer.
 
 If the provider signs with a new key before it publishes that key, sign-ins can fail until the next refresh.
 
@@ -104,11 +104,19 @@ From 0.4.0.0, Haskavel skips a single key that it cannot use, and the other keys
 
 - A field has the wrong type, or the key contains the same member twice. A `null` in `kid`, `alg`, `use`, or `key_ops` counts as a wrong type.
 - `key_ops` does not contain `verify`, contains an operation twice, or contradicts `"use": "sig"`, for example with `encrypt`.
-- The key could not verify an ID token: it does not have a `kid`, it has another `use`, `alg`, key type, or curve, or its public key values are not valid.
+- The key could not verify an ID token: it does not have a `kid`, it has another `use`, `alg`, key type, or curve, or its public key values are not valid. An RSA modulus can have at most 16384 bits.
 
 A token that names a skipped key can cause the same refresh, which helps when the provider corrects the key. If that does not help, the token is refused and the log gives the reason. If the set does not have any usable key, or contains `keys` twice, the sign-in fails with an `Invalid JWKS` error that gives the reasons. Haskavel does not look for duplicate members inside other top-level members of the key set, because it does not use them.
 
-`defaultOAuthRuntime` closes its key cache when the application shuts down. If you create a cache with `newJwksCache`, call `closeJwksCache` when you stop using it, and use a separate cache for each HTTP manager that trusts different certificates. `newJwksCacheWithClock` takes the source of elapsed nanoseconds, so that a test can control the age of the keys.
+`defaultOAuthRuntime` closes its key cache when Haskavel's server shuts down, after the open requests have finished. In every other case, your code must call `closeJwksCache` after the last sign-in that uses the cache:
+
+- You build an `OAuthRuntime` yourself, with a cache from `newJwksCache`. The code that creates the cache closes it.
+- You run the application in a server of your own, without Haskavel's graceful shutdown. Close `oauthRuntimeJwksCache` after your server has stopped.
+- You replace a runtime while the application runs. Close the cache of the old runtime.
+
+Closing answers every waiting sign-in with an error at once, and then waits up to one second for the key requests to end. You can call it more than once.
+
+Use a separate cache for each HTTP manager that trusts different certificates. `newJwksCacheWithClock` takes a `Clock`, so that a test can control the age of the keys. `exchangeAuthorizationCode` uses that clock for the keys, and its time argument only for the claims of the ID token.
 
 RSA keys need at least 2048 bits. Some of the `RS256` keys that Yahoo published on 2027-01-01 were 1024-bit, so tokens signed by those keys are refused. Yahoo's key set can differ between requests, and we do not know which key it signs with. An allowlist with only `ES256` does not make Yahoo use `ES256`.
 
@@ -124,10 +132,10 @@ OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES256,ES384
 ```
 
 - An unset variable keeps the default: `RS256`, `ES256`, and `ES384`.
-- A blank value, a repeated name, an unknown name, or an empty entry stops the application at startup. Remove the variable to use the default.
+- A blank value, a repeated name, an unknown name, or an empty entry stops the application at startup, if the provider has a client ID and OAuth is not disabled. Remove the variable to use the default.
 - Names are case-sensitive. `none` and the `HS*` family are not accepted.
 - `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` applies to the generic OIDC provider, whatever `OAUTH_OIDC_PROVIDER_NAME` is.
-- GitHub sign-in does not use ID tokens, so it does not have an allowlist. If you build an `OAuthProviderGitHub` configuration yourself, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy`, and do not request the `openid` scope. Other values are refused at sign-in, because they ask for a check that does not happen. `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, and `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS` stop the application at startup for the same reason.
+- GitHub sign-in does not use ID tokens, so it does not have an allowlist. If you build an `OAuthProviderGitHub` configuration yourself, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy`, and do not request the `openid` scope. Other values are refused at sign-in, because they ask for a check that does not happen. `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, and `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS` stop the application at startup for the same reason, if GitHub sign-in is configured.
 
 A token outside the list is refused before the provider's keys are fetched. The callback returns HTTP `400`, and the log names the refused algorithm. If a provider changes its algorithm, add the new name before the change, or users cannot sign in.
 

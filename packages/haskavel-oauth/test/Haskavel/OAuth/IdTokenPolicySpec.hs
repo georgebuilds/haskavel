@@ -14,7 +14,7 @@ import Control.Concurrent.STM (
   readTVarIO,
   writeTVar,
  )
-import Control.Monad (void)
+import Control.Monad (join, void)
 import Crypto.Hash (Digest, HashAlgorithm, SHA256 (..), SHA384 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECC
@@ -38,8 +38,10 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import Data.Word (Word64)
 import Haskavel.Config (ConfigError (..), ConfigSource (..), ConfigSourceKind (..))
 import Haskavel.OAuth
+import Haskavel.Services (Clock (..))
 import Network.HTTP.Client (
   ManagerSettings (..),
   Request (..),
@@ -594,9 +596,57 @@ spec = describe "ID token policy" $ do
       , ("system clock stepped back, interval over", 10, -30, 3)
       ]
 
+  it "reads both clocks after the token request, not before it" $ do
+    signer <- p384Signer
+    known <- tokenWith signer "key-1" []
+    unknown <- tokenWith signer "other" []
+    let duringTokenRequest stub elapsed systemTime =
+          atomically . writeTVar stub.stubOnToken . atomically $ do
+            writeTVar stub.stubElapsed (elapsed * 1_000_000_000)
+            writeTVar stub.stubSystemTime systemTime
+        signIn stub token seconds =
+          atomically (writeTVar stub.stubToken token) >> stub.stubSignIn seconds id
+        fetchesShouldBe stub expected = readTVarIO stub.stubFetches >>= (`shouldBe` expected)
+    -- The computer is suspended during the token request, so the cached keys are too old.
+    withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+      signIn stub known 0 >>= (`shouldBe` Right "subject-1")
+      duringTokenRequest stub 1 301
+      signIn stub known 1 >>= (`shouldBe` Right "subject-1")
+      fetchesShouldBe stub 2
+    -- A refresh after a token request of 20 seconds started at 20 seconds, not at 0.
+    withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+      signIn stub known 0 >>= (`shouldBe` Right "subject-1")
+      duringTokenRequest stub 20 20
+      for_ [0, 20] $ \seconds ->
+        signIn stub unknown seconds >>= (`shouldBe` Left (OAuthUnknownIdTokenKey "other"))
+      fetchesShouldBe stub 2
+
+  it "uses the same key for a URL with surrounding whitespace in the cache functions and the sign-in" $ do
+    signer <- p384Signer
+    keys <- decodeKeys [jwkWith "key-1" signer []]
+    for_ [(id, padded), (padded, id), (padded, padded)] $ \(stored, configured) ->
+      withStubProvider (jwksDocument []) $ \stub -> do
+        atomically . writeTVar stub.stubToken =<< tokenWith signer "key-1" []
+        storeJwksCache stub.stubCache (stored stub.stubKeysUri) now keys
+        lookupJwksCache stub.stubCache (configured stub.stubKeysUri) now 300 >>= (`shouldBe` Just keys)
+        stub.stubSignIn 0 (\p -> p {jwksUri = configured <$> p.jwksUri}) >>= (`shouldBe` Right "subject-1")
+        readTVarIO stub.stubFetches >>= (`shouldBe` 0)
+
+  it "accepts an RSA modulus of 16384 bits and skips a longer one, or a longer exponent" $ do
+    signer <- rsaSigner
+    let attempt members =
+          length . (.unJwkSet) <$> decodeJwkSet (json (jwksDocument [jwkWith "k" signer members]))
+        ones size = base64Url (BS.replicate size 255)
+        refusedFor reason = either (T.isInfixOf reason) (const False)
+    attempt ["n" .= ones 2048] `shouldBe` Right 1
+    for_ [2049, 180_000] $ \size ->
+      attempt ["n" .= ones size] `shouldSatisfy` refusedFor "must not have more than 16384 bits"
+    attempt ["e" .= ones 180_000] `shouldSatisfy` refusedFor "exponent must be less than modulus"
+
   it "applies the same age rule to the public cache lookup" $ do
     elapsed <- newTVarIO 0
-    cache <- newJwksCacheWithClock (readTVarIO elapsed)
+    cache <-
+      newJwksCacheWithClock (Clock (fail "the lookup must use the supplied time") (readTVarIO elapsed))
     let keys = JwkSet []
         uri = "https://idp.example.test/jwks"
         lookupAt seconds = lookupJwksCache cache uri (addUTCTime seconds now) 300
@@ -732,6 +782,9 @@ spec = describe "ID token policy" $ do
           err.errMessage `shouldSatisfy` T.isInfixOf "GitHub sign-in does not verify an ID token"
         other -> fail ("expected one error for " <> show key <> ", got " <> show other)
 
+padded :: Text -> Text
+padded uri = " " <> uri <> "\n"
+
 -- | Waits for a number of requests, and fails if it does not arrive.
 awaitCount :: TVar Int -> Int -> IO ()
 awaitCount counter expected =
@@ -760,6 +813,9 @@ data StubProvider = StubProvider
   -- ^ The key set endpoint sends headers and a part of the body, and then waits.
   , stubTokens :: !(TVar Int)
   -- ^ The number of token requests.
+  , stubOnToken :: !(TVar (IO ()))
+  -- ^ Runs during a token request, before the response.
+  , stubElapsed :: !(TVar Word64)
   , stubCache :: !JwksCache
   , stubKeysUri :: !Text
   , stubSystemTime :: !(TVar NominalDiffTime)
@@ -780,6 +836,7 @@ withStubProvider initialKeys action = do
   hold <- newTVarIO False
   stall <- newTVarIO False
   tokens <- newTVarIO 0
+  onToken <- newTVarIO (pure ())
   address <- newTVarIO 0
   elapsed <- newTVarIO 0
   systemTime <- newTVarIO 0
@@ -799,6 +856,7 @@ withStubProvider initialKeys action = do
           ["token", "emails"] -> pure (Array mempty)
           _ -> do
             atomically (modifyTVar' tokens (+ 1))
+            join (readTVarIO onToken)
             idToken <- readTVarIO token
             pure (object ["id_token" .= idToken, "access_token" .= ("unused" :: Text)])
         stalled <- (&& Wai.pathInfo request == ["jwks"]) <$> readTVarIO stall
@@ -814,7 +872,12 @@ withStubProvider initialKeys action = do
         extra = [("OAUTH_OIDC_TOKEN_URL", base <> "/token"), ("OAUTH_OIDC_JWKS_URL", base <> "/jwks")]
     config <- either (fail . show) pure (parseWith extra)
     provider <- providerNamed "oidc" extra
-    cache <- newJwksCacheWithClock (readTVarIO elapsed)
+    cache <-
+      newJwksCacheWithClock
+        Clock
+          { nowUtc = (`addUTCTime` now) <$> readTVarIO systemTime
+          , monotonicNsec = readTVarIO elapsed
+          }
     action
       StubProvider
         { stubToken = token
@@ -823,6 +886,8 @@ withStubProvider initialKeys action = do
         , stubHold = hold
         , stubStall = stall
         , stubTokens = tokens
+        , stubOnToken = onToken
+        , stubElapsed = elapsed
         , stubCache = cache
         , stubKeysUri = base <> "/jwks"
         , stubSystemTime = systemTime

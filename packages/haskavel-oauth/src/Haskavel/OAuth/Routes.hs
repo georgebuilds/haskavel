@@ -69,7 +69,7 @@ import Haskavel.OAuth.Config (
   OAuthProviderKind (..),
   lookupOAuthProvider,
  )
-import Haskavel.OAuth.Jwks (JwksCache, closeJwksCache, newJwksCache)
+import Haskavel.OAuth.Jwks (JwksCache, closeJwksCache, newJwksCacheWithClock)
 import Haskavel.OAuth.Pkce (
   OAuthNonce (..),
   OAuthState (..),
@@ -192,13 +192,15 @@ data OAuthRuntime = OAuthRuntime
   }
 
 {- | Builds a default 'OAuthRuntime' backed by the standard SQL account/identity store
-and validated TLS HTTP manager. Its key cache closes when the application shuts
-down, after the requests that are in flight have drained.
+and validated TLS HTTP manager. Its key cache closes when Haskavel's server shuts
+down, after the requests that are in flight have drained. If you run the
+application in another server, or replace the runtime, call 'closeJwksCache' on
+@oauthRuntimeJwksCache@ yourself.
 -}
 defaultOAuthRuntime :: OAuthConfig -> AppEnv -> IO OAuthRuntime
 defaultOAuthRuntime cfg env = do
   mgr <- newTlsManager
-  jwksCache <- newJwksCache
+  jwksCache <- newJwksCacheWithClock env.clock
   -- Scoped tasks are cancelled at the end of a graceful shutdown.
   _ <-
     spawnScopedTask env.shutdown (forever (threadDelay maxBound) `finally` closeJwksCache jwksCache)
