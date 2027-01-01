@@ -12,6 +12,7 @@ module Haskavel.OAuth.IdTokenPolicy (
   -- * Algorithms
   IdTokenAlgorithm,
   rs256,
+  ps256,
   es256,
   es384,
   idTokenAlgorithmName,
@@ -35,10 +36,35 @@ import Haskavel.OAuth.IdTokenAlgorithm (
   supportedIdTokenAlgorithms,
  )
 import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..))
+import Haskavel.OAuth.JwsRsa (JwsRsa (..))
 
 -- | RSA PKCS #1 v1.5 with SHA-256.
 rs256 :: IdTokenAlgorithm
-rs256 = IdTokenRs256
+rs256 = IdTokenRsa JwsRs256
+
+{- | RSASSA-PSS with SHA-256 for the message and for MGF1, and a salt of 32 bytes.
+It is not in 'defaultIdTokenPolicy'.
+
+A policy that allows both 'rs256' and 'ps256' needs to know which algorithm each RSA
+key is for. With such a policy, Haskavel uses each RSA key that can verify for exactly
+one of them. It does not use an RSA key without an @alg@, or one whose modulus the
+'Haskavel.OAuth.Jwks.JwkSet' contains for both algorithms, also under two key IDs.
+
+Every RSA entry in the 'Haskavel.OAuth.Jwks.JwkSet' counts, and an entry that was skipped
+during decoding does not:
+
+* 'Haskavel.OAuth.Jwks.decodeJwkSet', which the sign-in uses, skips every entry that
+  could not verify an ID token.
+* The @FromJSON@ instance skips an entry that is not well formed, or whose @key_ops@ does
+  not allow @verify@. It can keep another entry that could not verify, for example one
+  with @"use": "enc"@ and without @key_ops@.
+* A set that is built by hand contains what the caller puts in it.
+
+The check covers one key set under one policy. It does not compare providers, policies,
+or earlier key sets.
+-}
+ps256 :: IdTokenAlgorithm
+ps256 = IdTokenRsa JwsPs256
 
 -- | ECDSA on P-256 with SHA-256.
 es256 :: IdTokenAlgorithm
@@ -63,8 +89,8 @@ newtype IdTokenPolicy = IdTokenPolicy (Set IdTokenAlgorithm)
 instance Show IdTokenPolicy where
   show (IdTokenPolicy allowed) = show (Set.toList allowed)
 
-{- | Allows @RS256@, @ES256@, and @ES384@. An algorithm that a later version
-adds does not join this policy automatically.
+{- | Allows @RS256@, @ES256@, and @ES384@, and not @PS256@. An algorithm that a later
+version adds does not join this policy automatically.
 -}
 defaultIdTokenPolicy :: IdTokenPolicy
 defaultIdTokenPolicy = allowOnly (rs256 :| [es256, es384])

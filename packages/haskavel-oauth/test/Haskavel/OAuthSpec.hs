@@ -693,7 +693,7 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       let shortModulus = base64Url (BS.cons 0x40 (BS.replicate 255 0xff))
           shortKeys = JwkSet [key {jwkRsaModulus = Just shortModulus} | key <- jwks.unJwkSet]
       validateOidcIdTokenClaims prov expectedNonceHash now 60 shortKeys goodJwt
-        `shouldBe` Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
+        `shouldBe` Left (OAuthInvalidIdTokenClaims "RSA modulus must have at least 2048 bits")
 
       -- Non-canonical leading zero octets on RSA n or e are rejected.
       let validModulusBytes = integerBytes signer.testSignerPublic.public_n
