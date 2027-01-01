@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "releaseVersion": "0.3.0.2",
-  "releaseTag": "v0.3.0.2",
+  "releaseVersion": "0.4.0.0",
+  "releaseTag": "v0.4.0.0",
   "toolchain": {
     "ghc": "9.12.5",
     "cabal": "3.18.2.0",
@@ -11,8 +11,8 @@
   },
   "packages": {
     "haskavel-contract": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 2,
@@ -269,8 +269,8 @@
       }
     },
     "haskavel-core": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 50,
@@ -5291,8 +5291,8 @@
       }
     },
     "haskavel-inertia": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 3,
@@ -5767,8 +5767,8 @@
       }
     },
     "haskavel-test": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 13,
@@ -6117,8 +6117,8 @@
       }
     },
     "haskavel-cli": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 12,
@@ -6866,8 +6866,8 @@
       }
     },
     "haskavel-driver-s3": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "drivers",
       "exposedModuleCount": 1,
@@ -6911,8 +6911,8 @@
       }
     },
     "haskavel-driver-smtp": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "drivers",
       "vendoredDependencies": [
@@ -7009,8 +7009,8 @@
       }
     },
     "haskavel-driver-redis": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "drivers",
       "exposedModuleCount": 8,
@@ -7195,8 +7195,8 @@
       }
     },
     "haskavel-oauth": {
-      "version": "0.3.0.2",
-      "majorSeries": "0.3",
+      "version": "0.4.0.0",
+      "majorSeries": "0.4",
       "license": "MIT",
       "plan": "drivers",
       "exposedModuleCount": 9,

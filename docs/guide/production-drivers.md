@@ -52,7 +52,7 @@ The S3 driver’s public `buildConnectInfo` returns the upstream MinIO type. The
 
 ### Post-quantum key exchange
 
-With the versions pinned in the 0.3.0.2 driver freeze, the S3, SMTP, Redis and OAuth packages can offer hybrid post-quantum key exchange (X25519MLKEM768) on their outbound TLS connections. It is used only when the server they connect to supports it too.
+With the versions pinned in the 0.3.0.2 and 0.4.0.0 driver freezes, the S3, SMTP, Redis and OAuth packages can offer hybrid post-quantum key exchange (X25519MLKEM768) on their outbound TLS connections. It is used only when the server they connect to supports it too.
 
 Other dependency versions may not offer it. This covers the key exchange only. Certificates still use classical signatures.
 

@@ -17,7 +17,7 @@ An MIT-licensed, Laravel-inspired full-stack web framework for Haskell.
 
 Haskavel pairs familiar full-stack web ergonomics with static guarantees from GHC: cycle-free Servant named routes, one contract definition driving both Aeson JSON codecs and generated TypeScript declarations, single-connection database transactions, dual SQLite and PostgreSQL 16 support, durable background job workers, overlap-safe scheduling, typed caching, shared rate limiting, correlated observability and health probes, opt-in S3 and SMTP drivers, multi-stage non-root container deployment, and a supervised GHCi + Vite development server.
 
-> **GitHub source prerelease:** Build the CLI from the [v0.3.0.2 source archives](https://georgebuilds.github.io/haskavel/guide/public-distribution.html#build-the-downloaded-archives-with-the-supported-freezes) using GHC 9.12.5 and cabal-install 3.18.2.0.
+> **GitHub source prerelease:** Build the CLI from the [v0.4.0.0 source archives](https://georgebuilds.github.io/haskavel/guide/public-distribution.html#build-the-downloaded-archives-with-the-supported-freezes) using GHC 9.12.5 and cabal-install 3.18.2.0.
 >
 > **Hackage install:** [Haskavel v0.3.0.2](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.2) is live on GitHub Releases and Hackage. Eight `0.3.0.2` packages are published on Hackage: [`haskavel-contract-0.3.0.2`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.2), [`haskavel-core-0.3.0.2`](https://hackage.haskell.org/package/haskavel-core-0.3.0.2), [`haskavel-inertia-0.3.0.2`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.2), [`haskavel-test-0.3.0.2`](https://hackage.haskell.org/package/haskavel-test-0.3.0.2), [`haskavel-cli-0.3.0.2`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.2), [`haskavel-driver-redis-0.3.0.2`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.2), [`haskavel-oauth-0.3.0.2`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.2), and WebAssembly [`haskavel-miso-0.3.0.2`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.2). `haskavel-driver-s3` (`0.3.0.2`) ships as a standalone source archive while Hackage publication is held on a pinned upstream `minio-hs` Git commit, and `haskavel-driver-smtp` (`0.3.0.2`) is a repository overlay with patched `vendor/smtp-mail-0.3.0.0/`. The [v0.1 Public Beta docs](https://georgebuilds.github.io/haskavel/v0.1/) remain available as a historical snapshot.
 >
@@ -175,7 +175,7 @@ npm --prefix docs run dev
 
 | Project | Language | Status | Links |
 | --- | --- | --- | --- |
-| **Haskavel** | Haskell | Prerelease `v0.3.0.2`, eight Hackage packages | [Docs](https://georgebuilds.github.io/haskavel/) · [GitHub](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.2) · [Hackage](https://hackage.haskell.org/package/haskavel-cli-0.3.0.2) |
+| **Haskavel** | Haskell | Source prerelease `v0.4.0.0` and Hackage `0.3.0.2` | [Docs](https://georgebuilds.github.io/haskavel/) · [GitHub](https://github.com/georgebuilds/haskavel/releases/tag/v0.4.0.0) · [Hackage](https://hackage.haskell.org/package/haskavel-cli-0.3.0.2) |
 | **Camavel** | OCaml | In development | [More projects](https://georgebuilds.github.io/) |
 
 ## License

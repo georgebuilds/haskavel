@@ -745,7 +745,7 @@ fetchProviderJwks mgr jwksUrl = do
               { method = "GET"
               , requestHeaders =
                   [ (hAccept, "application/json")
-                  , (hUserAgent, "haskavel-oauth/0.3.0.2")
+                  , (hUserAgent, "haskavel-oauth/0.4.0.0")
                   ]
               }
       httpRes <- readBoundedResponse mgr req
@@ -816,7 +816,7 @@ exchangeAuthorizationCode mgr jwksCache cfg prov code verifier mExpectedNonceHas
                   , requestHeaders =
                       [ (hContentType, "application/x-www-form-urlencoded")
                       , (hAccept, "application/json")
-                      , (hUserAgent, "haskavel-oauth/0.3.0.2")
+                      , (hUserAgent, "haskavel-oauth/0.4.0.0")
                       ]
                   , requestBody = RequestBodyBS formBody
                   }
@@ -947,7 +947,7 @@ fetchGitHubJson mgr accessTok url = do
               , requestHeaders =
                   [ (hAuthorization, "Bearer " <> TE.encodeUtf8 accessTok)
                   , (hAccept, "application/vnd.github+json")
-                  , (hUserAgent, "haskavel-oauth/0.3.0.2")
+                  , (hUserAgent, "haskavel-oauth/0.4.0.0")
                   ]
               }
       res <- readBoundedResponse mgr req

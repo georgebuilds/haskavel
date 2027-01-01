@@ -1,5 +1,10 @@
 # Revision history for haskavel-cli
 
+## 0.4.0.0 -- YYYY-MM-DD
+
+- Generate applications that use the `v0.4.0.0` tag, the `0.4` package bounds, and the Hackage index state `2026-12-22T11:11:33Z`. The commands do not change.
+- Accept `Haskavel.OAuth.IdTokenPolicy` as a framework module when agent skills are validated.
+
 ## 0.3.0.2 -- 2026-12-27
 
 - Scaffold Vue and React with Vite 8, initialize React Refresh from the entry module, and fix generated SQLite Posts filtering.

@@ -12,14 +12,14 @@ import { data as workspace } from '../.vitepress/workspace.data'
 Build a local publishing app, open its first page, and save a draft in SQLite. This walkthrough uses the full generated scaffold and its server-rendered Hamlet form. You can run it with GHC and Cabal before installing Node or starting a database server.
 
 ::: info Hackage install (`v0.3.0.2`)
-[Haskavel v0.3.0.2](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.2) is published on GitHub Releases and Hackage. Eight `0.3.0.2` packages are live on Hackage: [`haskavel-contract-0.3.0.2`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.2), [`haskavel-core-0.3.0.2`](https://hackage.haskell.org/package/haskavel-core-0.3.0.2), [`haskavel-inertia-0.3.0.2`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.2), [`haskavel-test-0.3.0.2`](https://hackage.haskell.org/package/haskavel-test-0.3.0.2), [`haskavel-cli-0.3.0.2`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.2), [`haskavel-driver-redis-0.3.0.2`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.2), [`haskavel-oauth-0.3.0.2`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.2), and WebAssembly [`haskavel-miso-0.3.0.2`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.2). `haskavel-driver-s3` is held on a pinned upstream `minio-hs` Git commit, and `haskavel-driver-smtp` is a repository overlay with patched `vendor/smtp-mail-0.3.0.0/` (see [Public distribution and packaging](/guide/public-distribution)). For existing v0.2 apps, read the [upgrade guide](/guide/upgrading) before switching.
+[Haskavel v0.3.0.2](https://github.com/georgebuilds/haskavel/releases/tag/v0.3.0.2) is published on GitHub Releases and Hackage. Eight `0.3.0.2` packages are live on Hackage: [`haskavel-contract-0.3.0.2`](https://hackage.haskell.org/package/haskavel-contract-0.3.0.2), [`haskavel-core-0.3.0.2`](https://hackage.haskell.org/package/haskavel-core-0.3.0.2), [`haskavel-inertia-0.3.0.2`](https://hackage.haskell.org/package/haskavel-inertia-0.3.0.2), [`haskavel-test-0.3.0.2`](https://hackage.haskell.org/package/haskavel-test-0.3.0.2), [`haskavel-cli-0.3.0.2`](https://hackage.haskell.org/package/haskavel-cli-0.3.0.2), [`haskavel-driver-redis-0.3.0.2`](https://hackage.haskell.org/package/haskavel-driver-redis-0.3.0.2), [`haskavel-oauth-0.3.0.2`](https://hackage.haskell.org/package/haskavel-oauth-0.3.0.2), and WebAssembly [`haskavel-miso-0.3.0.2`](https://hackage.haskell.org/package/haskavel-miso-0.3.0.2). `haskavel-driver-s3` is held on a pinned upstream `minio-hs` Git commit, and `haskavel-driver-smtp` is a repository overlay with patched `vendor/smtp-mail-0.3.0.0/` (see [Public distribution and packaging](/guide/public-distribution)). For existing apps, read the [upgrade guide](/guide/upgrading) before switching.
 :::
 
-Install the `0.3.0.2` CLI from Hackage using the steps below, or build the same version from the [GitHub source archives](/guide/public-distribution#build-the-downloaded-archives-with-the-supported-freezes).
+Install the `0.3.0.2` CLI from Hackage using the steps below. To use the `v0.4.0.0` prerelease, build and install the CLI from the [GitHub source archives](/guide/public-distribution#build-the-downloaded-archives-with-the-supported-freezes). The form walkthrough also works with that CLI.
 
 ## 1. Prerequisites
 
-The Hackage CLI, source checkout, and `v0.3.0.2` archives use the toolchain below. These source pins are read from `cabal.project` and `.github/workflows/ci.yml` at docs build time.
+The Hackage CLI, source checkout, and `v0.4.0.0` archives use the toolchain below. The `0.3.0.2` CLI generates projects with the earlier Hackage index state `2026-12-12T23:23:31Z`. These source pins are read from `cabal.project` and `.github/workflows/ci.yml` at docs build time.
 
 | Tool | Pinned version | Source of truth |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ haskavel new ./my-publishing-app
 cd ./my-publishing-app
 ```
 
-If you installed the CLI from the source archives, start with `haskavel new ./my-publishing-app` in the block above.
+If you installed the `0.4.0.0` CLI from the source archives, start with `haskavel new ./my-publishing-app` in the block above. That CLI pins the project to `v0.4.0.0`.
 
 The CLI generates a local SQLite configuration in `.env` (including a private per-project `DEMO_EDITOR_PASSWORD` with mode `0600`), a fresh session secret, and a `cabal.project` pinned to `https://github.com/georgebuilds/haskavel.git` at the matching release tag. (When working against a local framework checkout, build `cabal build exe:haskavel` and pass `--framework-path /path/to/haskavel` to `haskavel new`.) For other scaffolds, see the [CLI reference](/reference/cli) and [database guide](/guide/database-backends).
 

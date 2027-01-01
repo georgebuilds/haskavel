@@ -58,7 +58,7 @@ import Text.Read (readMaybe)
 
 -- | Package version string synchronized with release checks.
 oauthDriverVersion :: Text
-oauthDriverVersion = "haskavel-oauth/0.3.0.2"
+oauthDriverVersion = "haskavel-oauth/0.4.0.0"
 
 data OAuthProviderKind
   = OAuthProviderGitHub

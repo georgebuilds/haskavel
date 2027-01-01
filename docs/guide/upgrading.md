@@ -1,5 +1,5 @@
 ---
-description: Repeatable playbook for upgrading Haskavel applications across 0.3.x releases, bumping Hackage index-state while preserving shared freeze parity, checking SQL migrations and drift, and verifying generated TypeScript contracts.
+description: How to upgrade a Haskavel application, with the steps from 0.3.x to 0.4.0.0, and a repeatable playbook for bumping Hackage index-state while preserving shared freeze parity, checking SQL migrations and drift, and verifying generated TypeScript contracts.
 ---
 
 <script setup lang="ts">
@@ -13,18 +13,20 @@ Haskavel separates dependency management into two explicit layers so upgrades st
 1. **Workspace pins (`cabal.project`):** Pins `with-compiler: ghc-{{ pins.ghc }}`, Hackage `index-state: {{ pins.indexState }}`, and either the matching framework git tag after publication or local `--framework-path` packages.
 2. **Exact solve constraints (`cabal.project.freeze`):** Locks every transitive Hackage package version (`{{ pins.defaultFreezeCount }}` constraints in the default plan, and `{{ pins.driversFreezeCount }}` constraints in `cabal.project.drivers.freeze` when optional S3/SMTP drivers are enabled, sharing `{{ pins.defaultFreezeCount }}/{{ pins.defaultFreezeCount }}` exact versions).
 
+**Do you upgrade from 0.3.x to 0.4.0.0?** Start with the [short check](#short-check). Most applications only need new version numbers.
+
 Review [Compatibility and PVP policy](/reference/compatibility) and root `CHANGELOG.md` before starting an upgrade.
 
 ## 1. Upgrading a Haskavel application and reviewing `CHANGELOG.md`
 
-Follow this sequence whenever you move an existing application to a newer `0.3.x` patch/minor release or across a major `A.B` release:
+Follow this sequence whenever you move an existing application to a newer patch or minor release, or across a major `A.B` release. The sections after it list what each major release needs:
 
 1. **Inspect release notes:** Read root `CHANGELOG.md` and the per-package `packages/haskavel-*/CHANGELOG.md` files for any breaking changes (`A.B` bump), new environment variables, or schema updates.
 2. **Update the framework pin in `cabal.project`:**
    - For standalone apps using `source-repository-package`, update `tag:` to the target release tag (for example `{{ pins.releaseTag }}`) and align `index-state:` with the release's tested baseline (`{{ pins.indexState }}`).
    - For apps tracking a local checkout via `--framework-path`, pull the updated framework checkout and copy its `cabal.project.freeze`.
 3. **Update `.cabal` bounds if crossing a major `A.B` boundary:**
-   - Patch (`0.3.0.x`) and minor (`0.3.x.0`) releases remain compatible with `haskavel-* >= 0.3 && < 0.4`.
+   - Patch (`0.4.0.x`) and minor (`0.4.x.0`) releases remain compatible with `haskavel-* >= 0.4 && < 0.5`.
    - Major `A.B` releases require updating your application's `.cabal` bounds to `>= A.B && < A.(B+1)`.
 4. **Refresh the freeze file and run all verification gates:**
 
@@ -48,11 +50,89 @@ npm ci && npm run typecheck && npm run build
 
 If `contract:generate --check --json` reports drift after a contract type update, regenerate the TypeScript files with `haskavel contract:generate`, commit the updated `resources/js/generated/` files, and re-run `npm run typecheck && npm run build`.
 
-### Upgrading from `0.1.0.0` to `0.2.0.0`
+### Upgrading from `0.3.x` to `0.4.0.0`
 
-- Update internal `haskavel-*` bounds in your application `.cabal` file from `>= 0.3 && < 0.4` to `>= 0.2 && < 0.3` and update `tag: v0.2.0.0` in standalone `cabal.project` files.
-- If your code constructs `NewOptions` or `NewProjectResult` from `Haskavel.Cli.New`, set the new `newFrontend :: FrontendPreset` (`FrontendVue` or `FrontendReact`) and `resFrontend :: FrontendPreset` fields.
-- Existing `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-driver-s3`, and `haskavel-driver-smtp` application code compiles unchanged on `0.2.0.0`.
+#### Short check
+
+Most applications only need new version numbers. Search your application for the optional OAuth package, for its settings, and for authenticator codes:
+
+```sh
+grep -rnE "haskavel-oauth|Haskavel\.OAuth|OAUTH_|Auth\.Totp" . \
+  --include='*.cabal' --include='cabal.project*' --include='*.hs' --include='.env*' \
+  --exclude-dir=dist-newstyle --exclude-dir=node_modules
+```
+
+Also look at the environment variables of your production servers.
+
+| What you find | What to do |
+| --- | --- |
+| Nothing | [Change the version](#change-the-version). You are done after that |
+| `Auth.Totp` | Change the version. Your existing calls continue to work. Read [Authenticator codes](#authenticator-codes) before you use the new enrolments |
+| `haskavel-oauth`, `Haskavel.OAuth`, or `OAUTH_` | Do the steps in [Applications with OAuth sign-in](#applications-with-oauth-sign-in) first, and then change the version |
+
+An application from `haskavel new` does not contain any of these, unless you added them.
+
+The release does not have a new migration, and generated TypeScript files do not change. Existing sessions, passwords, encrypted fields, and authenticator secrets stay valid.
+
+#### Change the version
+
+1. In `cabal.project`, set `tag: v0.4.0.0` and `index-state: 2026-12-22T11:11:33Z`. Keep `with-compiler: ghc-9.12.5`. An application from 0.3.0.1 or earlier must [change the compiler](/guide/getting-started#_1-prerequisites) too.
+2. In your `.cabal` file, change each bound `>= 0.3 && < 0.4` of a `haskavel-*` package to `>= 0.4 && < 0.5`. Do not change the same bound of another package, for example `monad-logger`. This command changes only the Haskavel ones:
+
+   ```sh
+   sed -i.bak -E '/haskavel-/s/>= *0\.3( *)&& *< *0\.4/>= 0.4\1\&\& < 0.5/' *.cabal
+   ```
+
+3. If you have a `cabal.project.freeze`, delete it and create it again after step 2. An old one holds crypton 2.3.3, and 0.4.0.0 needs 2.3.6.
+4. Install the `haskavel` CLI of the same version, and then run the [commands that check an upgrade](#_1-upgrading-a-haskavel-application-and-reviewing-changelog-md). `migrate:status` must not show a pending migration.
+
+To roll back, restore these files and deploy the old build. The database does not need a change, except in the cases that [Authenticator codes](#authenticator-codes) and [Subject IDs that were trimmed](#subject-ids-that-were-trimmed) describe.
+
+#### Applications with OAuth sign-in
+
+Do these steps before you deploy 0.4.0.0:
+
+1. **Check the provider names.** If `OAUTH_OIDC_PROVIDER_NAME` is `google` or `github` and that provider is configured too, the application does not start. Do not only change the name, because stored accounts use it. Follow [Two providers with the same name](#two-providers-with-the-same-name).
+2. **Remove OIDC settings from GitHub.** Delete `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS`, and `OAUTH_GITHUB_TRUSTED_AUDIENCES` if you set them. They did not have any effect before, and now they stop the application at startup when GitHub sign-in is configured.
+3. **Check the audiences of Google and OIDC tokens.** Look at the `aud` claim of a token, or at the settings of your client at the provider. A token that names only your client ID is not affected. If there are other audiences and you trust them, list all of them in [`OAUTH_GOOGLE_TRUSTED_AUDIENCES` or `OAUTH_OIDC_TRUSTED_AUDIENCES`](/guide/oauth-social-login#trusted-audiences). You can set the variable before the upgrade, because 0.3.x ignores it. Without it, 0.4.0.0 refuses the sign-in with HTTP `400` and the log text `id_token names an untrusted audience`.
+4. **Check the subject IDs of Google and OIDC users.** If a provider uses IDs with whitespace at the start or end, its [stored accounts need a correction](#subject-ids-that-were-trimmed) while sign-in with it is off. Most providers do not use such IDs, and then you do not need to do anything.
+5. **Change code that builds the configuration itself.** Applications that use `parseOAuthConfig` can skip this. Set the two new fields of `OAuthProviderConfig`:
+
+   ```haskell
+   import Haskavel.OAuth (OAuthProviderConfig (..), defaultIdTokenPolicy)
+
+   withDefaults :: OAuthProviderConfig -> OAuthProviderConfig
+   withDefaults provider =
+     provider {idTokenPolicy = defaultIdTokenPolicy, trustedAudiences = []}
+   ```
+
+   Build the `oauthProviders` map with `oauthProvidersFromList`. `Map.fromList` drops a provider with a repeated name without an error. For an `OAuthProviderGitHub` configuration, use these two values, leave `jwksUri` and `expectedIssuer` as `Nothing`, and remove the `openid` scope. Other values are refused, because GitHub sign-in does not verify an ID token.
+6. **Change code that uses provider keys directly.** See [Code that uses provider keys](#code-that-uses-provider-keys). Most applications do not have such code.
+
+Then [change the version](#change-the-version). If you build against the tag, `packages/haskavel-oauth` in `subdir:` stays the same.
+
+After you deploy, sign in once with each provider, and look at the log:
+
+- `oauth.identity.subject_outer_whitespace` names a provider whose user has an ID with whitespace. It does not show the ID. Turn the provider off, and do the correction of step 4.
+- If a monitor matches the whole log text `id_token signature is invalid`, allow for more text after it. If a provider publishes several keys with the same `kid`, 0.4.0.0 tries [up to four of them](/guide/oauth-social-login#keys-with-the-same-id), and the text says how many.
+- Each HTTP request to a provider now has a limit of 10 seconds that includes the response body. Only a slow DNS lookup can take longer.
+
+You can also [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each provider. This is optional.
+
+#### Code that uses provider keys
+
+- Set the new field `jwkPublicKey = Nothing` where your code builds a `Jwk` with all its fields. It holds the `pub` value of an `AKP` key.
+- Decode key set bytes from a provider with `decodeJwkSet`. The `FromJSON` instance of `JwkSet` now skips malformed keys instead of failing, so its result can be empty, and it cannot detect duplicate members. Decoding a `Jwk` now fails for a `null` in `kid`, `alg`, `use`, or `key_ops`, and for a `key_ops` that does not allow verification.
+- Call `closeJwksCache` after the last sign-in if you [create a cache or run a server yourself](/guide/oauth-social-login#provider-keys). `defaultOAuthRuntime` does this when Haskavel's server shuts down.
+- `lookupJwksCache` now also measures elapsed time. A test that passes a fixed time can get `Nothing` after the maximum age has passed. Create the cache with `newJwksCacheWithClock` and a test `Clock` to control that time. A supplied time before the stored time no longer gives `Nothing` by itself.
+- `exchangeAuthorizationCode` now reads the clock of the cache for the age of the keys, and not its time argument. A test that stores keys with a fixed time and then signs in needs a cache from `newJwksCacheWithClock` with the same fixed `Clock`. The actions of that clock must return promptly and must not wait for anything.
+
+#### Authenticator codes
+
+If your application stores TOTP secrets, its existing calls continue to work with the stored secrets. You only need to act if you want to record the algorithm of each enrolment with the new `TotpEnrolment`:
+
+- Before you read stored secrets with `totpEnrolmentFromText`, check how you stored them. Base32 text that you verified with `defaultTotpConfig` does not need a migration. If you used another algorithm, digits, or period, [keep those settings for the existing rows](/guide/authentication-and-sessions#secrets-with-other-settings), or those users cannot sign in. If you stored raw bytes, [mark the format of each row](/guide/authentication-and-sessions#secrets-stored-as-raw-bytes), because the content of a row does not show it.
+- Deploy the new reader to every server [before you store the new form](/guide/authentication-and-sessions#deploy-the-reader-before-the-writer), and keep it in every release that you can roll back to.
 
 ### Upgrading from `0.2.x` to `0.3.0.0`
 
@@ -62,36 +142,99 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Set `OAUTH_OIDC_JWKS_URL` for generic OIDC providers and handle `OAuthUnknownIdTokenKey` in exhaustive OAuth error matches.
 - Pass a `JwksCache` to `exchangeAuthorizationCode` and provide `jwksUri` when constructing `OAuthProviderConfig` directly.
 
-### Upgrading from `0.3.x` to `0.4.0.0`
+### Upgrading from `0.1.0.0` to `0.2.0.0`
 
-- Set the new `idTokenPolicy` field where your code builds `OAuthProviderConfig` directly. Applications that use `parseOAuthConfig` do not need this change.
+- Update internal `haskavel-*` bounds in your application `.cabal` file from `>= 0.1 && < 0.2` to `>= 0.2 && < 0.3` and update `tag: v0.2.0.0` in standalone `cabal.project` files.
+- If your code constructs `NewOptions` or `NewProjectResult` from `Haskavel.Cli.New`, set the new `newFrontend :: FrontendPreset` (`FrontendVue` or `FrontendReact`) and `resFrontend :: FrontendPreset` fields.
+- Existing `haskavel-core`, `haskavel-inertia`, `haskavel-test`, `haskavel-driver-s3`, and `haskavel-driver-smtp` application code compiles unchanged on `0.2.0.0`.
 
-  ```haskell
-  import Haskavel.OAuth (OAuthProviderConfig (..), defaultIdTokenPolicy)
+## 2. Bumping Hackage `index-state` and preserving freeze parity
 
-  withDefaultPolicy :: OAuthProviderConfig -> OAuthProviderConfig
-  withDefaultPolicy provider = provider {idTokenPolicy = defaultIdTokenPolicy}
-  ```
+When bumping `index-state` in the framework workspace (or in an application that enables the optional `cabal.project.drivers` overlay), both `cabal.project.freeze` and `cabal.project.drivers.freeze` MUST stay at 100% shared version parity (`0` mismatches across all `{{ pins.defaultFreezeCount }}` shared packages) and keep cloud/SMTP/copyleft packages out of the default plan.
 
-- If you build an `OAuthProviderGitHub` configuration directly, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy` and `trustedAudiences = []`, and remove the `openid` scope. Other values are refused, because GitHub sign-in does not verify an ID token.
-- Remove `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS`, and `OAUTH_GITHUB_TRUSTED_AUDIENCES` if you set them. They did not have any effect before, and now they stop the application at startup when GitHub sign-in is configured.
-- Decode key set bytes from a provider with `decodeJwkSet`. The `FromJSON` instance of `JwkSet` now skips malformed keys instead of failing, so its result can be empty, and it cannot detect duplicate members. Decoding a `Jwk` now fails for a `null` in `kid`, `alg`, `use`, or `key_ops`, and for a `key_ops` that does not allow verification.
-- `lookupJwksCache` now also measures elapsed time. A test that passes a fixed time can get `Nothing` after the maximum age has passed. Create the cache with `newJwksCacheWithClock` and a test `Clock` to control that time. A supplied time before the stored time no longer gives `Nothing` by itself.
-- `exchangeAuthorizationCode` now reads the clock of the cache for the age of the keys, and not its time argument. A test that stores keys with a fixed time and then signs in needs a cache from `newJwksCacheWithClock` with the same fixed `Clock`. The actions of that clock must return promptly and must not wait for anything.
-- Call `closeJwksCache` after the last sign-in if you [create a cache or run a server yourself](/guide/oauth-social-login#provider-keys). `defaultOAuthRuntime` does this when Haskavel's server shuts down.
-- Each HTTP request to an OAuth provider now has a limit of 10 seconds that includes the response body. Only a slow DNS lookup can take longer.
-- Set the new field `jwkPublicKey = Nothing` where your code builds a `Jwk` with all its fields. It holds the `pub` value of an `AKP` key.
-- If your application stores TOTP secrets, its existing calls continue to work. Before you read stored secrets with the new `totpEnrolmentFromText`, check how you stored them. Base32 text that you verified with `defaultTotpConfig` does not need a migration. If you used another algorithm, digits, or period, [keep those settings for the existing rows](/guide/authentication-and-sessions#secrets-with-other-settings), or those users cannot sign in. If you stored raw bytes, [mark the format of each row](/guide/authentication-and-sessions#secrets-stored-as-raw-bytes), because the content of a row does not show it.
-- Deploy the new TOTP reader to every server [before you store the new form](/guide/authentication-and-sessions#deploy-the-reader-before-the-writer), and keep it in every release that you can roll back to.
-- Check that `OAUTH_OIDC_PROVIDER_NAME` is not `google` or `github` while that provider is configured too. The application does not start with [two providers that have the same name](#two-providers-with-the-same-name).
-- Build the `oauthProviders` map with `oauthProvidersFromList` if your code builds it. `Map.fromList` drops a provider with a repeated name without an error.
-- Check whether your OIDC provider puts other audiences than your client ID into its ID tokens. Look at the `aud` claim of a token, or at the settings of your client at the provider. 0.4.0.0 refuses such a token, with HTTP `400` and the log text `id_token names an untrusted audience`. If you trust those audiences, list all of them in [`OAUTH_OIDC_TRUSTED_AUDIENCES`](/guide/oauth-social-login#trusted-audiences) before you upgrade. Version 0.3.x ignores the variable. A token that names only your client ID is not affected.
-- Set the new field `trustedAudiences = []` where your code builds `OAuthProviderConfig` directly.
-- Check before the upgrade whether a provider uses subject IDs with whitespace at the start or end. Its [stored accounts need a correction](#subject-ids-that-were-trimmed) while sign-in with it is off. If your provider does not use such IDs, you do not need to do anything. After the upgrade, the warning `oauth.identity.subject_outer_whitespace` names the provider when a user with such an ID signs in. It does not show the ID. Turn the provider off when you see it, and do the correction.
-- If a provider publishes several keys with the same `kid`, 0.4.0.0 tries [up to four of them](/guide/oauth-social-login#keys-with-the-same-id). You do not need to do anything. If a monitor matches the whole log text `id_token signature is invalid`, allow for more text after it.
-- Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
+Run the following ordered sequence from the repository root:
 
-#### Two providers with the same name
+```sh
+# 1. Update index-state in cabal.project (and Haskavel.Cli.New when maintaining the monorepo)
+cabal update
+
+# 2. Regenerate default freeze file first
+rm -f cabal.project.freeze cabal.project.drivers.freeze
+cabal freeze
+
+# 3. Regenerate drivers freeze file constrained by the default freeze pins
+#    so every shared package retains exact 1-to-1 version parity
+cabal freeze --project-file=cabal.project.drivers
+
+# 4. Verify 100% shared freeze parity and clean license/cloud-SDK audit
+cabal build all --ghc-options="-Werror"
+python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
+cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
+python3 scripts/audit-plan.py --plan dist-newstyle-drivers/cache/plan.json --allow-cloud --allow-mpl
+python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
+
+# 5. Verify PVP bounds still cover every frozen version, plus migrations and TS contracts
+python3 scripts/check-pvp.py
+python3 scripts/check-release-plan.py
+cabal run -v0 exe:haskavel -- migrate:status --json
+cabal run -v0 exe:haskavel -- migrate:check-drift --json
+cabal run -v0 exe:starter-cli -- contract:generate --check --json
+npm --prefix starter ci && npm --prefix starter run typecheck && npm --prefix starter run build
+cabal test all --test-show-details=direct
+```
+
+### Recovering from freeze-parity mismatches
+
+If `scripts/audit-plan.py --check-freeze-parity` reports version drift on one or more shared packages because `cabal freeze --project-file=cabal.project.drivers` solved a different version than `cabal.project.freeze`:
+
+1. Inspect the reported package name and the two conflicting versions printed on `stderr`.
+2. Pass the shared default constraints explicitly during the drivers freeze pass (or narrow the conflicting upper/lower bound in the driver `.cabal` file so both solvers agree on the same version).
+3. Re-run `cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers` and `python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze` until it prints `Freeze parity: OK (0 mismatches)`.
+4. Re-run `python3 scripts/check-pvp.py` to confirm every frozen package version still falls inside the declared PVP bounds of the nine native framework `.cabal` files.
+
+## 3. Verifying SQL migrations and schema drift after an upgrade
+
+Haskavel does not mutate production schemas automatically on boot. After any dependency or framework upgrade:
+
+1. Run `haskavel migrate:status --json` against your staging database to verify every previously applied migration's SHA-256 checksum matches the repository SQL files.
+2. Run `haskavel migrate --json` to apply any new numbered SQL migrations inside a PostgreSQL advisory lock.
+3. Run `haskavel migrate:check-drift --json` and confirm it exits `0` with `"findingCount": 0` (exit code `4` signals unmapped tables, missing columns, or type mismatches between Persistent models and the live catalog).
+4. For SQLite development databases, confirm companion files under `database/migrations/sqlite/` stay synchronized with `database/migrations/`.
+
+## 4. Regenerating TypeScript contracts and checking frontend compatibility
+
+Whenever a release changes a `HasContract` DTO, `Patch` helper, or `Routes.Web`/`Routes.Api` path:
+
+```sh
+cabal run -v0 exe:starter-cli -- contract:generate --check --json
+```
+
+If the command exits non-zero, regenerate the files and verify the Vue 3 + Vite `{{ pins.viteMajor }}` build:
+
+```sh
+cabal run -v0 exe:starter-cli -- contract:generate
+npm --prefix starter ci
+npm --prefix starter run typecheck
+npm --prefix starter run build
+```
+
+When upgrading frontend packages (`vite`, `vue`, `@inertiajs/vue3`, `typescript`, `vue-tsc`), keep `starter/package.json` and `packages/haskavel-cli/src/Haskavel/Cli/New.hs` (`renderPackageJson`) synchronized; `scripts/check-release-plan.py` fails CI if they diverge.
+
+## 5. Framework maintainer checklist for cutting a release
+
+Before tagging a new version (for example `{{ pins.releaseTag }}`):
+
+1. Align the ten framework manifests and changelogs, the starter and examples, CLI runtime and generated project pins, and root changelog to the target version. Replace each `YYYY-MM-DD` in the changelogs with the release date in the last commit before the tag.
+2. Run `python3 scripts/check-pvp.py --write-baseline` if the exposed API changes intentionally under a minor `C` or major `A.B` bump. The native PVP check runs ten Cabal checks including the starter and builds nine native sdists including SMTP. The GitHub release supplies eight native archives and one Miso WASM archive. Test Miso with the separate WASM project and distribute SMTP through the repository overlay.
+3. Run `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)"` to confirm standalone `haskavel new`, `deploy/Dockerfile`, `docs/guide/getting-started.md`, and freeze parity all align.
+4. Create the annotated git tag (`git tag -a {{ pins.releaseTag }} -m "Release {{ pins.releaseTag }}"`) and confirm `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)" --require-git-tag` exits `0`. This also fails while a changelog still contains `YYYY-MM-DD`.
+5. Download the nine release assets and `SHA256SUMS.txt` into an empty directory. Independently record the approved full source commit and run `python3 scripts/verify-release-assets.py --source-ref "$TAG" --expected-commit "$APPROVED_SHA" --archives "$DOWNLOAD_DIR"`. The verifier peels the tag, rebuilds native and WASM sdists from that Git object, and matches every asset to its declared and rebuilt SHA-256.
+
+## 6. Correct stored OAuth accounts for 0.4.0.0
+
+Most applications do not need this section. It is for applications that use `haskavel-oauth` and that the steps in [Applications with OAuth sign-in](#applications-with-oauth-sign-in) send here.
+
+### Two providers with the same name
 
 If `OAUTH_OIDC_PROVIDER_NAME` is the name of another configured provider, 0.3.x uses only the generic OIDC provider. The Google or GitHub configuration does not have any effect. 0.4.0.0 refuses this configuration at startup.
 
@@ -178,7 +321,7 @@ A later sign-in log is only a hint, also if it contains the issuer and the subje
 8. Commit only if every `UPDATE` and every `DELETE` from `oauth_identity` changed exactly one row, and the query shows only rows with a known owner. Otherwise roll back and start again at step 3.
 9. Start every instance with the new settings. Do not use the shared name for two providers again, also after a rollback to 0.3.x.
 
-#### Subject IDs that were trimmed
+### Subject IDs that were trimmed
 
 0.3.x removed whitespace at the start and end of the `sub` claim before it stored it in `oauth_identity.provider_subject`. 0.4.0.0 uses the exact value and does not look for a trimmed one. Only Google and generic OIDC sign-in are affected, and only for a provider whose IDs have such whitespace.
 
@@ -252,89 +395,6 @@ The old row is also a risk. Another user whose exact ID is the trimmed text woul
 If you cannot get all subject IDs, you cannot find the affected rows. Remove the rows of the users who could be affected, and end the sessions of their accounts. They [prove that the account is theirs](#two-providers-with-the-same-name) without this provider, and link it again. That stores the exact ID.
 
 **Before you roll back to 0.3.x**, turn the provider off on every instance. 0.3.x looks for the trimmed value, so it does not find a corrected row. If another user's exact ID is that value, it signs the affected user in to the account of that other user. Turn the provider on again only if all IDs of the provider are still different after trimming, and after you changed the corrected rows back to the trimmed value in one transaction. If two IDs are the same after trimming, keep the provider off for as long as you use 0.3.x.
-
-## 2. Bumping Hackage `index-state` and preserving freeze parity
-
-When bumping `index-state` in the framework workspace (or in an application that enables the optional `cabal.project.drivers` overlay), both `cabal.project.freeze` and `cabal.project.drivers.freeze` MUST stay at 100% shared version parity (`0` mismatches across all `{{ pins.defaultFreezeCount }}` shared packages) and keep cloud/SMTP/copyleft packages out of the default plan.
-
-Run the following ordered sequence from the repository root:
-
-```sh
-# 1. Update index-state in cabal.project (and Haskavel.Cli.New when maintaining the monorepo)
-cabal update
-
-# 2. Regenerate default freeze file first
-rm -f cabal.project.freeze cabal.project.drivers.freeze
-cabal freeze
-
-# 3. Regenerate drivers freeze file constrained by the default freeze pins
-#    so every shared package retains exact 1-to-1 version parity
-cabal freeze --project-file=cabal.project.drivers
-
-# 4. Verify 100% shared freeze parity and clean license/cloud-SDK audit
-cabal build all --ghc-options="-Werror"
-python3 scripts/audit-plan.py --plan dist-newstyle/cache/plan.json
-cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers
-python3 scripts/audit-plan.py --plan dist-newstyle-drivers/cache/plan.json --allow-cloud --allow-mpl
-python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze
-
-# 5. Verify PVP bounds still cover every frozen version, plus migrations and TS contracts
-python3 scripts/check-pvp.py
-python3 scripts/check-release-plan.py
-cabal run -v0 exe:haskavel -- migrate:status --json
-cabal run -v0 exe:haskavel -- migrate:check-drift --json
-cabal run -v0 exe:starter-cli -- contract:generate --check --json
-npm --prefix starter ci && npm --prefix starter run typecheck && npm --prefix starter run build
-cabal test all --test-show-details=direct
-```
-
-### Recovering from freeze-parity mismatches
-
-If `scripts/audit-plan.py --check-freeze-parity` reports version drift on one or more shared packages because `cabal freeze --project-file=cabal.project.drivers` solved a different version than `cabal.project.freeze`:
-
-1. Inspect the reported package name and the two conflicting versions printed on `stderr`.
-2. Pass the shared default constraints explicitly during the drivers freeze pass (or narrow the conflicting upper/lower bound in the driver `.cabal` file so both solvers agree on the same version).
-3. Re-run `cabal build all --project-file=cabal.project.drivers --builddir=dist-newstyle-drivers` and `python3 scripts/audit-plan.py --check-freeze-parity cabal.project.freeze cabal.project.drivers.freeze` until it prints `Freeze parity: OK (0 mismatches)`.
-4. Re-run `python3 scripts/check-pvp.py` to confirm every frozen package version still falls inside the declared PVP bounds of the nine native framework `.cabal` files.
-
-## 3. Verifying SQL migrations and schema drift after an upgrade
-
-Haskavel does not mutate production schemas automatically on boot. After any dependency or framework upgrade:
-
-1. Run `haskavel migrate:status --json` against your staging database to verify every previously applied migration's SHA-256 checksum matches the repository SQL files.
-2. Run `haskavel migrate --json` to apply any new numbered SQL migrations inside a PostgreSQL advisory lock.
-3. Run `haskavel migrate:check-drift --json` and confirm it exits `0` with `"findingCount": 0` (exit code `4` signals unmapped tables, missing columns, or type mismatches between Persistent models and the live catalog).
-4. For SQLite development databases, confirm companion files under `database/migrations/sqlite/` stay synchronized with `database/migrations/`.
-
-## 4. Regenerating TypeScript contracts and checking frontend compatibility
-
-Whenever a release changes a `HasContract` DTO, `Patch` helper, or `Routes.Web`/`Routes.Api` path:
-
-```sh
-cabal run -v0 exe:starter-cli -- contract:generate --check --json
-```
-
-If the command exits non-zero, regenerate the files and verify the Vue 3 + Vite `{{ pins.viteMajor }}` build:
-
-```sh
-cabal run -v0 exe:starter-cli -- contract:generate
-npm --prefix starter ci
-npm --prefix starter run typecheck
-npm --prefix starter run build
-```
-
-When upgrading frontend packages (`vite`, `vue`, `@inertiajs/vue3`, `typescript`, `vue-tsc`), keep `starter/package.json` and `packages/haskavel-cli/src/Haskavel/Cli/New.hs` (`renderPackageJson`) synchronized; `scripts/check-release-plan.py` fails CI if they diverge.
-
-## 5. Framework maintainer checklist for cutting a release
-
-Before tagging a new version (for example `{{ pins.releaseTag }}`):
-
-1. Align the ten framework manifests and changelogs, the starter and examples, CLI runtime and generated project pins, and root changelog to the target version.
-2. Run `python3 scripts/check-pvp.py --write-baseline` if the exposed API changes intentionally under a minor `C` or major `A.B` bump. The native PVP check runs ten Cabal checks including the starter and builds nine native sdists including SMTP. The GitHub release supplies eight native archives and one Miso WASM archive. Test Miso with the separate WASM project and distribute SMTP through the repository overlay.
-3. Run `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)"` to confirm standalone `haskavel new`, `deploy/Dockerfile`, `docs/guide/getting-started.md`, and freeze parity all align.
-4. Create the annotated git tag (`git tag -a {{ pins.releaseTag }} -m "Release {{ pins.releaseTag }}"`) and confirm `python3 scripts/check-release-plan.py --cli-bin "$(cabal list-bin -v0 exe:haskavel)" --require-git-tag` exits `0`.
-
-5. Download the nine release assets and `SHA256SUMS.txt` into an empty directory. Independently record the approved full source commit and run `python3 scripts/verify-release-assets.py --source-ref "$TAG" --expected-commit "$APPROVED_SHA" --archives "$DOWNLOAD_DIR"`. The verifier peels the tag, rebuilds native and WASM sdists from that Git object, and matches every asset to its declared and rebuilt SHA-256.
 
 ## Related pages
 

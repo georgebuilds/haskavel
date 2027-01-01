@@ -1,5 +1,9 @@
 # Revision history for haskavel-miso
 
+## 0.4.0.0 -- YYYY-MM-DD
+
+- Align with the 0.4 series. The public API does not change.
+
 ## 0.3.0.2 -- 2026-12-27
 
 - Align with the patch release and keep the separate Miso 1.15 WebAssembly build plan.
