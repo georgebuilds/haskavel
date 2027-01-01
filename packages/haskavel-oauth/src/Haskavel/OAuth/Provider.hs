@@ -559,8 +559,8 @@ unknownKeyRefreshSeconds :: NominalDiffTime
 unknownKeyRefreshSeconds = 10
 
 {- | Verifies a checked ID token with the provider's keys. Keys are used for
-five minutes from the start of their request, also when the response is late. A key ID without a usable key in the cached set causes a
-refresh, which lets a sign-in succeed after the provider rotates or corrects a
+five minutes from the start of their request, also when the response is late. A key
+ID without a usable key in the cached set causes a refresh, which lets a sign-in succeed after the provider rotates or corrects a
 key. Keys that this callback requested do not cause a second request.
 -}
 verifyWithProviderKeys ::

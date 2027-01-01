@@ -169,8 +169,8 @@ end. A request that is in a DNS lookup can end later, and its result is ignored.
 You can call this more than once.
 
 'Haskavel.OAuth.Routes.defaultOAuthRuntime' closes its cache when Haskavel's server
-shuts down, after it has tried to drain the open requests. In every other case, the code that created the cache must close it after
-its last sign-in: when you build an 'Haskavel.OAuth.Routes.OAuthRuntime' yourself,
+shuts down, after it has tried to drain the open requests. In every other case, the
+code that created the cache must close it after its last sign-in: when you build an 'Haskavel.OAuth.Routes.OAuthRuntime' yourself,
 when you replace a runtime, or when you run the application in a server of your own.
 -}
 closeJwksCache :: JwksCache -> IO ()
