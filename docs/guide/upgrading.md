@@ -87,7 +87,7 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Build the `oauthProviders` map with `oauthProvidersFromList` if your code builds it. `Map.fromList` drops a provider with a repeated name without an error.
 - Check whether your OIDC provider puts other audiences than your client ID into its ID tokens. Look at the `aud` claim of a token, or at the settings of your client at the provider. 0.4.0.0 refuses such a token, with HTTP `400` and the log text `id_token names an untrusted audience`. If you trust those audiences, list all of them in [`OAUTH_OIDC_TRUSTED_AUDIENCES`](/guide/oauth-social-login#trusted-audiences) before you upgrade. Version 0.3.x ignores the variable. A token that names only your client ID is not affected.
 - Set the new field `trustedAudiences = []` where your code builds `OAuthProviderConfig` directly.
-- Look for the warning `oauth.identity.subject_outer_whitespace` after the upgrade. It means that a provider uses subject IDs with whitespace at the start or end, and that [stored accounts need a correction](#subject-ids-that-were-trimmed). If your provider does not use such IDs, you do not need to do anything.
+- Check before the upgrade whether a provider uses subject IDs with whitespace at the start or end. Its [stored accounts need a correction](#subject-ids-that-were-trimmed) while sign-in with it is off. If your provider does not use such IDs, you do not need to do anything. After the upgrade, the warning `oauth.identity.subject_outer_whitespace` shows such an ID, but only when its user signs in. Turn the provider off when you see it, and do the correction.
 - If a provider publishes several keys with the same `kid`, 0.4.0.0 tries [up to four of them](/guide/oauth-social-login#keys-with-the-same-id). You do not need to do anything. If a monitor matches the whole log text `id_token signature is invalid`, allow for more text after it.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
 
@@ -166,33 +166,59 @@ Until the row is corrected, an affected user does not reach the old account. Wha
 - If no local account has that address, Haskavel creates a new, empty account.
 - If the token does not contain an address, the sign-in gets HTTP `400`.
 
-The old row is also a risk. Another user whose exact ID is the trimmed text would sign in to that account. Correct the rows before you start 0.4.0.0, if you can:
+The old row is also a risk. Another user whose exact ID is the trimmed text would sign in to that account, and this can happen before the affected user signs in. The warning in the log is therefore too late to protect the account. Correct the rows while the provider is off:
 
-1. The stored value does not show that it was trimmed. Ask the provider for the exact subject ID of each user, for example with its user export. Keep only the IDs that start or end with whitespace, which includes tabs, line breaks, and Unicode spaces.
-2. For each of them, find the row with the trimmed value:
+1. Ask the provider for the exact subject IDs of all its users, also of deleted ones. The stored value does not show that it was trimmed. Note each ID that starts or ends with whitespace, which includes tabs, line breaks, and Unicode spaces. If there are none, you can stop here.
+2. Remove the settings of the provider from every instance, and restart all of them. This stops sign-in, callbacks, linking, and unlinking for it. Wait until every old process has ended. An instance with 0.3.x that still has the settings can store trimmed IDs again.
+3. Start a transaction. For each ID from step 1, read the rows with the exact and the trimmed value:
 
    ```sql
-   SELECT id, account_id, provider_email, created_at
+   SELECT id, account_id, provider_subject, provider_email, created_at
    FROM oauth_identity
-   WHERE provider = :provider AND provider_subject = :trimmed_subject;
+   WHERE provider = :provider
+     AND provider_subject IN (:exact_subject, :trimmed_subject);
    ```
 
-3. Check that the account belongs to this user, for example by the email address. If two users of the provider have IDs with the same trimmed value, they used one account until now. Decide who keeps it, and do not guess.
-4. Correct the row. The statement must change exactly one row:
+4. Decide what to do with them:
+
+   | Rows | Action |
+   | --- | --- |
+   | Only the trimmed value, and only one user has an ID with this trimmed value | Correct the row |
+   | Only the trimmed value, and several users have such an ID | They shared one account. Find the owner with [evidence for the row](#two-providers-with-the-same-name). Correct the row if the owner's ID has whitespace, and leave it if not. If the owner is unclear, remove the row and end the sessions |
+   | Both values, for the same account | Remove the row with the trimmed value, unless another user's exact ID is that value. Then the account was shared, and you must find its owner |
+   | Both values, for different accounts of the same user | Choose the account to keep. To keep the one with the trimmed value, remove the other row first, and then correct this one. To keep the one with the exact value, remove the row with the trimmed value |
+   | Both values, for different users | Leave both rows. They are correct |
+
+   Correct a row with this statement:
 
    ```sql
    UPDATE oauth_identity
    SET provider_subject = :exact_subject
    WHERE id = :identity_id
+     AND account_id = :account_id
      AND provider = :provider
      AND provider_subject = :trimmed_subject;
    ```
 
-   If it fails because the exact ID exists already, the user has signed in with 0.4.0.0 before the correction. Compare the two accounts. If the new one is not needed, delete its `oauth_identity` row, and run the statement again. If both rows belong to the same account, delete the row with the trimmed ID.
+   Remove a row with the first of these statements. Use the second one too if the owner is unclear, or `revokeAccountSessions` if your sessions are in Redis:
 
-If you cannot get the exact IDs, a user with a local password can sign in with it. Delete that user's row with the trimmed ID, and let the user link the provider again from the security settings. That stores the exact ID.
+   ```sql
+   DELETE FROM oauth_identity
+   WHERE id = :identity_id
+     AND account_id = :account_id
+     AND provider = :provider
+     AND provider_subject = :provider_subject;
 
-If you roll back to 0.3.x, a corrected row does not match any more, because 0.3.x looks for the trimmed value.
+   DELETE FROM auth_session WHERE account_id = :account_id;
+   ```
+
+5. Commit only if every `UPDATE` and every `DELETE` from `oauth_identity` changed exactly one row. Otherwise roll back and start again at step 3.
+6. Start 0.4.0.0 on every instance, still without the provider. When the last instance with 0.3.x has ended, repeat the query of step 3. If it shows a row that you did not decide to keep, an old instance was still writing. Stop it, and start again at step 3.
+7. Add the settings of the provider again on every instance.
+
+If you cannot get all subject IDs, you cannot find the affected rows. Remove the rows of the users who could be affected. They prove their identity in another way, for example with the local password or a password reset mail, and link the provider again. That stores the exact ID.
+
+**Before you roll back to 0.3.x**, turn the provider off on every instance. 0.3.x looks for the trimmed value, so it does not find a corrected row. If another user's exact ID is that value, it signs the affected user in to the account of that other user. Turn the provider on again only if all IDs of the provider are still different after trimming, and after you changed the corrected rows back to the trimmed value in one transaction. If two IDs are the same after trimming, keep the provider off for as long as you use 0.3.x.
 
 ## 2. Bumping Hackage `index-state` and preserving freeze parity
 

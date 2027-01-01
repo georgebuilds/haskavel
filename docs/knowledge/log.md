@@ -1,5 +1,6 @@
 ## 2027-01-01
 
+- Recorded the cutover and rollback rules for trimmed subject IDs in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded what proves the owner of a row when two providers used one name in [oauth-sign-in-identity.md](oauth-sign-in-identity.md).
 - Recorded which keys count towards the limit of four, and that each is checked once, in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded that up to four keys with the same key ID are tried, in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
