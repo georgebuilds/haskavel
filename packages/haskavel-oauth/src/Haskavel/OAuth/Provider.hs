@@ -33,7 +33,6 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Lazy qualified as LBS
-import Data.Either (isRight, lefts)
 import Data.Foldable (toList)
 import Data.List (find, nub)
 import Data.Maybe (fromMaybe, isJust, isNothing)
@@ -74,14 +73,15 @@ import Haskavel.OAuth.JwsMlDsa (JwsMlDsa, jwsMlDsaName, verifyJwsMlDsa)
 import Haskavel.OAuth.JwsRsa (JwsRsa, verifyJwsRsa)
 import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, mlDsaPublicKey, rsaPublicKey)
 import Haskavel.OAuth.KeySet (
-  Answer (..),
   CachedKeySet (..),
   HasKeySetCache (..),
+  KeyUse (..),
   KeysTooOld (..),
-  Need (..),
   UnusableKey (..),
+  checkWithKeys,
   decodeKeySet,
   requestKeySet,
+  tryKeys,
  )
 import Haskavel.OAuth.Pkce (
   OAuthNonce (..),
@@ -309,14 +309,12 @@ error also names a key with the same ID that is not usable, because the token ca
 signed by that one.
 -}
 verifyWithAnyKey :: CheckedIdToken -> [UnusableKey] -> [Jwk] -> ByteString -> Either Text ()
-verifyWithAnyKey token unusable keys signature
-  | any isRight results = Right ()
-  | otherwise = Left (T.intercalate "; " (nub (lefts results)) <> tried <> unusableNote)
+verifyWithAnyKey token unusable keys signature =
+  first explain (tryKeys maxKeysForToken verify keys)
   where
-    results =
-      [ verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
-      | jwk <- take maxKeysForToken keys
-      ]
+    verify jwk =
+      verifyJwtSignature token.checkedAlgorithm jwk token.checkedSigningInput signature
+    explain reasons = T.intercalate "; " (nub reasons) <> tried <> unusableNote
     count = T.pack . show
     tried
       | length keys > maxKeysForToken =
@@ -697,45 +695,32 @@ verifyWithProviderKeys mgr jwksCache prov token verify =
       let request need =
             requestKeySet (keySetCache jwksCache) uri need $
               fetchProviderJwks mgr uri >>= either throwIO pure
-          -- Asks again after a late response while the budget allows it. Gives the
-          -- rest of the budget, which is at least 1 with a cached set.
-          ask budget need = do
-            answer <- request need
-            case answer of
-              Cached _ -> pure (budget, answer)
-              Requested (Left ex) | isTooOld ex, budget > 1 -> ask (budget - 1) need
-              Requested _ -> pure (budget - 1, answer)
-      (remaining, answer) <- ask keyRequestBudget (FreshWithin oidcJwksCacheSeconds)
-      case answer of
-        Cached keySet
-          | Left (OAuthUnknownIdTokenKey _) <- attempt keySet -> do
-              (_, newer) <-
-                ask remaining (NewerThan keySet unknownKeyRefreshSeconds oidcJwksCacheSeconds)
-              pure $ case newer of
-                -- The reason for an unusable key says more than a failed refresh, but
-                -- not more than keys that are too old.
-                Requested (Left ex)
-                  | not (isTooOld ex), isJust (unusableKeyFor token (unusableKeys keySet)) -> verifyWith keySet
-                _ -> settle newer
-        _ -> pure (settle answer)
+      either keysFailed (uncurry withReason)
+        <$> checkWithKeys keyUse request isUnknownKey namesUnusableKey attempt
   where
     missingUri =
       Left (OAuthInvalidTokenResponse "OIDC provider is missing jwks_uri configuration")
-    isTooOld ex = fromException ex == Just KeysTooOld
-    settle (Cached keySet) = verifyWith keySet
-    settle (Requested (Right keySet)) = verifyWith keySet
-    settle (Requested (Left ex))
-      | isTooOld ex =
-          Left (OAuthHttpExchangeFailed "The provider's keys were too old when they arrived")
-    settle (Requested (Left ex)) =
-      Left $
-        fromMaybe
-          (OAuthHttpExchangeFailed "The provider key request was cancelled")
-          (fromException ex)
+    keyUse =
+      KeyUse
+        { useRequests = keyRequestBudget
+        , useSeconds = oidcJwksCacheSeconds
+        , useRefreshSeconds = unknownKeyRefreshSeconds
+        }
+    isUnknownKey (OAuthUnknownIdTokenKey _) = True
+    isUnknownKey _ = False
     unusableKeys keySet =
       conflictingKeys prov.idTokenPolicy token keySet.cachedKeys <> keySet.cachedUnusable
+    namesUnusableKey = isJust . unusableKeyFor token . unusableKeys
     attempt keySet = verify (unusableKeys keySet) keySet.cachedKeys
-    verifyWith keySet = withUnusableReason token (unusableKeys keySet) (attempt keySet)
+    withReason keySet = withUnusableReason token (unusableKeys keySet)
+    keysFailed ex
+      | Just KeysTooOld <- fromException ex =
+          Left (OAuthHttpExchangeFailed "The provider's keys were too old when they arrived")
+      | otherwise =
+          Left $
+            fromMaybe
+              (OAuthHttpExchangeFailed "The provider key request was cancelled")
+              (fromException ex)
 
 fetchProviderJwks :: Manager -> Text -> IO (Either OAuthProviderError (JwkSet, [UnusableKey]))
 fetchProviderJwks mgr jwksUrl = do

@@ -21,6 +21,7 @@ import Control.Exception (
   MaskingState (MaskedInterruptible),
   SomeException,
   bracket_,
+  evaluate,
   finally,
   fromException,
   getMaskingState,
@@ -44,6 +45,7 @@ import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import Haskavel.OAuth.KeySet
 import Haskavel.Services (Clock (..))
+import System.IO.Unsafe (unsafePerformIO)
 import System.Timeout (timeout)
 import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldReturn, shouldSatisfy)
 
@@ -104,6 +106,49 @@ isClosed _ = False
 
 spec :: Spec
 spec = describe "key set cache" $ do
+  it "verifies with each key once, also with a cached set that decides about a refresh" $ do
+    nanoseconds <- newIORef 0
+    cache <- newKeySetCache (clockFrom (readIORef nanoseconds))
+    verified <- newIORef []
+    published <- newIORef [1, 2]
+    fetches <- newIORef (0 :: Int)
+    let use = KeyUse {useRequests = 2, useSeconds = 300, useRefreshSeconds = 10}
+        download = do
+          atomicModifyIORef' fetches (\count -> (count + 1, ()))
+          keys <- readIORef published
+          pure (keys, [])
+        -- A key fits the signer with its number. Verification is pure in the library,
+        -- so the count is a side effect of evaluating it.
+        verify :: Int -> Int -> Either Int ()
+        verify signer key = unsafePerformIO $ do
+          atomicModifyIORef' verified (\keys -> (key : keys, ()))
+          pure (if key == signer then Right () else Left key)
+        {-# NOINLINE verify #-}
+        -- An empty list stands for an unknown key ID.
+        check signer keySet
+          | null keySet.cachedKeys = Left []
+          | otherwise = tryKeys 4 (verify signer) keySet.cachedKeys
+        signIn signer = do
+          writeIORef verified []
+          Right (_, result) <-
+            checkWithKeys use (\need -> requestKeySet cache "a" need download) null (const False) (check signer)
+          outcome <- evaluate result
+          keys <- readIORef verified
+          pure (outcome, reverse keys)
+    signIn 1 `shouldReturn` (Right (), [1])
+    signIn 2 `shouldReturn` (Right (), [1, 2])
+    signIn 9 `shouldReturn` (Left [1, 2], [1, 2])
+    readIORef fetches `shouldReturn` 1
+    -- The limit also holds for a cached set.
+    storeKeySet cache "a" epoch [1 .. 6]
+    signIn 4 `shouldReturn` (Right (), [1 .. 4])
+    signIn 5 `shouldReturn` (Left [1 .. 4], [1 .. 4])
+    readIORef fetches `shouldReturn` 1
+    -- A set without a key for the token still causes a refresh.
+    storeKeySet cache "a" epoch []
+    signIn 2 `shouldReturn` (Right (), [1, 2])
+    readIORef fetches `shouldReturn` 2
+
   it "masks exceptions during a change, and keeps the state when the wait for it is cancelled" $ do
     cache <- newCache
     changeState cache (\state -> (state,) <$> getMaskingState) `shouldReturn` MaskedInterruptible
