@@ -108,7 +108,7 @@ From 0.4.0.0, Haskavel skips a single key that it cannot use, and the other keys
 - `key_ops` does not contain `verify`, contains an operation twice, or contradicts `"use": "sig"`, for example with `encrypt`.
 - The key could not verify an ID token: it does not have a `kid`, it has another `use`, `alg`, key type, or curve, or its public key values are not valid. An RSA modulus can have at most 16384 bits.
 
-A provider whose allowlist has both `RS256` and `PS256` also [needs one algorithm for each RSA key](#move-a-provider-from-rs256-to-ps256).
+A provider whose allowlist has both `RS256` and `PS256` also [needs one algorithm for each usable RSA key](#move-a-provider-from-rs256-to-ps256).
 
 A token that names a key that cannot be used can cause the same refresh, which helps when the provider corrects the key. If that does not help, the token is refused and the log gives the reason. If the set does not have any usable key, or contains `keys` twice, the sign-in fails with an `Invalid JWKS` error that gives the reasons. Haskavel does not look for duplicate members inside other top-level members of the key set, because it does not use them.
 
@@ -171,21 +171,27 @@ In code, the same policy is `allowOnly (ps256 :| [])`.
 
 #### Move a provider from RS256 to PS256
 
-[RFC 8725 section 3.1](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When an allowlist has both `RS256` and `PS256`, Haskavel therefore does not use:
+[RFC 8725 section 3.1](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.1) requires that a key is used with one algorithm only. When an allowlist has both `RS256` and `PS256`, Haskavel therefore uses each RSA key that can verify an ID token for exactly one of them. It does not use:
 
 - An RSA key that does not declare an `alg`.
-- An RSA key that the provider publishes for both algorithms, also when the two entries have different key IDs.
+- An RSA key that has a usable entry for each of the two algorithms, also when the entries have different key IDs.
 
 If this leaves no usable key with the key ID of the token, the sign-in is refused, and the log says that the key is not usable and why. Other keys in the set stay usable.
 
+The check has limits:
+
+- An entry that Haskavel [skips](#provider-keys) is not considered. If the provider publishes the same RSA key a second time for the other algorithm, but marks that entry as unusable for verification, for example with `"use": "enc"` or with a `key_ops` that does not contain `verify`, the usable entry still works.
+- A `JwkSet` that your code builds itself, or decodes without `decodeJwkSet`, keeps an entry with `"use": "enc"`. That entry counts, so the key is refused. The `FromJSON` instance skips an entry whose `key_ops` does not allow `verify`, as `decodeJwkSet` does.
+- It covers one key set under one allowlist. It does not compare different providers, different allowlists, or earlier key sets, so it cannot show that a provider used the same key for another algorithm there.
+
 To move a provider:
 
-1. Check the key set of the provider. The `RS256` key must declare `"alg": "RS256"`. For `PS256`, the provider must publish a separate RSA key with its own `kid` and `"alg": "PS256"`. If the `RS256` key does not declare its `alg`, the next step stops the sign-ins that work now.
+1. Check the key set of the provider. The `RS256` key must declare `"alg": "RS256"`. For `PS256`, the provider must publish a separate RSA key with its own `kid` and `"alg": "PS256"`. Look at the document at `jwks_uri` itself. Discovery metadata that lists `PS256` does not show that such a key exists. If the `RS256` key does not declare its `alg`, the next step stops the sign-ins that work now.
 2. Set the allowlist to both algorithms, for example `OAUTH_OIDC_ID_TOKEN_ALGORITHMS=RS256,PS256`, and deploy it before the provider signs with `PS256`. Add the other algorithms that the provider uses.
-3. Let the provider sign with the `PS256` key.
+3. Let the provider sign with the `PS256` key. The `kid` in the header of a new token must be the `kid` of that key in the published set. A `kid` that belongs to a key with `"alg": "RS256"` is refused.
 4. Remove `RS256` from the allowlist when the provider does not sign with it any more.
 
-If the provider cannot declare the algorithm of each key, do not list both. Change the allowlist from `RS256` to `PS256` at the same time as the provider changes, and expect refused sign-ins until both changes are complete.
+If the provider cannot declare the algorithm of each key, do not list both. Change the allowlist from `RS256` to `PS256` at the same time as the provider changes, and expect refused sign-ins until both changes are complete. The `kid` of the new tokens must belong to an RSA key in the published set that declares `"alg": "PS256"` or does not declare an `alg`. A key that declares `"alg": "RS256"` is refused for `PS256` with this allowlist too.
 
 An allowlist with only one of the two algorithms does not have these requirements. The default policy is such a list, because it does not contain `PS256`.
 

@@ -12,7 +12,15 @@ import Crypto.PubKey.RSA (PrivateKey (..), PublicKey (..))
 import Crypto.PubKey.RSA.PSS qualified as PSS
 import Crypto.PubKey.RSA.Prim qualified as RSA
 import Crypto.Random (getRandomBytes)
-import Data.Aeson (FromJSON (..), eitherDecodeFileStrict', withObject, (.:), (.:?), (.=))
+import Data.Aeson (
+  FromJSON (..),
+  eitherDecodeFileStrict',
+  eitherDecodeStrict,
+  withObject,
+  (.:),
+  (.:?),
+  (.=),
+ )
 import Data.ByteArray.Encoding (Base (Base16), convertFromBase)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -305,6 +313,36 @@ spec = describe "RSA ID tokens" $ do
         (Right "subject-1")
     byDefault <- providerNamed "oidc" []
     check byDefault [jwkWith "key-1" plain []] rsOne "key-1" (Right "subject-1")
+
+  -- A decision: an entry that cannot verify does not count as a use of the key. Only a
+  -- set that still contains the entry refuses the key.
+  it "does not consider an entry for the other algorithm that is unusable for verification" $ do
+    key <- newRsaKey 2048
+    both <- allowing (rs256 :| [ps256])
+    let rs = rsaSignerFor JwsRs256 key
+        ps = rsaSignerFor JwsPs256 key
+        forEncryption = ["use" .= ("enc" :: Text)]
+        forSigning = ["key_ops" .= ["sign" :: Text]]
+    for_ [(rs, ps), (ps, rs)] $ \(signer, other) ->
+      for_ [forEncryption, forSigning] $ \unusable -> do
+        let document = [jwkWith "used" signer [], jwkWith "other" other unusable]
+        token <- tokenWith signer "used" []
+        for_ [document, reverse document] $ \keys -> do
+          strict <- decodeKeys keys
+          validate both strict token `shouldBe` Right "subject-1"
+          -- The FromJSON instance keeps the entry for encryption, and skips the other.
+          byShape <- either fail pure (eitherDecodeStrict (json (jwksDocument keys)))
+          validate both byShape token
+            `shouldBe` if unusable == forEncryption then notUsable "used" forBoth else Right "subject-1"
+        -- A set that the caller builds contains what the caller puts in it.
+        JwkSet used <- decodeKeys [jwkWith "used" signer []]
+        JwkSet others <- decodeKeys [jwkWith "other" other []]
+        let built = JwkSet (used <> [jwk {jwkUse = Just "enc"} | jwk <- others])
+        validate both built token `shouldBe` notUsable "used" forBoth
+        withStubProvider (jwksDocument document) $ \stub -> do
+          atomically (writeTVar stub.stubToken token)
+          stub.stubSignIn 0 (\provider -> provider {idTokenPolicy = allowOnly (rs256 :| [ps256])})
+            >>= (`shouldBe` Right "subject-1")
 
   it "tells a sign-in why an RSA key is not used, and follows a correction of the key set" $ do
     one <- newRsaKey 2048

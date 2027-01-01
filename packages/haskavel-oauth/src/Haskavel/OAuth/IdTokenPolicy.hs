@@ -46,8 +46,15 @@ rs256 = IdTokenRsa JwsRs256
 It is not in 'defaultIdTokenPolicy'.
 
 A policy that allows both 'rs256' and 'ps256' needs to know which algorithm each RSA
-key is for. With such a policy, Haskavel does not use an RSA key without an @alg@, or
-an RSA key that the provider publishes for both algorithms, also under two key IDs.
+key is for. With such a policy, Haskavel uses each RSA key that can verify for exactly
+one of them. It does not use an RSA key without an @alg@, or one that has a usable entry
+for each algorithm, also under two key IDs.
+
+An entry that 'Haskavel.OAuth.Jwks.decodeJwkSet' skips, for example for
+@"use": "enc"@, is not considered. A 'Haskavel.OAuth.Jwks.JwkSet' that is built by hand
+or decoded with its @FromJSON@ instance keeps that entry, and the key is then refused.
+The check covers one key set under one policy. It does not compare providers, policies,
+or earlier key sets.
 -}
 ps256 :: IdTokenAlgorithm
 ps256 = IdTokenRsa JwsPs256

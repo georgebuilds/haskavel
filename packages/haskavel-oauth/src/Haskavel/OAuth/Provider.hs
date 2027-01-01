@@ -309,7 +309,8 @@ matchingJwks token (JwkSet keys) = filter matches keys
 
 {- | RFC 8725 section 3.1: a key is used with one algorithm only. An RSA key fits
 two, so a policy that allows both needs the provider to say which one each key is
-for. The modulus identifies the key, whatever its key ID. Comparing the encoded
+for. Only the entries of this set count, so an entry that was skipped during decoding
+does not. The modulus identifies the key, whatever its key ID. Comparing the encoded
 values is enough, because 'rsaPublicKey' accepts one encoding of each number.
 -}
 rsaKeyConflict :: IdTokenPolicy -> JwkSet -> Jwk -> Maybe Text
