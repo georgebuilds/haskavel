@@ -50,6 +50,8 @@ npm ci && npm run typecheck && npm run build
 
 If `contract:generate --check --json` reports drift after a contract type update, regenerate the TypeScript files with `haskavel contract:generate`, commit the updated `resources/js/generated/` files, and re-run `npm run typecheck && npm run build`.
 
+`npm ci` needs a `package-lock.json`. A new application does not have one until you run `npm install`.
+
 ### Upgrading from `0.3.x` to `0.4.0.0`
 
 #### Short check
