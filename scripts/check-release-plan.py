@@ -35,6 +35,7 @@ CORE_SUBDIRS: tuple[str, ...] = (
 
 EXPECTED_REPO_URL = "https://github.com/georgebuilds/haskavel.git"
 FREEZE_PIN_RE = re.compile(r"(?:^|[\s,])(?:any\.)?([A-Za-z0-9-]+)\s*==\s*([0-9]+(?:\.[0-9]+)*)")
+CHANGELOG_DATE_PLACEHOLDER = "YYYY-MM-DD"
 PLANNING_LABEL_RE = re.compile(r"\b(?:Square|Squares|Gate|Gates|Batch|Batches)\s+`?\d", re.IGNORECASE)
 AI_ATTRIBUTION_RE = re.compile(
     r"\b(?:(?:Generated|Written)\s+(?:by|with)\s+(?:AI|Claude|GPT|Gemini|Codex|Antigravity|Copilot)|Co-Authored-By:|Anthropic|OpenAI)\b",
@@ -78,13 +79,21 @@ def resolve_cli_bin(repo_root: Path, explicit: Path | None) -> Path:
     return Path(proc.stdout.strip().splitlines()[-1].strip())
 
 
-def check_changelog_hygiene(path: Path, release_version: str, errors: list[str]) -> None:
+def check_changelog_hygiene(
+    path: Path, release_version: str, errors: list[str], *, require_date: bool
+) -> None:
     if not path.is_file() or path.is_symlink():
         errors.append(f"{path}: changelog must exist as a regular non-symlink file")
         return
     text = path.read_text(encoding="utf-8")
     if release_version not in text:
         errors.append(f"{path}: missing release version entry '{release_version}'")
+    if CHANGELOG_DATE_PLACEHOLDER in text:
+        message = f"{path}: replace the {CHANGELOG_DATE_PLACEHOLDER} placeholder with the release date"
+        if require_date:
+            errors.append(message)
+        else:
+            print(f"Before the release tag: {message}", file=sys.stderr)
     if "\u2014" in text or "\u2015" in text:
         errors.append(f"{path}: contains forbidden em-dash or horizontal bar")
     if PLANNING_LABEL_RE.search(text):
@@ -229,7 +238,7 @@ def main() -> int:
     ap.add_argument(
         "--require-git-tag",
         action="store_true",
-        help="Require git refs/tags/v<releaseVersion> to exist (used when cutting a release)",
+        help="Require git refs/tags/v<releaseVersion> to exist and to match the working files (used when cutting a release)",
     )
     ap.add_argument(
         "--json-out",
@@ -348,9 +357,9 @@ def main() -> int:
             errors.append(f"docs/guide/getting-started.md missing {label!r} ({cmd_needle!r})")
 
     # 4. Verify root and per-package changelogs
-    check_changelog_hygiene(repo_root / "CHANGELOG.md", release_version, errors)
+    check_changelog_hygiene(repo_root / "CHANGELOG.md", release_version, errors, require_date=args.require_git_tag)
     for _, rel_dir in FRAMEWORK_PACKAGES:
-        check_changelog_hygiene(repo_root / rel_dir / "CHANGELOG.md", release_version, errors)
+        check_changelog_hygiene(repo_root / rel_dir / "CHANGELOG.md", release_version, errors, require_date=args.require_git_tag)
 
     # 5. Verify standalone haskavel new scaffold
     scaffold_report = verify_standalone_scaffold(
@@ -377,6 +386,19 @@ def main() -> int:
         errors.append(
             f"Required release git tag '{release_tag}' is not present in repository"
         )
+    elif args.require_git_tag:
+        # The checks above read the working files, so these must be the tagged ones.
+        diff = subprocess.run(
+            ["git", "diff", "--name-only", f"refs/tags/{release_tag}", "--"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if diff.returncode != 0 or diff.stdout.strip():
+            errors.append(
+                f"The working files differ from {release_tag}: {diff.stdout.split() or diff.stderr.strip()}"
+            )
 
     passed = not errors
     report = {

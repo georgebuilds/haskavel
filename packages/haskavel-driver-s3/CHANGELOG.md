@@ -1,8 +1,8 @@
 # Revision history for haskavel-driver-s3
 
-## Unreleased
+## 0.4.0.0 -- YYYY-MM-DD
 
-- Raise the `crypton` lower bound to `2.3.6`.
+- Raise the `crypton` lower bound to `2.3.6`. The public API does not change.
 
 ## 0.3.0.2 -- 2026-12-27
 
