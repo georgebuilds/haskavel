@@ -1,5 +1,6 @@
 ## 2027-01-01
 
+- Recorded the stored form of a TOTP enrolment, the meaning of a secret without settings, and the replay rule in [totp-enrolments.md](totp-enrolments.md).
 - Recorded that the key cache reads its clocks inside a change, the budget of two key requests, that the age limit applies to late responses, and the idle task of a replaced runtime in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the single-step rule of the key request state, who closes a key cache, the RSA size limit, and the two accepted timing exceptions in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 - Recorded the shared key request, its time limit, the two-clock age rule, and the key checks in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).

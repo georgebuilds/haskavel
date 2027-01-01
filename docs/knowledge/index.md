@@ -23,4 +23,5 @@ The `0.3.0.2` generated Posts editor uses a per-project `DEMO_EDITOR_PASSWORD` c
 - [HTTP request handling](http-request-handling.md)
 - [OAuth ID token algorithms](oauth-id-token-algorithms.md)
 - [Source toolchain and service compatibility](source-toolchain.md)
+- [TOTP enrolments](totp-enrolments.md)
 - [Activity log](log.md)

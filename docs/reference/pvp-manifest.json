@@ -274,8 +274,8 @@
       "license": "MIT",
       "plan": "default",
       "exposedModuleCount": 50,
-      "trackedWildcardTypes": 261,
-      "surfaceSha256": "aed42231453b40e4e9c28b4f2c938740ebfcf1d02e3733806bc3d3a838053939",
+      "trackedWildcardTypes": 262,
+      "surfaceSha256": "13a70f84d03f9d3cac95e26c4a9440ce38a8d585f2b97b07528a9afc7a2e6519",
       "modules": {
         "Haskavel.Auth": [
           "Principal (..)",
@@ -342,10 +342,13 @@
           "RecoveryCode",
           "TotpAlgorithm (..)",
           "TotpConfig (..)",
+          "TotpEnrolment",
+          "TotpEnrolmentError (..)",
           "TotpError (..)",
           "TotpSecret",
           "TotpTimeStep (..)",
           "buildOtpAuthUri",
+          "confirmTotpEnrolmentAt",
           "consumeRecoveryCode",
           "decodeBase32",
           "defaultRecoveryCodeCount",
@@ -360,16 +363,24 @@
           "generateTotpSecret",
           "generateTotpSecretBytes",
           "hashRecoveryCode",
+          "legacyTotpConfig",
           "minimumTotpSecretBytes",
           "mkRecoveryCode",
+          "mkTotpEnrolment",
           "mkTotpSecret",
           "normalizeRecoveryCode",
+          "renderTotpEnrolmentError",
           "renderTotpError",
+          "totpEnrolmentConfig",
+          "totpEnrolmentFromText",
+          "totpEnrolmentSecret",
+          "totpEnrolmentToText",
           "totpSecretFromBase32",
           "totpSecretToBase32",
           "totpTimeStepAt",
           "validateTotpConfig",
-          "verifyTotpAt"
+          "verifyTotpAt",
+          "verifyTotpEnrolmentAt"
         ],
         "Haskavel.Broadcast": [
           "BroadcastBroker (..)",
@@ -1663,6 +1674,24 @@
                 "periodSeconds",
                 "skewSteps"
               ]
+            }
+          ],
+          "TotpEnrolmentError": [
+            {
+              "constructor": "TotpEnrolmentMalformed",
+              "arity": 0
+            },
+            {
+              "constructor": "TotpEnrolmentUnknownVersion",
+              "arity": 0
+            },
+            {
+              "constructor": "TotpEnrolmentUnsupportedAlgorithm",
+              "arity": 0
+            },
+            {
+              "constructor": "TotpEnrolmentOutOfRange",
+              "arity": 0
             }
           ],
           "TotpError": [
