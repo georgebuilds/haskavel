@@ -223,7 +223,7 @@ providerSlug :: Text -> Text
 providerSlug = T.toLower . T.strip
 
 {- | Builds the map for 'oauthProviders' and refuses providers with the same name.
-Use it instead of 'Map.fromList', which keeps only the last one without an error, so
+Use it instead of @Map.fromList@, which keeps only the last one without an error, so
 the other provider and its ID token settings are lost. Names are compared as they
 appear in URLs, so @Google@ and @google@ are the same name.
 -}
@@ -239,7 +239,7 @@ oauthProvidersFromList providers =
 'Haskavel.OAuth.Extension.oauthExtensionWithConfig' call it. Call it at startup if your
 code does not use any of them.
 
-It sees only what the map contains. If 'Map.fromList' or 'Map.insert' already replaced
+It sees only what the map contains. If @Map.fromList@ or @Map.insert@ already replaced
 a provider, this check cannot find it. 'oauthProvidersFromList' can.
 -}
 checkOAuthProviders :: OAuthConfig -> Either [ConfigError] ()
