@@ -124,6 +124,8 @@ If you encrypted the raw bytes from `exposeTotpSecretBytes`, do not look at the 
 2. Deploy a reader that uses only this column to choose. For raw bytes, use `decryptFieldBytes`, `mkTotpSecret`, and `mkTotpEnrolment` with the settings that your application used. For the new form, use `decryptFieldText` and `totpEnrolmentFromText`.
 3. After every server has that reader, store new enrolments in the new form, and set the column in the same statement.
 
+The default of the column protects only rows that are inserted. A writer that replaces the secret in an existing row must also set the column in the same statement, and this includes a writer that still stores raw bytes. Otherwise a raw secret in a row that is marked as the new form cannot be read, and the user cannot sign in. Change such a writer before you store the first enrolment in the new form, also in the releases that you can roll back to.
+
 If you then convert the earlier rows, change the secret and the format in one statement. Keep the same secret bytes, the original algorithm, digits, and period, and the last accepted step. Without a format column, you can only convert all rows while sign-in and enrolment are stopped, before the first row is written in the new form.
 
 #### Offer SHA-256
