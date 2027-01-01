@@ -18,6 +18,7 @@ module Haskavel.OAuth.IdTokenPolicySpec (
   rawObject,
   rsaSignerFor,
   signRaw,
+  tokenClaiming,
   tokenWith,
   validate,
   withStubProvider,
@@ -173,6 +174,12 @@ tokenWith :: Signer -> Text -> [Pair] -> IO Text
 tokenWith signer keyId extraHeader =
   signRaw signer (json (object (headerMembers signer keyId <> extraHeader))) (json (object claims))
 
+-- | Signs a token with changed claims. Later members replace earlier ones.
+tokenClaiming :: Signer -> [Pair] -> IO Text
+tokenClaiming signer changes =
+  signRaw signer (json (object (headerMembers signer "key-1"))) $
+    json (Object (KeyMap.fromList (claims <> changes)))
+
 headerMembers :: Signer -> Text -> [Pair]
 headerMembers signer keyId = ["alg" .= signer.signerAlgorithm, "kid" .= keyId]
 
@@ -322,6 +329,58 @@ spec = describe "ID token policy" $ do
               err.errExpected
                 `shouldBe` "comma-separated list of RS256, PS256, ES256, ES384, ML-DSA-44, ML-DSA-65, ML-DSA-87"
             other -> fail ("expected one error for " <> show value <> ", got " <> show other)
+
+  it "accepts other audiences only when the provider's list contains every one of them" $ do
+    signer <- p384Signer
+    keys <- decodeKeys [jwkWith "key-1" signer []]
+    let ours = "azp" .= ("client-123" :: Text)
+        several names = "aud" .= (names :: [Text])
+        untrusted slot =
+          Left . OAuthInvalidIdTokenClaims $
+            "id_token names an untrusted audience. If you trust every audience that this provider adds, list them in OAUTH_"
+              <> slot
+              <> "_TRUSTED_AUDIENCES or the trustedAudiences field"
+        refusal = Left . OAuthInvalidIdTokenClaims
+        needsAzp = refusal "Multi-audience id_token missing matching azp claim"
+        missing = refusal "Audience claim does not contain client_id"
+        accepted = Right "subject-1"
+    for_ [("google", "GOOGLE"), ("oidc", "OIDC")] $ \(name, slot) -> do
+      let trusting list = providerNamed name [("OAUTH_" <> slot <> "_TRUSTED_AUDIENCES", list) | list /= ""]
+          attempt provider changes = validate provider keys <$> tokenClaiming signer changes
+          expecting list cases = do
+            provider <- trusting list
+            for_ cases $ \(changes, expected) -> attempt provider changes >>= (`shouldBe` expected)
+          -- These do not depend on the list.
+          always =
+            [ ([], accepted)
+            , ([ours], accepted)
+            , ([several ["client-123"]], accepted)
+            , ([several ["client-123", "client-123"], ours], accepted)
+            , (["azp" .= ("api" :: Text)], refusal "azp claim does not match client_id")
+            , ([several ["api"], ours], missing)
+            , (["aud" .= ("api" :: Text), ours], missing)
+            , ([several ["client-123", "api"]], needsAzp)
+            , ([several ["client-123", "api"], "azp" .= ("api" :: Text)], needsAzp)
+            ]
+      expecting "" $ always <> [([several ["client-123", "api"], ours], untrusted slot)]
+      expecting " api , https://api.example.test/v1" $
+        always
+          <> [ ([several ["client-123", "api"], ours], accepted)
+             , ([several ["https://api.example.test/v1", "api", "client-123"], ours], accepted)
+             , ([several ["client-123", "api", "other"], ours], untrusted slot)
+             , ([several ["client-123", "API"], ours], untrusted slot)
+             , ([several ["client-123", " api"], ours], untrusted slot)
+             ]
+
+  it "stops at startup when a list of trusted audiences is blank, or has an empty or repeated entry" $ do
+    for_ ["OAUTH_GOOGLE_TRUSTED_AUDIENCES", "OAUTH_OIDC_TRUSTED_AUDIENCES"] $ \key ->
+      for_ ["", " ", ",", "api,", "api,,other", "api, api"] $ \value ->
+        case parseWith [(key, value)] of
+          Left [err] -> err.errKey `shouldBe` key
+          other -> fail ("expected one error for " <> show value <> ", got " <> show other)
+    for_ [("google", "OIDC"), ("oidc", "GOOGLE")] $ \(name, otherSlot) -> do
+      provider <- providerNamed name [("OAUTH_" <> otherSlot <> "_TRUSTED_AUDIENCES", "api")]
+      provider.trustedAudiences `shouldBe` []
 
   it "refuses every crit header, including an empty list and null" $ do
     signer <- p384Signer
@@ -869,6 +928,7 @@ spec = describe "ID token policy" $ do
         [ \p -> (plain p) {jwksUri = p.jwksUri}
         , \p -> (plain p) {expectedIssuer = p.expectedIssuer}
         , \p -> (plain p) {idTokenPolicy = allowOnly (es384 :| [])}
+        , \p -> (plain p) {trustedAudiences = ["api"]}
         , \p -> (plain p) {scopes = ["read:user", "openid"]}
         , \p -> (plain p) {scopes = ["read:user openid"]}
         ]
@@ -881,7 +941,12 @@ spec = describe "ID token policy" $ do
       stub.stubSignIn 0 plain >>= (`shouldBe` Right "42")
 
   it "stops at startup when OIDC settings have the GitHub prefix" $
-    for_ ["OAUTH_GITHUB_ISSUER", "OAUTH_GITHUB_JWKS_URL", "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"] $ \key ->
+    for_
+      [ "OAUTH_GITHUB_ISSUER"
+      , "OAUTH_GITHUB_JWKS_URL"
+      , "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"
+      , "OAUTH_GITHUB_TRUSTED_AUDIENCES"
+      ] $ \key ->
       case parseWith [(key, "https://idp.example.test")] of
         Left [err] -> do
           err.errKey `shouldBe` key

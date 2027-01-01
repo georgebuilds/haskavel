@@ -46,6 +46,8 @@ OAUTH_OIDC_JWKS_URL=https://idp.example.com/oauth2/jwks
 OAUTH_OIDC_ISSUER=https://idp.example.com
 # Optional, from 0.4.0.0; defaults to RS256,ES256,ES384
 OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES384
+# Optional, from 0.4.0.0; only if the provider adds other audiences to its tokens
+OAUTH_OIDC_TRUSTED_AUDIENCES=https://api.example.com
 ```
 
 `OAUTH_OIDC_JWKS_URL` is required for generic OIDC providers. Google defaults to its public certificate endpoint, which `OAUTH_GOOGLE_JWKS_URL` can override.
@@ -58,7 +60,7 @@ Every `redirect_uri` is constructed strictly from `APP_BASE_URL` via `buildOAuth
 
 - `response_mode=form_post` is rejected at startup (exit code `2`) to prevent `SameSite=Lax` session cookie omission and CSRF failures; only `response_mode=query` is permitted.
 - Production requires `https://` for `APP_BASE_URL` and all provider authorization, token, JWKS, and API endpoints.
-- From 0.4.0.0, a blank value, an unknown name, an empty entry, or a repeated name in the [ID token allowlist](#restrict-the-algorithms-of-a-provider) of a configured provider is rejected at startup. OIDC settings with the `OAUTH_GITHUB_` prefix are rejected when GitHub sign-in is configured.
+- From 0.4.0.0, a blank value, an unknown name, an empty entry, or a repeated name in the [ID token allowlist](#restrict-the-algorithms-of-a-provider) of a configured provider is rejected at startup. So is a blank value, an empty entry, or a repeated entry in its [trusted audiences](#trusted-audiences). OIDC settings with the `OAUTH_GITHUB_` prefix are rejected when GitHub sign-in is configured.
 - From 0.4.0.0, two configured providers with the same [name](#provider-names) are rejected at startup.
 - Client secrets are wrapped in `Secret ByteString` and redacted from `Show`, config errors, and `starter-cli oauth:status --json`.
 
@@ -167,7 +169,7 @@ OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES256,ES384
 - A blank value, a repeated name, an unknown name, or an empty entry stops the application at startup, if the provider has a client ID and OAuth is not disabled. Remove the variable to use the default.
 - Names are case-sensitive. `none` and the `HS*` family are not accepted.
 - `OAUTH_OIDC_ID_TOKEN_ALGORITHMS` applies to the generic OIDC provider, whatever `OAUTH_OIDC_PROVIDER_NAME` is.
-- GitHub sign-in does not use ID tokens, so it does not have an allowlist. If you build an `OAuthProviderGitHub` configuration yourself, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy`, and do not request the `openid` scope. Other values are refused at sign-in, because they ask for a check that does not happen. `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, and `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS` stop the application at startup for the same reason, if GitHub sign-in is configured.
+- GitHub sign-in does not use ID tokens, so it does not have an allowlist. If you build an `OAuthProviderGitHub` configuration yourself, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy` and `trustedAudiences = []`, and do not request the `openid` scope. Other values are refused at sign-in, because they ask for a check that does not happen. `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS`, and `OAUTH_GITHUB_TRUSTED_AUDIENCES` stop the application at startup for the same reason, if GitHub sign-in is configured.
 
 A token outside the list is refused before the provider's keys are fetched. The callback returns HTTP `400`, and the log names the refused algorithm. If a provider changes its algorithm, add the new name before the change, or users cannot sign in.
 
@@ -248,6 +250,27 @@ The provider's key must have `"kty": "AKP"`, an `alg` that is equal to the `alg`
 | `ML-DSA-87` | 2592 bytes | 4627 bytes |
 
 All other rules on this page also apply to these keys and tokens. To move a provider to ML-DSA, add the new name to the allowlist before the provider changes, and remove the old name when the provider does not use it any more. While both are listed, a token that is signed with either algorithm is accepted.
+
+### Trusted audiences
+
+The `aud` claim says which applications an ID token is for. It must always contain your client ID. [OpenID Connect Core 1.0 section 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) also requires that a token is refused if it names another audience that you do not trust. From 0.4.0.0, Haskavel trusts only your client ID by default.
+
+Some providers add an audience, for example the address of your API. If you trust every one of them, list them for that provider:
+
+```ini
+OAUTH_OIDC_TRUSTED_AUDIENCES=https://api.example.com,reporting-service
+```
+
+- `OAUTH_GOOGLE_TRUSTED_AUDIENCES` is the same setting for Google.
+- Every audience in the token must be your client ID or in the list. The comparison is exact and case-sensitive.
+- You do not need to list your client ID, and a token without it is refused, whatever the list contains.
+- A token with more than one audience must also have an `azp` claim that is your client ID. An `azp` with another value is always refused.
+- A blank value, an empty entry, or a repeated entry stops the application at startup, if the provider has a client ID and OAuth is not disabled. Spaces around an entry are ignored.
+- The list is for audiences, not for login clients. A token that was issued to another client is still refused.
+
+A refused token gives HTTP `400`, and the log says `id_token names an untrusted audience` and which setting to use. The log does not contain the audience, because it comes from the token. To find it, check the settings of your client at the provider.
+
+Code that builds `OAuthProviderConfig` directly sets the `trustedAudiences` field. This is also the way to list an audience that contains a comma.
 
 ## Link, unlink, and `routes.ts` parity
 

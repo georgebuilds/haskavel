@@ -73,8 +73,8 @@ If `contract:generate --check --json` reports drift after a contract type update
   withDefaultPolicy provider = provider {idTokenPolicy = defaultIdTokenPolicy}
   ```
 
-- If you build an `OAuthProviderGitHub` configuration directly, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy`, and remove the `openid` scope. Other values are refused, because GitHub sign-in does not verify an ID token.
-- Remove `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, and `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS` if you set them. They did not have any effect before, and now they stop the application at startup when GitHub sign-in is configured.
+- If you build an `OAuthProviderGitHub` configuration directly, leave `jwksUri` and `expectedIssuer` as `Nothing`, set `idTokenPolicy = defaultIdTokenPolicy` and `trustedAudiences = []`, and remove the `openid` scope. Other values are refused, because GitHub sign-in does not verify an ID token.
+- Remove `OAUTH_GITHUB_ISSUER`, `OAUTH_GITHUB_JWKS_URL`, `OAUTH_GITHUB_ID_TOKEN_ALGORITHMS`, and `OAUTH_GITHUB_TRUSTED_AUDIENCES` if you set them. They did not have any effect before, and now they stop the application at startup when GitHub sign-in is configured.
 - Decode key set bytes from a provider with `decodeJwkSet`. The `FromJSON` instance of `JwkSet` now skips malformed keys instead of failing, so its result can be empty, and it cannot detect duplicate members. Decoding a `Jwk` now fails for a `null` in `kid`, `alg`, `use`, or `key_ops`, and for a `key_ops` that does not allow verification.
 - `lookupJwksCache` now also measures elapsed time. A test that passes a fixed time can get `Nothing` after the maximum age has passed. Create the cache with `newJwksCacheWithClock` and a test `Clock` to control that time. A supplied time before the stored time no longer gives `Nothing` by itself.
 - `exchangeAuthorizationCode` now reads the clock of the cache for the age of the keys, and not its time argument. A test that stores keys with a fixed time and then signs in needs a cache from `newJwksCacheWithClock` with the same fixed `Clock`. The actions of that clock must return promptly and must not wait for anything.
@@ -85,6 +85,8 @@ If `contract:generate --check --json` reports drift after a contract type update
 - Deploy the new TOTP reader to every server [before you store the new form](/guide/authentication-and-sessions#deploy-the-reader-before-the-writer), and keep it in every release that you can roll back to.
 - Check that `OAUTH_OIDC_PROVIDER_NAME` is not `google` or `github` while that provider is configured too. The application does not start with [two providers that have the same name](#two-providers-with-the-same-name).
 - Build the `oauthProviders` map with `oauthProvidersFromList` if your code builds it. `Map.fromList` drops a provider with a repeated name without an error.
+- Check whether your OIDC provider puts other audiences than your client ID into its ID tokens. Look at the `aud` claim of a token, or at the settings of your client at the provider. 0.4.0.0 refuses such a token, with HTTP `400` and the log text `id_token names an untrusted audience`. If you trust those audiences, list all of them in [`OAUTH_OIDC_TRUSTED_AUDIENCES`](/guide/oauth-social-login#trusted-audiences) before you upgrade. Version 0.3.x ignores the variable. A token that names only your client ID is not affected.
+- Set the new field `trustedAudiences = []` where your code builds `OAuthProviderConfig` directly.
 - Optionally [restrict the ID token algorithms](/guide/oauth-social-login#restrict-the-algorithms-of-a-provider) of each OIDC provider.
 
 #### Two providers with the same name

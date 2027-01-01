@@ -93,6 +93,8 @@ data OAuthProviderConfig = OAuthProviderConfig
   , jwksUri :: !(Maybe Text)
   , idTokenPolicy :: !IdTokenPolicy
   -- ^ Signature algorithms accepted on ID tokens. 'OAuthProviderGitHub' does not verify ID tokens, so it must have 'defaultIdTokenPolicy'.
+  , trustedAudiences :: ![Text]
+  -- ^ Audiences that an ID token may name in addition to 'clientId'. Usually empty, and always empty for 'OAuthProviderGitHub'.
   , scopes :: ![Text]
   , responseMode :: !OAuthResponseMode
   , allowInsecureHttpForLocalTest :: !Bool
@@ -121,6 +123,8 @@ instance Show OAuthProviderConfig where
       <> show p.jwksUri
       <> ", idTokenPolicy = "
       <> show p.idTokenPolicy
+      <> ", trustedAudiences = "
+      <> show p.trustedAudiences
       <> ", scopes = "
       <> show p.scopes
       <> ", responseMode = "
@@ -452,10 +456,46 @@ parseIdTokenPolicy src key =
             }
         ]
 
+{- | Reads a comma-separated list of audiences. Only an unset variable gives the empty
+list. A blank value, an empty entry, or a repeated entry is an error, as for the
+algorithm allowlist.
+-}
+parseTrustedAudiences :: ConfigSource -> Text -> Either [ConfigError] [Text]
+parseTrustedAudiences src key =
+  case src.lookupConfigKey key of
+    Nothing -> Right []
+    Just (kind, raw)
+      | T.null (T.strip raw) ->
+          refuse kind (key <> " is blank. Remove it to trust only the client ID")
+      | any T.null entries -> refuse kind ("Empty entry in " <> key)
+      | repeated : _ <- entries \\ nub entries ->
+          refuse kind ("Repeated audience in " <> key <> ": " <> T.pack (show repeated))
+      | otherwise -> Right entries
+      where
+        entries = T.strip <$> T.splitOn "," raw
+  where
+    refuse kind message =
+      Left
+        [ ConfigError
+            { errKind = InvalidEnvValue
+            , errKey = key
+            , errSource = kind
+            , errExpected = "comma-separated list of trusted audiences"
+            , errMessage = message
+            , errRedacted = False
+            }
+        ]
+
 -- | Refuses OIDC settings with the GitHub prefix, which would not have any effect.
 refuseGitHubOidcSettings :: ConfigSource -> Either [ConfigError] ()
 refuseGitHubOidcSettings src =
-  case mapMaybe found ["OAUTH_GITHUB_ISSUER", "OAUTH_GITHUB_JWKS_URL", "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"] of
+  case mapMaybe
+    found
+    [ "OAUTH_GITHUB_ISSUER"
+    , "OAUTH_GITHUB_JWKS_URL"
+    , "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"
+    , "OAUTH_GITHUB_TRUSTED_AUDIENCES"
+    ] of
     [] -> Right ()
     errs -> Left errs
   where
@@ -603,6 +643,7 @@ parseGitHubProvider mode src =
                 , expectedIssuer = Nothing
                 , jwksUri = Nothing
                 , idTokenPolicy = defaultIdTokenPolicy
+                , trustedAudiences = []
                 , scopes = ["read:user", "user:email"]
                 , responseMode = respMode
                 , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
@@ -619,6 +660,7 @@ parseGoogleProvider mode src =
           secret <- parseRequiredSecret src "OAUTH_GOOGLE_CLIENT_SECRET"
           respMode <- parseResponseMode src "OAUTH_GOOGLE_RESPONSE_MODE"
           algorithms <- parseIdTokenPolicy src "OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS"
+          audiences <- parseTrustedAudiences src "OAUTH_GOOGLE_TRUSTED_AUDIENCES"
           let authEp =
                 maybe
                   "https://accounts.google.com/o/oauth2/v2/auth"
@@ -652,6 +694,7 @@ parseGoogleProvider mode src =
                 , expectedIssuer = Just iss
                 , jwksUri = Just vJwks
                 , idTokenPolicy = algorithms
+                , trustedAudiences = audiences
                 , scopes = ["openid", "email", "profile"]
                 , responseMode = respMode
                 , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok
@@ -668,6 +711,7 @@ parseGenericOidcProvider mode src =
           secret <- parseRequiredSecret src "OAUTH_OIDC_CLIENT_SECRET"
           respMode <- parseResponseMode src "OAUTH_OIDC_RESPONSE_MODE"
           algorithms <- parseIdTokenPolicy src "OAUTH_OIDC_ID_TOKEN_ALGORITHMS"
+          audiences <- parseTrustedAudiences src "OAUTH_OIDC_TRUSTED_AUDIENCES"
           let slug =
                 case src.lookupConfigKey "OAUTH_OIDC_PROVIDER_NAME" of
                   Just (_, s) | not (T.null (T.strip s)) -> T.toLower (T.strip s)
@@ -706,6 +750,7 @@ parseGenericOidcProvider mode src =
                     , expectedIssuer = Just iss
                     , jwksUri = Just vJwks
                     , idTokenPolicy = algorithms
+                    , trustedAudiences = audiences
                     , scopes = ["openid", "email", "profile"]
                     , responseMode = respMode
                     , allowInsecureHttpForLocalTest = mode /= Production && "http://" `T.isPrefixOf` T.toLower vTok

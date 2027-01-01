@@ -450,7 +450,7 @@ checkIdTokenHeader prov idTokenJwt =
 {- | Validates a signed OIDC ID token received directly from the provider's
 back-channel TLS token endpoint per OIDC Core Section 3.1.3.7 (no
 @jose@/@lens@ dependencies). Refuses an algorithm outside the provider's
-'IdTokenPolicy', verifies the compact JWT signature against the provider's JWKS, then checks exact @iss@, @aud@/@azp@, @exp@, @iat@ skew,
+'IdTokenPolicy', verifies the compact JWT signature against the provider's JWKS, then checks exact @iss@, @aud@ (only the client ID and 'trustedAudiences') and @azp@, @exp@, @iat@ skew,
 constant-time @nonce@ hash, non-empty @sub@, and strict boolean/@"true"@
 @email_verified@.
 -}
@@ -502,6 +502,8 @@ verifyIdToken prov mExpectedNonceHash now skew jwks token = do
       | Just azpVal <- raw.rocAzp
       , azpVal /= prov.clientId ->
           Left (OAuthInvalidIdTokenClaims "azp claim does not match client_id")
+      | any (`notElem` prov.clientId : prov.trustedAudiences) auds ->
+          Left (OAuthInvalidIdTokenClaims (untrustedAudience prov.providerKind))
       | raw.rocExp + skewSec <= nowSec ->
           Left (OAuthInvalidIdTokenClaims "id_token is expired")
       | raw.rocIat > nowSec + skewSec ->
@@ -526,6 +528,15 @@ verifyIdToken prov mExpectedNonceHash now skew jwks token = do
               , oidcEmailVerified = parseStrictEmailVerified raw.rocEmailVerified
               , oidcName = raw.rocName >>= \n -> let s = T.strip n in if T.null s then Nothing else Just s
               }
+
+-- | The refused audience is token content, so the error does not repeat it.
+untrustedAudience :: OAuthProviderKind -> Text
+untrustedAudience kind =
+  "id_token names an untrusted audience. If you trust every audience that this provider adds, list them in "
+    <> case kind of
+      OAuthProviderGoogle -> "OAUTH_GOOGLE_TRUSTED_AUDIENCES"
+      _ -> "OAUTH_OIDC_TRUSTED_AUDIENCES"
+    <> " or the trustedAudiences field"
 
 data GitHubUserPayload = GitHubUserPayload
   { ghuId :: !Integer
@@ -724,12 +735,13 @@ refuseUnusedOidcSettings prov =
         && ( isJust prov.jwksUri
                || isJust prov.expectedIssuer
                || prov.idTokenPolicy /= defaultIdTokenPolicy
+               || not (null prov.trustedAudiences)
                || "openid" `elem` concatMap T.words prov.scopes
            )
     )
     $ Left
       ( OAuthInvalidTokenResponse
-          "OAuthProviderGitHub does not verify ID tokens, so jwksUri and expectedIssuer must be Nothing, idTokenPolicy must be the default, and scopes must not have openid"
+          "OAuthProviderGitHub does not verify ID tokens, so jwksUri and expectedIssuer must be Nothing, idTokenPolicy must be the default, trustedAudiences must be empty, and scopes must not have openid"
       )
 
 {- | Exchanges an authorization code + PKCE verifier directly over TLS (never
