@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Verify `ES384` OIDC ID tokens with P-384 keys. The token `alg`, key type, curve, and JWK `alg` must agree, and signatures must use the 96-byte `r || s` encoding. `RS256` and `ES256` are unchanged.
+- Raise the `crypton` lower bound to `2.3.6`. PKCE verifiers stored with 2.3.3 still decrypt.
 
 ## 0.3.0.2 -- 2026-12-27
 

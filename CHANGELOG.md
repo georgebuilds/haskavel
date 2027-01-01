@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 - **ES384 ID tokens (`haskavel-oauth`):** OIDC sign-in now verifies `ES384` signatures with P-384 keys, so it keeps working when a provider moves off P-256. `RS256` and `ES256` behave as before, and applications do not need to change their configuration.
+- **crypton 2.3.6:** The native freezes move from crypton 2.3.3 to 2.3.6, which contains upstream security fixes. `haskavel-core`, `haskavel-oauth`, `haskavel-test`, and `haskavel-driver-s3` now require `crypton >= 2.3.6`, which excludes the releases that Hackage marks as deprecated. Encrypted fields, PKCE verifiers, and password hashes stored with 2.3.3 stay readable, so a data migration is not needed. The Hackage index state moves to `2026-12-22T11:11:33Z`.
 
 ## [0.3.0.2] - 2026-12-27
 

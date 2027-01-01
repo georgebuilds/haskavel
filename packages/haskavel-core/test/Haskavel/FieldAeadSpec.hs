@@ -1,5 +1,6 @@
 module Haskavel.FieldAeadSpec (spec) where
 
+import Control.Monad (forM_)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.Either (isLeft)
@@ -128,6 +129,49 @@ spec = describe "Haskavel.Crypto.FieldAead" $ do
       other -> expectationFailure ("Expected PersistText, got: " <> show other)
     fromPersistValue @EncryptedField (PersistInt64 42) `shouldSatisfy` isLeft
     fromPersistValue @EncryptedField (PersistText "not-an-envelope") `shouldSatisfy` isLeft
+
+  it "decrypts stored envelopes written with crypton 2.3.3" $ do
+    -- Written by 'encryptFieldBytes' built against crypton 2.3.3. Do not
+    -- regenerate them: they stand for values that are already in databases.
+    -- Each row is (plaintext length, caller AAD length, envelope). The
+    -- authenticated header is 36 bytes longer than the caller AAD, so the rows
+    -- cover whole and partial 16-byte blocks on both sides.
+    let stored :: [(Int, Int, Text)]
+        stored =
+          [ (0, 0, "v1.k1-2026.FW0_y6QjIMnPO4v-..vT_I6i_DmqlGGa_DUHr_0Q")
+          , (0, 12, "v1.k1-2026.Isp6FL-Cza4npaCh..hA9BEZQ5MeBzp7rfAFmtYg")
+          , (1, 22, "v1.k1-2026.C5AvUUJMQeCMeXP5.mA.QWSI6aaeRzf7eH_k62xx4w")
+          , (15, 80, "v1.k1-2026.RmrPIwht8FKvuxpe.OKnlBllPudeE-iLJXEuk.N3EaS6Ebhf_iSAaQnAoF0Q")
+          , (16, 12, "v1.k1-2026.P1M79vmjUCG3eRW7.pGWjkwLA9aP8eOJ5aWK14w.UDAv9DvCnyf8JzaIaGTdAw")
+          , (17, 22, "v1.k1-2026.zjN8TjvOHn51Ed6p.QvRtsaKZuVbRNN995k5BBFI.I-GY5AbuhB52oWUPwhXzYQ")
+          ,
+            ( 31
+            , 0
+            , "v1.k1-2026.TO9dtvoH1T4l-qXw.dvfdIOBMN79niPh212W-cuh7nFiDj0x0W6RWeL56Ig.kTD9W4ouyoF1F2cOnSd0PA"
+            )
+          ,
+            ( 64
+            , 12
+            , "v1.k1-2026.tV6JKNYuLs2kWhjZ.CzgpqOn-kNgKIaezbMkx3AooRtqb6C4NP-06fv8ZmHm1EuNticJOHKXPKux2CG_bewx2HmbZmy6hJ-xajgjgpA.ZCz_a_BixFroSlItoU4mVg"
+            )
+          ,
+            ( 100
+            , 22
+            , "v1.k1-2026.T5HxqiW1JnF1Vbjj.FLXsNR2P4dGhGVfkVQBhS-enYKbyeMWh7tTP9TJcAenq6OAJ0Ob80wTSbVluMYtfVbg8GbFBNtndQq-0Hy16QX5g5sTcJKhtgbm_U-tRZlUh_DyvSzSV-PDfeOBsL7N8OKvZlQ.fAwY_KOXayR3NIyjTFYkzQ"
+            )
+          ,
+            ( 257
+            , 80
+            , "v1.k1-2026.XuyNuNwuQMejLg0g.iWQedl_yNfkvUKigDQXROQyTnhE2zAm5vVqmbCiTaFMi7jeIusABiuhqtqW4LkBQPMFBa1wKSKY88ZcMn7oEye1cb1-onAPHLqmx84obXh14fn7f2vZ8LRe__RC09Sn_3cwpaOGTOEBdlHFa72cfhSrUVVn1dCotH8LbZf2hLJdTjSNXqehvm-INJzq7bawIS1MJtLhr4DgheFIGG1jhMW4lfPlD1zH8MzxgB2Iex1s1uGSi0-uCTxt1baHe0AQuvgbFhwS8iv8xhlMByJAfPvY1O2ToZuzz8HugPPE970FJa9XWKGa-frJLLPMQw0J8x6scXl-KiScVtnEIMmOZ_Ag.UuphuIwppbIqUZqBi0x8ow"
+            )
+          ]
+    forM_ stored $ \(plaintextLength, aadLength, envelope) -> do
+      let aad = fieldAadFromText (T.replicate aadLength "a")
+          plaintext = BS.pack (take plaintextLength (cycle [0 .. 255]))
+          field = mustRight (parseEncryptedField envelope)
+      decryptFieldBytes ring1 purposeTotp aad field `shouldBe` Right plaintext
+      decryptFieldBytes ring1 purposeTotp (fieldAadFromText "another row") field
+        `shouldBe` Left FieldAeadAuthenticationFailed
 
   it "enforces HKDF purpose isolation and caller AAD binding" $ do
     let aadRow42 = fieldAadFromText "account_totp:secret:42"
