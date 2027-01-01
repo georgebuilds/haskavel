@@ -206,7 +206,7 @@ OAUTH_OIDC_ID_TOKEN_ALGORITHMS=ES384,ML-DSA-65
 
 In code, the same policy is `allowOnly (es384 :| [mlDsa65])`. Read these limits before you allow an algorithm:
 
-- The implementation is [`mldsa-native`](https://github.com/pq-code-package/mldsa-native) 2.0.0, which is part of crypton 2.3.6. Its C code is proven free of undefined behaviour, for example of memory errors, but it is not proven to compute ML-DSA correctly. Only the processor-specific assembly code for x86-64 and AArch64 has that proof. The proofs do not cover crypton's Haskell code.
+- The implementation is [`mldsa-native`](https://github.com/pq-code-package/mldsa-native) 2.0.0, which is part of crypton 2.3.6. Its authors [describe two kinds of proofs](https://github.com/pq-code-package/mldsa-native/blob/v2.0.0/README.md#formal-verification). For the C backend, they prove the absence of specific classes of undefined behaviour, such as out-of-bounds memory accesses and integer overflows. For the individual x86-64 and AArch64 assembly routines, they prove functional correctness and memory safety. These proofs do not show that the complete verifier, as crypton ships it, is correct.
 - We did not find an independent formal audit of `mldsa-native` or of crypton's use of it.
 - Our tests use published vectors from NIST and Wycheproof, and the examples of RFC 9964. They also verify signatures from OpenSSL. They cannot show that every invalid signature is refused.
 - We did not test a real provider, because we did not find one that signs ID tokens with ML-DSA.

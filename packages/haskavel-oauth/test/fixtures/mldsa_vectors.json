@@ -1,6 +1,6 @@
 {
  "sources": ["https://github.com/usnistgov/ACVP-Server/blob/3adf0837732eab0f801b387692b2db2166687208/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json","https://github.com/C2SP/wycheproof/blob/cb2308fa39a7451e03405ef4796d62dc9924d82d/testvectors_v1/mldsa_{44,65,87}_verify_test.json","https://www.rfc-editor.org/rfc/rfc9964#appendix-A.1"],
- "license": "ACVP: NIST, not subject to copyright in the United States. Wycheproof: Apache-2.0, Copyright Google LLC and the Wycheproof contributors, with the text in es384_wycheproof.LICENSE. RFC 9964: Revised BSD License of the IETF Trust for code components.",
+ "license": "ACVP: developed by NIST, with the complete notice and our changes in mldsa_acvp.LICENSE. Wycheproof: Apache-2.0, Copyright Google LLC and the Wycheproof contributors, with the text in es384_wycheproof.LICENSE. RFC 9964: Copyright (c) 2026 IETF Trust and the persons identified as authors of the code, Revised BSD License, with the text in mldsa_rfc9964.LICENSE.",
  "note": "Each test is [tcId, context, message, signature, valid], and the binary values are in base64. Values are unchanged. ACVP: the external interface, with all pure cases and the valid pre-hash cases. Wycheproof: all cases, except that of the flag sets ManySteps, InfinityNormViolation alone, and InvalidSignature with ZeroPublicKey, only the first 3 for each algorithm are included. RFC 9964: the three JOSE examples, with their all-zero private seeds.",
  "numberOfTests": 274,
  "examples": [

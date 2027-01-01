@@ -80,11 +80,12 @@ es384 = IdTokenEcdsa JwsEs384
 
 {- | ML-DSA-44 (FIPS 204, RFC 9964). It is not in 'defaultIdTokenPolicy'.
 
-The implementation is @mldsa-native@, which is part of crypton. Its C code is proven
-free of undefined behaviour, but not proven to compute ML-DSA correctly. Only its
-assembly code for x86-64 and AArch64 has that proof. We did not find an independent
-formal audit, and we did not test a real provider. Read the limits in the OAuth guide
-before you allow it.
+The implementation is @mldsa-native@, which is part of crypton. Its authors
+prove the absence of specific classes of undefined behaviour in the C backend, and the
+functional correctness and memory safety of individual assembly routines. This does not
+prove the complete verifier as shipped in crypton. We did not find an independent formal
+audit, and we did not test a real provider. Read the limits in the OAuth guide before you
+allow it.
 
 A provider's key must have the type @AKP@ and declare the same @alg@.
 -}
