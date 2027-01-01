@@ -1,5 +1,9 @@
 # Revision history for haskavel-driver-s3
 
+## Unreleased
+
+- Raise the `crypton` lower bound to `2.3.6`.
+
 ## 0.3.0.2 -- 2026-12-27
 
 - Align with the Haskavel patch release and verify the package on GHC 9.12.5.

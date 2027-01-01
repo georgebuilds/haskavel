@@ -26,6 +26,19 @@ import Test.Hspec (Spec, describe, expectationFailure, it, shouldBe, shouldSatis
 
 spec :: Spec
 spec = describe "Haskavel.Auth.Password (AU-01, S2.1-02, S2.1-04)" $ do
+  it "verifies a stored password hash written with crypton 2.3.3" $ do
+    let stored =
+          fromPersistValue
+            ( PersistText
+                "$argon2id$v=19$m=19456,t=2,p=1$TNhX4xylw7Iv524aryNjcg$zwSn7hNluOATw4MJ2QAlSupmUddMVrea7pmAWkzYElI"
+            )
+    case stored of
+      Left err -> expectationFailure ("Unexpected PersistField error: " <> T.unpack err)
+      Right h -> do
+        verifyPasswordPure "correct-horse-battery-staple" h `shouldBe` True
+        verifyPasswordPure "wrong-password" h `shouldBe` False
+        needsRehash productionArgon2Params h `shouldBe` False
+
   it "AU-01: hashes and verifies Argon2id v19 PHC strings, detects rehash, and redacts Show" $ do
     -- Verify default production parameters match OWASP Argon2id baseline
     productionArgon2Params.memoryKiB `shouldBe` 19456

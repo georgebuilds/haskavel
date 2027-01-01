@@ -107,7 +107,7 @@ data Argon2Params = Argon2Params
   deriving stock (Eq, Show)
 
 {- | OWASP Argon2id baseline (19 MiB, t=2, p=1, 16-byte salt, 32-byte tag).
-Keeps p=1 to bound crypton ccall unsafe duration while meeting RFC 9106 memory hardness.
+Keeps p=1 so that each hash uses one thread while meeting RFC 9106 memory hardness.
 -}
 productionArgon2Params :: Argon2Params
 productionArgon2Params =

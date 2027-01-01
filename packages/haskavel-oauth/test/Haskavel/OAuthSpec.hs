@@ -1,6 +1,7 @@
 module Haskavel.OAuthSpec (spec) where
 
 import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVarIO, writeTVar)
+import Control.Monad (forM_)
 import Crypto.Hash (Digest, SHA256 (..), hash)
 import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
 import Crypto.PubKey.ECC.Generate qualified as ECCGenerate
@@ -578,6 +579,18 @@ spec = describe "Haskavel.OAuth (S5.3-08..S5.3-12)" $ do
       ct <- encryptCodeVerifier secretKey v.unPkceVerifier
       decryptCodeVerifier secretKey ct `shouldBe` Right v.unPkceVerifier
       decryptCodeVerifier (mkSecret "wrong-key-wrong-key-wrong-key-00") ct
+        `shouldSatisfy` either (const True) (const False)
+
+  it "decrypts stored PKCE verifiers written with crypton 2.3.3" $ do
+    let appSecret = mkSecret "haskavel-stored-field-fixture-app-secret"
+        current =
+          "v1.oauth-pkce-v1.hrpgRrU0DIiLIwud.XI432nmrCcluP6ZcDQ0dkwiBTzC98OrFY0PzDyM6gCyBrIlmxSS6xmhCMQ.uU55064sHKz198OjziJopg"
+        legacy =
+          "v1.W2eO4alyeZBXbFvz.YeOi87WKymNUMFcs8PzMTAFRTGh1xlzE3ol54j54d4wr25HV4w6XWO0izw.aIpXTeVfa_449vZh-ttbgg"
+    forM_ [current, legacy] $ \stored -> do
+      decryptCodeVerifier appSecret stored
+        `shouldBe` Right "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+      decryptCodeVerifier (mkSecret "wrong-key-wrong-key-wrong-key-00") stored
         `shouldSatisfy` either (const True) (const False)
 
   it

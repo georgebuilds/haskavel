@@ -1,5 +1,9 @@
 # Revision history for haskavel-core
 
+## Unreleased
+
+- Raise the `crypton` lower bound to `2.3.6` for its upstream security fixes. `EncryptedField` values and Argon2id password hashes stored with 2.3.3 stay readable.
+
 ## 0.3.0.2 -- 2026-12-27
 
 - Harden cache headers for authenticated responses, static stream error handling, and revoked session filtering.
