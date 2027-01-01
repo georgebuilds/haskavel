@@ -61,6 +61,7 @@ library
   other-modules:
     Haskavel.OAuth.IdTokenAlgorithm
     Haskavel.OAuth.JwsEcdsa
+    Haskavel.OAuth.KeyMaterial
     Haskavel.OAuth.KeySet
     Haskavel.OAuth.StrictJson
   build-depends:

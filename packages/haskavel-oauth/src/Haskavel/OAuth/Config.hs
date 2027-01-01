@@ -26,9 +26,11 @@ module Haskavel.OAuth.Config (
 
 import Data.ByteString (ByteString)
 import Data.Char (isAsciiLower, isDigit)
+import Data.List (nub, (\\))
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -87,7 +89,7 @@ data OAuthProviderConfig = OAuthProviderConfig
   , expectedIssuer :: !(Maybe Text)
   , jwksUri :: !(Maybe Text)
   , idTokenPolicy :: !IdTokenPolicy
-  -- ^ Signature algorithms accepted on ID tokens. GitHub does not issue ID tokens, so it ignores this field.
+  -- ^ Signature algorithms accepted on ID tokens. 'OAuthProviderGitHub' does not verify ID tokens, so it must have 'defaultIdTokenPolicy'.
   , scopes :: ![Text]
   , responseMode :: !OAuthResponseMode
   , allowInsecureHttpForLocalTest :: !Bool
@@ -363,36 +365,62 @@ parseResponseMode src key =
                 }
             ]
 
-{- | Reads a comma-separated allowlist of @alg@ names. An unset or blank value
-gives the default policy. An unknown name or an empty entry is an error, so a
-typing mistake cannot widen or silently narrow the policy.
+{- | Reads a comma-separated allowlist of @alg@ names. Only an unset variable gives
+the default policy. A blank value, an unknown name, an empty entry, or a repeated
+name is an error, so a mistake cannot widen or silently narrow the policy.
 -}
 parseIdTokenPolicy :: ConfigSource -> Text -> Either [ConfigError] IdTokenPolicy
 parseIdTokenPolicy src key =
   case src.lookupConfigKey key of
+    Nothing -> Right defaultIdTokenPolicy
     Just (kind, raw)
-      | not (T.null (T.strip raw)) ->
+      | T.null (T.strip raw) ->
+          refuse kind (key <> " is blank. Remove it to use the default algorithms")
+      | otherwise ->
           case traverse parseEntry (T.splitOn "," raw) of
+            Left name -> refuse kind ("Unsupported algorithm in " <> key <> ": " <> T.pack (show name))
+            Right algorithms
+              | repeated : _ <- algorithms \\ nub algorithms ->
+                  refuse kind ("Repeated algorithm in " <> key <> ": " <> idTokenAlgorithmName repeated)
             Right (algorithm : rest) -> Right (allowOnly (algorithm :| rest))
             Right [] -> Right defaultIdTokenPolicy
-            Left entry ->
-              Left
-                [ ConfigError
-                    { errKind = InvalidEnvValue
-                    , errKey = key
-                    , errSource = kind
-                    , errExpected =
-                        "comma-separated list of "
-                          <> T.intercalate ", " (idTokenAlgorithmName <$> supportedIdTokenAlgorithms)
-                    , errMessage = "Unsupported algorithm in " <> key <> ": " <> T.pack (show entry)
-                    , errRedacted = False
-                    }
-                ]
-    _ -> Right defaultIdTokenPolicy
   where
     parseEntry entry =
       let name = T.strip entry
        in maybe (Left name) Right (parseIdTokenAlgorithm name)
+    refuse kind message =
+      Left
+        [ ConfigError
+            { errKind = InvalidEnvValue
+            , errKey = key
+            , errSource = kind
+            , errExpected =
+                "comma-separated list of "
+                  <> T.intercalate ", " (idTokenAlgorithmName <$> supportedIdTokenAlgorithms)
+            , errMessage = message
+            , errRedacted = False
+            }
+        ]
+
+-- | Refuses OIDC settings with the GitHub prefix, which would not have any effect.
+refuseGitHubOidcSettings :: ConfigSource -> Either [ConfigError] ()
+refuseGitHubOidcSettings src =
+  case mapMaybe found ["OAUTH_GITHUB_ISSUER", "OAUTH_GITHUB_JWKS_URL", "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"] of
+    [] -> Right ()
+    errs -> Left errs
+  where
+    found key = refusal key . fst <$> src.lookupConfigKey key
+    refusal key kind =
+      ConfigError
+        { errKind = InvalidEnvValue
+        , errKey = key
+        , errSource = kind
+        , errExpected = "unset"
+        , errMessage =
+            key
+              <> " does not have any effect, because GitHub sign-in does not verify an ID token. Use the OAUTH_OIDC_ variables for an OIDC provider"
+        , errRedacted = False
+        }
 
 parseLinkingPolicy :: ConfigSource -> Either [ConfigError] OAuthAccountLinkingPolicy
 parseLinkingPolicy src =
@@ -490,6 +518,7 @@ parseGitHubProvider mode src =
       | otherwise -> do
           secret <- parseRequiredSecret src "OAUTH_GITHUB_CLIENT_SECRET"
           respMode <- parseResponseMode src "OAUTH_GITHUB_RESPONSE_MODE"
+          refuseGitHubOidcSettings src
           let authEp =
                 maybe
                   "https://github.com/login/oauth/authorize"

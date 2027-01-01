@@ -20,7 +20,6 @@ import Control.Exception (Exception, SomeAsyncException, SomeException, fromExce
 import Control.Monad (when)
 import Crypto.Hash (Digest, SHA256, hash)
 import Crypto.PubKey.RSA.PKCS15 qualified as RSA
-import Crypto.PubKey.RSA.Types (PublicKey (..))
 import Data.Aeson (
   FromJSON (..),
   Value (..),
@@ -67,21 +66,18 @@ import Haskavel.OAuth.Jwks (
  )
 import Haskavel.OAuth.JwsEcdsa (
   JwsEcdsa,
-  bytesToInteger,
   jwsEcdsaCurve,
   verifyJwsEcdsa,
  )
+import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, rsaPublicKey)
 import Haskavel.OAuth.KeySet (
+  Answer (..),
   CachedKeySet (..),
   HasKeySetCache (..),
-  KeySetCache,
+  Need (..),
   UnusableKey (..),
-  cacheClock,
   decodeKeySet,
-  keySetAge,
-  lookupKeySet,
-  refreshKeySet,
-  storeKeySet,
+  requestKeySet,
  )
 import Haskavel.OAuth.Pkce (
   OAuthNonce (..),
@@ -114,6 +110,7 @@ import Network.HTTP.Types (
   renderSimpleQuery,
   statusCode,
  )
+import System.Timeout (timeout)
 
 data OAuthUserIdentity = OAuthUserIdentity
   { oiProvider :: !Text
@@ -331,56 +328,18 @@ verifyJwtSignature algorithm jwk signingInput signature =
 
 verifyRsaSignature :: Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
 verifyRsaSignature jwk signingInput signature = do
-  modulus <- requiredJwkField "n" jwk.jwkRsaModulus
-  exponentRaw <- requiredJwkField "e" jwk.jwkRsaExponent
-  modulusBytes <- decodeJwkBase64Url "n" modulus
-  exponentBytes <- decodeJwkBase64Url "e" exponentRaw
-  when (BS.take 1 modulusBytes == BS.singleton 0) $
-    Left (OAuthInvalidIdTokenClaims "RSA modulus has a leading zero octet")
-  when (BS.take 1 exponentBytes == BS.singleton 0) $
-    Left (OAuthInvalidIdTokenClaims "RSA public exponent has a leading zero octet")
-  let modulusInteger = bytesToInteger modulusBytes
-      exponentInteger = bytesToInteger exponentBytes
-  when (modulusInteger < 2 ^ (2047 :: Int)) $
-    Left (OAuthInvalidIdTokenClaims "RS256 requires a modulus of at least 2048 bits")
-  when (even modulusInteger) $
-    Left (OAuthInvalidIdTokenClaims "RSA modulus must be odd")
-  when (exponentInteger < 3) $
-    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be at least 3")
-  when (even exponentInteger) $
-    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be odd")
-  when (exponentInteger >= modulusInteger) $
-    Left (OAuthInvalidIdTokenClaims "RSA public exponent must be less than modulus")
-  let publicKey =
-        PublicKey
-          { public_size = BS.length modulusBytes
-          , public_n = modulusInteger
-          , public_e = exponentInteger
-          }
+  publicKey <-
+    first OAuthInvalidIdTokenClaims (rsaPublicKey jwk.jwkRsaModulus jwk.jwkRsaExponent)
   if RSA.verifyDigest publicKey (hash signingInput :: Digest SHA256) signature
     then Right ()
     else Left (OAuthInvalidIdTokenClaims "id_token signature is invalid")
 
 verifyEcdsaSignature ::
   JwsEcdsa -> Jwk -> ByteString -> ByteString -> Either OAuthProviderError ()
-verifyEcdsaSignature ecdsa jwk signingInput signature = do
-  xBytes <- requiredJwkField "x" jwk.jwkX >>= decodeJwkBase64Url "x"
-  yBytes <- requiredJwkField "y" jwk.jwkY >>= decodeJwkBase64Url "y"
-  first OAuthInvalidIdTokenClaims (verifyJwsEcdsa ecdsa xBytes yBytes signingInput signature)
-
-requiredJwkField :: Text -> Maybe Text -> Either OAuthProviderError Text
-requiredJwkField label =
-  maybe (Left (OAuthInvalidIdTokenClaims ("JWK is missing required " <> label))) Right
-
-decodeJwkBase64Url :: Text -> Text -> Either OAuthProviderError ByteString
-decodeJwkBase64Url label raw =
-  case convertFromBase Base64URLUnpadded (TE.encodeUtf8 raw) of
-    Left _ -> Left (OAuthInvalidIdTokenClaims ("Invalid base64url JWK " <> label))
-    Right bytes
-      | BS.null bytes -> Left (OAuthInvalidIdTokenClaims ("Empty JWK " <> label))
-      | convertToBase Base64URLUnpadded (bytes :: ByteString) == TE.encodeUtf8 raw ->
-          Right bytes
-      | otherwise -> Left (OAuthInvalidIdTokenClaims ("Non-canonical base64url JWK " <> label))
+verifyEcdsaSignature ecdsa jwk signingInput signature =
+  first OAuthInvalidIdTokenClaims $ do
+    (xBytes, yBytes) <- ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY
+    verifyJwsEcdsa ecdsa xBytes yBytes signingInput signature
 
 -- | An ID token whose header passed every check that does not need a key.
 data CheckedIdToken = CheckedIdToken
@@ -554,14 +513,20 @@ summarizeHttpExceptionContent (TlsNotSupported) = "TLS not supported by HTTP man
 summarizeHttpExceptionContent (InternalException _) = "provider TLS or socket error"
 summarizeHttpExceptionContent _ = "provider HTTP transport error"
 
+{- | The whole time for a provider request, including the response body. The
+@responseTimeout@ of http-client ends when the response headers arrive.
+-}
+providerRequestMicroseconds :: Int
+providerRequestMicroseconds = 10_000_000
+
 readBoundedResponse :: Manager -> Request -> IO (Either OAuthProviderError (Int, ByteString))
 readBoundedResponse mgr req = do
   let timedReq =
         req
-          { responseTimeout = responseTimeoutMicro 10_000_000
+          { responseTimeout = responseTimeoutMicro providerRequestMicroseconds
           , redirectCount = 0
           }
-  res <- try @SomeException $
+  res <- try @SomeException . timeout providerRequestMicroseconds $
     withResponse timedReq mgr $ \resp -> do
       let code = statusCode (responseStatus resp)
       chunks <- brReadSome (responseBody resp) (maxOAuthHttpBodyBytes + 1)
@@ -570,6 +535,7 @@ readBoundedResponse mgr req = do
         then pure (Left (OAuthHttpExchangeFailed "Provider response exceeded 256 KiB cap"))
         else pure (Right (code, body))
   case res of
+    Right Nothing -> pure (Left (OAuthHttpExchangeFailed (summarizeHttpExceptionContent ResponseTimeout)))
     Left ex
       | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
       | Just (HttpExceptionRequest _ content) <- fromException @HttpException ex ->
@@ -578,7 +544,7 @@ readBoundedResponse mgr req = do
           pure (Left (OAuthHttpExchangeFailed ("Invalid provider URL: " <> T.pack reason)))
       | otherwise ->
           pure (Left (OAuthHttpExchangeFailed "Provider HTTP transport failure"))
-    Right inner -> pure inner
+    Right (Just inner) -> pure inner
 
 oidcJwksCacheSeconds :: NominalDiffTime
 oidcJwksCacheSeconds = 300
@@ -591,9 +557,9 @@ unknownKeyRefreshSeconds :: NominalDiffTime
 unknownKeyRefreshSeconds = 10
 
 {- | Verifies a checked ID token with the provider's keys. Cached keys are used
-for five minutes. A key ID that is missing from them causes one refresh, which
-lets a sign-in succeed after a key rotation. A key that the provider publishes
-but that Haskavel skipped does not cause a refresh.
+for five minutes. A key ID without a usable key in the cached set causes a
+refresh, which lets a sign-in succeed after the provider rotates or corrects a
+key. Keys that this callback requested do not cause a second request.
 -}
 verifyWithProviderKeys ::
   Manager ->
@@ -604,81 +570,67 @@ verifyWithProviderKeys ::
   (JwkSet -> Either OAuthProviderError a) ->
   IO (Either OAuthProviderError a)
 verifyWithProviderKeys mgr jwksCache prov now token verify =
-  case prov.jwksUri of
-    Nothing ->
-      pure
-        (Left (OAuthInvalidTokenResponse "OIDC provider is missing jwks_uri configuration"))
-    Just uri -> do
-      cached <- lookupKeySet cache uri
-      -- Elapsed time, because a corrected system clock must not keep old keys.
-      age <- traverse (keySetAge cache) cached
-      case cached of
-        Just keySet
-          | age <= Just oidcJwksCacheSeconds ->
-              case verifyWith keySet of
-                Left (OAuthUnknownIdTokenKey _) ->
-                  (>>= verifyWith)
-                    <$> refreshKeySet cache uri unknownKeyRefreshSeconds keySet (fetchAndStore uri)
-                result -> pure result
-        _ -> (>>= verifyWith) <$> fetchAndStore uri
+  -- The endpoint is checked before the cache, which can have keys that another
+  -- provider fetched over HTTP.
+  case maybe missingUri (requireHttpsEndpoint prov) prov.jwksUri of
+    Left err -> pure (Left err)
+    Right uri -> do
+      let request need =
+            requestKeySet (keySetCache jwksCache) uri now need $
+              fetchProviderJwks mgr uri >>= either throwIO pure
+      answer <- request (FreshWithin oidcJwksCacheSeconds)
+      case answer of
+        Cached keySet
+          | Left (OAuthUnknownIdTokenKey _) <- verify keySet.cachedKeys -> do
+              newer <- request (NewerThan keySet unknownKeyRefreshSeconds)
+              pure $ case newer of
+                -- The reason for a skipped key says more than a failed refresh.
+                Requested (Left _) | isJust (skippedKey keySet) -> verifyWith keySet
+                _ -> settle newer
+        _ -> pure (settle answer)
   where
-    cache = keySetCache jwksCache :: KeySetCache JwkSet
-    fetchAndStore uri = do
-      since <- cacheClock cache
-      fetched <- fetchProviderJwks mgr prov uri
-      case fetched of
-        Left err -> pure (Left err)
-        Right (keys, unusable) -> Right <$> storeKeySet cache uri now since keys unusable
+    missingUri =
+      Left (OAuthInvalidTokenResponse "OIDC provider is missing jwks_uri configuration")
+    settle (Cached keySet) = verifyWith keySet
+    settle (Requested (Right keySet)) = verifyWith keySet
+    settle (Requested (Left ex)) =
+      Left $
+        fromMaybe
+          (OAuthHttpExchangeFailed "The provider key request was cancelled")
+          (fromException ex)
+    skippedKey keySet = find (elem token.checkedKeyId . (.unusableKeyIds)) keySet.cachedUnusable
     verifyWith keySet =
       case verify keySet.cachedKeys of
         Left (OAuthUnknownIdTokenKey keyId)
-          | Just key <- find (elem token.checkedKeyId . (.unusableKeyIds)) keySet.cachedUnusable ->
+          | Just key <- skippedKey keySet ->
               Left
                 ( OAuthInvalidTokenResponse
                     ("The provider's key " <> keyId <> " is not usable: " <> key.unusableReason)
                 )
         result -> result
 
-fetchProviderJwks ::
-  Manager ->
-  OAuthProviderConfig ->
-  Text ->
-  IO (Either OAuthProviderError (JwkSet, [UnusableKey]))
-fetchProviderJwks mgr prov rawUrl =
-  case requireHttpsEndpoint prov rawUrl of
-    Left err -> pure (Left err)
-    Right jwksUrl -> do
-      eReq <- try @SomeException (parseRequest (T.unpack jwksUrl))
-      case eReq of
-        Left ex
-          | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
-          | otherwise -> pure (Left (OAuthHttpExchangeFailed ("Invalid JWKS endpoint URL: " <> jwksUrl)))
-        Right baseReq -> do
-          let req =
-                baseReq
-                  { method = "GET"
-                  , requestHeaders =
-                      [ (hAccept, "application/json")
-                      , (hUserAgent, "haskavel-oauth/0.3.0.2")
-                      ]
-                  }
-          httpRes <- readBoundedResponse mgr req
-          case httpRes of
-            Left err -> pure (Left err)
-            Right (codeSt, body)
-              | codeSt < 200 || codeSt >= 300 ->
-                  pure
-                    ( Left
-                        ( OAuthInvalidTokenResponse
-                            ("JWKS endpoint returned HTTP " <> T.pack (show codeSt))
-                        )
-                    )
-              | otherwise ->
-                  pure $
-                    bimap
-                      (OAuthInvalidTokenResponse . ("Invalid JWKS: " <>))
-                      (first JwkSet)
-                      (decodeKeySet body)
+fetchProviderJwks :: Manager -> Text -> IO (Either OAuthProviderError (JwkSet, [UnusableKey]))
+fetchProviderJwks mgr jwksUrl = do
+  eReq <- try @SomeException (parseRequest (T.unpack jwksUrl))
+  case eReq of
+    Left ex
+      | Just (_ :: SomeAsyncException) <- fromException ex -> throwIO ex
+      | otherwise -> pure (Left (OAuthHttpExchangeFailed ("Invalid JWKS endpoint URL: " <> jwksUrl)))
+    Right baseReq -> do
+      let req =
+            baseReq
+              { method = "GET"
+              , requestHeaders =
+                  [ (hAccept, "application/json")
+                  , (hUserAgent, "haskavel-oauth/0.3.0.2")
+                  ]
+              }
+      httpRes <- readBoundedResponse mgr req
+      pure $ do
+        (codeSt, body) <- httpRes
+        when (codeSt < 200 || codeSt >= 300) $
+          Left (OAuthInvalidTokenResponse ("JWKS endpoint returned HTTP " <> T.pack (show codeSt)))
+        bimap (OAuthInvalidTokenResponse . ("Invalid JWKS: " <>)) (first JwkSet) (decodeKeySet body)
 
 {- | GitHub sign-in reads the profile API and does not verify an ID token. A
 configuration that also sets OIDC fields asks for a check that would not happen.
@@ -690,11 +642,12 @@ refuseUnusedOidcSettings prov =
         && ( isJust prov.jwksUri
                || isJust prov.expectedIssuer
                || prov.idTokenPolicy /= defaultIdTokenPolicy
+               || "openid" `elem` concatMap T.words prov.scopes
            )
     )
     $ Left
       ( OAuthInvalidTokenResponse
-          "OAuthProviderGitHub does not verify ID tokens, so jwksUri, expectedIssuer, and idTokenPolicy must keep their defaults"
+          "OAuthProviderGitHub does not verify ID tokens, so jwksUri and expectedIssuer must be Nothing, idTokenPolicy must be the default, and scopes must not have openid"
       )
 
 {- | Exchanges an authorization code + PKCE verifier directly over TLS (never

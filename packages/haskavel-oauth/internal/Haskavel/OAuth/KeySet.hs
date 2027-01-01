@@ -1,8 +1,9 @@
+{-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_HADDOCK hide #-}
 
 {- |
 Module      : Haskavel.OAuth.KeySet
-Description : Key set decoding and the cache that limits refreshes.
+Description : Key set decoding, and the cache that shares and limits key requests.
 License     : MIT
 
 Not exposed by the library. "Haskavel.OAuth.Jwks" exports the public part.
@@ -10,20 +11,21 @@ The key type is a parameter, because that module defines it.
 -}
 module Haskavel.OAuth.KeySet (
   UnusableKey (..),
+  VerificationKey (..),
   decodeKeySet,
   CachedKeySet (..),
   KeySetCache,
-  MonotonicTime,
-  cacheClock,
-  keySetAge,
   HasKeySetCache (..),
   newKeySetCache,
+  closeKeySetCache,
   lookupKeySet,
   storeKeySet,
-  refreshKeySet,
+  Need (..),
+  Answer (..),
+  requestKeySet,
 ) where
 
-import Control.Concurrent (forkIOWithUnmask)
+import Control.Concurrent (ThreadId, forkIOWithUnmask, killThread)
 import Control.Concurrent.MVar (
   MVar,
   modifyMVar,
@@ -31,19 +33,26 @@ import Control.Concurrent.MVar (
   newMVar,
   putMVar,
   readMVar,
-  takeMVar,
-  withMVar,
+  swapMVar,
  )
-import Control.Exception (SomeException, mask, onException, throwIO, try)
+import Control.Exception (
+  AsyncException (ThreadKilled),
+  SomeException,
+  toException,
+  try,
+  uninterruptibleMask_,
+ )
+import Control.Monad (join)
 import Data.Aeson (FromJSON, Value (..))
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Either (partitionEithers)
+import Data.Foldable (for_)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Time (NominalDiffTime, UTCTime)
+import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
 import Data.Word (Word64)
 import Haskavel.OAuth.StrictJson (
   Document (..),
@@ -60,11 +69,17 @@ data UnusableKey = UnusableKey
   }
   deriving stock (Eq, Show)
 
-{- | Decodes an RFC 7517 key set. An entry that does not decode, or that has
-duplicate members, is skipped and reported. A set without any usable key is an
-error, so that it does not look like an unknown key ID later.
+-- | A key type that can tell whether a decoded key could verify an ID token.
+class VerificationKey key where
+  checkVerificationKey :: key -> Either Text ()
+
+{- | Decodes an RFC 7517 key set. An entry that does not decode, that has
+duplicate members, or that could not verify an ID token is skipped and reported.
+A set without any usable key is an error, so that it does not look like an
+unknown key ID later.
 -}
-decodeKeySet :: FromJSON key => ByteString -> Either Text ([key], [UnusableKey])
+decodeKeySet ::
+  (FromJSON key, VerificationKey key) => ByteString -> Either Text ([key], [UnusableKey])
 decodeKeySet bytes = do
   document <- parseDocument bytes
   members <-
@@ -83,46 +98,62 @@ decodeKeySet bytes = do
           "the key set does not have a usable key" : map (.unusableReason) (take 3 unusable)
     (unusable, keys) -> Right (keys, unusable)
   where
-    decodeEntry entry = first (UnusableKey (keyIds entry)) (decodeDocument entry)
+    decodeEntry entry =
+      first (UnusableKey (keyIds entry)) $ do
+        key <- decodeDocument entry
+        key <$ checkVerificationKey key
     keyIds (DocumentObject members) = [kid | ("kid", DocumentScalar (String kid)) <- members]
     keyIds _ = []
+
+-- | One moment on two clocks.
+data Instant = Instant
+  { elapsedNanoseconds :: !Word64
+  -- ^ Does not change when the system clock is corrected, but can stop during suspend.
+  , systemTime :: !UTCTime
+  }
+
+{- | The time between two moments, by the clock that shows more. Suspend stops the
+elapsed time on Linux, and only the system clock shows it. A system clock that was
+set back shows less than the elapsed time, or a negative time.
+-}
+timeBetween :: Instant -> Instant -> NominalDiffTime
+timeBetween from to = max elapsed (diffUTCTime to.systemTime from.systemTime)
+  where
+    elapsed =
+      fromRational $
+        toRational (toInteger to.elapsedNanoseconds - toInteger from.elapsedNanoseconds)
+          / 1_000_000_000
 
 data CachedKeySet keys = CachedKeySet
   { cachedKeys :: !keys
   , cachedUnusable :: ![UnusableKey]
-  , cachedAt :: !UTCTime
-  -- ^ Only for the public functions that take a 'UTCTime'.
-  , cachedSince :: !MonotonicTime
-  -- ^ When the fetch of this set started.
-  , cachedVersion :: !Int
-  -- ^ Increases with every stored set, so that a caller can see a newer one.
+  , cachedSince :: !Instant
+  -- ^ When the request for this set started.
+  , cachedNumber :: !Int
+  -- ^ Requests are numbered from their start. A higher number is a newer set.
+  }
+
+type Result keys = Either SomeException (CachedKeySet keys)
+
+-- | A running request. It has its own thread, so a cancelled sign-in does not end it.
+data Flight keys = Flight
+  { flightThread :: !ThreadId
+  , flightResult :: !(MVar (Result keys))
   }
 
 data Entry keys = Entry
   { entryKeySet :: !(Maybe (CachedKeySet keys))
-  , entryRefreshedAt :: !(Maybe MonotonicTime)
-  , entryRefreshLock :: !(MVar ())
+  , entryFlight :: !(Maybe (Flight keys))
+  , entryRefreshedAt :: !(Maybe Instant)
+  , entryLastNumber :: !Int
   }
-
--- | A reading of a clock that does not change when the system time is corrected.
-newtype MonotonicTime = MonotonicTime Word64
-
-elapsedBetween :: MonotonicTime -> MonotonicTime -> NominalDiffTime
-elapsedBetween (MonotonicTime from) (MonotonicTime to) =
-  fromRational (toRational (toInteger to - toInteger from) / 1_000_000_000)
 
 -- | A process-local cache of key sets, keyed by the provider @jwks_uri@.
 data KeySetCache keys = KeySetCache
   { cacheNanoseconds :: !(IO Word64)
-  , cacheEntries :: !(MVar (Map Text (Entry keys)))
+  , cacheEntries :: !(MVar (Maybe (Map Text (Entry keys))))
+  -- ^ 'Nothing' after the cache is closed.
   }
-
-cacheClock :: KeySetCache keys -> IO MonotonicTime
-cacheClock cache = MonotonicTime <$> cache.cacheNanoseconds
-
--- | The elapsed time since the fetch of a cached set started.
-keySetAge :: KeySetCache keys -> CachedKeySet keys -> IO NominalDiffTime
-keySetAge cache keySet = elapsedBetween keySet.cachedSince <$> cacheClock cache
 
 {- | Opens a public cache type for the library's own modules, so that the public
 type stays abstract and its documentation does not show this module.
@@ -132,84 +163,116 @@ class HasKeySetCache keys cache where
 
 -- | Creates an empty cache that reads elapsed nanoseconds from the given action.
 newKeySetCache :: IO Word64 -> IO (KeySetCache keys)
-newKeySetCache clock = KeySetCache clock <$> newMVar Map.empty
+newKeySetCache clock = KeySetCache clock <$> newMVar (Just Map.empty)
 
--- | The cached set, whatever its age.
-lookupKeySet :: KeySetCache keys -> Text -> IO (Maybe (CachedKeySet keys))
-lookupKeySet cache uri =
-  withMVar cache.cacheEntries $ \entries -> pure (Map.lookup uri entries >>= (.entryKeySet))
+-- | Ends running requests and refuses new ones. Callers that wait get an error.
+closeKeySetCache :: KeySetCache keys -> IO ()
+closeKeySetCache cache = do
+  entries <- swapMVar cache.cacheEntries Nothing
+  for_ (foldMap Map.elems entries) $ \entry ->
+    for_ entry.entryFlight $ \flight -> killThread flight.flightThread
 
-storeKeySet ::
-  KeySetCache keys ->
-  Text ->
-  UTCTime ->
-  MonotonicTime ->
-  keys ->
-  [UnusableKey] ->
-  IO (CachedKeySet keys)
-storeKeySet cache uri now since keys unusable =
-  modifyEntry cache uri $ \entry ->
-    let stored =
-          CachedKeySet
-            { cachedKeys = keys
-            , cachedUnusable = unusable
-            , cachedAt = now
-            , cachedSince = since
-            , cachedVersion = maybe 0 ((+ 1) . (.cachedVersion)) entry.entryKeySet
-            }
-     in (entry {entryKeySet = Just stored}, stored)
+-- | Runs a change of one entry. A closed cache gives the fallback.
+withEntry :: KeySetCache keys -> Text -> a -> (Entry keys -> IO (Entry keys, a)) -> IO a
+withEntry cache uri fallback change =
+  modifyMVar cache.cacheEntries $ \case
+    Nothing -> pure (Nothing, fallback)
+    Just entries -> do
+      (entry, result) <- change (Map.findWithDefault (Entry Nothing Nothing Nothing 0) uri entries)
+      pure (Just (Map.insert uri entry entries), result)
 
-modifyEntry :: KeySetCache keys -> Text -> (Entry keys -> (Entry keys, a)) -> IO a
-modifyEntry cache uri change = do
-  lock <- newMVar ()
-  modifyMVar cache.cacheEntries $ \entries ->
-    let current = Map.findWithDefault (Entry Nothing Nothing lock) uri entries
-        (updated, result) = change current
-     in pure (Map.insert uri updated entries, result)
+freshKeySet :: Instant -> NominalDiffTime -> Entry keys -> Maybe (CachedKeySet keys)
+freshKeySet time maxAge entry =
+  case entry.entryKeySet of
+    Just keySet | timeBetween keySet.cachedSince time <= maxAge -> Just keySet
+    _ -> Nothing
 
-{- | Fetches a newer set than the one the caller used, at most once in the given
-interval for each @jwks_uri@. Callers that arrive during a fetch wait for it and
-share its result. Within the interval the caller gets the cached set back.
+-- | The cached set, unless it is older than the given age.
+lookupKeySet ::
+  KeySetCache keys -> Text -> UTCTime -> NominalDiffTime -> IO (Maybe (CachedKeySet keys))
+lookupKeySet cache uri now maxAge = do
+  time <- (`Instant` now) <$> cache.cacheNanoseconds
+  withEntry cache uri Nothing $ \entry -> pure (entry, freshKeySet time maxAge entry)
 
-The fetch counts from its start, and it runs in its own thread. A sign-in that is
-cancelled during the fetch therefore still uses up the interval, and the callers
-that wait still get the new set.
+-- | Stores a set from elsewhere. A request that is already running does not replace it.
+storeKeySet :: KeySetCache keys -> Text -> UTCTime -> keys -> IO ()
+storeKeySet cache uri now keys = do
+  time <- (`Instant` now) <$> cache.cacheNanoseconds
+  withEntry cache uri () $ \entry ->
+    let number = entry.entryLastNumber + 1
+     in pure
+          ( entry {entryKeySet = Just (CachedKeySet keys [] time number), entryLastNumber = number}
+          , ()
+          )
+
+data Need keys
+  = -- | Any set that is not older than this.
+    FreshWithin NominalDiffTime
+  | -- | A newer set than this one, with at most one request in the interval.
+    NewerThan (CachedKeySet keys) NominalDiffTime
+
+data Answer keys
+  = -- | A set that was in the cache.
+    Cached (CachedKeySet keys)
+  | -- | The result of a request that the caller started or joined.
+    Requested (Result keys)
+
+{- | Gives a cached set if it meets the need, and the result of a request if it
+does not. There is at most one request for each @jwks_uri@ at a time, and every
+caller that needs it gets its result, including a failure. 'NewerThan' gives the
+caller's own set back when the interval does not allow a request yet. The
+interval counts from the start of a request, whatever its result is.
 -}
-refreshKeySet ::
-  KeySetCache keys ->
-  Text ->
-  NominalDiffTime ->
-  -- | The set in which the caller did not find its key
-  CachedKeySet keys ->
-  -- | Fetches and stores a new set
-  IO (Either err (CachedKeySet keys)) ->
-  IO (Either err (CachedKeySet keys))
-refreshKeySet cache uri interval used fetch = do
-  lock <- modifyEntry cache uri (\entry -> (entry, entry.entryRefreshLock))
-  mask $ \restore -> do
-    takeMVar lock
-    decision <-
-      (cacheClock cache >>= modifyEntry cache uri . decide) `onException` putMVar lock ()
-    case decision of
-      Just current -> putMVar lock () >> pure (Right current)
-      Nothing -> do
-        result <- newEmptyMVar
-        -- The new thread releases the lock, not the caller.
-        _ <-
-          forkIOWithUnmask
-            ( \unmask -> do
-                outcome <- try @SomeException (unmask fetch)
-                putMVar lock ()
-                putMVar result outcome
-            )
-            `onException` putMVar lock ()
-        restore (readMVar result) >>= either throwIO pure
+requestKeySet ::
+  KeySetCache keys -> Text -> UTCTime -> Need keys -> IO (keys, [UnusableKey]) -> IO (Answer keys)
+requestKeySet cache uri now need fetch = do
+  time <- (`Instant` now) <$> cache.cacheNanoseconds
+  join . withEntry cache uri (pure (Requested closed)) $ \entry ->
+    case (available time entry, entry.entryFlight) of
+      (Just keySet, _) -> pure (entry, pure (Cached keySet))
+      (Nothing, Just flight) -> pure (entry, await flight)
+      (Nothing, Nothing)
+        | NewerThan used interval <- need
+        , Just refreshedAt <- entry.entryRefreshedAt
+        , timeBetween refreshedAt time < interval ->
+            pure (entry, pure (Cached used))
+        | otherwise -> do
+            let number = entry.entryLastNumber + 1
+            flight <- start time number
+            pure
+              ( entry
+                  { entryFlight = Just flight
+                  , entryLastNumber = number
+                  , entryRefreshedAt = case need of
+                      NewerThan _ _ -> Just time
+                      FreshWithin _ -> entry.entryRefreshedAt
+                  }
+              , await flight
+              )
   where
-    decide time entry
-      | Just current <- entry.entryKeySet
-      , current.cachedVersion /= used.cachedVersion =
-          (entry, Just current)
-      | Just refreshedAt <- entry.entryRefreshedAt
-      , elapsedBetween refreshedAt time < interval =
-          (entry, Just used)
-      | otherwise = (entry {entryRefreshedAt = Just time}, Nothing)
+    closed = Left (toException ThreadKilled)
+    await flight = Requested <$> readMVar flight.flightResult
+    available time entry =
+      case need of
+        FreshWithin maxAge -> freshKeySet time maxAge entry
+        NewerThan used _
+          | Just keySet <- entry.entryKeySet
+          , keySet.cachedNumber > used.cachedNumber ->
+              Just keySet
+          | otherwise -> Nothing
+    -- 'withEntry' masks exceptions, so the new thread always reaches 'publish'.
+    start time number = do
+      result <- newEmptyMVar
+      thread <- forkIOWithUnmask $ \unmask ->
+        try (unmask fetch) >>= uninterruptibleMask_ . publish time number result
+      pure (Flight thread result)
+    publish time number result outcome = do
+      published <- withEntry cache uri closed $ \entry ->
+        let landed = entry {entryFlight = Nothing}
+         in pure $ case (outcome, entry.entryKeySet) of
+              (Left err, _) -> (landed, Left err)
+              (Right _, Just newer) | newer.cachedNumber > number -> (landed, Right newer)
+              (Right (keys, unusable), _) ->
+                let keySet = CachedKeySet keys unusable time number
+                 in (landed {entryKeySet = Just keySet}, Right keySet)
+      putMVar result published

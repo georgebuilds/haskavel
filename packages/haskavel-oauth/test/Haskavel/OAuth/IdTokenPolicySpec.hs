@@ -40,7 +40,12 @@ import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Haskavel.Config (ConfigError (..), ConfigSource (..), ConfigSourceKind (..))
 import Haskavel.OAuth
-import Network.HTTP.Client (defaultManagerSettings, newManager)
+import Network.HTTP.Client (
+  ManagerSettings (..),
+  Request (..),
+  defaultManagerSettings,
+  newManager,
+ )
 import Network.HTTP.Types (hContentType, status200)
 import Network.Wai qualified as Wai
 import Network.Wai.Handler.Warp qualified as Warp
@@ -194,8 +199,8 @@ spec = describe "ID token policy" $ do
   it "keeps accepting RS256, ES256, and ES384 from providers without an allowlist" $ do
     signers <- sequence [rsaSigner, p256Signer, p384Signer]
     for_ ["google", "oidc"] $ \name ->
-      for_ [[], [("OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS", " "), ("OAUTH_OIDC_ID_TOKEN_ALGORITHMS", "")]] $ \extra -> do
-        provider <- providerNamed name extra
+      do
+        provider <- providerNamed name []
         provider.idTokenPolicy `shouldBe` defaultIdTokenPolicy
         for_ signers $ \signer -> do
           keys <- decodeKeys [jwkWith "key-1" signer []]
@@ -232,14 +237,28 @@ spec = describe "ID token policy" $ do
     acme.idTokenPolicy `shouldBe` allowOnly (es256 :| [es384])
     show acme `shouldSatisfy` ("idTokenPolicy = [ES256,ES384]" `T.isInfixOf`) . T.pack
 
-  it "stops at startup when an allowlist has an unknown name or an empty entry" $
+  it "stops at startup when an allowlist is blank, repeats a name, or has an unknown or empty entry" $
     for_ ["OAUTH_GOOGLE_ID_TOKEN_ALGORITHMS", "OAUTH_OIDC_ID_TOKEN_ALGORITHMS"] $ \key ->
-      for_ ["none", "HS256", "RS256,HS256", "es384", "ES384,", ",", "RS256 ES256", "ES512"] $ \value ->
-        case parseWith [(key, value)] of
-          Left [err] -> do
-            err.errKey `shouldBe` key
-            err.errExpected `shouldBe` "comma-separated list of RS256, ES256, ES384"
-          other -> fail ("expected one error for " <> show value <> ", got " <> show other)
+      for_
+        [ ""
+        , " "
+        , "RS256, RS256"
+        , "ES384,RS256,ES384"
+        , "none"
+        , "HS256"
+        , "RS256,HS256"
+        , "es384"
+        , "ES384,"
+        , ","
+        , "RS256 ES256"
+        , "ES512"
+        ]
+        $ \value ->
+          case parseWith [(key, value)] of
+            Left [err] -> do
+              err.errKey `shouldBe` key
+              err.errExpected `shouldBe` "comma-separated list of RS256, ES256, ES384"
+            other -> fail ("expected one error for " <> show value <> ", got " <> show other)
 
   it "refuses every crit header, including an empty list and null" $ do
     signer <- p384Signer
@@ -344,7 +363,9 @@ spec = describe "ID token policy" $ do
     for_ [["verify"], ["sign", "verify"], ["verify", "https://example.test/op"]] $ \names ->
       attempt [operations names] >>= (`shouldBe` Right "subject-1")
     -- RFC 7517 only discourages unrelated operations when use is absent.
-    attempt ["use" .= Null, operations ["verify", "encrypt"]] >>= (`shouldBe` Right "subject-1")
+    let withoutUse = signer {signerJwk = filter ((/= "use") . fst) signer.signerJwk}
+    mixed <- decodeKeys [jwkWith "key-1" withoutUse [operations ["verify", "encrypt"]]]
+    validate provider mixed token `shouldBe` Right "subject-1"
     for_
       [ operations ["verify", "verify"]
       , operations ["verify", "encrypt"]
@@ -355,6 +376,49 @@ spec = describe "ID token policy" $ do
       , "key_ops" .= [Number 1]
       ]
       $ \change -> attempt [change] >>= (`shouldBe` Left (OAuthUnknownIdTokenKey "key-1"))
+
+  it "tells an absent member from a null one, which removes a restriction if it is ignored" $ do
+    signer <- p384Signer
+    other <- rsaSigner
+    provider <- providerNamed "oidc" []
+    token <- tokenWith signer "key-1" []
+    for_ ["alg", "use", "key_ops"] $ \member -> do
+      let without = signer {signerJwk = filter ((/= member) . fst) signer.signerJwk}
+      absent <- decodeKeys [jwkWith "key-1" without []]
+      validate provider absent token `shouldBe` Right "subject-1"
+      JwkSet remaining <- decodeKeys [jwkWith "key-1" signer [member .= Null], jwkWith "other" other []]
+      map (.jwkKeyId) remaining `shouldBe` [Just "other"]
+    decodeJwkSet (json (jwksDocument [jwkWith "key-1" signer ["kid" .= Null]])) `shouldSatisfy` isLeft
+
+  it "refuses a key set in which no key could verify a signature, and says why" $ do
+    rsa <- rsaSigner
+    short <-
+      pure
+        rsa {signerJwk = ("n" .= base64Url (BS.replicate 128 255)) : filter ((/= "n") . fst) rsa.signerJwk}
+    ec <- p384Signer
+    p256 <- p256Signer
+    let set keys = decodeJwkSet (json (jwksDocument keys))
+        without member signer = signer {signerJwk = filter ((/= member) . fst) signer.signerJwk}
+        cases =
+          [ (object ["kty" .= ("RSA" :: Text), "use" .= ("enc" :: Text)], "kid")
+          , (jwkWith "k" rsa ["use" .= ("enc" :: Text)], "use")
+          , (jwkWith "k" rsa ["alg" .= ("PS256" :: Text)], "PS256")
+          , (jwkWith "k" ec ["alg" .= ("ES256" :: Text)], "ES256")
+          , (jwkWith "k" (without "n" rsa) [], "missing required n")
+          , (jwkWith "k" short [], "at least 2048 bits")
+          , (jwkWith "k" ec ["x" .= ("not base64url!" :: Text)], "base64url")
+          , (jwkWith "k" ec ["y" .= base64Url (BS.replicate 48 1)], "point is invalid")
+          , (jwkWith "k" ec ["crv" .= ("P-521" :: Text)], "P-521")
+          , (object ["kty" .= ("OKP" :: Text), "kid" .= ("k" :: Text)], "OKP")
+          ]
+    for_ cases $ \(key, reason) -> do
+      case set [key] of
+        Left message -> do
+          message `shouldSatisfy` T.isPrefixOf "the key set does not have a usable key; "
+          message `shouldSatisfy` T.isInfixOf reason
+        Right keys -> fail ("accepted " <> show keys)
+      -- The same key does not disable a usable one.
+      (length . (.unJwkSet) <$> set [key, jwkWith "good" p256 []]) `shouldBe` Right 1
 
   it "checks the JWK alg of a key record that did not come from the decoder" $ do
     signer <- rsaSigner
@@ -389,22 +453,32 @@ spec = describe "ID token policy" $ do
           other -> fail ("unexpected result: " <> show other)
         readTVarIO stub.stubFetches >>= (`shouldBe` 1)
 
-  it "signs in next to a skipped key and does not refetch for a token that names it" $ do
+  it "refreshes for a token that names a skipped key, and keeps the reason if that does not help" $ do
     broken <- p384Signer
     healthy <- p384Signer
     withStubProvider
       (jwksDocument [jwkWith "broken" broken ["use" .= Number 1], jwkWith "healthy" healthy []])
       $ \stub -> do
-        atomically . writeTVar stub.stubToken =<< tokenWith healthy "healthy" []
-        stub.stubSignIn 0 id >>= (`shouldBe` Right "subject-1")
-        atomically . writeTVar stub.stubToken =<< tokenWith broken "broken" []
-        for_ [0, 60] $ \seconds -> do
-          result <- stub.stubSignIn seconds id
-          case result of
-            Left (OAuthInvalidTokenResponse reason) ->
-              reason `shouldSatisfy` T.isPrefixOf "The provider's key broken is not usable: "
-            other -> fail ("unexpected result: " <> show other)
-        readTVarIO stub.stubFetches >>= (`shouldBe` 1)
+        healthyToken <- tokenWith healthy "healthy" []
+        brokenToken <- tokenWith broken "broken" []
+        let signInWith token seconds =
+              atomically (writeTVar stub.stubToken token) >> stub.stubSignIn seconds id
+            fetchesShouldBe expected = readTVarIO stub.stubFetches >>= (`shouldBe` expected)
+            notUsable = \case
+              Left (OAuthInvalidTokenResponse reason) -> "The provider's key broken is not usable: " `T.isPrefixOf` reason
+              _ -> False
+        signInWith healthyToken 0 >>= (`shouldBe` Right "subject-1")
+        for_ [1, 2, 10] $ \seconds -> signInWith brokenToken seconds >>= (`shouldSatisfy` notUsable)
+        fetchesShouldBe 2
+        -- A refresh that fails does not hide the reason.
+        atomically (writeTVar stub.stubKeys (jwksDocument []))
+        signInWith brokenToken 11 >>= (`shouldSatisfy` notUsable)
+        fetchesShouldBe 3
+        -- The provider corrects the key under the same ID.
+        atomically (writeTVar stub.stubKeys (jwksDocument [jwkWith "broken" broken []]))
+        signInWith brokenToken 20 >>= (`shouldSatisfy` notUsable)
+        signInWith brokenToken 21 >>= (`shouldBe` Right "subject-1")
+        fetchesShouldBe 4
 
   it "refreshes for an unknown key at most once in ten seconds, and still follows a rotation" $ do
     old <- p384Signer
@@ -430,13 +504,7 @@ spec = describe "ID token policy" $ do
       stub.stubSignIn 0 id >>= (`shouldBe` Right "subject-1")
       atomically . writeTVar stub.stubToken =<< tokenWith new "new" []
       atomically (writeTVar stub.stubKeys (jwksDocument [jwkWith "new" new []]))
-      results <- newTVarIO []
-      for_ [1 .. 8 :: Int] $ \_ ->
-        forkIO (stub.stubSignIn 1 id >>= \result -> atomically (modifyTVar' results (result :)))
-      finished <- atomically $ do
-        done <- readTVar results
-        check (length done == 8)
-        pure done
+      finished <- concurrentSignIns stub 8 1
       finished `shouldBe` replicate 8 (Right "subject-1")
       readTVarIO stub.stubFetches >>= (`shouldBe` 2)
 
@@ -449,7 +517,7 @@ spec = describe "ID token policy" $ do
       otherToken <- tokenWith new "other" []
       let signInWith token seconds =
             atomically (writeTVar stub.stubToken token) >> stub.stubSignIn seconds id
-          awaitFetches expected = atomically (readTVar stub.stubFetches >>= check . (== expected))
+          awaitFetches = awaitCount stub.stubFetches
           -- Cancels a sign-in after the provider has received its request.
           cancelDuringRefresh seconds fetches = do
             atomically (writeTVar stub.stubHold True)
@@ -480,39 +548,149 @@ spec = describe "ID token policy" $ do
       signInWith newToken 29 >>= (`shouldBe` Right "subject-1")
       fetchesShouldBe 3
 
-  it "measures key age and refresh spacing in elapsed time, not in system time" $ do
+  it "ends key age and refresh spacing when either clock says so" $ do
     signer <- p384Signer
-    withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
-      known <- tokenWith signer "key-1" []
-      unknown <- tokenWith signer "other" []
-      let signInAt token elapsed systemTime = do
-            atomically (writeTVar stub.stubToken token >> writeTVar stub.stubSystemTime systemTime)
-            stub.stubSignIn elapsed id
-          fetchesShouldBe expected = readTVarIO stub.stubFetches >>= (`shouldBe` expected)
-          accepted = Right "subject-1"
-          refused = Left (OAuthUnknownIdTokenKey "other")
-      signInAt known 0 0 >>= (`shouldBe` accepted)
-      signInAt unknown 1 0 >>= (`shouldBe` refused)
-      fetchesShouldBe 2
-      -- Neither direction of a correction allows another refresh.
-      for_ [-30, 30] $ \systemTime -> signInAt unknown 2 systemTime >>= (`shouldBe` refused)
-      fetchesShouldBe 2
-      -- A system clock that stands still or jumps ahead does not change the age.
-      signInAt known 3 310 >>= (`shouldBe` accepted)
-      fetchesShouldBe 2
-      signInAt known 302 (-30) >>= (`shouldBe` accepted)
-      fetchesShouldBe 3
+    known <- tokenWith signer "key-1" []
+    unknown <- tokenWith signer "other" []
+    let accepted = Right "subject-1"
+        refused = Left (OAuthUnknownIdTokenKey "other")
+        -- (case, elapsed seconds, system clock seconds, requests after the second sign-in)
+        run token first expected cases =
+          for_ cases $ \(name, elapsed, systemTime, fetches) ->
+            withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+              let signInAt elapsedTime offset = do
+                    atomically (writeTVar stub.stubToken token >> writeTVar stub.stubSystemTime offset)
+                    stub.stubSignIn elapsedTime id
+              atomically (writeTVar stub.stubToken known)
+              stub.stubSignIn 0 id >>= (`shouldBe` accepted)
+              for_ first $ \time -> signInAt time 0 >>= (`shouldBe` expected)
+              signInAt elapsed systemTime >>= (`shouldBe` expected)
+              fetched <- readTVarIO stub.stubFetches
+              (name :: Text, fetched) `shouldBe` (name, fetches)
+    run
+      known
+      []
+      accepted
+      [ ("both clocks within the limit", 300, 300, 1)
+      , ("both clocks past the limit", 301, 301, 2)
+      , ("suspend: only the system clock advances", 3, 301, 2)
+      , ("system clock stepped back", 3, -30, 1)
+      , ("system clock stepped back, key too old", 301, -30, 2)
+      , ("system clock stepped forward within the limit", 3, 200, 1)
+      ]
+    -- One refresh happens at 0 seconds on both clocks.
+    run
+      unknown
+      [0]
+      refused
+      [ ("both clocks within the interval", 9, 9, 2)
+      , ("both clocks past the interval", 10, 10, 3)
+      , ("suspend: only the system clock advances", 2, 60, 3)
+      , ("system clock stepped back", 2, -30, 2)
+      , ("system clock stepped back, interval over", 10, -30, 3)
+      ]
 
-  it "expires the public cache lookup by elapsed time as well as by the supplied time" $ do
+  it "applies the same age rule to the public cache lookup" $ do
     elapsed <- newTVarIO 0
     cache <- newJwksCacheWithClock (readTVarIO elapsed)
     let keys = JwkSet []
-        lookupAt seconds = lookupJwksCache cache "https://idp.example.test/jwks" (addUTCTime seconds now) 300
-    storeJwksCache cache "https://idp.example.test/jwks" now keys
-    for_ [(0, Just keys), (300, Just keys), (301, Nothing), (-1, Nothing)] $ \(seconds, expected) ->
+        uri = "https://idp.example.test/jwks"
+        lookupAt seconds = lookupJwksCache cache uri (addUTCTime seconds now) 300
+    storeJwksCache cache uri now keys
+    for_ [(0, Just keys), (300, Just keys), (301, Nothing), (-1, Just keys)] $ \(seconds, expected) ->
       lookupAt seconds >>= (`shouldBe` expected)
     atomically (writeTVar elapsed 301_000_000_000)
-    lookupAt 0 >>= (`shouldBe` Nothing)
+    for_ [0, -1] $ \seconds -> lookupAt seconds >>= (`shouldBe` Nothing)
+
+  it "ends a key request whose body stalls, and tells every callback that waits" $ do
+    old <- p384Signer
+    new <- p384Signer
+    withStubProvider (jwksDocument [jwkWith "old" old []]) $ \stub -> do
+      atomically . writeTVar stub.stubToken =<< tokenWith old "old" []
+      stub.stubSignIn 0 id >>= (`shouldBe` Right "subject-1")
+      atomically . writeTVar stub.stubToken =<< tokenWith new "new" []
+      atomically (writeTVar stub.stubStall True)
+      results <- timeout 13_000_000 (concurrentSignIns stub 3 1)
+      results `shouldBe` Just (replicate 3 (Left (OAuthHttpExchangeFailed "provider response timed out")))
+      atomically (writeTVar stub.stubStall False)
+      atomically (writeTVar stub.stubKeys (jwksDocument [jwkWith "new" new []]))
+      stub.stubSignIn 11 id >>= (`shouldBe` Right "subject-1")
+      readTVarIO stub.stubFetches >>= (`shouldBe` 3)
+
+  it "shares one key request, and its failure, between callbacks with a cold, expired, or stale cache" $ do
+    old <- p384Signer
+    new <- p384Signer
+    oldToken <- tokenWith old "old" []
+    newToken <- tokenWith new "new" []
+    let isInvalid = \case
+          Left (OAuthInvalidTokenResponse reason) -> "Invalid JWKS: " `T.isPrefixOf` reason
+          _ -> False
+    for_ [(Nothing, 0), (Just oldToken, 301), (Just oldToken, 1)] $ \(warm, seconds) ->
+      for_ [True, False] $ \works ->
+        withStubProvider (jwksDocument [jwkWith "old" old []]) $ \stub -> do
+          for_ warm $ \token -> do
+            atomically (writeTVar stub.stubToken token)
+            stub.stubSignIn 0 id >>= (`shouldBe` Right "subject-1")
+          before <- readTVarIO stub.stubFetches
+          atomically $ do
+            writeTVar stub.stubToken newToken
+            writeTVar stub.stubKeys (jwksDocument [jwkWith "new" new [] | works])
+            writeTVar stub.stubHold True
+          results <- newEmptyMVar
+          _ <- forkIO (concurrentSignIns stub 5 seconds >>= putMVar results)
+          -- Every callback has its token before the provider answers the key request.
+          awaitCount stub.stubTokens (before + 5)
+          timeout 200_000 (readMVar results) >>= (`shouldBe` Nothing)
+          atomically (writeTVar stub.stubHold False)
+          answers <- readMVar results
+          if works
+            then answers `shouldBe` replicate 5 (Right "subject-1")
+            else answers `shouldSatisfy` all isInvalid
+          readTVarIO stub.stubFetches >>= (`shouldBe` before + 1)
+
+  it "does not let an older response replace newer keys" $ do
+    old <- p384Signer
+    new <- p384Signer
+    withStubProvider (jwksDocument [jwkWith "old" old []]) $ \stub -> do
+      atomically . writeTVar stub.stubToken =<< tokenWith new "new" []
+      atomically (writeTVar stub.stubHold True)
+      waiting <- newEmptyMVar
+      _ <- forkIO (stub.stubSignIn 0 id >>= putMVar waiting)
+      awaitCount stub.stubFetches 1
+      newKeys <- decodeKeys [jwkWith "new" new []]
+      storeJwksCache stub.stubCache stub.stubKeysUri now newKeys
+      atomically (writeTVar stub.stubHold False)
+      readMVar waiting >>= (`shouldBe` Right "subject-1")
+      lookupJwksCache stub.stubCache stub.stubKeysUri now 300 >>= (`shouldBe` Just newKeys)
+
+  it "ends a running key request when the cache is closed, and does not start another" $ do
+    signer <- p384Signer
+    withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+      atomically . writeTVar stub.stubToken =<< tokenWith signer "key-1" []
+      atomically (writeTVar stub.stubHold True)
+      waiting <- newEmptyMVar
+      _ <- forkIO (stub.stubSignIn 0 id >>= putMVar waiting)
+      awaitCount stub.stubFetches 1
+      closeJwksCache stub.stubCache
+      let cancelled = Left (OAuthHttpExchangeFailed "The provider key request was cancelled")
+      timeout 2_000_000 (readMVar waiting) >>= (`shouldBe` Just cancelled)
+      atomically (writeTVar stub.stubHold False)
+      stub.stubSignIn 0 id >>= (`shouldBe` cancelled)
+      closeJwksCache stub.stubCache
+      readTVarIO stub.stubFetches >>= (`shouldBe` 1)
+
+  it "does not give keys that one provider fetched over HTTP to a provider that requires HTTPS" $ do
+    signer <- p384Signer
+    for_ [False, True] $ \warm ->
+      withStubProvider (jwksDocument [jwkWith "key-1" signer []]) $ \stub -> do
+        atomically . writeTVar stub.stubToken =<< tokenWith signer "key-1" []
+        if warm then stub.stubSignIn 0 id >>= (`shouldBe` Right "subject-1") else pure ()
+        before <- readTVarIO stub.stubFetches
+        -- The test manager sends this HTTPS address to the local provider.
+        let strict p =
+              p {allowInsecureHttpForLocalTest = False, tokenEndpoint = "https://idp.example.test/token"}
+        stub.stubSignIn 0 strict >>= (`shouldBe` Left (OAuthInsecureEndpointRejected stub.stubKeysUri))
+        readTVarIO stub.stubFetches >>= (`shouldBe` before)
 
   it "refuses a GitHub configuration that also asks for ID token checks" $ do
     signer <- rsaSigner
@@ -523,6 +701,7 @@ spec = describe "ID token policy" $ do
               { providerKind = OAuthProviderGitHub
               , jwksUri = Nothing
               , expectedIssuer = Nothing
+              , scopes = ["read:user", "user:email"]
               , userInfoEndpoint = Just (p.tokenEndpoint <> "/user")
               , emailsEndpoint = Just (p.tokenEndpoint <> "/emails")
               }
@@ -530,6 +709,8 @@ spec = describe "ID token policy" $ do
         [ \p -> (plain p) {jwksUri = p.jwksUri}
         , \p -> (plain p) {expectedIssuer = p.expectedIssuer}
         , \p -> (plain p) {idTokenPolicy = allowOnly (es384 :| [])}
+        , \p -> (plain p) {scopes = ["read:user", "openid"]}
+        , \p -> (plain p) {scopes = ["read:user openid"]}
         ]
         $ \change -> do
           result <- stub.stubSignIn 0 change
@@ -539,6 +720,31 @@ spec = describe "ID token policy" $ do
       -- Without them the same provider signs in through the profile API.
       stub.stubSignIn 0 plain >>= (`shouldBe` Right "42")
 
+  it "stops at startup when OIDC settings have the GitHub prefix" $
+    for_ ["OAUTH_GITHUB_ISSUER", "OAUTH_GITHUB_JWKS_URL", "OAUTH_GITHUB_ID_TOKEN_ALGORITHMS"] $ \key ->
+      case parseWith [(key, "https://idp.example.test")] of
+        Left [err] -> do
+          err.errKey `shouldBe` key
+          err.errMessage `shouldSatisfy` T.isInfixOf "GitHub sign-in does not verify an ID token"
+        other -> fail ("expected one error for " <> show key <> ", got " <> show other)
+
+-- | Waits for a number of requests, and fails if it does not arrive.
+awaitCount :: TVar Int -> Int -> IO ()
+awaitCount counter expected =
+  timeout 5_000_000 (atomically (readTVar counter >>= check . (== expected)))
+    >>= maybe (fail ("the provider did not receive request " <> show expected)) pure
+
+-- | Starts sign-ins together and waits for all of them.
+concurrentSignIns :: StubProvider -> Int -> NominalDiffTime -> IO [Either OAuthProviderError Text]
+concurrentSignIns stub count seconds = do
+  results <- newTVarIO []
+  for_ [1 .. count] $ \_ ->
+    forkIO (stub.stubSignIn seconds id >>= \result -> atomically (modifyTVar' results (result :)))
+  atomically $ do
+    done <- readTVar results
+    check (length done == count)
+    pure done
+
 -- | A provider on localhost that counts key set requests.
 data StubProvider = StubProvider
   { stubToken :: !(TVar Text)
@@ -546,6 +752,12 @@ data StubProvider = StubProvider
   , stubFetches :: !(TVar Int)
   , stubHold :: !(TVar Bool)
   -- ^ The key set endpoint counts a request at once, and answers when this is False.
+  , stubStall :: !(TVar Bool)
+  -- ^ The key set endpoint sends headers and a part of the body, and then waits.
+  , stubTokens :: !(TVar Int)
+  -- ^ The number of token requests.
+  , stubCache :: !JwksCache
+  , stubKeysUri :: !Text
   , stubSystemTime :: !(TVar NominalDiffTime)
   -- ^ The system clock, as an offset. It is independent of the elapsed time.
   , stubSignIn ::
@@ -562,9 +774,17 @@ withStubProvider initialKeys action = do
   keys <- newTVarIO initialKeys
   fetches <- newTVarIO 0
   hold <- newTVarIO False
+  stall <- newTVarIO False
+  tokens <- newTVarIO 0
+  address <- newTVarIO 0
   elapsed <- newTVarIO 0
   systemTime <- newTVarIO 0
-  manager <- newManager defaultManagerSettings
+  let toLocalProvider req
+        | req.host == "idp.example.test" = do
+            port <- readTVarIO address
+            pure req {secure = False, host = "127.0.0.1", port = port}
+        | otherwise = pure req
+  manager <- newManager defaultManagerSettings {managerModifyRequest = toLocalProvider}
   let app request respond = do
         body <- case Wai.pathInfo request of
           ["jwks"] -> do
@@ -574,10 +794,18 @@ withStubProvider initialKeys action = do
           ["token", "user"] -> pure (object ["id" .= Number 42, "login" .= ("octocat" :: Text)])
           ["token", "emails"] -> pure (Array mempty)
           _ -> do
+            atomically (modifyTVar' tokens (+ 1))
             idToken <- readTVarIO token
             pure (object ["id_token" .= idToken, "access_token" .= ("unused" :: Text)])
-        respond (Wai.responseLBS status200 [(hContentType, "application/json")] (encode body))
+        stalled <- (&& Wai.pathInfo request == ["jwks"]) <$> readTVarIO stall
+        respond $
+          if stalled
+            then Wai.responseStream status200 [(hContentType, "application/json")] $ \write flush -> do
+              write "{\"keys\":" >> flush
+              atomically (readTVar stall >>= check . not)
+            else Wai.responseLBS status200 [(hContentType, "application/json")] (encode body)
   Warp.testWithApplication (pure app) $ \port -> do
+    atomically (writeTVar address port)
     let base = "http://127.0.0.1:" <> T.pack (show port)
         extra = [("OAUTH_OIDC_TOKEN_URL", base <> "/token"), ("OAUTH_OIDC_JWKS_URL", base <> "/jwks")]
     config <- either (fail . show) pure (parseWith extra)
@@ -589,6 +817,10 @@ withStubProvider initialKeys action = do
         , stubKeys = keys
         , stubFetches = fetches
         , stubHold = hold
+        , stubStall = stall
+        , stubTokens = tokens
+        , stubCache = cache
+        , stubKeysUri = base <> "/jwks"
         , stubSystemTime = systemTime
         , stubSignIn = \seconds change -> do
             atomically (writeTVar elapsed (truncate (seconds * 1_000_000_000)))

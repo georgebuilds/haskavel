@@ -1,6 +1,6 @@
 ## 2027-01-01
 
-- Recorded the cancelled refresh rule and the monotonic cache clock in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
+- Recorded the shared key request, its time limit, the two-clock age rule, and the key checks in [oauth-id-token-algorithms.md](oauth-id-token-algorithms.md).
 
 ## 2026-12-31
 

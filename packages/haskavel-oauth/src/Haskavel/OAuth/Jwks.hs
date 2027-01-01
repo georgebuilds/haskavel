@@ -14,28 +14,33 @@ module Haskavel.OAuth.Jwks (
   JwksCache,
   newJwksCache,
   newJwksCacheWithClock,
+  closeJwksCache,
   lookupJwksCache,
   storeJwksCache,
 ) where
 
-import Control.Monad (void, when)
-import Data.Aeson (FromJSON (..), withObject, (.:), (.:?))
+import Control.Monad (unless, void, when)
+import Data.Aeson (FromJSON (..), withObject, (.:), (.:!), (.:?))
 import Data.Aeson.Types (Parser, parseMaybe)
 import Data.ByteString (ByteString)
-import Data.List (intersect, nub)
-import Data.Maybe (mapMaybe)
+import Data.List (find, intersect, nub)
+import Data.Maybe (isNothing, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Time (NominalDiffTime, UTCTime, diffUTCTime)
+import Data.Time (NominalDiffTime, UTCTime)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
+import Haskavel.OAuth.IdTokenAlgorithm (IdTokenAlgorithm (..))
+import Haskavel.OAuth.IdTokenPolicy (idTokenAlgorithmName)
+import Haskavel.OAuth.JwsEcdsa (JwsEcdsa (..), jwsEcdsaCurve)
+import Haskavel.OAuth.KeyMaterial (ecdsaCoordinates, rsaPublicKey)
 import Haskavel.OAuth.KeySet (
   CachedKeySet (..),
   HasKeySetCache (..),
   KeySetCache,
-  cacheClock,
+  VerificationKey (..),
+  closeKeySetCache,
   decodeKeySet,
-  keySetAge,
   lookupKeySet,
   newKeySetCache,
   storeKeySet,
@@ -73,27 +78,53 @@ checkKeyOperations use operations = do
     encryptionOperations =
       ["encrypt", "decrypt", "wrapKey", "unwrapKey", "deriveKey", "deriveBits"]
 
--- | Refuses a key whose @key_ops@ does not allow signature verification.
+{- | Refuses a key whose @key_ops@ does not allow signature verification. A @null@
+in @kid@, @alg@, @use@, or @key_ops@ is refused too, because reading it as an
+absent member would remove a restriction.
+-}
 instance FromJSON Jwk where
   parseJSON = withObject "Jwk" $ \obj -> do
-    use <- obj .:? "use"
-    obj .:? "key_ops" >>= mapM_ (checkKeyOperations use)
+    use <- obj .:! "use"
+    obj .:! "key_ops" >>= mapM_ (checkKeyOperations use)
     Jwk
-      <$> obj .:? "kid"
+      <$> obj .:! "kid"
       <*> obj .: "kty"
-      <*> obj .:? "alg"
-      <*> obj .:? "use"
+      <*> obj .:! "alg"
+      <*> pure use
       <*> obj .:? "n"
       <*> obj .:? "e"
       <*> obj .:? "crv"
       <*> obj .:? "x"
       <*> obj .:? "y"
 
-{- | RFC 7517 @{ "keys": [...] }@ document. Decoding skips an entry that is not
-a well-formed 'Jwk', as RFC 7517 section 5 recommends, so that one broken key
-does not disable the others. A token that names a skipped key is refused,
-because the key is not in the set. Aeson removes duplicate members before this
-instance runs, so use 'decodeJwkSet' for bytes from a provider.
+{- | Checks that a key could verify an ID token: it has a key ID, it is not limited
+to another use or algorithm, and its public key values are valid.
+-}
+instance VerificationKey Jwk where
+  checkVerificationKey jwk = do
+    when (isNothing jwk.jwkKeyId) $ Left "the key does not have a kid"
+    unless (maybe True (== "sig") jwk.jwkUse) $ refuse "use" jwk.jwkUse
+    case (jwk.jwkKeyType, jwk.jwkCurve) of
+      ("RSA", _) -> do
+        checkAlgorithm IdTokenRs256
+        void (rsaPublicKey jwk.jwkRsaModulus jwk.jwkRsaExponent)
+      ("EC", Just curve)
+        | Just ecdsa <- find ((== curve) . jwsEcdsaCurve) [JwsEs256, JwsEs384] -> do
+            checkAlgorithm (IdTokenEcdsa ecdsa)
+            void (ecdsaCoordinates ecdsa jwk.jwkX jwk.jwkY)
+      ("EC", curve) -> refuse "crv" curve
+      (keyType, _) -> refuse "kty" (Just keyType)
+    where
+      refuse member value =
+        Left (member <> " " <> maybe "(absent)" (T.pack . show) value <> " is not supported")
+      checkAlgorithm algorithm =
+        unless (maybe True (== idTokenAlgorithmName algorithm) jwk.jwkAlgorithm) $
+          refuse "alg" jwk.jwkAlgorithm
+
+{- | RFC 7517 @{ "keys": [...] }@ document. The 'FromJSON' instance checks only the
+shape. It skips an entry that is not a well-formed 'Jwk', as RFC 7517 section 5
+recommends, and the result can be empty. Aeson removes duplicate members before
+the instance runs. Use 'decodeJwkSet' for bytes from a provider.
 -}
 newtype JwkSet = JwkSet {unJwkSet :: [Jwk]}
   deriving stock (Eq, Show)
@@ -102,14 +133,19 @@ instance FromJSON JwkSet where
   parseJSON = withObject "JwkSet" $ \obj ->
     JwkSet . mapMaybe (parseMaybe parseJSON) <$> obj .: "keys"
 
-{- | Decodes a provider's key set. It skips an entry that is not well formed or
-that has duplicate members. It refuses a document with duplicate members of its
-own, and a document without any usable key.
+{- | Decodes a provider's key set and keeps the keys that could verify an ID token.
+It skips an entry that is not well formed, that has duplicate members, that has
+another use, type, curve, or algorithm, or whose public key values are not valid.
+It refuses a document with duplicate top-level members, and a document without
+any usable key. The error gives the reasons. Duplicate members inside other
+top-level members are not checked.
 -}
 decodeJwkSet :: ByteString -> Either Text JwkSet
 decodeJwkSet bytes = JwkSet . fst <$> decodeKeySet bytes
 
--- | A process-local cache of key sets, keyed by the provider @jwks_uri@.
+{- | A process-local cache of key sets, keyed by the provider @jwks_uri@. Use a
+separate cache for each HTTP manager that trusts different certificates.
+-}
 newtype JwksCache = JwksCache (KeySetCache JwkSet)
 
 instance HasKeySetCache JwkSet JwksCache where
@@ -125,8 +161,18 @@ newJwksCache = newJwksCacheWithClock getMonotonicTimeNSec
 newJwksCacheWithClock :: IO Word64 -> IO JwksCache
 newJwksCacheWithClock clock = JwksCache <$> newKeySetCache clock
 
-{- | Returns a cached key set only when it is younger than the supplied
-maximum age, by the supplied time and by elapsed time. A missing or stale entry returns 'Nothing' so the caller fetches.
+{- | Ends the key requests that are running for this cache and refuses new ones.
+Sign-ins that wait for a key request fail. 'Haskavel.OAuth.Routes.defaultOAuthRuntime'
+closes its cache when the application shuts down. Close a cache that you created
+yourself when you stop using it. A key request ends after 10 seconds in any case.
+-}
+closeJwksCache :: JwksCache -> IO ()
+closeJwksCache (JwksCache cache) = closeKeySetCache cache
+
+{- | Returns a cached key set that is not older than the supplied maximum age. The
+age is the larger of two values: the time up to the supplied 'UTCTime', and the
+elapsed time of the cache's own clock. A missing or older entry returns 'Nothing'
+so the caller fetches.
 -}
 lookupJwksCache ::
   JwksCache ->
@@ -134,20 +180,9 @@ lookupJwksCache ::
   UTCTime ->
   NominalDiffTime ->
   IO (Maybe JwkSet)
-lookupJwksCache (JwksCache cache) uri now maxAge = do
-  cached <- lookupKeySet cache uri
-  case cached of
-    Nothing -> pure Nothing
-    Just keySet -> do
-      elapsed <- keySetAge cache keySet
-      let age = diffUTCTime now keySet.cachedAt
-      pure $
-        if age >= 0 && max age elapsed <= maxAge
-          then Just keySet.cachedKeys
-          else Nothing
+lookupJwksCache (JwksCache cache) uri now maxAge =
+  fmap (.cachedKeys) <$> lookupKeySet cache uri now maxAge
 
 -- | Stores a successfully fetched key set under its provider @jwks_uri@.
 storeJwksCache :: JwksCache -> Text -> UTCTime -> JwkSet -> IO ()
-storeJwksCache (JwksCache cache) uri now keySet = do
-  since <- cacheClock cache
-  void (storeKeySet cache uri now since keySet [])
+storeJwksCache (JwksCache cache) = storeKeySet cache

@@ -23,8 +23,9 @@ module Haskavel.OAuth.Routes (
   oauthWaiMount,
 ) where
 
-import Control.Exception (Exception)
-import Control.Monad (void)
+import Control.Concurrent (threadDelay)
+import Control.Exception (Exception, finally)
+import Control.Monad (forever, void)
 import Control.Monad.Reader (ReaderT (..), runReaderT)
 import Data.Aeson (encode, object, toJSON, (.=))
 import Data.ByteString (ByteString)
@@ -51,6 +52,7 @@ import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
 import Haskavel.Config (CoreConfig (..), ServerConfig (..))
 import Haskavel.Core.App (AppEnv (..), sessionConfigFromCore)
+import Haskavel.Core.Lifecycle (spawnScopedTask)
 import Haskavel.Data.Tx (TxM, runTxPool)
 import Haskavel.Data.Tx.Internal (TxBackendHandle (..), TxEnv (..), TxM (..))
 import Haskavel.Extension (MountedWai)
@@ -67,7 +69,7 @@ import Haskavel.OAuth.Config (
   OAuthProviderKind (..),
   lookupOAuthProvider,
  )
-import Haskavel.OAuth.Jwks (JwksCache, newJwksCache)
+import Haskavel.OAuth.Jwks (JwksCache, closeJwksCache, newJwksCache)
 import Haskavel.OAuth.Pkce (
   OAuthNonce (..),
   OAuthState (..),
@@ -189,11 +191,17 @@ data OAuthRuntime = OAuthRuntime
   , oauthRuntimeCheckRecentReauth :: !(SessionRecord -> UTCTime -> IO Bool)
   }
 
--- | Builds a default 'OAuthRuntime' backed by the standard SQL account/identity store and validated TLS HTTP manager.
+{- | Builds a default 'OAuthRuntime' backed by the standard SQL account/identity store
+and validated TLS HTTP manager. Its key cache closes when the application shuts
+down, after the requests that are in flight have drained.
+-}
 defaultOAuthRuntime :: OAuthConfig -> AppEnv -> IO OAuthRuntime
 defaultOAuthRuntime cfg env = do
   mgr <- newTlsManager
   jwksCache <- newJwksCache
+  -- Scoped tasks are cancelled at the end of a graceful shutdown.
+  _ <-
+    spawnScopedTask env.shutdown (forever (threadDelay maxBound) `finally` closeJwksCache jwksCache)
   pure
     OAuthRuntime
       { oauthRuntimeConfig = cfg
